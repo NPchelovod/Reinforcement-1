@@ -1,0 +1,119 @@
+using System;
+using System.Collections.Generic;
+
+namespace Reinforcement.Aspirant
+{
+    /// <summary>Узел фрактальной схемы. Координаты в мм, силы в Н.</summary>
+    public sealed class FNode
+    {
+        public int Index;
+        public double X;
+        public double Y;
+        public double Z;
+        public bool Fixed;
+        public double Fx, Fy, Fz;
+
+        public FVec3 Position
+        {
+            get { return new FVec3(X, Y, Z); }
+        }
+    }
+
+    /// <summary>Стержень фрактальной схемы; Level — уровень вложенности (0 — контур).</summary>
+    public sealed class FBar
+    {
+        public int Index;
+        public int NodeA;
+        public int NodeB;
+        public int Level;
+
+        public double E;      // МПа (Н/мм²)
+        public double G;      // МПа
+        public double A;      // мм²
+        public double Iy;     // мм⁴
+        public double Iz;     // мм⁴
+        public double J;      // мм⁴
+        public double MassPerMm; // кг/мм
+    }
+
+    /// <summary>Фрактальная стержневая модель.</summary>
+    public sealed class FModel
+    {
+        public readonly List<FNode> Nodes = new List<FNode>();
+        public readonly List<FBar> Bars = new List<FBar>();
+
+        public int DofCount
+        {
+            get { return Nodes.Count * 6; }
+        }
+
+        public FNode AddNode(double x, double y, double z)
+        {
+            var node = new FNode { Index = Nodes.Count, X = x, Y = y, Z = z };
+            Nodes.Add(node);
+            return node;
+        }
+
+        public FBar AddBar(int a, int b, int level)
+        {
+            var bar = new FBar { Index = Bars.Count, NodeA = a, NodeB = b, Level = level };
+            Bars.Add(bar);
+            return bar;
+        }
+
+        public double GetSize()
+        {
+            if (Nodes.Count == 0) return 1000;
+            double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue;
+            double maxX = double.MinValue, maxY = double.MinValue, maxZ = double.MinValue;
+            for (int i = 0; i < Nodes.Count; i++)
+            {
+                var n = Nodes[i];
+                if (n.X < minX) minX = n.X;
+                if (n.Y < minY) minY = n.Y;
+                if (n.Z < minZ) minZ = n.Z;
+                if (n.X > maxX) maxX = n.X;
+                if (n.Y > maxY) maxY = n.Y;
+                if (n.Z > maxZ) maxZ = n.Z;
+            }
+            double dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
+            double diag = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            return diag > 1e-9 ? diag : 1000;
+        }
+
+        public double GetMassKg()
+        {
+            double mass = 0;
+            for (int i = 0; i < Bars.Count; i++)
+            {
+                var b = Bars[i];
+                double length = (Nodes[b.NodeB].Position - Nodes[b.NodeA].Position).Length;
+                mass += b.MassPerMm * length;
+            }
+            return mass;
+        }
+
+        public void ClearLoads()
+        {
+            for (int i = 0; i < Nodes.Count; i++)
+            {
+                Nodes[i].Fx = 0;
+                Nodes[i].Fy = 0;
+                Nodes[i].Fz = 0;
+            }
+        }
+
+        public double[] GetLoadVector()
+        {
+            var f = new double[DofCount];
+            for (int i = 0; i < Nodes.Count; i++)
+            {
+                int d = i * 6;
+                f[d] = Nodes[i].Fx;
+                f[d + 1] = Nodes[i].Fy;
+                f[d + 2] = Nodes[i].Fz;
+            }
+            return f;
+        }
+    }
+}
