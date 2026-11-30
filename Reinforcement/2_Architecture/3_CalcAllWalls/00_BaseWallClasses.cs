@@ -475,9 +475,39 @@ namespace Reinforcement
         public double AreaM2;
 
         public double OtmZ;//отметка от нуля??
-
+        /// <summary>
+        /// Точка НАЧАЛА проёма на оси стены (в координатах Revit, футы).
+        /// Вычисляется как проекция центра элемента (LocationPoint) на ось стены
+        /// минус полуширина проёма (LengthM / 2), с клампингом в диапазон [0 .. LengthWall].
+        /// </summary>
         public XYZ StartPt;
+        /// <summary>
+        /// Точка КОНЦА проёма на оси стены (в координатах Revit, футы).
+        /// Вычисляется как проекция центра элемента (LocationPoint) на ось стены
+        /// плюс полуширина проёма (LengthM / 2), с клампингом в диапазон [0 .. LengthWall].
+        /// </summary>
         public XYZ EndPt;
+
+        /// <summary>
+        /// Минимальное расстояние по оси стены от ближайшего к проёму торца стены
+        /// до ближайшего торца проёма (в метрах).
+        /// <para>
+        /// Формула: <c>min(StartDist, WallLength − EndDist)</c>, где
+        /// <c>StartDist</c> — расстояние по оси от начала стены до <see cref="StartPt"/>,
+        /// <c>EndDist</c>   — расстояние по оси от начала стены до <see cref="EndPt"/>.
+        /// </para>
+        /// <para>
+        /// Пример: <c>MinDistEndWall ≈ 0</c> — проём «прижат» к торцу стены,
+        /// большое значение — проём далеко от обоих торцов.
+        /// </para>
+        /// </summary>
+        public double MinDistEndWallM;
+        /// <summary>
+        /// К какой точке стены ближе всего дверь
+        /// </summary>
+        public XYZ NearlyPtWall;
+
+
         public BuiltInCategory BuiltInCategory;
         public HashSet<ECWall> ECWalls = new HashSet<ECWall>();//каким стенам принадлежит
 
@@ -492,12 +522,14 @@ namespace Reinforcement
             if (_exportElements != null) { return _exportElements; }
 
             var data = new List<ExportElement>();
-            
+
+            data.Add(new ExportElement("Тип заполнения", TypeInsidersWalls.ToString(), data, EValuesExportData.Type_Zapolnenia));
+
             if (TypeInsidersWalls== ETypeInsidersWalls.Door)
             {
                 data.AddRange(
                     new List<ExportElement>() {
-                new ExportElement("Дверь",Id.ToString(),data ),
+                new ExportElement("Дверь",Id.ToString(),data, EValuesExportData.Door_Id ),
                 
                 new ExportElement("Дверь_Высота, м",HeightM,data, EValuesExportData.Door_Height_m),
                 new ExportElement("Дверь_Длина, м",LengthM ,data,EValuesExportData.Door_Length_m),
@@ -509,7 +541,7 @@ namespace Reinforcement
             {
                 data.AddRange(
                     new List<ExportElement>() {
-                new ExportElement("Окно_Id",Id.ToString(),data ),
+                new ExportElement("Окно_Id",Id.ToString(),data, EValuesExportData.Window_Id ),
                 new ExportElement("Окно_Высота, м",HeightM,data,EValuesExportData.Window_Height_m),
                 new ExportElement("Окно_Длина, м",LengthM ,data,EValuesExportData.Window_Length_m),
                 new ExportElement("Окно_Площадь, м2",AreaM2,data,EValuesExportData.Window_Area_m2, "Window_Height_m*Window_Length_m"),
@@ -520,7 +552,7 @@ namespace Reinforcement
             {
                 data.AddRange(
                     new List<ExportElement>() {
-                new ExportElement("Витраж_Id",Id.ToString(),data ),
+                new ExportElement("Витраж_Id",Id.ToString(),data, EValuesExportData.Vitrage_Id ),
                 new ExportElement("Витраж_Высота, м",HeightM,data,EValuesExportData.Vitrage_Height_m),
                 new ExportElement("Витраж_Длина, м",LengthM ,data,EValuesExportData.Vitrage_Length_m),
                 new ExportElement("Витраж_Площадь, м2",AreaM2,data,EValuesExportData.Vitrage_Area_m2, "Vitrage_Height_m*Vitrage_Length_m"),
@@ -535,6 +567,11 @@ namespace Reinforcement
         {
             get => nameof(ECDoorOrWindow);
         }
+
+        /// <summary>
+        /// откосы и отливы и тп
+        /// </summary>
+        public List<ECLineElement> ECLineElements = new List<ECLineElement>();
     }
 
     public class ECLayerWall: IElement, IExportStringDoubleData
@@ -678,6 +715,20 @@ namespace Reinforcement
         }
     }
 
+    public class ECLineElement
+    {
+        public ELineElement ELineElement;
+        public ECDoorOrWindow ECDoorOrWindow;
+        public double LengthM;
+        public ECLineElement(ELineElement eLineElement, ECDoorOrWindow eCDoorOrWindow, double lengthM)
+        {
+            ELineElement = eLineElement;
+            ECDoorOrWindow = eCDoorOrWindow;
+            LengthM = lengthM;
+        }
+    }
 
-   
+
+
+
 }

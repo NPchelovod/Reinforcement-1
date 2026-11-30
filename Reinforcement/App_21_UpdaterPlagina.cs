@@ -51,7 +51,7 @@ namespace Reinforcement
 
                 if (updaterSource == null)
                 {
-                    TaskDialog.Show("Ошибка обновления", "Папка с апдейтером не найдена.");
+                    TaskDialog.Show("Ошибка обновления", "Папка с апдейтером не найдена, проверь доступ к Share.");
                     return;
                 }
 

@@ -194,6 +194,7 @@
     <Compile Include="2_Architecture\4_WorkNabors\WorksetManager.xaml.cs">
       <DependentUpon>WorksetManager.xaml</DependentUpon>
     </Compile>
+    <Compile Include="4_LiraSapr\20_PodlogkaExport.cs" />
     <Compile Include="Administrator\1_StatUsers.cs" />
     <Compile Include="Administrator\0_WriteAndRead.cs" />
     <Compile Include="Administrator\8_SyncError.cs" />

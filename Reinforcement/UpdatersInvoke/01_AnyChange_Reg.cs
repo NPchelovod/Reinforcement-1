@@ -84,6 +84,8 @@ namespace Reinforcement
                  BuiltInCategory.OST_Levels,
                  BuiltInCategory.OST_RevisionClouds, //чудо облачко
                  BuiltInCategory.OST_ScheduleGraphics,//спецуха
+
+                 BuiltInCategory.OST_ConduitFitting,
         };
         public static void Register(bool forceReregister = false)
         {

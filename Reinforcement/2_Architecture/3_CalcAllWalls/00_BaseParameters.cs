@@ -92,18 +92,22 @@ namespace Reinforcement
         //Wall_Level_Name,
         //Wall_Level_Elevation,
 
-
+        //Дверь, окно или витраж
+        Type_Zapolnenia,
         //Дверь
+        Door_Id,
         Door_Height_m,
         Door_Length_m,
         Door_Area_m2,
         Door_Level_Elevation,
         //Окно
+        Window_Id,
         Window_Height_m,
         Window_Length_m,
         Window_Area_m2,
         Window_Level_Elevation,
         //Витраж
+        Vitrage_Id,
         Vitrage_Height_m,
         Vitrage_Length_m,
         Vitrage_Area_m2,

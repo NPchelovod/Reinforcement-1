@@ -546,6 +546,8 @@ namespace Reinforcement
             eCWall.ECInsulation.Initializator(eCWall);
             GetRooms(eCWall, wall, element, doc);
             eCWall.ECParameters.Initialization(eCWall.Element);
+
+            //тут надо определить может стены КР и другие стены к которым окна примыкают???
         }
 
 
@@ -623,17 +625,18 @@ namespace Reinforcement
 
                 if (!isDoor && !isWind && !isCurtainWall) continue;
 
-                if (isCurtainWall && dep is Wall depWall2)
-                {
-
-                    string testName = depWall2.Name;
-                }
+                
                 // Проверяем, что элемент хостится именно в этой стене,
                 // а не во встроенной (embedded) стене
                 if (dep is FamilyInstance fi)
                 {
-                    Element host = fi.Host;
-                    if (host == null || host.Id != wall.Id) continue;
+                    if (fi.Host == null || fi.Host.Id != wall.Id) continue;
+                }
+                else if (dep is Wall depWall2)
+                {
+                    //Без этого includeSharedEmbeddedInserts: true подкинет в ECDoorOrWindows витражи из вложенных витражей.
+                    var hostId = depWall2.get_Parameter(BuiltInParameter.HOST_ID_PARAM)?.AsElementId();
+                    if (hostId == null || hostId != wall.Id) continue;   // ✅ фикс №3
                 }
 
                 //надо получить окна и двери их размеры габаритные
@@ -646,29 +649,26 @@ namespace Reinforcement
             }
         }
         private static Dictionary<long, ECDoorOrWindow> DictECDoorOrWindow = new Dictionary<long, ECDoorOrWindow>();
-        private static ECDoorOrWindow GetECDoorOrWindow(Element doorOrWind, ECWall eCWall, Wall wall, BuiltInCategory bic, Document doc)
+        private static ECDoorOrWindow GetECDoorOrWindow(
+     Element doorOrWind, ECWall eCWall, Wall wall, BuiltInCategory bic, Document doc)
         {
             ElementId id = doorOrWind.Id;
             long idL = id.Value;
+
             if (DictECDoorOrWindow.TryGetValue(idL, out var dw))
             {
-                dw.ECWalls.Add(eCWall);//какой стене принадлежит
-                //Внимание для стены это явная ошибка если дверь или окно в нескольких стенах!!!!!
+                dw.ECWalls.Add(eCWall);
+                // Если это сработало для двери/окна — один элемент хостится в нескольких стенах,
+                // это признак ошибки в модели (shared-embedded случай уже отфильтрован в ReadDoorAndWindow).
                 return dw;
             }
 
             ETypeInsidersWalls type = ETypeInsidersWalls.None;
             switch (bic)
             {
-                case BuiltInCategory.OST_Doors:
-                    type = ETypeInsidersWalls.Door;
-                    break;
-                case BuiltInCategory.OST_Windows:
-                    type = ETypeInsidersWalls.Window;
-                    break;
-                case BuiltInCategory.OST_Walls:
-                    type = ETypeInsidersWalls.Vitrage;
-                    break;
+                case BuiltInCategory.OST_Doors: type = ETypeInsidersWalls.Door; break;
+                case BuiltInCategory.OST_Windows: type = ETypeInsidersWalls.Window; break;
+                case BuiltInCategory.OST_Walls: type = ETypeInsidersWalls.Vitrage; break;
             }
 
             dw = new ECDoorOrWindow
@@ -678,17 +678,20 @@ namespace Reinforcement
                 Element = doorOrWind,
                 Name = doorOrWind.Name,
                 TypeInsidersWalls = type,
-
             };
             dw.ECParameters.Initialization(dw.Element);
-            dw.ECWalls.Add(eCWall);//какой стене принадлежит
+            dw.ECWalls.Add(eCWall);
 
-            // --- Габариты: независимый fallback ---
+            // ============================================================
+            // 1. Габариты (ширина / высота)
+            // ============================================================
             var widthParam = doorOrWind.get_Parameter(BuiltInParameter.DOOR_WIDTH)
                            ?? doorOrWind.get_Parameter(BuiltInParameter.WINDOW_WIDTH);
             var heightParam = doorOrWind.get_Parameter(BuiltInParameter.DOOR_HEIGHT)
                            ?? doorOrWind.get_Parameter(BuiltInParameter.WINDOW_HEIGHT);
-            double widthM = 0; double heightM = 0;
+
+            double widthM = 0, heightM = 0;
+
             if (type != ETypeInsidersWalls.Vitrage)
             {
                 widthM = (widthParam != null && widthParam.HasValue)
@@ -698,17 +701,17 @@ namespace Reinforcement
             }
             else if (doorOrWind is Wall vitrage)
             {
-                if (DictECWalls.TryGetValue(vitrage.Id.Value, out var vitrageECWall) && vitrageECWall.LengthM > 0)
+                if (DictECWalls.TryGetValue(idL, out var vitrageECWall) && vitrageECWall.LengthM > 0)
                 {
+                    // ✅ LengthM — длина оси, а не толщина стены (WidthM)
                     heightM = vitrageECWall.HeightM;
-                    widthM = vitrageECWall.WidthM;
+                    widthM = vitrageECWall.LengthM;
                 }
                 else
                 {
                     double lenFt = 0;
                     if (vitrage.Location is LocationCurve lc && lc.Curve != null)
                     {
-
                         lenFt = lc.Curve.Length;
                     }
                     else
@@ -722,57 +725,86 @@ namespace Reinforcement
                 }
             }
 
-            // ============================================================
-            // 2. Высота (учитываем привязку к уровню сверху)
-            // ============================================================
-
             dw.LengthM = widthM;
             dw.HeightM = heightM;
             dw.AreaM2 = widthM * heightM;
             dw.BuiltInCategory = bic;
+
             if (wall == null) return dw;
 
-            // --- Отметка низа проёма от уровня ---
+            // ============================================================
+            // 2. Отметка низа проёма от уровня
+            // ============================================================
             var sillParam = doorOrWind.get_Parameter(BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM);
             if (sillParam != null && sillParam.HasValue)
                 dw.OtmZ = RevitAPI.ToMm(sillParam.AsDouble()) / 1000.0;
 
-            // --- Проекция на ось стены ---
-            if (!(doorOrWind.Location is LocationPoint locPoint)) return dw;
+            // ============================================================
+            // 3. Ось host-стены
+            // ============================================================
             if (!(wall.Location is LocationCurve locCurve) || locCurve.Curve == null) return dw;
-
-            XYZ instPoint = locPoint.Point;
             Curve wallCurve = locCurve.Curve;
-
-            IntersectionResult projection = wallCurve.Project(instPoint);
-            if (projection == null)
-            {
-                return dw;
-            }
 
             double p0 = wallCurve.GetEndParameter(0);
             double p1 = wallCurve.GetEndParameter(1);
             double wallLen = wallCurve.Length;
-            if (Math.Abs(p1 - p0) < 1e-9 || wallLen < 1e-9)
+            if (Math.Abs(p1 - p0) < 1e-9 || wallLen < 1e-9) return dw;
+
+            // ============================================================
+            // 4. Геометрия проёма вдоль оси стены
+            // ============================================================
+            double startDistRaw, endDistRaw;
+
+            if (doorOrWind is Wall vitrageWall
+                && vitrageWall.Location is LocationCurve vitCurve
+                && vitCurve.Curve != null)
             {
-                return dw;
+                // ✅ Витраж: LocationCurve. Проецируем ОБА конца на ось стены —
+                //    устойчиво к непараллельности (в т.ч. если ось витража смещена).
+                Curve vc = vitCurve.Curve;
+                IntersectionResult prS = wallCurve.Project(vc.GetEndPoint(0));
+                IntersectionResult prE = wallCurve.Project(vc.GetEndPoint(1));
+                if (prS == null || prE == null) return dw;
+
+                double tS = (prS.Parameter - p0) / (p1 - p0);
+                double tE = (prE.Parameter - p0) / (p1 - p0);
+                startDistRaw = Math.Min(tS, tE) * wallLen;
+                endDistRaw = Math.Max(tS, tE) * wallLen;
             }
+            else if (doorOrWind.Location is LocationPoint locPoint)
+            {
+                IntersectionResult projection = wallCurve.Project(locPoint.Point);
+                if (projection == null) return dw;
 
-            // Нормализованное положение центра
-            double normCenter = (projection.Parameter - p0) / (p1 - p0);
+                double normCenter = (projection.Parameter - p0) / (p1 - p0);
+                double centerDist = normCenter * wallLen;
+                double halfWidthFt = RevitAPI.ToFoot(widthM) / 2.0;
 
-            // Расстояние вдоль оси до центра
-            double centerDist = normCenter * wallLen;
+                startDistRaw = centerDist - halfWidthFt;
+                endDistRaw = centerDist + halfWidthFt;
+            }
+            else return dw;
 
-            // Полуширина в футах
-            double halfWidthFt = RevitAPI.ToFoot(widthM) / 2.0;
-
-            // Клампим в пределах стены
-            double startDist = Math.Max(0.0, Math.Min(wallLen, centerDist - halfWidthFt));
-            double endDist = Math.Max(0.0, Math.Min(wallLen, centerDist + halfWidthFt));
+            // ============================================================
+            // 5. Клампинг в пределах стены + производные поля
+            // ============================================================
+            double startDist = Math.Max(0.0, Math.Min(wallLen, startDistRaw));
+            double endDist = Math.Max(0.0, Math.Min(wallLen, endDistRaw));
 
             dw.StartPt = wallCurve.Evaluate(startDist / wallLen, true);
             dw.EndPt = wallCurve.Evaluate(endDist / wallLen, true);
+
+            double distToStart = startDist;            // ft
+            double distToEnd = wallLen - endDist;    // ft
+
+            // Мин. расстояние от ближайшего торца стены до ближайшего торца проёма, м
+            dw.MinDistEndWallM = UnitUtils.ConvertFromInternalUnits(
+                Math.Min(distToStart, distToEnd), UnitTypeId.Meters);
+
+            // Торец оси стены, ближайший к проёму
+            dw.NearlyPtWall = (distToStart <= distToEnd)
+                ? wallCurve.GetEndPoint(0)
+                : wallCurve.GetEndPoint(1);
 
             return dw;
         }

@@ -262,13 +262,14 @@ namespace Reinforcement
 
             //вычитаем дополнительную арматуру которая в проем попала из-за дистанции
             this[EValuesExportData.Wall_Arm_Detailed_Mines_m] = 0;
-            if (type == EWallTypes.AR_Brick && this[EValuesExportData.Wall_Arm_Detailes_Gross_m] > 0)
+            var candidatDoorOrWindows = ECWall.ECDoorOrWindows.Where(x => x.MinDistEndWallM < this[EValuesExportData.Wall_Arm_Detailed_Obram_Length_m]).ToList();
+            if (type == EWallTypes.AR_Brick && this[EValuesExportData.Wall_Arm_Detailes_Gross_m] > 0 && candidatDoorOrWindows.Count>0)
             {
                 List<XYZ> pastPoints = new List<XYZ>();
-                //вычитаем доп. армирование, если его дверь пересекает или окно
+                //вычитаем доп. армирование у примыканий к стенам КР, если его дверь пересекает или окно
                 foreach (var sosed in _otherWalls)
                 {
-                    foreach (var windAndDoor in ECWall.ECDoorOrWindows)
+                    foreach (var windAndDoor in candidatDoorOrWindows)
                     {
                         //Смысл блока — «если дверь ближе 1000 мм к примыканию,
                         //отнимаем ту часть арматуры обрамления, которая реально не влезла»
@@ -276,12 +277,25 @@ namespace Reinforcement
 
                         //!!! Может быть задевание — тогда надо координату проверять...
                         if(windAndDoor.StartPt==null) {continue;}
-                        double df = RevitAPI.ToMm(Math.Min(
+                        double dfM = RevitAPI.ToMm(Math.Min(
                             windAndDoor.StartPt.DistanceTo(sosed.point),
                             windAndDoor.EndPt.DistanceTo(sosed.point)))/1000;
-                        double dif = this[EValuesExportData.Wall_Arm_Detailed_Obram_Length_m] - df;
+                        double dif = this[EValuesExportData.Wall_Arm_Detailed_Obram_Length_m] - dfM;
                         if (dif < 0) { continue; }
-                        //дверь или окно близки к краю — отнимаем
+                        //дверь или окно близки к краю — отнимаем, но сначала проверим не отнимали ли уже
+                        bool addPoint=true;
+                        foreach (var p in pastPoints)
+                        {
+                            if (RevitAPI.ToMm(p.DistanceTo(sosed.point)) < 200)
+                            {
+                                addPoint=false;
+                                break;
+                            }
+                        }
+                        if (!addPoint)
+                        {
+                            continue;
+                        }
                         pastPoints.Add(sosed.point);
                         //кол-во перерезов
                         if (armIsStep)

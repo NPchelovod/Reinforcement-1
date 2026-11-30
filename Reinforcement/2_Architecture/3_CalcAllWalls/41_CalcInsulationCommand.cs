@@ -73,10 +73,15 @@ namespace Reinforcement
             {
                 List<ECWall> ordered = ECWallPerimeterChainBuilder.FillLengthInsideM(group.ToList(), doc, diagnostics);
                 if (ordered.Count == 0) continue;
+                //рассчитываем другие свойства
+                CalcOtherProp(ordered);
+
                 allWalls.AddRange(ordered);
                 answerWalls.Add(ordered.Cast<IExportStringDoubleData>().ToList());
                 answerInsulation.Add(ordered.Select(w => w.ECInsulation)
                     .Cast<IExportStringDoubleData>().ToList());
+
+                
             }
 
             if (allWalls.Count == 0)
@@ -95,5 +100,84 @@ namespace Reinforcement
             }, "ТеплоизолСтен", outputPath);
             return allWalls;
         }
+
+        /// <summary>
+        /// расчет отливов и тд
+        /// </summary>
+        /// <param name="eCWalls"></param>
+        private static void CalcOtherProp(List<ECWall> eCWalls)
+        {
+            foreach (var wall in eCWalls)
+            {
+                foreach(var doorOrWind in wall.ECDoorOrWindows)
+                {
+                    doorOrWind.ECLineElements.Clear();
+                    //определяем длину отлива и тд
+                    switch (doorOrWind.TypeInsidersWalls)
+                    {
+                        case ETypeInsidersWalls.Door:
+                            CalcLineDoor(doorOrWind, wall);
+                            break;
+                        case ETypeInsidersWalls.Window:
+                            CalcLineWindow(doorOrWind, wall);
+                            break;
+                        case ETypeInsidersWalls.Vitrage:
+                            CalcLineVitrage(doorOrWind, wall);
+                            break;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// заполняем по типам линейного элемента
+        /// </summary>
+        /// <param name="eCDoorOrWindow"></param>
+        /// <param name="eCWall"></param>
+        private static void CalcLineDoor(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall)
+        {
+            var tw=eCWall.EWallTypes;
+        }
+        private static void CalcLineWindow(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall)
+        {
+            var tw = eCWall.EWallTypes;
+        }
+        private static void CalcLineVitrage(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall)
+        {
+            var tw = eCWall.EWallTypes;
+
+        }
     }
+    /// <summary>
+    /// Типы линейных элементов для учёта откосов, примыканий и низа витражей.
+    /// 
+    /// Line1 — боковые и нижние откосы в кирпиче/газобетоне. Включает окна и балконные двери (только боковые откосы) в жилых помещениях, а также окна, витражные двери в лестнично‑лифтовом узле и витражные окна/двери в нежилых помещениях.
+    /// Line2 — верхний откос с перемычкой. В жилых помещениях применяется только для окон; балконные перемычки учитываются отдельно.
+    /// Line3 — боковые и нижние откосы в монолите.
+    /// Line4 — нижний откос балконного блока (только для жилых помещений). Применяется для стен с НВФ либо со штукатурным фасадом — в зависимости от объекта.
+    /// Line5 — примыкание балконной плиты к кирпичной/газобетонной стене. Тип фасада (НВФ или штукатурный) зависит от объекта.
+    /// Line6 — примыкание балконной плиты к монолитной стене. Тип фасада (НВФ или штукатурный) зависит от объекта.
+    /// Line7 — низ витражей и витражных дверей на 1‑м этаже.
+    /// 
+    /// Элементы Line8 и Line9 применяются только при наличии штукатурного фасада на балконах:
+    /// Line8 — боковые и нижние откосы в кирпиче/газобетоне для балконных окон и дверей. Нижние откосы учитываются только у окон, если они не «в пол». Если окно «в пол», нижний откос в этот элемент не включается.
+    /// Line9 — боковые и нижние откосы в монолите на балконах (при штукатурном фасаде).
+    /// </summary>
+    public enum ELineElement
+    {
+        None = 0,
+        Line1,
+        Line2,
+        Line3,
+        Line4,
+        Line5,
+        Line6,
+        Line7,
+        Line8,
+        Line9,
+        Line10,
+        Line11,
+        Line12,
+    }
+
 }
