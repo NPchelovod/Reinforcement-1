@@ -3,7 +3,9 @@ using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace Reinforcement
 {
@@ -11,6 +13,12 @@ namespace Reinforcement
     public class CalcInsulationCommand : IExternalCommand
     {
         private const double MinWidthM = 0.1;
+
+        /// <summary>
+        /// Писать в диагностику разбор балконных блоков (ширины двери/окна и низ окна).
+        /// Включайте при проверке на модели: список выводится в окне после расчёта.
+        /// </summary>
+        public static bool VerboseLineDiagnostics = false;
 
         public static readonly HashSet<EWallTypes> NotOuterWalls = new HashSet<EWallTypes>
         {
@@ -71,7 +79,7 @@ namespace Reinforcement
                 List<ECWall> ordered = ECWallPerimeterChainBuilder.FillLengthInsideM(group.ToList(), doc, diagnostics);
                 if (ordered.Count == 0) continue;
                 //рассчитываем другие свойства
-                CalcOtherProp(ordered);
+                CalcOtherProp(ordered, diagnostics);
 
                 allWalls.AddRange(ordered);
                 answerWalls.Add(ordered.Cast<IExportStringDoubleData>().ToList());
@@ -96,132 +104,717 @@ namespace Reinforcement
             return allWalls;
         }
 
-
-
-
-
-
-
         /// <summary>
-        /// расчет отливов и тд
+        /// Считает линейные элементы (откосы, примыкания, низ витражей) для всех проёмов стен уровня.
+        /// Сами правила вынесены в <see cref="OpeningLineRules"/> — это чистая логика без Revit API,
+        /// поэтому её можно проверять тестами и менять независимо от обхода модели.
         /// </summary>
-        /// <param name="eCWalls"></param>
-        private static void CalcOtherProp(List<ECWall> eCWalls)
+        /// <param name="eCWalls">Стены одного уровня в порядке контура.</param>
+        private static void CalcOtherProp(List<ECWall> eCWalls, List<string> diagnostics)
         {
+            if (eCWalls == null || eCWalls.Count == 0) return;
+
+            // Проём может «резать» несколько стен (кирпич + утеплитель + вентфасад),
+            // поэтому один и тот же ECDoorOrWindow встречается в нескольких стенах.
+            // Считаем его один раз, иначе последняя стена затрёт результат предыдущей.
+            var firstHost = new Dictionary<ECDoorOrWindow, ECWall>();
             foreach (var wall in eCWalls)
             {
-                if(wall.ECDoorOrWindows.Count == 0) continue;
-
-               
-
-                foreach (var doorOrWind in wall.ECDoorOrWindows)
+                if (wall == null || wall.ECDoorOrWindows == null) continue;
+                foreach (var opening in wall.ECDoorOrWindows)
                 {
-                    doorOrWind.ECLineElements.Clear();
+                    if (opening == null) continue;
+                    if (!firstHost.ContainsKey(opening)) firstHost.Add(opening, wall);
+                }
+            }
 
-                    //определяем сначала тип наружного утепления
-                    //работает если только дверь вырезает несколько стен - нашу и утеплиетль
-                    var wallsOtherNames = doorOrWind.ECWalls.Where(x => x != wall).Select(x => x.EWallTypes).ToHashSet();
+            double firstFloorElevationFt = GetFirstFloorElevationFt(eCWalls);
 
-                    if(wallsOtherNames.Count == 0)
+            foreach (var pair in firstHost)
+            {
+                ECDoorOrWindow opening = pair.Key;
+                ECWall host = pair.Value;
+
+                opening.ECLineElements.Clear();
+
+                OpeningLineContext context = BuildLineContext(opening, host, firstFloorElevationFt);
+                LineLengths lengths = OpeningLineRules.Calculate(context);
+                AddLineElements(opening, lengths);
+
+                if (VerboseLineDiagnostics && diagnostics != null && context.BalconyBlock)
+                {
+                    diagnostics.Add(string.Format(CultureInfo.InvariantCulture,
+                        "Балконный блок {0}: дверь {1:0.00} м, окно {2:0.00} м, низ окна {3:0.00} м{4}",
+                        opening.Id,
+                        context.BlockDoorWidthM,
+                        context.BlockWindowWidthM,
+                        context.BlockWindowSillM,
+                        context.BlockWindowWidthM > 0 ? string.Empty : " — части не извлечены"));
+                }
+            }
+        }
+
+        /// <summary>Откос меньше этого значения не учитываем (м).</summary>
+        private const double SlopeToleranceM = 0.03;
+
+        /// <summary>Собирает исходные данные для правил по конкретному проёму.</summary>
+        private static OpeningLineContext BuildLineContext(ECDoorOrWindow opening, ECWall host,
+            double firstFloorElevationFt)
+        {
+            var context = new OpeningLineContext();
+            if (opening == null || host == null) return context;
+
+            context.Type = opening.TypeInsidersWalls;
+            context.LengthM = opening.LengthM;
+            context.HeightM = opening.HeightM;
+
+            // Стены, которые проём «режет»: несущая стена + утеплитель/вентфасад/штукатурка.
+            var cutWalls = opening.ECWalls == null
+                ? new List<ECWall>()
+                : opening.ECWalls.Where(x => x != null).ToList();
+            var structural = cutWalls.Where(x => IsMasonry(x) || IsMonolith(x)).ToList();
+
+            bool masonry = structural.Any(IsMasonry);
+            bool monolith = structural.Any(IsMonolith);
+
+            // Соседняя стена вплотную к боковому откосу может быть из другого материала:
+            // тогда один боковой откос — кладка (Line1), а второй — монолит (Line3).
+            var nearly = opening.ECWallsNearly == null
+                ? new List<ECWall>()
+                : opening.ECWallsNearly.Where(x => x != null && x != host).ToList();
+            if (!masonry && nearly.Any(IsMasonry)) masonry = true;
+            if (!monolith && nearly.Any(IsMonolith)) monolith = true;
+
+            context.MasonryWalls = masonry;
+            context.MonolithWalls = monolith;
+
+            // Материал стены ПОД проёмом: сначала host, иначе любая несущая стена проёма.
+            ECWall bottomWall = (IsMasonry(host) || IsMonolith(host)) ? host : structural.FirstOrDefault();
+            if (IsMonolith(bottomWall)) context.BottomMaterial = OpeningWallMaterial.Monolith;
+            else if (IsMasonry(bottomWall)) context.BottomMaterial = OpeningWallMaterial.Masonry;
+            else context.BottomMaterial = OpeningWallMaterial.Unknown;
+
+            context.Facade = GetFacadeKind(host, cutWalls);
+
+            // --- Помещения по обе стороны проёма ---
+            var rooms = opening.ECRooms == null
+                ? new List<ECRoom>()
+                : opening.ECRooms.Where(x => x != null).ToList();
+
+            string openingName = GetOpeningName(opening);
+            bool balconyByFamily = OpeningLineRules.IsBalconyBlockName(openingName);
+            context.BalconySide = rooms.Any(IsBalconyOrLoggia) || balconyByFamily;
+
+            var warmRooms = rooms.Where(x => !IsBalconyOrLoggia(x)).ToList();
+            context.RoomKind = GetRoomKind(warmRooms);
+
+            // Балконный блок — это окно семейства «ЕС_Балконный блок…»: снаружи похоже на дверь,
+            // но в Revit это окно, поэтому признак берём из имени семейства.
+            context.BalconyBlock = balconyByFamily && opening.TypeInsidersWalls == ETypeInsidersWalls.Window;
+            context.BalconyDoor = context.BalconySide && opening.TypeInsidersWalls == ETypeInsidersWalls.Door;
+
+            // Дверная и оконная части балконного блока — от них зависит Line4.
+            if (context.BalconyBlock)
+            {
+                BalconyBlockParts blockParts = BalconyBlockAnalyzer.Analyze(opening);
+                if (blockParts != null && blockParts.Found)
+                {
+                    context.BlockDoorWidthM = blockParts.DoorWidthM;
+                    context.BlockWindowWidthM = blockParts.WindowWidthM;
+                    context.BlockWindowSillM = blockParts.WindowSillM;
+                    context.BlockWindowHeightM = blockParts.WindowHeightM;
+                }
+            }
+
+            context.VitrageLike = opening.TypeInsidersWalls == ETypeInsidersWalls.Vitrage
+                || OpeningLineRules.IsVitrageName(openingName)
+                || cutWalls.Any(x => x.EWallTypes == EWallTypes.AR_Vitrage);
+
+            // Нижний откос есть, если проём не «в пол».
+            double bottomOffsetM = Math.Max(opening.BottomRelWallM, opening.SillAboveLevelM);
+            context.BottomSlope = bottomOffsetM > SlopeToleranceM;
+
+            // Верхний откос есть, если проём не доходит до верха стены.
+            double wallHeightM = host.HeightM;
+            if (wallHeightM <= 0 && structural.Count > 0) wallHeightM = structural[0].HeightM;
+            double openingTopM = opening.BottomRelWallM + opening.HeightM;
+            context.TopSlope = wallHeightM <= 0.1 || openingTopM < wallHeightM - SlopeToleranceM;
+
+            context.FirstFloor = IsFirstFloorLevel(host.ECLevel, firstFloorElevationFt);
+            return context;
+        }
+
+        /// <summary>
+        /// Имя проёма для проверок по названию семейства. У экземпляра Revit
+        /// <see cref="Element.Name"/> может содержать только имя типоразмера,
+        /// поэтому дополнительно добавляем имена символа и семейства.
+        /// </summary>
+        private static string GetOpeningName(ECDoorOrWindow opening)
+        {
+            if (opening == null) return string.Empty;
+            string name = opening.Name;
+            var instance = opening.Element as FamilyInstance;
+            if (instance != null && instance.Symbol != null)
+            {
+                name = (name ?? string.Empty) + " " + (instance.Symbol.Name ?? string.Empty);
+                if (instance.Symbol.Family != null)
+                    name = name + " " + (instance.Symbol.Family.Name ?? string.Empty);
+            }
+            return name ?? string.Empty;
+        }
+
+        /// <summary>Кирпич или газобетон.</summary>
+        private static bool IsMasonry(ECWall wall)
+        {
+            return wall != null &&
+                (wall.EWallTypes == EWallTypes.AR_Brick || wall.EWallTypes == EWallTypes.AR_Aerocrete);
+        }
+
+        /// <summary>Монолит.</summary>
+        private static bool IsMonolith(ECWall wall)
+        {
+            return wall != null && wall.EWallTypes == EWallTypes.KR_Reinforcement;
+        }
+
+        /// <summary>
+        /// Тип фасада определяем по стенам, которые проём режет или к которым примыкает:
+        /// вентфасад — НВФ, утеплитель/штукатурка — штукатурный.
+        /// </summary>
+        private static OpeningFacadeKind GetFacadeKind(ECWall host, List<ECWall> cutWalls)
+        {
+            var types = new HashSet<EWallTypes>();
+            if (cutWalls != null)
+            {
+                foreach (var wall in cutWalls)
+                {
+                    if (wall != null) types.Add(wall.EWallTypes);
+                }
+            }
+
+            // Если проём лежит только в одной стене, тип фасада ищем по примыкающим стенам.
+            if (types.Count <= 1 && host != null && host.RelationsWalls != null)
+            {
+                foreach (var wall in host.RelationsWalls)
+                {
+                    if (wall != null && wall != host) types.Add(wall.EWallTypes);
+                }
+            }
+
+            if (types.Contains(EWallTypes.AR_VentFasad)) return OpeningFacadeKind.VentFacade;
+            if (types.Contains(EWallTypes.AR_Uteplitel) || types.Contains(EWallTypes.AR_shutkarutorka))
+                return OpeningFacadeKind.Plaster;
+            return OpeningFacadeKind.Unknown;
+        }
+
+        /// <summary>Балкон или лоджия.</summary>
+        private static bool IsBalconyOrLoggia(ECRoom room)
+        {
+            if (room == null) return false;
+            if (room.ETypeRoom == ETypeRoom.Balcon || room.ETypeRoom == ETypeRoom.Logii) return true;
+            return OpeningLineRules.IsBalconyName(room.Name) || OpeningLineRules.IsBalconyName(room.NameFromParam);
+        }
+
+        /// <summary>
+        /// Категория помещения для проёма: если по обе стороны есть и жилое, и балкон,
+        /// берём жилое (это проём балконного блока со стороны комнаты).
+        /// </summary>
+        private static OpeningRoomKind GetRoomKind(List<ECRoom> rooms)
+        {
+            bool living = false;
+            bool nonLiving = false;
+            foreach (var room in rooms)
+            {
+                OpeningRoomKind kind = OpeningLineRules.ClassifyRoom(
+                    room.TypeOfRoom, room.Name, room.NameFromParam);
+                if (kind == OpeningRoomKind.Living) living = true;
+                else if (kind == OpeningRoomKind.NonLiving) nonLiving = true;
+            }
+
+            if (living) return OpeningRoomKind.Living;
+            if (nonLiving) return OpeningRoomKind.NonLiving;
+            return OpeningRoomKind.Unknown;
+        }
+
+        /// <summary>
+        /// Отметка 1-го этажа. Сначала ищем уровень с именем «1 этаж / 1-й этаж / первый этаж»,
+        /// иначе берём самый нижний уровень, кроме подвала/цоколя/паркинга.
+        /// Возвращает внутренние единицы Revit (футы), как и <see cref="ECLevel.LevelElevation"/>.
+        /// </summary>
+        private static double GetFirstFloorElevationFt(List<ECWall> walls)
+        {
+            Document doc = null;
+            if (walls != null)
+            {
+                foreach (var wall in walls)
+                {
+                    if (wall == null) continue;
+                    doc = wall.Element != null
+                        ? wall.Element.Document
+                        : (wall.Wall != null ? wall.Wall.Document : null);
+                    if (doc != null) break;
+                }
+            }
+
+            var levels = new List<Level>();
+            if (doc != null)
+            {
+                try
+                {
+                    levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().ToList();
+                }
+                catch (Exception)
+                {
+                    levels = new List<Level>();
+                }
+            }
+
+            if (levels.Count == 0)
+            {
+                double minWallElevation = double.MaxValue;
+                if (walls != null)
+                {
+                    foreach (var wall in walls)
                     {
-                        //попробуем зависимые стены??? крайне не надежно
-                        wallsOtherNames = wall.RelationsWalls.Select(x => x.EWallTypes).ToHashSet();
-                    }
-
-                    EWallTypes eWallTypeUtep = EWallTypes.None;
-                    if(wallsOtherNames.Contains(EWallTypes.AR_VentFasad))
-                    {
-                        eWallTypeUtep=  EWallTypes.AR_VentFasad;
-                    }
-                    else if(wallsOtherNames.Contains(EWallTypes.AR_Uteplitel))
-                    {
-                        eWallTypeUtep = EWallTypes.AR_Uteplitel;
-                    }
-
-                    //признак что балкон или лоджия для работы 
-    
-                    var typeRooms=doorOrWind.ECRooms.Select(x => x.ETypeRoom).ToHashSet();
-                    bool balconOrLogii = typeRooms.Contains(ETypeRoom.Balcon)|| typeRooms.Contains(ETypeRoom.Logii);
-
-                    //определяем длину отлива и тд
-                    switch (doorOrWind.TypeInsidersWalls)
-                    {
-                        case ETypeInsidersWalls.Door:
-                            CalcLineDoor(doorOrWind, wall, eWallTypeUtep, balconOrLogii);
-                            break;
-                        case ETypeInsidersWalls.Window:
-                            CalcLineWindow(doorOrWind, wall, eWallTypeUtep, balconOrLogii);
-                            break;
-                        case ETypeInsidersWalls.Vitrage:
-                            CalcLineVitrage(doorOrWind, wall, eWallTypeUtep, balconOrLogii);
-                            break;
+                        if (wall != null && wall.ECLevel != null)
+                            minWallElevation = Math.Min(minWallElevation, wall.ECLevel.LevelElevation);
                     }
                 }
+                return minWallElevation == double.MaxValue ? 0.0 : minWallElevation;
+            }
+
+            foreach (var level in levels)
+            {
+                if (OpeningLineRules.IsFirstFloorName(level.Name)) return level.ProjectElevation;
+            }
+
+            double min = double.MaxValue;
+            foreach (var level in levels)
+            {
+                if (!OpeningLineRules.IsBasementName(level.Name)) min = Math.Min(min, level.ProjectElevation);
+            }
+            if (min == double.MaxValue) min = levels.Min(x => x.ProjectElevation);
+            return min;
+        }
+
+        private static bool IsFirstFloorLevel(ECLevel level, double firstFloorElevationFt)
+        {
+            if (level == null) return false;
+            return Math.Abs(level.LevelElevation - firstFloorElevationFt) <= RevitAPI.ToFoot(0.5);
+        }
+
+        /// <summary>Переносит посчитанные длины в <see cref="ECDoorOrWindow.ECLineElements"/>.</summary>
+        private static void AddLineElements(ECDoorOrWindow opening, LineLengths lengths)
+        {
+            if (opening == null || lengths == null) return;
+            for (int index = (int)ELineElement.Line1; index <= (int)ELineElement.Line9; index++)
+            {
+                var line = (ELineElement)index;
+                double lengthM = lengths[line];
+                if (lengthM > OpeningLineRules.LengthToleranceM)
+                    opening.ECLineElements.Add(new ECLineElement(line, opening, lengthM));
+            }
+        }
+    }
+
+    /// <summary>Размеры частей балконного блока (метры).</summary>
+    internal sealed class BalconyBlockParts
+    {
+        public bool Found;
+        public double TotalWidthM;
+        public double DoorWidthM;
+        public double WindowWidthM;
+        public double WindowSillM;
+        public double WindowHeightM;
+    }
+
+    /// <summary>
+    /// Извлекает из семейства балконного блока дверную и оконную части.
+    /// Порядок попыток: вложенная дверь (общее вложенное семейство, категория «Двери»)
+    /// → параметры семейства («Ширина двери», «Ширина окна», «Высота окна», подоконник)
+    /// → геометрия (горизонтальная грань подоконника).
+    /// Все размеры меряются в локальных осях блока: X — по ширине, Z — вверх.
+    /// </summary>
+    internal static class BalconyBlockAnalyzer
+    {
+        private const double MinPartM = 0.15;
+
+        internal static BalconyBlockParts Analyze(ECDoorOrWindow opening)
+        {
+            var parts = new BalconyBlockParts();
+            if (opening == null || opening.Element == null) return parts;
+
+            var block = opening.Element as FamilyInstance;
+            if (block == null) return parts;
+
+            double totalWidthM = opening.LengthM;
+            if (totalWidthM <= 0) return parts;
+
+            // Геометрия может быть недоступна (символические семейства) — тогда
+            // работаем только по вложенной двери и параметрам.
+            BlockGeometry geometry = ReadGeometry(block);
+
+            // 1) Вложенная дверь (если семейство двери общее — shared).
+            double doorWidthM = 0;
+            FamilyInstance door = FindNestedDoor(block);
+            if (door != null) doorWidthM = GetDoorWidthM(door, block);
+
+            // 2) Параметры семейства (экземпляра и типоразмера).
+            if (doorWidthM <= 0) doorWidthM = FindParameterM(block, "двер", "шир");
+            if (doorWidthM <= 0) doorWidthM = FindParameterM(block, "door", "width");
+
+            double windowWidthM = FindParameterM(block, "окн", "шир");
+            if (windowWidthM <= 0) windowWidthM = FindParameterM(block, "window", "width");
+
+            double windowHeightM = FindParameterM(block, "окн", "выс");
+            if (windowHeightM <= 0) windowHeightM = FindParameterM(block, "window", "height");
+
+            double sillM = FindSillParameterM(block);
+
+            // 3) Геометрия: самый низкий подоконник (грань уже ширины блока).
+            double sillFromGeometryM;
+            double windowFromGeometryM;
+            FindSill(geometry, totalWidthM, doorWidthM, out sillFromGeometryM, out windowFromGeometryM);
+
+            if (windowWidthM <= MinPartM && windowFromGeometryM > MinPartM) windowWidthM = windowFromGeometryM;
+            if (windowWidthM <= MinPartM && doorWidthM > MinPartM) windowWidthM = totalWidthM - doorWidthM;
+            if (doorWidthM <= MinPartM && windowWidthM > MinPartM) doorWidthM = totalWidthM - windowWidthM;
+
+            if (doorWidthM <= MinPartM || windowWidthM <= MinPartM) return parts;
+            if (doorWidthM + windowWidthM > totalWidthM + 0.15) return parts;
+
+            bool sillKnown = sillM > 0;
+            if (!sillKnown && windowHeightM > 0 && opening.HeightM > 0)
+            {
+                sillM = Math.Max(0, opening.HeightM - windowHeightM);
+                sillKnown = true;
+            }
+            if (!sillKnown) sillM = sillFromGeometryM;
+
+            parts.TotalWidthM = totalWidthM;
+            parts.DoorWidthM = doorWidthM;
+            parts.WindowWidthM = windowWidthM;
+            parts.WindowSillM = Math.Max(0, sillM);
+            parts.WindowHeightM = windowHeightM > 0
+                ? windowHeightM
+                : Math.Max(0, opening.HeightM - parts.WindowSillM);
+            parts.Found = true;
+            return parts;
+        }
+
+        // ---------- вложенная дверь ----------
+
+        private static FamilyInstance FindNestedDoor(FamilyInstance block)
+        {
+            try
+            {
+                foreach (ElementId id in block.GetSubComponentIds())
+                {
+                    var sub = block.Document.GetElement(id) as FamilyInstance;
+                    if (sub == null || sub.Category == null) continue;
+                    if (sub.Category.BuiltInCategory == BuiltInCategory.OST_Doors) return sub;
+                }
+            }
+            catch (Exception)
+            {
+                // Нет доступа к вложенным элементам — работаем через параметры/геометрию.
+            }
+            return null;
+        }
+
+        private static double GetDoorWidthM(FamilyInstance door, FamilyInstance block)
+        {
+            Parameter width = door.get_Parameter(BuiltInParameter.DOOR_WIDTH);
+            if (width != null && width.HasValue && width.StorageType == StorageType.Double)
+            {
+                double value = UnitUtils.ConvertFromInternalUnits(width.AsDouble(), UnitTypeId.Meters);
+                if (value > MinPartM) return value;
+            }
+
+            Transform inverse;
+            try { inverse = block.GetTransform().Inverse; }
+            catch (Exception) { return 0; }
+
+            GeometryElement geometry = door.get_Geometry(CreateOptions());
+            if (geometry == null) return 0;
+
+            var solids = new List<Solid>();
+            CollectSolids(geometry, solids);
+
+            double minX = double.MaxValue;
+            double maxX = double.MinValue;
+            foreach (var solid in solids)
+            {
+                foreach (Face face in solid.Faces)
+                {
+                    Mesh mesh = face.Triangulate(0.2);
+                    if (mesh == null) continue;
+                    for (int i = 0; i < mesh.Vertices.Count; i++)
+                    {
+                        double x = inverse.OfPoint(mesh.Vertices[i]).X;
+                        minX = Math.Min(minX, x);
+                        maxX = Math.Max(maxX, x);
+                    }
+                }
+            }
+            if (minX == double.MaxValue) return 0;
+            return UnitUtils.ConvertFromInternalUnits(maxX - minX, UnitTypeId.Meters);
+        }
+
+        // ---------- геометрия ----------
+
+        private sealed class BlockFace
+        {
+            public double Z;
+            public double MinX;
+            public double MaxX;
+            public double Area;
+            public double Width { get { return MaxX - MinX; } }
+        }
+
+        private sealed class BlockGeometry
+        {
+            public double MinZ = double.MaxValue;
+            public double MaxZ = double.MinValue;
+            public readonly List<BlockFace> HorizontalFaces = new List<BlockFace>();
+        }
+
+        private static Options CreateOptions()
+        {
+            return new Options
+            {
+                ComputeReferences = false,
+                IncludeNonVisibleObjects = false,
+                DetailLevel = ViewDetailLevel.Fine
+            };
+        }
+
+        private static BlockGeometry ReadGeometry(FamilyInstance block)
+        {
+            Transform inverse;
+            try { inverse = block.GetTransform().Inverse; }
+            catch (Exception) { return null; }
+
+            GeometryElement element = block.get_Geometry(CreateOptions());
+            if (element == null) return null;
+
+            var solids = new List<Solid>();
+            CollectSolids(element, solids);
+            if (solids.Count == 0) return null;
+
+            var geometry = new BlockGeometry();
+            foreach (var solid in solids)
+            {
+                foreach (Face face in solid.Faces)
+                {
+                    Mesh mesh = face.Triangulate(0.2);
+                    if (mesh == null) continue;
+
+                    double minX = double.MaxValue;
+                    double maxX = double.MinValue;
+                    double minZ = double.MaxValue;
+                    double maxZ = double.MinValue;
+                    for (int i = 0; i < mesh.Vertices.Count; i++)
+                    {
+                        XYZ local = inverse.OfPoint(mesh.Vertices[i]);
+                        minX = Math.Min(minX, local.X);
+                        maxX = Math.Max(maxX, local.X);
+                        minZ = Math.Min(minZ, local.Z);
+                        maxZ = Math.Max(maxZ, local.Z);
+                    }
+                    if (minX == double.MaxValue) continue;
+
+                    geometry.MinZ = Math.Min(geometry.MinZ, minZ);
+                    geometry.MaxZ = Math.Max(geometry.MaxZ, maxZ);
+
+                    var planar = face as PlanarFace;
+                    if (planar == null) continue;
+                    if (Math.Abs(planar.FaceNormal.Z) < 0.9) continue;
+                    if (maxZ - minZ > RevitAPI.ToFoot(0.02)) continue; // грань не горизонтальна
+
+                    geometry.HorizontalFaces.Add(new BlockFace
+                    {
+                        Z = (minZ + maxZ) * 0.5,
+                        MinX = minX,
+                        MaxX = maxX,
+                        Area = planar.Area
+                    });
+                }
+            }
+
+            if (geometry.MinZ == double.MaxValue) return null;
+            return geometry;
+        }
+
+        private static void CollectSolids(GeometryElement geometry, List<Solid> solids)
+        {
+            if (geometry == null) return;
+            foreach (GeometryObject obj in geometry)
+            {
+                var solid = obj as Solid;
+                if (solid != null)
+                {
+                    if (solid.Faces.Size > 0) solids.Add(solid);
+                    continue;
+                }
+                var instance = obj as GeometryInstance;
+                if (instance != null) CollectSolids(instance.GetInstanceGeometry(), solids);
             }
         }
 
         /// <summary>
-        /// заполняем по типам линейного элемента
+        /// Находит подоконник оконной части: самая низкая горизонтальная грань блока,
+        /// которая уже всей ширины и (если известна ширина двери) совпадает с шириной окна.
         /// </summary>
-        /// <param name="eCDoorOrWindow"></param>
-        /// <param name="eCWall"></param>
-        private static void CalcLineDoor(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall, EWallTypes eWallTypesUtep, bool balconOrLogii)
+        private static void FindSill(BlockGeometry geometry, double totalWidthM, double doorWidthM,
+            out double sillM, out double windowWidthM)
         {
-            var tw=eCWall.EWallTypes;
+            sillM = 0;
+            windowWidthM = 0;
+            if (geometry == null) return;
 
+            double totalFt = RevitAPI.ToFoot(totalWidthM);
+            double expectedWindowFt = doorWidthM > MinPartM
+                ? totalFt - RevitAPI.ToFoot(doorWidthM)
+                : 0;
+            double minSillFt = RevitAPI.ToFoot(0.15);
+            double topGapFt = RevitAPI.ToFoot(0.10);
+            double minPartFt = RevitAPI.ToFoot(MinPartM);
+            double widthToleranceFt = RevitAPI.ToFoot(0.12);
 
-        }
-        private static void CalcLineWindow(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall, EWallTypes eWallTypesUtep, bool balconOrLogii)
-        {
-            var tw = eCWall.EWallTypes;
-            var otherWallBorder = eCDoorOrWindow.ECWallsNearly.Select(x=>x.EWallTypes).ToHashSet();
-            bool borderKR = otherWallBorder.Contains(EWallTypes.KR_Reinforcement);
-            bool borderAR = otherWallBorder.Contains(EWallTypes.AR_Brick);
-            //боковые откосы
-            double lengthLine1=0; double lengthLine2=0;
-            double lengthLine3=0;
-            if (eCWall.EWallTypes== EWallTypes.AR_Brick || eCWall.EWallTypes == EWallTypes.AR_Aerocrete)
+            BlockFace best = null;
+            foreach (var face in geometry.HorizontalFaces)
             {
-                if (borderKR)
+                if (face.Z < geometry.MinZ + minSillFt) continue;     // порог/низ двери
+                if (face.Z > geometry.MaxZ - topGapFt) continue;      // верх блока
+                if (face.Width < minPartFt) continue;                 // мелкая деталь
+                if (face.Width > totalFt * 0.95) continue;            // на всю ширину — не подоконник
+                if (face.Area < 0.05) continue;                       // кв. футы
+                if (expectedWindowFt > 0
+                    && Math.Abs(face.Width - expectedWindowFt) > widthToleranceFt) continue;
+
+                if (best == null) { best = face; continue; }
+                if (face.Z < best.Z - 0.001) { best = face; continue; }
+                if (Math.Abs(face.Z - best.Z) <= 0.01 && face.Width > best.Width) best = face;
+            }
+
+            if (best == null) return;
+            sillM = UnitUtils.ConvertFromInternalUnits(best.Z - geometry.MinZ, UnitTypeId.Meters);
+            windowWidthM = UnitUtils.ConvertFromInternalUnits(best.Width, UnitTypeId.Meters);
+        }
+
+        // ---------- параметры ----------
+
+        private static double FindSillParameterM(FamilyInstance block)
+        {
+            double value = FindParameterM(block, "подоконник", null);
+            if (value > 0) return value;
+            value = FindParameterM(block, "низ", "окн");
+            if (value > 0) return value;
+            value = FindParameterM(block, "отметк", "окн");
+            if (value > 0) return value;
+            return FindParameterM(block, "sill", null);
+        }
+
+        private static double FindParameterM(FamilyInstance block, string token1, string token2)
+        {
+            return ReadLengthM(FindParameter(block, token1, token2));
+        }
+
+        private static Parameter FindParameter(FamilyInstance block, string token1, string token2)
+        {
+            Parameter best = null;
+            int bestScore = int.MaxValue;
+            foreach (Parameter parameter in EnumerateParameters(block))
+            {
+                if (parameter == null || parameter.Definition == null) continue;
+                string name = parameter.Definition.Name;
+                if (string.IsNullOrEmpty(name)) continue;
+
+                string lower = name.ToLowerInvariant();
+                if (!lower.Contains(token1)) continue;
+                if (token2 != null && !lower.Contains(token2)) continue;
+                if (parameter.StorageType != StorageType.Double
+                    && parameter.StorageType != StorageType.Integer
+                    && parameter.StorageType != StorageType.String) continue;
+
+                int score = name.Length;
+                if (lower.Contains("в свету")) score += 100;
+                if (lower.Contains("проем") || lower.Contains("проём")) score += 100;
+                if (lower.Contains("от пола") || lower.Contains("от уровня")) score += 100;
+                if (parameter.StorageType != StorageType.Double) score += 10;
+                if (score < bestScore)
                 {
-                    lengthLine1 = eCDoorOrWindow.HeightM;
-                    lengthLine3 = eCDoorOrWindow.HeightM;
+                    bestScore = score;
+                    best = parameter;
                 }
-                else
-                {
-                    lengthLine1 = eCDoorOrWindow.HeightM * 2;
-                }
-                //нижний откос
-                lengthLine1 += eCDoorOrWindow.LengthM;
-                //верхний откос с перемычкой
-                lengthLine2 = eCDoorOrWindow.LengthM;
             }
-            else if(eCWall.EWallTypes== EWallTypes.KR_Reinforcement)
-            {
-                //боковые и нижние откосы в монолите
-                lengthLine3 = eCDoorOrWindow.HeightM*2+ eCDoorOrWindow.LengthM;
-            }
-
-
-            if(lengthLine1>0)
-            {
-                eCDoorOrWindow.ECLineElements.Add(
-                new ECLineElement(ELineElement.Line1, eCDoorOrWindow, lengthLine1));
-                
-            }
-            //аналогично для остальных
+            return best;
         }
-        private static void CalcLineVitrage(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall, EWallTypes eWallTypesUtep, bool balconOrLogii)
+
+        private static IEnumerable<Parameter> EnumerateParameters(FamilyInstance element)
         {
-            var tw = eCWall.EWallTypes;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Parameter parameter in element.Parameters)
+            {
+                if (parameter == null || parameter.Definition == null) continue;
+                string name = parameter.Definition.Name;
+                if (!string.IsNullOrEmpty(name) && seen.Add(name)) yield return parameter;
+            }
 
+            FamilySymbol symbol = element.Symbol;
+            if (symbol == null) yield break;
+            foreach (Parameter parameter in symbol.Parameters)
+            {
+                if (parameter == null || parameter.Definition == null) continue;
+                string name = parameter.Definition.Name;
+                if (!string.IsNullOrEmpty(name) && seen.Add(name)) yield return parameter;
+            }
         }
 
-        
-       
+        private static double ReadLengthM(Parameter parameter)
+        {
+            if (parameter == null || !parameter.HasValue) return 0;
 
+            double raw;
+            if (parameter.StorageType == StorageType.Double)
+            {
+                raw = parameter.AsDouble();
+            }
+            else if (parameter.StorageType == StorageType.Integer)
+            {
+                raw = parameter.AsInteger();
+            }
+            else if (parameter.StorageType == StorageType.String)
+            {
+                // Строка: пишем как есть, больше 10 считаем миллиметрами.
+                string text = parameter.AsString();
+                double parsed;
+                if (!double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out parsed)
+                    && !double.TryParse(text, NumberStyles.Any, CultureInfo.CurrentCulture, out parsed))
+                    return 0;
+                if (Math.Abs(parsed) > 10) parsed /= 1000.0;
+                return Math.Abs(parsed);
+            }
+            else
+            {
+                return 0;
+            }
 
+            if (Math.Abs(raw) < 1e-9) return 0;
+
+            ForgeTypeId dataType = null;
+            try { dataType = parameter.Definition.GetDataType(); }
+            catch (Exception) { dataType = null; }
+
+            if (dataType != null && dataType == SpecTypeId.Length)
+                return Math.Abs(UnitUtils.ConvertFromInternalUnits(raw, UnitTypeId.Meters));
+
+            // Параметр-число: больше 10 — миллиметры, иначе метры.
+            if (Math.Abs(raw) > 10) return Math.Abs(raw) / 1000.0;
+            return Math.Abs(raw);
+        }
     }
+
     /// <summary>
     /// Типы линейных элементов для учёта откосов, примыканий и низа витражей.
     /// 
@@ -252,18 +845,380 @@ namespace Reinforcement
     public enum ELineElement
     {
         None = 0,
-        Line1=1,
-        Line2=2,
-        Line3=3,
-        Line4=4,
-        Line5=5,
-        Line6=6,
-        Line7=7,
-        Line8=8,
-        Line9=9,
-        Line10=10,
-        Line11=11,
-        Line12=12,
+        Line1 = 1,
+        Line2 = 2,
+        Line3 = 3,
+        Line4 = 4,
+        Line5 = 5,
+        Line6 = 6,
+        Line7 = 7,
+        Line8 = 8,
+        Line9 = 9,
+        Line10 = 10,
+        Line11 = 11,
+        Line12 = 12,
     }
 
+    /// <summary>Категория помещения для правил линейных элементов.</summary>
+    public enum OpeningRoomKind
+    {
+        Unknown = 0,
+        Living = 1,
+        NonLiving = 2,
+    }
+
+    /// <summary>Тип наружного фасада — от него зависят Line8 и Line9.</summary>
+    public enum OpeningFacadeKind
+    {
+        Unknown = 0,
+        Plaster = 1,
+        VentFacade = 2,
+    }
+
+    /// <summary>Материал несущей стены проёма.</summary>
+    public enum OpeningWallMaterial
+    {
+        Unknown = 0,
+        Masonry = 1,
+        Monolith = 2,
+    }
+
+    /// <summary>
+    /// Исходные данные для расчёта линейных элементов одного проёма.
+    /// Заполняется в <see cref="CalcInsulationCommand"/> из данных Revit.
+    /// </summary>
+    public sealed class OpeningLineContext
+    {
+        public ETypeInsidersWalls Type;
+        public OpeningRoomKind RoomKind;
+        public OpeningFacadeKind Facade;
+        /// <summary>В проёме есть кирпичная или газобетонная стена.</summary>
+        public bool MasonryWalls;
+        /// <summary>В проёме есть монолитная стена.</summary>
+        public bool MonolithWalls;
+        /// <summary>Материал стены под проёмом — куда отнести нижний откос.</summary>
+        public OpeningWallMaterial BottomMaterial;
+        /// <summary>Проём выходит на балкон или лоджию.</summary>
+        public bool BalconySide;
+        /// <summary>Окно семейства «Балконный блок» (в нём обычно есть дверь).</summary>
+        public bool BalconyBlock;
+        /// <summary>Дверь на балкон или лоджию.</summary>
+        public bool BalconyDoor;
+        /// <summary>Балконный блок: ширина дверной части (м), 0 — не извлечена.</summary>
+        public double BlockDoorWidthM;
+        /// <summary>Балконный блок: ширина оконной части (м), 0 — не извлечена.</summary>
+        public double BlockWindowWidthM;
+        /// <summary>Балконный блок: низ оконной части над полом (м), 0 — окно «в пол».</summary>
+        public double BlockWindowSillM;
+        /// <summary>Балконный блок: высота оконной части (м).</summary>
+        public double BlockWindowHeightM;
+        /// <summary>Витраж, витражное окно или витражная дверь.</summary>
+        public bool VitrageLike;
+        /// <summary>Есть нижний откос: проём не «в пол».</summary>
+        public bool BottomSlope;
+        /// <summary>Есть верхний откос: проём не доходит до верха стены.</summary>
+        public bool TopSlope;
+        /// <summary>Проём на 1-м этаже.</summary>
+        public bool FirstFloor;
+        public double LengthM;
+        public double HeightM;
+    }
+
+    /// <summary>Длины линейных элементов, посчитанные для одного проёма.</summary>
+    public sealed class LineLengths
+    {
+        private readonly double[] _values = new double[13];
+
+        public double this[ELineElement line]
+        {
+            get
+            {
+                int index = (int)line;
+                return index >= 0 && index < _values.Length ? _values[index] : 0.0;
+            }
+            private set
+            {
+                int index = (int)line;
+                if (index >= 0 && index < _values.Length) _values[index] = value;
+            }
+        }
+
+        public void Add(ELineElement line, double lengthM)
+        {
+            if (lengthM > 0) this[line] = this[line] + lengthM;
+        }
+    }
+
+    /// <summary>
+    /// Правила заполнения <see cref="ECDoorOrWindow.ECLineElements"/>.
+    /// Чистая логика без Revit API: на входе <see cref="OpeningLineContext"/>,
+    /// на выходе длины по типам <see cref="ELineElement"/>.
+    /// <para>
+    /// Базовые элементы: Line1 (откосы в кладке), Line2 (верхний откос с перемычкой),
+    /// Line3 (откосы в монолите), Line4 (низ балконного блока), Line5/Line6 (примыкание
+    /// балконной плиты), Line7 (низ витражей на 1-м этаже).
+    /// </para>
+    /// <para>
+    /// Для проёмов, выходящих на балкон, при штукатурном фасаде Line8/Line9 заменяют
+    /// Line1/Line3, а при НВФ остаются базовые Line1/Line3.
+    /// </para>
+    /// </summary>
+    public static class OpeningLineRules
+    {
+        /// <summary>Длины меньше этого значения не пишем в линейные элементы (м).</summary>
+        public const double LengthToleranceM = 0.001;
+
+        public static LineLengths Calculate(OpeningLineContext context)
+        {
+            var result = new LineLengths();
+            if (context == null) return result;
+            if (context.LengthM <= LengthToleranceM || context.HeightM <= LengthToleranceM) return result;
+            if (context.Type == ETypeInsidersWalls.None) return result;
+
+            // Line8/Line9 заменяют Line1/Line3 у проёмов на балконе, но только при штукатурном фасаде.
+            bool useBalconyLines = context.BalconySide && context.Facade == OpeningFacadeKind.Plaster;
+
+            if (context.Type == ETypeInsidersWalls.Vitrage)
+            {
+                // У витража нет обычных откосов-«отливов»: только боковые примыкания и низ на 1-м этаже.
+                AddSlopes(result, context, useBalconyLines, 0.0);
+                if (context.TopSlope) result.Add(ELineElement.Line2, context.LengthM);
+                if (context.FirstFloor) result.Add(ELineElement.Line7, context.LengthM);
+                return result;
+            }
+
+            if (context.Type == ETypeInsidersWalls.Door)
+            {
+                if (context.BalconyDoor || context.BalconyBlock)
+                {
+                    // Балконный блок (окно с дверью): только боковые откосы,
+                    // низ — отдельный элемент Line4, плюс примыкание плиты Line5/Line6.
+                    AddSlopes(result, context, useBalconyLines, 0.0);
+                    result.Add(ELineElement.Line4, context.LengthM);
+                    AddBalconySlabJunction(result, context);
+                    return result;
+                }
+
+                // Двери в жилых помещениях не учитываем. В нежилых помещениях и МОП
+                // это витражные двери — у них только боковые откосы (и низ на 1-м этаже).
+                if (context.RoomKind == OpeningRoomKind.Living) return result;
+
+                AddSlopes(result, context, useBalconyLines, 0.0);
+                if (context.TopSlope) result.Add(ELineElement.Line2, context.LengthM);
+                if (context.VitrageLike && context.FirstFloor) result.Add(ELineElement.Line7, context.LengthM);
+                return result;
+            }
+
+            // --- Окно ---
+            // Нижний откос обычного окна; у балконного блока его заменяет Line4,
+            // у витражного окна — Line7 на 1-м этаже.
+            double bottomLengthM = 0.0;
+            if (!context.BalconyBlock && !context.VitrageLike && context.BottomSlope)
+                bottomLengthM = context.LengthM;
+
+            AddSlopes(result, context, useBalconyLines, bottomLengthM);
+
+            // У балконного блока перемычка учитывается отдельно (Line4), Line2 не считаем.
+            if (!context.BalconyBlock && context.TopSlope)
+                result.Add(ELineElement.Line2, context.LengthM);
+
+            if (context.BalconyBlock)
+            {
+                AddBalconyBlockBottom(result, context);
+                AddBalconySlabJunction(result, context);
+            }
+
+            // Нижний откос у проёма может быть только один: Line4 у блока, Line7 у витража.
+            if (context.VitrageLike && context.FirstFloor && !context.BalconyBlock)
+                result.Add(ELineElement.Line7, context.LengthM);
+
+            return result;
+        }
+
+        /// <summary>
+        /// Боковые откосы (и нижний, если он не выделен в Line4/Line7).
+        /// Если в проёме встречаются и кладка, и монолит, откосы делятся по одному на материал.
+        /// </summary>
+        private static void AddSlopes(LineLengths result, OpeningLineContext context,
+            bool useBalconyLines, double bottomLengthM)
+        {
+            bool masonry = context.MasonryWalls;
+            bool monolith = context.MonolithWalls;
+            if (!masonry && !monolith) masonry = true; // материал не определён — считаем как кладку
+
+            double masonrySides;
+            double monolithSides;
+            if (masonry && monolith) { masonrySides = 1; monolithSides = 1; }
+            else if (masonry) { masonrySides = 2; monolithSides = 0; }
+            else { masonrySides = 0; monolithSides = 2; }
+
+            double masonryLength = masonrySides * context.HeightM;
+            double monolithLength = monolithSides * context.HeightM;
+
+            if (bottomLengthM > 0)
+            {
+                if (context.BottomMaterial == OpeningWallMaterial.Monolith && monolith)
+                    monolithLength += bottomLengthM;
+                else if (masonry)
+                    masonryLength += bottomLengthM;
+                else
+                    monolithLength += bottomLengthM;
+            }
+
+            if (useBalconyLines)
+            {
+                result.Add(ELineElement.Line8, masonryLength);
+                result.Add(ELineElement.Line9, monolithLength);
+            }
+            else
+            {
+                result.Add(ELineElement.Line1, masonryLength);
+                result.Add(ELineElement.Line3, monolithLength);
+            }
+        }
+
+        /// <summary>Примыкание балконной плиты: Line5 для кладки, Line6 для монолита.</summary>
+        private static void AddBalconySlabJunction(LineLengths result, OpeningLineContext context)
+        {
+            if (context.BottomMaterial == OpeningWallMaterial.Monolith)
+                result.Add(ELineElement.Line6, context.LengthM);
+            else
+                result.Add(ELineElement.Line5, context.LengthM);
+        }
+
+        /// <summary>
+        /// Низ балконного блока. В семействе блока есть дверная и оконная части:
+        /// если окно «в пол» (по высоте как дверь) — Line4 по всей ширине блока;
+        /// если окно с подоконником — Line4 только по ширине двери, а низ окна
+        /// уходит в базовый откос Line1/Line3.
+        /// Если части не извлечены — Line4 по всей ширине (прежнее поведение).
+        /// </summary>
+        private static void AddBalconyBlockBottom(LineLengths result, OpeningLineContext context)
+        {
+            double totalWidthM = context.LengthM;
+            double doorWidthM = context.BlockDoorWidthM;
+            double windowWidthM = context.BlockWindowWidthM;
+
+            bool partsKnown = doorWidthM > LengthToleranceM
+                && windowWidthM > LengthToleranceM
+                && doorWidthM + windowWidthM <= totalWidthM + 0.15
+                && doorWidthM < totalWidthM - LengthToleranceM;
+
+            if (!partsKnown)
+            {
+                result.Add(ELineElement.Line4, totalWidthM);
+                return;
+            }
+
+            bool windowToFloor;
+            if (context.BlockWindowSillM > 0)
+                windowToFloor = context.BlockWindowSillM <= 0.05;
+            else if (context.BlockWindowHeightM > 0 && context.HeightM > 0)
+                windowToFloor = context.BlockWindowHeightM >= context.HeightM - 0.05;
+            else
+                windowToFloor = true; // части не извлечены — Line4 по всей ширине
+
+            if (windowToFloor)
+            {
+                // Окно такой же высоты, что и дверь: низ блока — вся ширина (дверь + окно).
+                result.Add(ELineElement.Line4, totalWidthM);
+                return;
+            }
+
+            // Окно не «в пол»: низ двери — Line4, низ окна — базовый откос.
+            result.Add(ELineElement.Line4, doorWidthM);
+            AddBlockWindowBottom(result, context, windowWidthM);
+        }
+
+        /// <summary>
+        /// Низ оконной части блока — в базовый откос по материалу стены (Line1/Line3),
+        /// по уточнению — не в Line8/Line9.
+        /// </summary>
+        private static void AddBlockWindowBottom(LineLengths result, OpeningLineContext context, double widthM)
+        {
+            if (context.BottomMaterial == OpeningWallMaterial.Monolith && context.MonolithWalls)
+                result.Add(ELineElement.Line3, widthM);
+            else if (context.MasonryWalls)
+                result.Add(ELineElement.Line1, widthM);
+            else if (context.MonolithWalls)
+                result.Add(ELineElement.Line3, widthM);
+            else
+                result.Add(ELineElement.Line1, widthM);
+        }
+
+        /// <summary>
+        /// Уровень называется как 1-й этаж: «1 этаж», «1-й этаж», «Этаж 1», «Первый этаж».
+        /// «11 этаж» и подобные не подходят.
+        /// </summary>
+        public static bool IsFirstFloorName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            string lower = name.ToLowerInvariant().Replace('ё', 'е');
+            if (lower.Contains("первый") && lower.Contains("этаж")) return true;
+            if (Regex.IsMatch(lower, @"(?<!\d)1\s*[.\-]?\s*(?:й|ый)?\s*этаж")) return true;
+            if (Regex.IsMatch(lower, @"этаж\s*[.\-]?\s*(?<!\d)1(?!\d)")) return true;
+            return false;
+        }
+
+        /// <summary>Подвал, цоколь, техподполье, паркинг — это не 1-й этаж.</summary>
+        public static bool IsBasementName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            string lower = name.ToLowerInvariant();
+            return lower.Contains("подвал") || lower.Contains("цоколь")
+                || lower.Contains("техподполь") || lower.Contains("паркинг")
+                || lower.Contains("автостоянк") || lower.Contains("-1 этаж") || lower.Contains("-2 этаж");
+        }
+
+        /// <summary>
+        /// Категория помещения по ADSK_Тип помещения: 1 — жилое, 2 — нежилое,
+        /// 3 — лоджия, 4 — балкон. Если тип не заполнен — по имени («Комната» — жилое).
+        /// </summary>
+        public static OpeningRoomKind ClassifyRoom(string typeOfRoom, string roomName, string nameFromParam)
+        {
+            string type = typeOfRoom == null ? "" : typeOfRoom.Trim();
+            string lowerType = type.ToLowerInvariant();
+            if (lowerType.Contains("нежил")) return OpeningRoomKind.NonLiving;
+            if (lowerType.Contains("жил")) return OpeningRoomKind.Living;
+            if (IsCode(type, "1")) return OpeningRoomKind.Living;
+            if (IsCode(type, "2") || IsCode(type, "3") || IsCode(type, "4"))
+                return OpeningRoomKind.NonLiving;
+
+            string name = ((roomName ?? "") + " " + (nameFromParam ?? "")).ToLowerInvariant();
+            if (name.Contains("комната")) return OpeningRoomKind.Living;
+            return OpeningRoomKind.Unknown;
+        }
+
+        /// <summary>Проверяет код вида «1», «1-жилое», «1. Жилое».</summary>
+        private static bool IsCode(string value, string code)
+        {
+            if (string.IsNullOrEmpty(value)) return false;
+            string trimmed = value.Trim();
+            if (trimmed == code) return true;
+            if (!trimmed.StartsWith(code)) return false;
+            return !char.IsDigit(trimmed[code.Length]);
+        }
+
+        /// <summary>Имя комнаты указывает на балкон или лоджию.</summary>
+        public static bool IsBalconyName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            string lower = name.ToLowerInvariant();
+            return lower.Contains("балкон") || lower.Contains("лоджия");
+        }
+
+        /// <summary>Имя семейства балконного блока, например «ЕС_Балконный блок 2Б.1».</summary>
+        public static bool IsBalconyBlockName(string name)
+        {
+            return !string.IsNullOrEmpty(name)
+                && name.IndexOf("балконный блок", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>Имя элемента указывает на витраж.</summary>
+        public static bool IsVitrageName(string name)
+        {
+            return !string.IsNullOrEmpty(name)
+                && name.IndexOf("витраж", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+    }
 }
