@@ -44,10 +44,7 @@ namespace Reinforcement
             }
         }
 
-        public static List<ECWall> ExecuteLogic(Document doc)
-        {
-            return ExecuteLogic(doc, new List<string>(), null);
-        }
+        
 
         public static List<ECWall> ExecuteLogic(Document doc, List<string> diagnostics, string outputPath)
         {
@@ -80,8 +77,6 @@ namespace Reinforcement
                 answerWalls.Add(ordered.Cast<IExportStringDoubleData>().ToList());
                 answerInsulation.Add(ordered.Select(w => w.ECInsulation)
                     .Cast<IExportStringDoubleData>().ToList());
-
-                
             }
 
             if (allWalls.Count == 0)
@@ -101,6 +96,12 @@ namespace Reinforcement
             return allWalls;
         }
 
+
+
+
+
+
+
         /// <summary>
         /// расчет отливов и тд
         /// </summary>
@@ -109,20 +110,50 @@ namespace Reinforcement
         {
             foreach (var wall in eCWalls)
             {
-                foreach(var doorOrWind in wall.ECDoorOrWindows)
+                if(wall.ECDoorOrWindows.Count == 0) continue;
+
+               
+
+                foreach (var doorOrWind in wall.ECDoorOrWindows)
                 {
                     doorOrWind.ECLineElements.Clear();
+
+                    //определяем сначала тип наружного утепления
+                    //работает если только дверь вырезает несколько стен - нашу и утеплиетль
+                    var wallsOtherNames = doorOrWind.ECWalls.Where(x => x != wall).Select(x => x.EWallTypes).ToHashSet();
+
+                    if(wallsOtherNames.Count == 0)
+                    {
+                        //попробуем зависимые стены??? крайне не надежно
+                        wallsOtherNames = wall.RelationsWalls.Select(x => x.EWallTypes).ToHashSet();
+                    }
+
+                    EWallTypes eWallTypeUtep = EWallTypes.None;
+                    if(wallsOtherNames.Contains(EWallTypes.AR_VentFasad))
+                    {
+                        eWallTypeUtep=  EWallTypes.AR_VentFasad;
+                    }
+                    else if(wallsOtherNames.Contains(EWallTypes.AR_Uteplitel))
+                    {
+                        eWallTypeUtep = EWallTypes.AR_Uteplitel;
+                    }
+
+                    //признак что балкон или лоджия для работы 
+    
+                    var typeRooms=doorOrWind.ECRooms.Select(x => x.ETypeRoom).ToHashSet();
+                    bool balconOrLogii = typeRooms.Contains(ETypeRoom.Balcon)|| typeRooms.Contains(ETypeRoom.Logii);
+
                     //определяем длину отлива и тд
                     switch (doorOrWind.TypeInsidersWalls)
                     {
                         case ETypeInsidersWalls.Door:
-                            CalcLineDoor(doorOrWind, wall);
+                            CalcLineDoor(doorOrWind, wall, eWallTypeUtep, balconOrLogii);
                             break;
                         case ETypeInsidersWalls.Window:
-                            CalcLineWindow(doorOrWind, wall);
+                            CalcLineWindow(doorOrWind, wall, eWallTypeUtep, balconOrLogii);
                             break;
                         case ETypeInsidersWalls.Vitrage:
-                            CalcLineVitrage(doorOrWind, wall);
+                            CalcLineVitrage(doorOrWind, wall, eWallTypeUtep, balconOrLogii);
                             break;
                     }
                 }
@@ -134,50 +165,105 @@ namespace Reinforcement
         /// </summary>
         /// <param name="eCDoorOrWindow"></param>
         /// <param name="eCWall"></param>
-        private static void CalcLineDoor(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall)
+        private static void CalcLineDoor(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall, EWallTypes eWallTypesUtep, bool balconOrLogii)
         {
             var tw=eCWall.EWallTypes;
+
+
         }
-        private static void CalcLineWindow(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall)
+        private static void CalcLineWindow(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall, EWallTypes eWallTypesUtep, bool balconOrLogii)
         {
             var tw = eCWall.EWallTypes;
+            var otherWallBorder = eCDoorOrWindow.ECWallsNearly.Select(x=>x.EWallTypes).ToHashSet();
+            bool borderKR = otherWallBorder.Contains(EWallTypes.KR_Reinforcement);
+            bool borderAR = otherWallBorder.Contains(EWallTypes.AR_Brick);
+            //боковые откосы
+            double lengthLine1=0; double lengthLine2=0;
+            double lengthLine3=0;
+            if (eCWall.EWallTypes== EWallTypes.AR_Brick || eCWall.EWallTypes == EWallTypes.AR_Aerocrete)
+            {
+                if (borderKR)
+                {
+                    lengthLine1 = eCDoorOrWindow.HeightM;
+                    lengthLine3 = eCDoorOrWindow.HeightM;
+                }
+                else
+                {
+                    lengthLine1 = eCDoorOrWindow.HeightM * 2;
+                }
+                //нижний откос
+                lengthLine1 += eCDoorOrWindow.LengthM;
+                //верхний откос с перемычкой
+                lengthLine2 = eCDoorOrWindow.LengthM;
+            }
+            else if(eCWall.EWallTypes== EWallTypes.KR_Reinforcement)
+            {
+                //боковые и нижние откосы в монолите
+                lengthLine3 = eCDoorOrWindow.HeightM*2+ eCDoorOrWindow.LengthM;
+            }
+
+
+            if(lengthLine1>0)
+            {
+                eCDoorOrWindow.ECLineElements.Add(
+                new ECLineElement(ELineElement.Line1, eCDoorOrWindow, lengthLine1));
+                
+            }
+            //аналогично для остальных
         }
-        private static void CalcLineVitrage(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall)
+        private static void CalcLineVitrage(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall, EWallTypes eWallTypesUtep, bool balconOrLogii)
         {
             var tw = eCWall.EWallTypes;
 
         }
+
+        
+       
+
+
     }
     /// <summary>
     /// Типы линейных элементов для учёта откосов, примыканий и низа витражей.
     /// 
-    /// Line1 — боковые и нижние откосы в кирпиче/газобетоне. Включает окна и балконные двери (только боковые откосы) в жилых помещениях, а также окна, витражные двери в лестнично‑лифтовом узле и витражные окна/двери в нежилых помещениях.
-    /// Line2 — верхний откос с перемычкой. В жилых помещениях применяется только для окон; балконные перемычки учитываются отдельно.
-    /// Line3 — боковые и нижние откосы в монолите.
-    /// Line4 — нижний откос балконного блока (только для жилых помещений). Применяется для стен с НВФ либо со штукатурным фасадом — в зависимости от объекта.
-    /// Line5 — примыкание балконной плиты к кирпичной/газобетонной стене. Тип фасада (НВФ или штукатурный) зависит от объекта.
-    /// Line6 — примыкание балконной плиты к монолитной стене. Тип фасада (НВФ или штукатурный) зависит от объекта.
-    /// Line7 — низ витражей и витражных дверей на 1‑м этаже.
+    /// Базовые элементы (применяются всегда):
+    /// Line1 — боковые и нижние откосы в кирпиче/газобетоне.
+    ///         В жилых помещениях: окна и балконные двери (у балконных дверей учитываются только боковые откосы).
+    ///         В местах общего пользования: окна и витражные двери лестнично-лифтового узла.
+    ///         В нежилых помещениях: витражные окна и витражные двери.
+    /// Line2 — верхний откос с перемычкой.
+    ///         В жилых помещениях применяется только к окнам.
+    ///         Перемычки балконных блоков учитываются отдельно (см. Line4).
+    /// Line3 — боковые и нижние откосы в монолитных стенах.
+    /// Line4 — нижний откос балконного блока (только для жилых помещений).
+    ///         Тип фасада (НВФ или штукатурный) зависит от конкретного объекта.
+    /// Line5 — примыкание балконной плиты к кирпичной/газобетонной стене.
+    ///         Тип фасада (НВФ или штукатурный) зависит от конкретного объекта.
+    /// Line6 — примыкание балконной плиты к монолитной стене.
+    ///         Тип фасада (НВФ или штукатурный) зависит от конкретного объекта.
+    /// Line7 — низ витражей и витражных дверей на 1-м этаже.
     /// 
-    /// Элементы Line8 и Line9 применяются только при наличии штукатурного фасада на балконах:
-    /// Line8 — боковые и нижние откосы в кирпиче/газобетоне для балконных окон и дверей. Нижние откосы учитываются только у окон, если они не «в пол». Если окно «в пол», нижний откос в этот элемент не включается.
-    /// Line9 — боковые и нижние откосы в монолите на балконах (при штукатурном фасаде).
+    /// Дополнительные элементы (применяются только при штукатурном фасаде на балконах):
+    /// Line8 — боковые и нижние откосы в кирпиче/газобетоне для балконных окон и дверей.
+    ///         Нижние откосы учитываются только у окон.
+    ///         Если окно на балконе не в пол — нижний откос учитывается.
+    ///         Если окно в пол — нижний откос не учитывается.
+    /// Line9 — боковые и нижние откосы в монолитных стенах (на балконах).
     /// </summary>
     public enum ELineElement
     {
         None = 0,
-        Line1,
-        Line2,
-        Line3,
-        Line4,
-        Line5,
-        Line6,
-        Line7,
-        Line8,
-        Line9,
-        Line10,
-        Line11,
-        Line12,
+        Line1=1,
+        Line2=2,
+        Line3=3,
+        Line4=4,
+        Line5=5,
+        Line6=6,
+        Line7=7,
+        Line8=8,
+        Line9=9,
+        Line10=10,
+        Line11=11,
+        Line12=12,
     }
 
 }

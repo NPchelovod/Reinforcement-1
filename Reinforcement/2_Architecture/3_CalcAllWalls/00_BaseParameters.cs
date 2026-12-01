@@ -15,9 +15,9 @@ namespace Reinforcement
         KR_Reinforcement,
         AR_Brick,
         AR_Aerocrete,
-        AR_Uteplitel,
+        AR_Uteplitel,//утеплитель, может быть нарудным
         AR_Otdelca,
-        AR_VentFasad,
+        AR_VentFasad,//вентилируемый фасад обычно наружный
         AR_PGPorGKL,
         AR_Vitrage,
         AR_shutkarutorka,

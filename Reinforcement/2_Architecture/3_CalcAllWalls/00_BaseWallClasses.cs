@@ -304,11 +304,18 @@ namespace Reinforcement
 
         public HashSet<ECDoorOrWindow> ECDoorOrWindows = new HashSet<ECDoorOrWindow>();
 
-        //зависимые друг от друга стены, которые касаются друг друга надо найти данные стены
+       
         public HashSet<ECWall> RelationsWalls = new HashSet<ECWall>();
         public HashSet<ECWall> RelationsWallsKR = new HashSet<ECWall>();
-
         public List<ExportElement> _exportElements { get; set; } =null;
+
+        /// <summary>
+        /// Имя стены которая поверх данной, например утеплитель штукатурный или с вентфасадом
+        /// ну если стена внутренняя то это штукатурка наверно
+        /// находится из проемов
+        /// </summary>
+        public ECWall OutsideWall;
+
         public List<ExportElement> GetCalcData()
         {
             if (_exportElements != null) {  return _exportElements; } //опасно так как могу для других дел брать..
@@ -473,8 +480,10 @@ namespace Reinforcement
         public double HeightM;
         public double LengthM;
         public double AreaM2;
-
-        public double OtmZ;//отметка от нуля??
+        //это высота подоконника над уровнем
+        public double SillAboveLevelM;
+        //низ проёма относительно низа host-стены
+        public double BottomRelWallM;
         /// <summary>
         /// Точка НАЧАЛА проёма на оси стены (в координатах Revit, футы).
         /// Вычисляется как проекция центра элемента (LocationPoint) на ось стены
@@ -509,12 +518,21 @@ namespace Reinforcement
 
 
         public BuiltInCategory BuiltInCategory;
-        public HashSet<ECWall> ECWalls = new HashSet<ECWall>();//каким стенам принадлежит
-
+        //каким стенам принадлежит, но по идеее не должно быть более одной!!!
+        public HashSet<ECWall> ECWalls = new HashSet<ECWall>();
+        /// <summary>
+        /// с какими стенами граничит впритык
+        /// </summary>
+        public HashSet<ECWall> ECWallsNearly = new HashSet<ECWall>();
 
         public ETypeInsidersWalls TypeInsidersWalls;
 
         public ECParameters ECParameters = new ECParameters();
+
+        /// <summary>
+        /// какие стены спереди и сзади данного окна или стены
+        /// </summary>
+        public HashSet<ECRoom> ECRooms = new HashSet<ECRoom>();
 
         public List<ExportElement> _exportElements { get; set; } = null;
         public List<ExportElement> GetCalcData()
@@ -530,12 +548,16 @@ namespace Reinforcement
                 data.AddRange(
                     new List<ExportElement>() {
                 new ExportElement("Дверь",Id.ToString(),data, EValuesExportData.Door_Id ),
-                
+
                 new ExportElement("Дверь_Высота, м",HeightM,data, EValuesExportData.Door_Height_m),
                 new ExportElement("Дверь_Длина, м",LengthM ,data,EValuesExportData.Door_Length_m),
                 new ExportElement("Дверь_Площадь, м2",AreaM2,data ,EValuesExportData.Door_Area_m2, "Door_Height_m*Door_Length_m"),
-                new ExportElement("Дверь_Отметка, м",OtmZ,data,EValuesExportData.Door_Level_Elevation ){SumItog=false},
-                });
+                new ExportElement("Дверь_Отметка, м",SillAboveLevelM,data,EValuesExportData.Door_Level_Elevation ){SumItog=false},
+
+                    new ExportElement("Дверь_Низ_от_низа_стены, м", BottomRelWallM, data,
+                    EValuesExportData.Door_Level_Elevation)
+                { SumItog = false }});
+
             }
             else if(TypeInsidersWalls == ETypeInsidersWalls.Window)
             {
@@ -545,8 +567,11 @@ namespace Reinforcement
                 new ExportElement("Окно_Высота, м",HeightM,data,EValuesExportData.Window_Height_m),
                 new ExportElement("Окно_Длина, м",LengthM ,data,EValuesExportData.Window_Length_m),
                 new ExportElement("Окно_Площадь, м2",AreaM2,data,EValuesExportData.Window_Area_m2, "Window_Height_m*Window_Length_m"),
-                new ExportElement("Окно_Отметка, м",OtmZ,data, EValuesExportData.Window_Level_Elevation ){SumItog=false},
-                });
+                new ExportElement("Окно_Отметка, м",SillAboveLevelM,data, EValuesExportData.Window_Level_Elevation ){SumItog=false},
+                new ExportElement("Окно_Низ_от_низа_стены, м", BottomRelWallM, data,
+                    EValuesExportData.Door_Level_Elevation)
+                { SumItog = false } });
+
             }
             else if (TypeInsidersWalls == ETypeInsidersWalls.Vitrage)
             {
@@ -556,8 +581,10 @@ namespace Reinforcement
                 new ExportElement("Витраж_Высота, м",HeightM,data,EValuesExportData.Vitrage_Height_m),
                 new ExportElement("Витраж_Длина, м",LengthM ,data,EValuesExportData.Vitrage_Length_m),
                 new ExportElement("Витраж_Площадь, м2",AreaM2,data,EValuesExportData.Vitrage_Area_m2, "Vitrage_Height_m*Vitrage_Length_m"),
-                new ExportElement("Витраж_Отметка, м",OtmZ,data, EValuesExportData.Vitrage_Level_Elevation ){SumItog=false},
-                });
+                new ExportElement("Витраж_Отметка, м",SillAboveLevelM,data, EValuesExportData.Vitrage_Level_Elevation ){SumItog=false},
+                 new ExportElement("Витраж_Низ_от_низа_стены, м", BottomRelWallM, data,
+                    EValuesExportData.Door_Level_Elevation)
+                { SumItog = false } });
             }
 
             _exportElements = data;
@@ -674,22 +701,40 @@ namespace Reinforcement
             get => nameof(ECInsulation);
         }
     }
+
+    public enum ETypeRoom
+    { 
+        None,
+        Logii,
+        Balcon,
+        Room,
+    }
+
+
     public class ECRoom: IElement, IExportStringDoubleData
     {
         public long Id { get; set; }
         public Element Element { get; set; }
         public ElementId ElementId { get; set; }
 
-        public string Name { get; set; }
+        public string Name { get; set; }//Кухня-столовая
+
+        public string NameFromParam { get; set; }//из параметра Имя //Кухня-столовая
+
         public string Number;
         public double AreaM2;                 // площадь в кв. футах (внутренние единицы)
         public double VolumeM3;            // объём в куб. футах
         public double PerimeterM;//периметр
         public Room Room;
 
-        public string TypeOfRoom;//ADSK_Тип помещения
+        public string TypeOfRoom;//ADSK_Тип помещения//2 - номер какой то //1-жилое, 2-нежилое, 3-лоджия, 4- балкон
+        public string TypeOfKvartir; //Тип квартиры//Квартира №5(1 комнатная)
+        public ETypeRoom ETypeRoom;//балкон /лоджия и тд
 
         public List<ExportElement> _exportElements { get; set; } = null;
+
+        
+       
         public List<ExportElement> GetCalcData()
         {
             if (_exportElements != null) { return _exportElements; }

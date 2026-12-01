@@ -257,7 +257,7 @@ namespace Reinforcement
             {
                 eWallTypes = EWallTypes.AR_Aerocrete;
             }
-            if (name.Contains("Вентфасад"))
+            if (name.Contains("Вентфасад") || name.Contains("Венфасад"))
             {
                 eWallTypes = EWallTypes.AR_VentFasad;
             }
@@ -378,9 +378,15 @@ namespace Reinforcement
         {
             GetRoomAtSide(eCWall, wall, element, doc, true);//1 сторона
             GetRoomAtSide(eCWall, wall, element, doc, false);//2 сторона
+
+            //поиск комнат относительно дверей и окон
+            GetRoomsFromDoorWindow(eCWall, wall, doc);
         }
         // комнаты по обе стороны стены (или null, если с этой стороны нет помещения)
-        private static double offsetRoomF = UnitUtils.ConvertToInternalUnits(50, UnitTypeId.Millimeters);//мм
+        private static double offsetRoomF = UnitUtils.ConvertToInternalUnits(70, UnitTypeId.Millimeters);//мм
+
+        //для балкона
+        private static double offsetRoomBalcon = UnitUtils.ConvertToInternalUnits(450, UnitTypeId.Millimeters);//мм
         public static void GetRoomAtSide(ECWall eCWall, Wall wall, Element element, Document doc, bool exteriorSide)
         {
             LocationCurve lc = wall.Location as LocationCurve;
@@ -436,19 +442,128 @@ namespace Reinforcement
             double volM3 = UnitUtils.ConvertFromInternalUnits(volume, UnitTypeId.CubicMeters);
             double perM = UnitUtils.ConvertFromInternalUnits(perimeter, UnitTypeId.Meters);
 
-            ecRoom.Name = name;
-            ecRoom.Number = number;
+            ecRoom.Name = name;//Кухня-столовая
+            ecRoom.Number = number;//3-36
             ecRoom.AreaM2 = areaM2;
             ecRoom.VolumeM3 = volM3;
             ecRoom.PerimeterM = perM;
-            Parameter tp = room.LookupParameter("ADSK_Тип помещения");
+
+            Parameter tk = room.LookupParameter("Тип квартиры");//Квартира №5(1 комнатная)
+            if (tk != null)
+            {
+                ecRoom.TypeOfKvartir = tk.AsString();
+            }
+
+            //да, 1-жилое, 2-нежилое, 3-лоджия, 4- балкон
+            Parameter tp = room.LookupParameter("ADSK_Тип помещения");//2 - номер какой то
             if (tp != null)
             {
                 ecRoom.TypeOfRoom = tp.AsString();
             }
+            Parameter tn = room.LookupParameter("Имя");//Кухня-столовая
+            if (tp != null)
+            {
+                ecRoom.NameFromParam = tn.AsString();
+            }
+
+            if (ecRoom.Name.Contains("Балкон") || ecRoom.NameFromParam.Contains("Балкон"))
+            {
+                ecRoom.ETypeRoom = ETypeRoom.Balcon;
+            }
+            else if (ecRoom.Name.Contains("Лоджия") || ecRoom.NameFromParam.Contains("Лоджия"))
+            {
+                ecRoom.ETypeRoom = ETypeRoom.Logii;
+            }
 
             return ecRoom;
         }
+        /// <summary>
+        /// Собирает комнаты для стены, идя от центров дверей/окон <see cref="ECWall.ECDoorOrWindows"/>
+        /// в обе стороны перпендикулярно оси стены на фиксированный шаг <see cref="offsetRoomBalcon"/>.
+        /// <para>
+        /// Применяется как запасной/дополнительный проход, когда стандартный
+        /// <see cref="GetRoomAtSide"/> не находит помещение из-за толстого утеплителя
+        /// (типовой случай — балкон/лоджия: реальная толщина стены с утеплителем
+        /// больше, чем <c>wall.Width/2 + 50мм</c>).
+        /// </para>
+        /// </summary>
+        private static void GetRoomsFromDoorWindow(ECWall eCWall, Wall wall, Document doc)
+        {
+            if (eCWall == null || wall == null || doc == null) return;
+            var openings = eCWall.ECDoorOrWindows;
+            if (openings == null || openings.Count == 0) return;
+
+            if (!(wall.Location is LocationCurve lc) || lc.Curve == null) return;
+            Curve curve = lc.Curve;
+
+            XYZ p0 = curve.GetEndPoint(0);
+            XYZ p1 = curve.GetEndPoint(1);
+            XYZ axis = p1 - p0;
+            if (axis.GetLength() < 1e-9) return;
+
+            XYZ dir = axis.Normalize();
+            XYZ nrm = new XYZ(-dir.Y, dir.X, 0);          // горизонтальная нормаль к оси
+            if (nrm.GetLength() < 1e-9) return;
+            nrm = nrm.Normalize();
+
+            foreach (var dw in openings)
+            {
+                if (dw == null) continue;
+
+                // --- Центр проёма ---
+                XYZ center;
+                if (dw.Element?.Location is LocationPoint lp)
+                    center = lp.Point;
+                else if (dw.StartPt != null && dw.EndPt != null)
+                    center = (dw.StartPt + dw.EndPt) * 0.5;
+                else
+                    continue;
+
+                // --- Z-пробы: низ проёма (пол) и середина по высоте ---
+                // LocationPoint двери обычно на уровне пола; середина — страховка,
+                // если пол балкона смещён (порог, плита).
+                var zProbes = new List<double> { center.Z };
+                if (dw.HeightM > 0.01)
+                    zProbes.Add(center.Z + RevitAPI.ToFoot(dw.HeightM) * 0.5);
+
+                foreach (double sign in new[] { 1.0, -1.0 })
+                {
+                    // Пробуем основной шаг и один запасной — на случай нетиповой толщины
+                    foreach (double radius in new[] { offsetRoomBalcon, offsetRoomBalcon * 1.5 })
+                    {
+                        bool roomFound = false;
+
+                        foreach (double zProbe in zProbes)
+                        {
+                            XYZ pt = new XYZ(
+                                center.X + sign * nrm.X * radius,
+                                center.Y + sign * nrm.Y * radius,
+                                zProbe);
+
+                            Room room = doc.GetRoomAtPoint(pt);
+                            if (room == null) continue;
+
+                            // Проверяем, что точка действительно в вертикальном диапазоне комнаты
+                            var bbRoom = room.get_BoundingBox(null);
+                            if (bbRoom != null && (zProbe < bbRoom.Min.Z || zProbe > bbRoom.Max.Z))
+                                continue;
+
+                            var ecRoom = GetECRoom(room, doc);
+                            if (ecRoom != null)
+                            {
+                                eCWall.ECRooms.Add(ecRoom);
+                                roomFound = true;
+                                dw.ECRooms.Add(ecRoom);
+                                break;
+                            }
+                        }
+
+                        if (roomFound) break; // нашли комнату с этой стороны — на этом радиусе хватит
+                    }
+                }
+            }
+        }
+
         private static Dictionary<long, ECRoom> DictECRooms = new Dictionary<long, ECRoom>();
 
         /// <summary>
@@ -644,6 +759,7 @@ namespace Reinforcement
                 if (dw != null)
                 {
                     eCWall.ECDoorOrWindows.Add(dw);
+                    OthersECWallsForDoors(dw, eCWall);
                 }
 
             }
@@ -659,7 +775,9 @@ namespace Reinforcement
             {
                 dw.ECWalls.Add(eCWall);
                 // Если это сработало для двери/окна — один элемент хостится в нескольких стенах,
-                // это признак ошибки в модели (shared-embedded случай уже отфильтрован в ReadDoorAndWindow).
+              
+                //это нормально для наружных стен когда дверь вырезает и кирпич и утеплитель
+
                 return dw;
             }
 
@@ -737,8 +855,41 @@ namespace Reinforcement
             // ============================================================
             var sillParam = doorOrWind.get_Parameter(BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM);
             if (sillParam != null && sillParam.HasValue)
-                dw.OtmZ = RevitAPI.ToMm(sillParam.AsDouble()) / 1000.0;
+                dw.SillAboveLevelM = RevitAPI.ToMm(sillParam.AsDouble()) / 1000.0;
+            // ============================================================
+            // 2b. Отметка низа проёма относительно низа host-стены, м
+            // ============================================================
+            {
+                var bbOpen = doorOrWind.get_BoundingBox(null);
+                var bbWall = wall.get_BoundingBox(null);
 
+                if (bbOpen != null && bbWall != null)
+                {
+                    double diffFt = bbOpen.Min.Z - bbWall.Min.Z;
+                    dw.BottomRelWallM = UnitUtils.ConvertFromInternalUnits(diffFt, UnitTypeId.Meters);
+                }
+                else
+                {
+                    // Резервный путь: sill height (относительно уровня) − base offset стены
+                    double sillFt = (sillParam != null && sillParam.HasValue) ? sillParam.AsDouble() : 0.0;
+
+                    double baseOffsetFt = 0.0;
+                    var pBase = wall.get_Parameter(BuiltInParameter.WALL_BASE_OFFSET);
+                    if (pBase != null && pBase.HasValue) baseOffsetFt = pBase.AsDouble();
+
+                    // Если стена и окно на разных уровнях — добавляем разницу высот уровней
+                    double levelDiffFt = 0.0;
+                    var wLevel = doc.GetElement(wall.LevelId) as Level;
+                    var oLevel = doorOrWind.LevelId != ElementId.InvalidElementId
+                        ? doc.GetElement(doorOrWind.LevelId) as Level
+                        : null;
+                    if (wLevel != null && oLevel != null && oLevel.Id != wLevel.Id)
+                        levelDiffFt = oLevel.Elevation - wLevel.Elevation;
+
+                    double diffFt = sillFt + levelDiffFt - baseOffsetFt;
+                    dw.BottomRelWallM = UnitUtils.ConvertFromInternalUnits(diffFt, UnitTypeId.Meters);
+                }
+            }
             // ============================================================
             // 3. Ось host-стены
             // ============================================================
@@ -808,6 +959,132 @@ namespace Reinforcement
 
             return dw;
         }
+
+        private static void OthersECWallsForDoors(
+     ECDoorOrWindow eCDoorOrWindow, ECWall eCWall)
+        {
+            var answer = new HashSet<ECWall>();
+            if (eCDoorOrWindow == null || eCWall == null) return ;
+            if (eCWall.RelationsWalls == null || eCWall.RelationsWalls.Count == 0) return;
+            if (eCDoorOrWindow.StartPt == null || eCDoorOrWindow.EndPt == null) return;
+
+            // Порог 20 мм в футах (внутренние единицы Revit)
+            double toleranceFt = RevitAPI.ToFoot(0.020);
+
+            // ---------- Геометрия проёма ----------
+            XYZ pStart = eCDoorOrWindow.StartPt;      // на оси host-стены
+            XYZ pEnd = eCDoorOrWindow.EndPt;        // на оси host-стены
+            XYZ dir = pEnd - pStart;
+            if (dir.GetLength() < 1e-9) return;
+            dir = dir.Normalize();
+
+            // Горизонтальная нормаль к оси host-стены
+            XYZ normal = new XYZ(-dir.Y, dir.X, 0.0);
+            if (normal.GetLength() < 1e-9) return;
+            normal = normal.Normalize();
+
+            double hostHalfT = RevitAPI.ToFoot(eCWall.WidthM) / 2.0;
+
+            // Вертикальный диапазон проёма — по bounding box элемента
+            double zMinOpen, zMaxOpen;
+            BoundingBoxXYZ bb = eCDoorOrWindow.Element?.get_BoundingBox(null);
+            if (bb != null)
+            {
+                zMinOpen = bb.Min.Z;
+                zMaxOpen = bb.Max.Z;
+            }
+            else
+            {
+                zMinOpen = pStart.Z + RevitAPI.ToFoot(eCDoorOrWindow.SillAboveLevelM);
+                zMaxOpen = zMinOpen + RevitAPI.ToFoot(eCDoorOrWindow.HeightM);
+            }
+
+            // 4 вертикальных ребра проёма (по углам проёма в плане, через всю толщу host-стены)
+            var openingEdges = new List<Line>(4);
+            foreach (var basePt in new[] { pStart, pEnd })
+            {
+                foreach (double sign in new[] { 1.0, -1.0 })
+                {
+                    XYZ bottom = new XYZ(
+                        basePt.X + sign * hostHalfT * normal.X,
+                        basePt.Y + sign * hostHalfT * normal.Y,
+                        zMinOpen);
+                    XYZ top = new XYZ(bottom.X, bottom.Y, zMaxOpen);
+                    if (bottom.DistanceTo(top) < 1e-9) continue;
+                    openingEdges.Add(Line.CreateBound(bottom, top));
+                }
+            }
+
+            // ---------- Проверка каждой соседней стены ----------
+            foreach (var neighbor in eCWall.RelationsWalls)
+            {
+                if (neighbor == null || ReferenceEquals(neighbor, eCWall)) continue;
+
+                Curve nAxis = neighbor.Curve;
+                if (nAxis == null) continue;
+
+                double neighborHalfT = RevitAPI.ToFoot(neighbor.WidthM) / 2.0;
+                double nZMin = Math.Min(nAxis.GetEndPoint(0).Z, nAxis.GetEndPoint(1).Z);
+                double nZMax = nZMin + RevitAPI.ToFoot(neighbor.HeightM);
+
+                double minDist = double.MaxValue;
+                foreach (var edge in openingEdges)
+                {
+                    double d = DistanceVerticalSegmentToWall(
+                        edge, nAxis, neighborHalfT, nZMin, nZMax);
+                    if (d < minDist)
+                    {
+                        minDist = d;
+                        if (minDist < toleranceFt) break; // досрочный выход
+                    }
+                }
+
+                if (minDist < toleranceFt)
+                    answer.Add(neighbor);
+            }
+            eCDoorOrWindow.ECWallsNearly = answer;
+            
+        }
+
+        /// <summary>
+        /// Минимальное расстояние от вертикального отрезка (ребра проёма) до стены,
+        /// заданной осевой кривой, полуторщиной и вертикальным диапазоном.
+        /// Учитывает реальную толщину стены: <c>distance = max(0, distToAxis − halfT)</c>.
+        /// </summary>
+        private static double DistanceVerticalSegmentToWall(
+            Line verticalEdge,
+            Curve wallAxis,
+            double wallHalfT,
+            double wallZMin,
+            double wallZMax)
+        {
+            if (verticalEdge == null || wallAxis == null) return double.MaxValue;
+
+            XYZ eA = verticalEdge.GetEndPoint(0);
+            XYZ eB = verticalEdge.GetEndPoint(1);
+            double zEdgeMin = Math.Min(eA.Z, eB.Z);
+            double zEdgeMax = Math.Max(eA.Z, eB.Z);
+
+            // Горизонтальное расстояние от XY ребра до оси стены.
+            // Ось стандартной стены горизонтальна — проецируем точку на плоскость оси.
+            double axisZ = wallAxis.GetEndPoint(0).Z;
+            XYZ probe = new XYZ(eA.X, eA.Y, axisZ);
+            IntersectionResult proj = wallAxis.Project(probe);
+            if (proj == null) return double.MaxValue;
+
+            double xyDist = proj.XYZPoint.DistanceTo(probe);
+            double surfaceDist = Math.Max(0.0, xyDist - wallHalfT);
+
+            // Вертикальный зазор (если Z-диапазоны не перекрываются)
+            double vertGap = 0.0;
+            if (zEdgeMax < wallZMin) vertGap = wallZMin - zEdgeMax;
+            else if (zEdgeMin > wallZMax) vertGap = zEdgeMin - wallZMax;
+
+            return Math.Sqrt(surfaceDist * surfaceDist + vertGap * vertGap);
+        }
+
+
+
         private static void CalcJoinWalls(ECWall eCWall, Wall wall, Element element, Document doc)
         {
             //ненадежно, может не работать!!!!
