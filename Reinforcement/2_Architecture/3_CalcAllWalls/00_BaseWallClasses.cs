@@ -212,12 +212,26 @@ namespace Reinforcement
         /// подсчет и возврат 
         /// </summary>
         /// <returns></returns>
-        List<ExportElement> GetCalcData();
+        List<ExportElement> GetCalcData(EExportConfig eExportConfig= EExportConfig.None);
         /// <summary>
         /// его можно снаружи обнулять для подсчета GetCalcData() заново иначе 
         /// </summary>
         List<ExportElement> _exportElements { get; set; }
     }
+
+    /// <summary>
+    /// конфигурации для экспорта
+    /// </summary>
+    public enum EExportConfig
+    { 
+        None=0,
+
+        DoorOrWindLineElements,//экспорт линейных элементов
+
+    
+    }
+
+
     public interface IElement
     {
         Element Element {  get; set; }
@@ -282,7 +296,7 @@ namespace Reinforcement
         public ECArmWallElement ECArmWallElement = new ECArmWallElement();//армирование если надо армировать
         public EWallTypes EWallTypes => WallType.EWallTypes;
 
-        public ECInsulation ECInsulation = new ECInsulation();//параметры теплоизоляции, наружная ли это стелна и тд
+        public ECOutsideWall ECOutsideWall = new ECOutsideWall();//параметры теплоизоляции, наружная ли это стелна и тд
 
         // --- Другие величины 
         public ECParameters ECParameters = new ECParameters();
@@ -316,7 +330,7 @@ namespace Reinforcement
         /// </summary>
         public ECWall OutsideWall;
 
-        public List<ExportElement> GetCalcData()
+        public List<ExportElement> GetCalcData(EExportConfig eExportConfig = EExportConfig.None)
         {
             if (_exportElements != null) {  return _exportElements; } //опасно так как могу для других дел брать..
 
@@ -346,7 +360,7 @@ namespace Reinforcement
                 "Wall_Length_m*Wall_Width_m" ),
                 new ExportElement("Стены объём, м3", VolumeM3,data,EValuesExportData.Wall_VolumeM3),
 
-                new ExportElement("Стена наружная?", ECInsulation.OutWallFromNAmeMaterial ? 1 : 0, data,EValuesExportData.Wall_Insulation_OutSideWallName),
+                new ExportElement("Стена наружная?", ECOutsideWall.OutWallFromNAmeMaterial ? 1 : 0, data,EValuesExportData.Wall_Insulation_OutSideWallName),
 
                 new ExportElement("Стена примыкающие стены, Id", string.Join(",", RelationsWalls.Select(x => x.Id)),data,EValuesExportData.Wall_OtherWallsIds),
                 new ExportElement("Стена примыкающие стены, колво", RelationsWalls.Count,data,EValuesExportData.Wall_OtherWallsCount),
@@ -400,7 +414,7 @@ namespace Reinforcement
         public double LevelElevation;
 
         public List<ExportElement> _exportElements { get; set; } = null;
-        public List<ExportElement> GetCalcData()
+        public List<ExportElement> GetCalcData(EExportConfig eExportConfig = EExportConfig.None)
         {
             if (_exportElements != null) { return _exportElements; }
 
@@ -438,7 +452,7 @@ namespace Reinforcement
 
         public List<ECLayerWall> ECLayerWalls = new List<ECLayerWall>();//послойный состав
         public List<ExportElement> _exportElements { get; set; } = null;
-        public List<ExportElement> GetCalcData()
+        public List<ExportElement> GetCalcData(EExportConfig eExportConfig = EExportConfig.None)
         {
             if (_exportElements != null) { return _exportElements; }
 
@@ -535,7 +549,7 @@ namespace Reinforcement
         public HashSet<ECRoom> ECRooms = new HashSet<ECRoom>();
 
         public List<ExportElement> _exportElements { get; set; } = null;
-        public List<ExportElement> GetCalcData()
+        public List<ExportElement> GetCalcData(EExportConfig eExportConfig = EExportConfig.None)
         {
             if (_exportElements != null) { return _exportElements; }
 
@@ -625,7 +639,7 @@ namespace Reinforcement
         public double? ThermalConductivityWmK;   // Вт/(м·К), из теплового актива
 
         public List<ExportElement> _exportElements { get; set; } = null;
-        public List<ExportElement> GetCalcData()
+        public List<ExportElement> GetCalcData(EExportConfig eExportConfig = EExportConfig.None)
         {
             if (_exportElements != null) { return _exportElements; }
 
@@ -646,7 +660,10 @@ namespace Reinforcement
         }
     }
 
-    public class ECInsulation: IExportStringDoubleData
+    /// <summary>
+    /// Параметры наружной стены, это не совсем теплоизоляция, нужна для ЭЭФ
+    /// </summary>
+    public class ECOutsideWall: IExportStringDoubleData
     {
         public ECWall ECWall;
 
@@ -668,7 +685,7 @@ namespace Reinforcement
         public double LengthInsideM;   // длина по внутренней грани (видимая изнутри)
 
         public List<ExportElement> _exportElements { get; set; } = null;
-        public List<ExportElement> GetCalcData()
+        public List<ExportElement> GetCalcData(EExportConfig eExportConfig = EExportConfig.None)
         {
             if (_exportElements != null) { return _exportElements; }
 
@@ -698,7 +715,7 @@ namespace Reinforcement
         }
         public string NameThisClass
         {
-            get => nameof(ECInsulation);
+            get => nameof(ECOutsideWall);
         }
     }
 
@@ -735,7 +752,7 @@ namespace Reinforcement
 
         
        
-        public List<ExportElement> GetCalcData()
+        public List<ExportElement> GetCalcData(EExportConfig eExportConfig = EExportConfig.None)
         {
             if (_exportElements != null) { return _exportElements; }
 
@@ -760,6 +777,9 @@ namespace Reinforcement
         }
     }
 
+    /// <summary>
+    /// Линейный элемент, отлив или откос, для Энергоэффективности ЭЭФ
+    /// </summary>
     public class ECLineElement
     {
         public ELineElement ELineElement;

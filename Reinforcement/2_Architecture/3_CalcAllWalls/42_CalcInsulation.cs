@@ -31,7 +31,7 @@ namespace Reinforcement
 
             for (int i = 0; i < walls.Count; i++)
             {
-                var info = walls[i].ECInsulation;
+                var info = walls[i].ECOutsideWall;
                 double feet;
                 geometry.Lengths.TryGetValue(i, out feet);
                 info.LengthInsideM = UnitUtils.ConvertFromInternalUnits(feet, UnitTypeId.Meters);
@@ -39,9 +39,9 @@ namespace Reinforcement
                 info._exportElements = null;
             }
             var participating = InContourOrder(walls, geometry.WallOrder)
-                .Where(w => w.ECInsulation.LengthInsideM > 1e-6).ToList();
+                .Where(w => w.ECOutsideWall.LengthInsideM > 1e-6).ToList();
             for (int i = 0; i < participating.Count; i++)
-                participating[i].ECInsulation.Number = i + 1;
+                participating[i].ECOutsideWall.Number = i + 1;
             return participating;
         }
 
@@ -90,7 +90,7 @@ namespace Reinforcement
                     axes.Add(new CoolingContourGeometry.WallAxis(i,
                         new CoolingContourGeometry.Point(a.X, a.Y),
                         new CoolingContourGeometry.Point(b.X, b.Y), width)
-                    { FacadeHint = wall.ECInsulation.OutWallFromNAmeMaterial });
+                    { FacadeHint = wall.ECOutsideWall.OutWallFromNAmeMaterial });
                 }
             }
             return CoolingContourGeometry.Calculate(axes, LevelSlabOutline.Read(doc, walls));

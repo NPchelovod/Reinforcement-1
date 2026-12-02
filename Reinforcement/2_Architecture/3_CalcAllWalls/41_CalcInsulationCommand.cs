@@ -62,9 +62,12 @@ namespace Reinforcement
             if (wallsOnView == null || wallsOnView.Count == 0)
                 throw new InvalidOperationException("На активном виде нет видимых стен.");
 
+
+            // Может надо отфильтровать только наружные стены которых имя содержит "Наружные" либо они КР??
             List<ECWall> walls = wallsOnView.Where(w => w != null && w.ECLevel != null &&
-                w.ECInsulation != null && !w.ECInsulation.InWallFromNAmeMaterial &&
+                w.ECOutsideWall != null && !w.ECOutsideWall.InWallFromNAmeMaterial &&
                 !NotOuterWalls.Contains(w.EWallTypes) && w.WidthM > MinWidthM).ToList();
+
             if (walls.Count == 0)
                 throw new InvalidOperationException("На активном виде нет стен после фильтрации типов.");
 
@@ -83,7 +86,7 @@ namespace Reinforcement
 
                 allWalls.AddRange(ordered);
                 answerWalls.Add(ordered.Cast<IExportStringDoubleData>().ToList());
-                answerInsulation.Add(ordered.Select(w => w.ECInsulation)
+                answerInsulation.Add(ordered.Select(w => w.ECOutsideWall)
                     .Cast<IExportStringDoubleData>().ToList());
             }
 

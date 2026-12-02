@@ -187,7 +187,7 @@
     <Compile Include="2_Architecture\3_CalcAllWalls\05_ArmWallElement.cs" />
     <Compile Include="2_Architecture\3_CalcAllWalls\06_ArmElementConstants.cs" />
     <Compile Include="2_Architecture\3_CalcAllWalls\31_ExportToExcellBetter.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\10_InsulationsWalls.cs" />
+    <Compile Include="2_Architecture\3_CalcAllWalls\40_InsulationsWalls.cs" />
     <Compile Include="2_Architecture\3_CalcAllWalls\20_CalculateArmWalls.xaml.cs">
       <DependentUpon>20_CalculateArmWalls.xaml</DependentUpon>
     </Compile>

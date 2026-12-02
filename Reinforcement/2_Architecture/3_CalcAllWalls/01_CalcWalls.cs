@@ -658,7 +658,7 @@ namespace Reinforcement
         private static void ReadWallOtherData(ECWall eCWall, Wall wall, Element element, Document doc)
         {
             //наружная ли это стена пытаемся определить сразу по названию
-            eCWall.ECInsulation.Initializator(eCWall);
+            eCWall.ECOutsideWall.Initializator(eCWall);
             GetRooms(eCWall, wall, element, doc);
             eCWall.ECParameters.Initialization(eCWall.Element);
 

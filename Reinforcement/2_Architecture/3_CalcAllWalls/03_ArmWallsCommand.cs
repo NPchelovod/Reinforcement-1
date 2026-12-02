@@ -119,7 +119,7 @@ namespace Reinforcement
                         var walls = widthGroup
                         .OrderBy(x => x.WallType?.EWallTypes ?? 0)
                         .ThenByDescending(x => x.WidthM)
-                        .ThenByDescending(x => x.ECInsulation.OutWallFromNAmeMaterial)
+                        .ThenByDescending(x => x.ECOutsideWall.OutWallFromNAmeMaterial)
                         .ThenByDescending(x => x.WallType.Name ?? string.Empty)
                         .ThenByDescending(x => x.RelationsWallsKR.Count)
                         .ThenByDescending(x => x.RelationsWalls.Count)

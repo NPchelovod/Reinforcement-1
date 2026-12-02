@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace Reinforcement
 {
-    public static class InsulationsWalls
+    public static partial class InsulationsWalls
     {
         
         /// <summary>
