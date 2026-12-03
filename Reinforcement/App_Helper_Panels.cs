@@ -24,6 +24,13 @@ namespace Reinforcement
             EPanels.Опции,
             EPanels.Сюрприз,
         };
+        public static HashSet<EPanels> KR2Panel { get; set; } = new HashSet<EPanels>()
+        {
+            EPanels.Конфигурация,
+             EPanels.КР2_панель,
+            EPanels.Опции,
+            EPanels.Сюрприз,
+        };
         public static HashSet<EPanels> ARpanel { get; set; } = new HashSet<EPanels>()
         {
             EPanels.Конфигурация,
@@ -83,6 +90,9 @@ namespace Reinforcement
              EPanels.Асп,
             EPanels.Опции,
         };
+       
+
+
         public static HashSet<EPanels> Defaultpanel { get; set; } = new HashSet<EPanels>()
         {
             EPanels.Конфигурация,
@@ -103,7 +113,8 @@ namespace Reinforcement
             {
                 case (EPanelSelf.KR):
                     return KRpanel;
-
+                case (EPanelSelf.KR2):
+                    return KR2Panel;
                 case (EPanelSelf.AR):
                     return ARpanel;
                 case (EPanelSelf.OV):

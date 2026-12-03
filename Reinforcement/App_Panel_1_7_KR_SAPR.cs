@@ -97,8 +97,7 @@ namespace Reinforcement
             "Соединить балки\n" + "сначала выберете одну балку и нажмите кнопку", OV1);
 
 
-            App_Helper_Button.AddButtonToPullDownButton(item, "КубикАР", assemblyPath, "Reinforcement.CreateCubesAtIntersections",
-           "Кубик из ВШ... \n" + "кубики по перекрытиям", OV1);
+            
             // Устанавливаем иконку для самой PulldownButton
             System.Windows.Media.ImageSource imageSource = App_Helper_Button.Convert(OV1);
             item.LargeImage = imageSource;

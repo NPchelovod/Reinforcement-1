@@ -41,13 +41,15 @@ namespace Reinforcement
     public enum EPanelSelf //все конфигурации в порядке инициализации
     {
         KR=0,
-        AR=1,
+        KR2=1,
+        AR=2,
         OV,
         VK,
         EL,
         General,
-        Test,
+
         Admin,
+        Test,
         Asper,
     }
     public enum EPanels //все панели внутри которых кнопки, в порядке инициализации
@@ -56,6 +58,7 @@ namespace Reinforcement
         СПДС,
         СхематичноеАрмирование,
         ДетальноеАрмирование,
+        КР2_панель,
         Оформление,
         Выбор,
         САПР,
@@ -85,15 +88,16 @@ namespace Reinforcement
         public static readonly Dictionary<EPanelSelf, (string Name, string Comand, string SurName, System.Drawing.Image image)> DConfigNames =
     new Dictionary<EPanelSelf, (string Name, string Comand, string SurName, System.Drawing.Image image)>
         {
-            { EPanelSelf.KR,      ("КР",     "Reinforcement.App_Panel_1_1_Configuration_KR",  "Конструктив",            Properties.Resources.KR_config) },
+            { EPanelSelf.KR,      ("КР1",     "Reinforcement.App_Panel_1_1_Configuration_KR",  "Конструктив",            Properties.Resources.KR_config) },
+             { EPanelSelf.KR2,      ("КР2",     "Reinforcement.App_Panel_1_12_Configuration_KR2",  "Конструктив2",            Properties.Resources.KR_config) },
             { EPanelSelf.AR,      ("АР",     "Reinforcement.App_Panel_2_1_Configuration_AR",  "Архитектура",            Properties.Resources.AR_config) },
             { EPanelSelf.OV,      ("ОВ",     "Reinforcement.App_Panel_3_1_Configuration_OV",  "Отопление и Вентиляция", Properties.Resources.OV_config) },
             { EPanelSelf.VK,      ("ВК",     "Reinforcement.App_Panel_4_1_Configuration_VK",  "Водснаб и Канализация",  Properties.Resources.VK_config) },
             { EPanelSelf.EL,      ("ЭЛ",     "Reinforcement.App_Panel_5_1_Configuration_EL",  "Электрика",              Properties.Resources.EL_config) },
             { EPanelSelf.General, ("Общее",  "Reinforcement.App_Panel_6_1_Configuration_General",           "Общее",                  Properties.Resources.KR_config) },
-            { EPanelSelf.Test,    ("тест",   "Reinforcement.App_Panel_8_1_Configuration_Test","не трогать",             Properties.Resources.Test_config) },
-            { EPanelSelf.Admin,   ("разраб", "Reinforcement.App_Panel_9_1_Configuration_Admin","не трогать",             Properties.Resources.Properties) },
-            { EPanelSelf.Asper,   ("тест2", "Reinforcement.App_Panel_92_1_Configuration_Asp","не трогать",             Properties.Resources.Test_config) },
+            { EPanelSelf.Test,    ("Тест1",   "Reinforcement.App_Panel_8_1_Configuration_Test","не трогать",             Properties.Resources.Test_config) },
+            { EPanelSelf.Asper,   ("Тест2", "Reinforcement.App_Panel_92_1_Configuration_Asp","не трогать",             Properties.Resources.Test_config) },
+             { EPanelSelf.Admin,   ("Разраб", "Reinforcement.App_Panel_9_1_Configuration_Admin","не трогать",             Properties.Resources.Properties) },
 
         };
 
@@ -108,6 +112,8 @@ namespace Reinforcement
             { EPanels.СПДС, "СПДС" },
             { EPanels.СхематичноеАрмирование, "Схематичное армирование" },
             { EPanels.ДетальноеАрмирование, "Детальное армирование" },
+            { EPanels.КР2_панель,"КР доп возможности" },
+
             { EPanels.Оформление, "Оформление" },
             { EPanels.Выбор, "Выбор" },
             { EPanels.САПР, "САПР" },
@@ -299,6 +305,7 @@ namespace Reinforcement
                         case EPanels.ДетальноеАрмирование:
                             App_Panel_1_4_KR_DetailReinf.KR_DetailReinf(panel, TabName);
                             break;
+                       
                         case EPanels.Оформление:
                             App_Panel_1_5_KR_Drawing.KR_Drawing(panel, TabName);
                             break;
@@ -316,7 +323,9 @@ namespace Reinforcement
                         case EPanels.CopyКубики:
                             App_Panel_1_8_KR_Task.AddSplitButton(panel, TabName);
                             break;
-
+                        case EPanels.КР2_панель:
+                            App_Panel_1_94_KR2_panel.AddSplitButton(panel, TabName);
+                            break;
                         case EPanels.ИмпортЭкспорт:
                             App_Panel_1_81_KR_Export.AddSplitButton(panel, TabName);
                             break;
