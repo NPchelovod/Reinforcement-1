@@ -370,7 +370,7 @@ namespace Reinforcement
 
         public List<ExportElement> _exportElements { get; set; } = null;
         private bool isCalc=false;
-        public List<ExportElement> GetCalcData()
+        public List<ExportElement> GetCalcData(EExportConfig eExportConfig = EExportConfig.None)
         {
             //if (_exportElements != null) {  return _exportElements; } опасно так как могу для других дел брать..
             if (isCalc || !initial) { return _exportElements; }

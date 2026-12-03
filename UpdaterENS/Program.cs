@@ -7,7 +7,7 @@ using System.Threading;
 using System.Security.Cryptography.X509Certificates;
 using System.Runtime.InteropServices;
 using System.Runtime.ConstrainedExecution;
-
+using System.Globalization;
 namespace UpdaterENS
 {
     class Program
@@ -16,7 +16,10 @@ namespace UpdaterENS
         public static bool rezervCopy = false;
 
         // Максимальное число строк, которое хранится в лог-файле.
-        private const int MaxLogLines = 200;
+        // Страховочный лимит, чтобы файл не рос бесконечно.
+        // Основное ограничение — по возрасту записей: 15 дней.
+        private const int MaxLogLines = 50000;
+        private const int LogRetentionDays = 15;
         const string mainDllName = "Reinforcement.dll";
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -773,6 +776,11 @@ namespace UpdaterENS
             return string.Equals(f1, f2, StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// Добавка в начало файла, стары записи в низ сдвигаются
+        /// </summary>
+        /// <param name="logFile"></param>
+        /// <param name="message"></param>
         static void Log(string logFile, string message)
         {
             Console.WriteLine(message);
@@ -780,12 +788,13 @@ namespace UpdaterENS
             {
                 try
                 {
-                    File.AppendAllText(logFile, $"{DateTime.Now}: {message}\n");
+                    string line = $"{DateTime.Now}: {message}\n";
+                    string existing = File.Exists(logFile) ? File.ReadAllText(logFile) : "";
+                    File.WriteAllText(logFile, line + existing);
                 }
                 catch { }
             }
         }
-
         static void TrimLogIfNeeded(string logFile)
         {
             if (string.IsNullOrEmpty(logFile) || !File.Exists(logFile))
@@ -794,15 +803,104 @@ namespace UpdaterENS
             try
             {
                 var lines = File.ReadAllLines(logFile);
-                if (lines.Length > MaxLogLines)
+                if (lines.Length == 0)
+                    return;
+
+                DateTime cutoff = DateTime.Now.AddDays(-LogRetentionDays);
+                var kept = new List<string>(lines.Length);
+                bool previousKept = true; // строки в файле: новые сверху → старые снизу
+
+                foreach (var line in lines)
                 {
-                    var lastLines = lines.Skip(lines.Length - MaxLogLines);
-                    File.WriteAllLines(logFile, lastLines);
-                    Console.WriteLine($"Log trimmed to last {MaxLogLines} lines.");
+                    DateTime ts;
+
+                    if (TryParseLogTimestamp(line, out ts))
+                    {
+                        previousKept = ts >= cutoff;
+                        if (previousKept)
+                            kept.Add(line);
+                    }
+                    else
+                    {
+                        // Продолжение записи (например, вывод certutil) —
+                        // тянем за предыдущей строкой.
+                        if (previousKept)
+                            kept.Add(line);
+                    }
+                }
+
+                // Страховочный лимит по количеству строк.
+                if (kept.Count > MaxLogLines)
+                    kept = kept.Take(MaxLogLines).ToList();
+
+                if (kept.Count != lines.Length)
+                {
+                    File.WriteAllLines(logFile, kept);
+                    Console.WriteLine(
+                        $"Log trimmed: kept {kept.Count} line(s), retention {LogRetentionDays} days.");
                 }
             }
-            catch { }
+            catch
+            {
+                // Лог не критичен — не роняем обновление из-за ошибки обрезки.
+            }
         }
+        private static bool TryParseLogTimestamp(string line, out DateTime timestamp)
+        {
+            timestamp = DateTime.MinValue;
+
+            if (string.IsNullOrEmpty(line))
+                return false;
+
+            // Формат строки: "01.12.2026 12:10:09: Сообщение"
+            // Ищем ": " после времени, а не первое двоеточие в самой дате/времени.
+            int idx = line.IndexOf(": ", StringComparison.Ordinal);
+            if (idx <= 0)
+                return false;
+
+            string prefix = line.Substring(0, idx);
+
+            string[] formats =
+            {
+            "dd.MM.yyyy H:mm:ss",
+            "dd.MM.yyyy HH:mm:ss"
+          };
+
+            return DateTime.TryParseExact(
+                       prefix,
+                       formats,
+                       CultureInfo.CurrentCulture,
+                       DateTimeStyles.AssumeLocal,
+                       out timestamp)
+                   || DateTime.TryParseExact(
+                       prefix,
+                       formats,
+                       CultureInfo.InvariantCulture,
+                       DateTimeStyles.AssumeLocal,
+                       out timestamp)
+                   || DateTime.TryParse(
+                       prefix,
+                       CultureInfo.CurrentCulture,
+                       DateTimeStyles.AssumeLocal,
+                       out timestamp);
+        }
+        //static void TrimLogIfNeeded(string logFile)
+        //{
+        //    if (string.IsNullOrEmpty(logFile) || !File.Exists(logFile))
+        //        return;
+
+        //    try
+        //    {
+        //        var lines = File.ReadAllLines(logFile);
+        //        if (lines.Length > MaxLogLines)
+        //        {
+        //            var lastLines = lines.Skip(lines.Length - MaxLogLines);
+        //            File.WriteAllLines(logFile, lastLines);
+        //            Console.WriteLine($"Log trimmed to last {MaxLogLines} lines.");
+        //        }
+        //    }
+        //    catch { }
+        //}
 
         // -------------------------------------------------------------------
         // Сертификат

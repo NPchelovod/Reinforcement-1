@@ -2,6 +2,7 @@
 using Autodesk.Revit.DB.Architecture;
 using MathNet.Numerics.Distributions;
 using MathNet.Numerics.RootFinding;
+using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -698,7 +699,7 @@ namespace Reinforcement
             {
                 EValuesExportData.Wall_Id, EValuesExportData.Wall_Name, EValuesExportData.Wall_EWallTypes ,
                  EValuesExportData.Level_Name,EValuesExportData.Level_Elevation,
-                EValuesExportData.Wall_Length_m, EValuesExportData.Wall_Width_m, EValuesExportData.Wall_Height_m,
+                EValuesExportData.Wall_Length_m, EValuesExportData.Wall_Width_m, EValuesExportData.Wall_Height_m,EValuesExportData.Wall_DoorsAndWindows_Count,
             });
 
 
@@ -710,9 +711,36 @@ namespace Reinforcement
 
                 new ExportElement("Стена_Утепление_Длина изнутри, м",LengthInsideM,data,EValuesExportData.Wall_Insulation_LengthM ),
             });
+
+            //линейные элементы
+            var lineEl = ECWall.ECDoorOrWindows.SelectMany(x=>x.ECLineElements).OrderBy(x=>x.ELineElement).ToList();
+            GenerateLineEl(data, lineEl);
             _exportElements = data;
             return data;
         }
+
+        private void GenerateLineEl(List<ExportElement> data, List<ECLineElement> eCLineElements)
+        {
+            var dictWriter = new Dictionary<ELineElement, double>();
+            foreach(var el in eCLineElements)
+            {
+                if(el.ELineElement== ELineElement.None) { continue; }
+                int num =(int) el.ELineElement;
+                dictWriter.TryGetValue(el.ELineElement, out double pastVal);
+                dictWriter[el.ELineElement] = pastVal + el.LengthM;
+            }
+            foreach (var value in  Enum.GetValues(typeof(ELineElement)))
+            {
+                var type = (ELineElement)value;
+                if (dictWriter.TryGetValue(type, out double val) && val>0)
+                {
+                    int num = (int)type;
+                   
+                    data.Add(new ExportElement($"Линейный эл {num}", val, data));
+                }
+            }
+        }
+
         public string NameThisClass
         {
             get => nameof(ECOutsideWall);
