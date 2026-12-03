@@ -89,7 +89,16 @@ namespace Reinforcement
             //    // Если Raise() не сработал, следующее событие Idling попробует снова.
             //}
         }
-
+        /// <summary>
+        /// Переход на другой активный вид
+        /// </summary>
+        /// <param name="sender"></param>
+        /// <param name="e"></param>
+        private void OnViewActivated(object sender, ViewActivatedEventArgs e)
+        {
+            if (e == null) return;
+            StatUsers.OnViewActivated(e.Document, e.CurrentActiveView);
+        }
         private void OnRevitClosing(object sender, ApplicationClosingEventArgs e)
         {
             //статистику записываем при закрытии 

@@ -254,8 +254,11 @@ namespace Reinforcement
             }
             if (allData.Count == 0) return;
 
-            // 2) объединяем шапку: если появились новые колонки — заводим их
-            MergeHeaders(allData[0]);
+            
+            // 2) объединяем шапку по ВСЕМ строкам группы,
+            //    иначе колонки, встречающиеся не в первой строке, теряются
+            foreach (var rowData in allData)
+                MergeHeaders(rowData);
             _headersWritten = true;
 
             int firstDataRow = _nextRow;
@@ -333,12 +336,24 @@ namespace Reinforcement
         {
             foreach (var el in template)
             {
+                // если Name пустой — в шапке он будет "Column_N",
+                // но в блоке записи lookup идёт по el.Name, поэтому такие
+                // элементы всё равно не запишутся. Лучше явно задавать Name.
                 string header = !string.IsNullOrEmpty(el.Name)
                     ? el.Name
                     : ("Column_" + _nextHeaderCol);
 
-                if (_headerToCol.ContainsKey(header))
-                    continue;   // колонка уже есть
+                if (_headerToCol.TryGetValue(header, out int existingCol))
+                {
+                    // Колонка уже есть. Уточняем её характеристики:
+                    // вдруг в другой строке/группе этот же Name пришёл как число.
+                    if (el.ExportDoubleOrString)
+                    {
+                        _doubleCols.Add(existingCol);
+                        if (el.SumItog) _sumCols.Add(existingCol);
+                    }
+                    continue;
+                }
 
                 int col = _nextHeaderCol++;
                 _sheet.Range[1, col].Text = header;

@@ -13,7 +13,11 @@ using System.Threading.Tasks;
 
 namespace Reinforcement
 {
-    public class StatElement: IJsonStorable<StatElement>
+    /// <summary>
+    /// Один файл статистики одного пользователя (может содержать несколько машин:
+    /// «User_MACHINE.json»). Структура — дни → документы → DocStats.
+    /// </summary>
+    public class StatElement : IJsonStorable<StatElement>
     {
         // ==== Данные ==== они идут в файл записи
         public string UserName = App_Folders.UserName;
@@ -28,12 +32,17 @@ namespace Reinforcement
             return DictDateDocStats.Count;
         }
 
+        /// <summary>
+        /// Складывает «прошлый» словарь в текущий. Используется и при чтении файла,
+        /// и при откате неудачной записи.
+        /// </summary>
         public void Merge(StatElement other)
         {
+            if (other == null) return;
+
             //прошлый словарь данных
             var pastDict = other.DictDateDocStats;// этот словарь маленький в сравнении с текущим тут только 2.5 часа памяти
-            if (pastDict == null || !pastDict.Any()) {return; }
-                       
+            if (pastDict == null || pastDict.Count == 0) return;
 
             // 3. Складываем в текущее
             foreach (var dateEntry in pastDict)
@@ -57,7 +66,6 @@ namespace Reinforcement
                     foreach (var dk in dateEntry.Value)
                         copy[dk.Key] = dk.Value.Clone();
                     DictDateDocStats[dateKey] = copy;
-                    
                 }
             }
             DictDateDocStats = ReorderByDateDesc(DictDateDocStats);
@@ -68,7 +76,7 @@ namespace Reinforcement
 
         public DateTime DateStart()
         {
-            if(DictDateDocStats.Count>0)
+            if (DictDateDocStats.Count > 0)
             {
                 return DictDateDocStats.Keys.Min();
             }
@@ -99,28 +107,110 @@ namespace Reinforcement
         }
     }
 
-    public  static class StatUsers
+    /// <summary>
+    /// Сборщик статистики. Точки входа:
+    ///  • <see cref="Update"/> — транзакция пользователя (DocumentChanged), Save/Sync, закрытие Revit;
+    ///  • <see cref="Flush"/> — запись накопленного на диск.
+    ///
+    /// Смена активного вида по умолчанию считается ПРЯМО В Update (по разнице видов между
+    /// командами) — без подписки на событие Revit. Если когда-нибудь понадобится точное
+    /// время «на виде», можно дополнительно вызвать <see cref="OnViewActivated"/> из
+    /// подписки на UIApplication.ViewActivated — тогда счётчик переключений оттуда
+    /// автоматически заменит оценку по командам (флаг _viewEventActive).
+    ///
+    /// Что изменилось по сравнению с прежней версией:
+    ///  1. Точные счётчики созданных/удалённых/изменённых элементов (ElementChange).
+    ///  2. Классификация действий по смыслу (StatTaxonomy) — не зависит от локализации.
+    ///  3. Время работы не раздувается ночными простоями (MaxGapSeconds).
+    ///  4. Сеансы работы и «пустые заходы» в проект — основа номинации «наблюдатель».
+    ///  5. Запись файла вынесена из-под lock: интерфейс Revit не ждёт диск.
+    /// </summary>
+    public static class StatUsers
     {
         public static StatElement _statElement = new StatElement();
-        private static WriteAndRead<StatElement> writeAndRead=null;
+        private static WriteAndRead<StatElement> writeAndRead = null;
         public static bool SborStat = true;
+
+        // ================== настройки измерения ==================
+        /// <summary>Пауза, после которой начинается новый сеанс работы (и не идёт в рабочее время).</summary>
+        public const double MaxGapSeconds = 20 * 60;
+        /// <summary>Максимальная длительность одного визита на вид — защита от «забыл открытым».</summary>
+        public const double MaxViewVisitSeconds = 6 * 3600;
+        /// <summary>Визит короче этого — «перещёлкивание» видов.</summary>
+        public const double ShortViewVisitSeconds = 30;
+        /// <summary>Визит дольше этого — сосредоточенная работа на виде.</summary>
+        public const double LongViewVisitSeconds = 5 * 60;
+        /// <summary>Сеанс с меньшим числом действий считается «пустым заходом».</summary>
+        public const int EmptySessionOps = 10;
+        public const int ShortSessionOps = 25;
+        /// <summary>Сколько добавленных элементов разбирать по категориям за одно событие.</summary>
+        public const int MaxCategoryScan = 40;
+        public static bool CollectElementCategories = true;
+
+        // ================== служебное ==================
         private static void InitializationWriteAndRead()
         {
             if (writeAndRead != null) { return; }
-            writeAndRead = new WriteAndRead<StatElement> (App_Folders.FolderStatistics, App_Folders.FolderStatisticsTemp, $"{App_Folders.UserName_MachineName}.json");
+            writeAndRead = new WriteAndRead<StatElement>(App_Folders.FolderStatistics, App_Folders.FolderStatisticsTemp, $"{App_Folders.UserName_MachineName}.json");
         }
 
-
         private static int _inUpdate;
-        // Защита от гонок в рамках одной сессии
+        private static int _inFlush;
         private static readonly object _lock = new object();
         private static readonly TimeSpan ThrottleWindow = TimeSpan.FromMilliseconds(300);
-        public static void Update(string explicitCommandName = null, EDocStatsOptions commandType = 0)
+        private static readonly TimeSpan ViewThrottleWindow = TimeSpan.FromMilliseconds(120);
+        private static readonly TimeSpan _flushInterval = TimeSpan.FromHours(3.5);
+
+        public static DateTime Now = DateTime.Now;
+
+        private static DateTime _pastDateProcessStat = DateTime.MinValue;
+        private static DateTime _pastDateFlush = DateTime.MinValue;
+        private static int _hour = 0;
+        private static DocStats _pastDocStat = null;
+        private static ViewStat _pastViewStat = null;
+
+        // визит на вид (используется только если подключено событие ViewActivated)
+        private static ViewStat _viewStat = null;
+        private static DocStats _viewDocStat = null;
+        private static Document _viewDoc = null;
+        private static ElementId _viewId = ElementId.InvalidElementId;
+        private static DateTime _viewVisitStart = DateTime.MinValue;
+        private static DateTime _pastViewActivate = DateTime.MinValue;
+        /// <summary>true, когда кто-то реально вызвал OnViewActivated (подписка на событие включена).</summary>
+        private static volatile bool _viewEventActive = false;
+
+        // сеанс работы с документом
+        private static DocStats _sessionDocStat = null;
+        private static DateTime _sessionStart = DateTime.MinValue;
+        private static DateTime _sessionLast = DateTime.MinValue;
+        private static int _sessionOps = 0;
+
+        // отложенные изменения модели (если Update вызвали рекурсивно)
+        private static readonly object _pendingLock = new object();
+        private static ElementChange _pendingChange;
+        private static Document _pendingDoc = null;
+        private static bool _hasPendingChange = false;
+
+        // ============================================================================
+        //  ТОЧКИ ВХОДА
+        // ============================================================================
+
+        /// <summary>
+        /// Основной вход: действие пользователя в документе.
+        /// </summary>
+        /// <param name="explicitCommandName">Имя транзакции; null — определить по стеку.</param>
+        /// <param name="commandType">Тип события (обычно Invoker).</param>
+        /// <param name="change">Изменения модели из DocumentChanged (может отсутствовать).</param>
+        /// <param name="changeDoc">Документ, к которому относится change.</param>
+        public static void Update(string explicitCommandName = null, EDocStatsOptions commandType = 0,
+                                  ElementChange? change = null, Document changeDoc = null)
         {
-            if(!SborStat)
-            {
-                return;
-            }
+            if (!SborStat) return;
+
+            // Изменения модели помним всегда, даже если сработает троттлинг или рекурсия.
+            if (change.HasValue && !change.Value.IsEmpty)
+                RememberChange(changeDoc, change.Value);
+
             // Пытаемся "занять" флаг: если уже 1 — значит кто-то внутри, выходим
             if (Interlocked.CompareExchange(ref _inUpdate, 1, 0) != 0)
             {
@@ -129,22 +219,28 @@ namespace Reinforcement
 
             try
             {
-                
                 lock (_lock)
                 {
                     Now = DateTime.Now;
+                    _hour = Now.Hour;
+
+                    // Счётчики элементов применяем ДО проверки троттлинга, иначе
+                    // «создатель» недосчитается объектов при частых изменениях.
+                    DrainPendingChange();
+
                     if ((Now - _pastDateProcessStat) < ThrottleWindow)
                     {
                         //по времени слишком частые друг за другом идущие изменения - не реагируем
                         return;
                     }
+                    _pastDateProcessStat = Now;
                     ProcessStat(explicitCommandName, commandType);
                 }
+
                 //запись статистики
                 if (Now - _pastDateFlush > _flushInterval)
                 {
                     Flush();
-                    
                 }
             }
             catch (Exception ex)
@@ -153,30 +249,160 @@ namespace Reinforcement
             }
             finally
             {
-               
                 Interlocked.Exchange(ref _inUpdate, 0);
             }
         }
 
-        public static DateTime Now = DateTime.Now;//для быстрого доступа к дате
+        // ============================================================================
+        //  ИЗМЕНЕНИЯ МОДЕЛИ (ElementChange)
+        // ============================================================================
 
-        
-        private static DateTime _pastDateProcessStat = DateTime.MinValue;
-        private static int _hour = 0;
-        private static DocStats _pastDocStat = null;
-        private static ViewStat _pastViewStat = null;
+        private static void RememberChange(Document doc, ElementChange change)
+        {
+            lock (_pendingLock)
+            {
+                if (_hasPendingChange && !ReferenceEquals(_pendingDoc, doc))
+                {
+                    // разные документы в одном пакете — не смешиваем, начинаем заново
+                    _pendingChange = change;
+                    _pendingDoc = doc;
+                    _hasPendingChange = true;
+                    return;
+                }
+                _pendingChange.Add(change);
+                _pendingDoc = doc;
+                _hasPendingChange = true;
+            }
+        }
 
-        
+        /// <summary>Переносит накопленные изменения модели в статистику документа.</summary>
+        private static void DrainPendingChange()
+        {
+            ElementChange change;
+            Document doc;
+            lock (_pendingLock)
+            {
+                if (!_hasPendingChange) return;
+                change = _pendingChange;
+                doc = _pendingDoc;
+                _pendingChange = new ElementChange();
+                _pendingDoc = null;
+                _hasPendingChange = false;
+            }
+            ApplyChange(doc, change);
+        }
+
+        private static void ApplyChange(Document doc, ElementChange change)
+        {
+            if (doc == null || change.IsEmpty) return;
+            try
+            {
+                DocStats docStat = GetOrCreateDocStat(doc, Now);
+                if (docStat == null) return;
+
+                docStat.ElementAdded += change.Added;
+                docStat.ElementDeleted += change.Deleted;
+                docStat.ElementModified += change.Modified;
+
+                if (change.AddedCategories != null && change.AddedCategories.Count > 0)
+                {
+                    foreach (var kv in change.AddedCategories)
+                    {
+                        int old;
+                        docStat.AddedCategories.TryGetValue(kv.Key, out old);
+                        docStat.AddedCategories[kv.Key] = old + kv.Value;
+                    }
+                    TrimAddedCategories(docStat.AddedCategories);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+            }
+        }
+
+        private const int MaxCategoryKeys = 40;
+        /// <summary>
+        /// Держим в словаре не больше 40 категорий, остальное — «прочее»:
+        /// иначе у активного пользователя файл растёт от одних категорий.
+        /// </summary>
+        private static void TrimAddedCategories(Dictionary<string, int> cats)
+        {
+            if (cats == null || cats.Count <= MaxCategoryKeys) return;
+
+            var ordered = cats.OrderByDescending(x => x.Value).ToList();
+            cats.Clear();
+            for (int i = 0; i < MaxCategoryKeys - 1; i++)
+                cats[ordered[i].Key] = ordered[i].Value;
+
+            int other = 0;
+            for (int i = MaxCategoryKeys - 1; i < ordered.Count; i++)
+                other += ordered[i].Value;
+            if (other > 0)
+            {
+                int old;
+                cats.TryGetValue("прочее", out old);
+                cats["прочее"] = old + other;
+            }
+        }
+
+        /// <summary>
+        /// Собирает ElementChange из аргументов DocumentChanged. Разбор по категориям
+        /// ограничен (MaxCategoryScan), чтобы не тормозить массовые операции.
+        /// </summary>
+        public static ElementChange BuildChange(Document doc,
+            ICollection<ElementId> added, ICollection<ElementId> deleted, ICollection<ElementId> modified)
+        {
+            var change = new ElementChange();
+            if (added != null) change.Added = added.Count;
+            if (deleted != null) change.Deleted = deleted.Count;
+            if (modified != null) change.Modified = modified.Count;
+
+            if (!CollectElementCategories || doc == null || added == null || added.Count == 0)
+                return change;
+            if (added.Count > MaxCategoryScan * 5) return change;   // массовая операция — не разбираем
+
+            Dictionary<string, int> cats = null;
+            int scanned = 0;
+            foreach (ElementId id in added)
+            {
+                if (scanned++ >= MaxCategoryScan) break;
+                string key = null;
+                try
+                {
+                    Element el = doc.GetElement(id);
+                    if (el != null && el.Category != null)
+                    {
+                        try { key = el.Category.BuiltInCategory.ToString(); }
+                        catch { key = el.Category.Name; }
+                    }
+                }
+                catch { }
+                if (string.IsNullOrEmpty(key)) key = "без категории";
+
+                if (cats == null) cats = new Dictionary<string, int>(StringComparer.Ordinal);
+                int v;
+                cats.TryGetValue(key, out v);
+                cats[key] = v + 1;
+            }
+            change.AddedCategories = cats;
+            return change;
+        }
+
+        // ============================================================================
+        //  ОСНОВНАЯ ОБРАБОТКА КОМАНДЫ
+        // ============================================================================
+
         private static void ProcessStat(string explicitCommandName, EDocStatsOptions commandType)
         {
-            _pastDateProcessStat = Now;
-            _hour = Now.Hour;
             //запись статистики
             string key = explicitCommandName ?? GetCallerName(commandType);
             if (string.IsNullOrEmpty(key))
             {
                 return;
             }
+            key = StatTaxonomy.Canonical(key);
+
             if (commandType == EDocStatsOptions.CloseRevit)
             {
                 //так как документ к тому времени бывает == null;
@@ -185,103 +411,142 @@ namespace Reinforcement
                     _pastDocStat.CloseRevit = true;
                     _pastDocStat.LastSeen = Now;
                 }
+                CloseSession(Now);
+                CloseViewVisit(Now);
                 return;
             }
-            // ActiveUIDocument == null — это штатная ситуация (между документами,
+            // ActiveUIDocument == null — штатная ситуация (между документами,
             // в событиях открытия/закрытия). Не считаем её ошибкой.
             if (!RevitAPI.IsInitialized) return;
             UIDocument uidoc = RevitAPI.UiApplication.ActiveUIDocument;
             if (uidoc == null) return;
             Document doc = uidoc.Document;
             if (doc == null) return;
-           
+            DocStats docStat = GetOrCreateDocStat(doc, Now);
+            if (docStat == null) return;
 
-            var dateDay = Now.Date;   // ← добавить
-            DocumentInfo documentInfo = RevitAPIDoc.GetDocumentInfo(doc);
+            ProcessWriterDocStat(docStat, key, commandType);//статистика всего документа для пользователя
+            ProcessWriterViewStat(docStat, doc, uidoc, key);//статистика по виду
+        }
 
-            // Несохранённый документ — ключа нет. Даём стабильный fallback-ключ,
-            // чтобы статистика по нему тоже велась (и не сливалась с другими).
-            string pathDoc = documentInfo.GetPathKey();
-           
-            
+        /// <summary>Находит (или создаёт) запись текущего дня и документа.</summary>
+        private static DocStats GetOrCreateDocStat(Document doc, DateTime now)
+        {
+            if (doc == null) return null;
 
-            //команды кликов
-            if (!_statElement.DictDateDocStats.TryGetValue(dateDay, out var docStats))
+            DocumentInfo info = RevitAPIDoc.GetDocumentInfo(doc);
+            if (info == null) return null;
+            string pathDoc = info.GetPathKey();
+            if (string.IsNullOrEmpty(pathDoc)) return null;
+
+            DateTime dateDay = now.Date;
+            Dictionary<string, DocStats> docStats;
+            if (!_statElement.DictDateDocStats.TryGetValue(dateDay, out docStats))
             {
                 docStats = new Dictionary<string, DocStats>();
                 _statElement.DictDateDocStats[dateDay] = docStats;
             }
-            if (!docStats.TryGetValue(pathDoc, out var docStat))
+
+            DocStats docStat;
+            if (!docStats.TryGetValue(pathDoc, out docStat))
             {
-                docStat = new DocStats();
+                docStat = new DocStats
+                {
+                    FirstSeen = now,
+                    Name = info.Name,
+                    Guid = info.ProjectUniqueId,
+                    CreationGUID = info.CreationGuid,
+                    Warnings = info.WarningsCount,
+                };
                 docStats[pathDoc] = docStat;
-
-                //заполняем даты открытия данной модели
-                docStat.FirstSeen = Now;
-
-                docStat.Name = documentInfo.Name;
-
-                docStat.Guid = documentInfo.ProjectUniqueId;
-                docStat.CreationGUID = documentInfo.CreationGuid;
-                docStat.Warnings = documentInfo.WarningsCount;
             }
 
-            ProcessWriterDocStat(docStat, key, commandType);//статистика всего документа для пользователя
-            ProcessWriterViewStat(docStat, doc, uidoc);//статистика по виду
-
+            return docStat;
         }
+
         private const int _secondsRazbrosTimeCommandMax = 20;
         private const double _kratProstoiTime = 3.0;//во сколько раз больше по времени между командами чтобы считать за простой
 
-        private static int pastComDoc = 0;//для расчета среднего времени 
         private static void ProcessWriterDocStat(DocStats docStat, string key, EDocStatsOptions commandType)
         {
             //запись характеристик документа
-
-            double stepTime = 0;//прибавка времени
-            if (_pastDocStat == docStat)
+            if (ReferenceEquals(_pastDocStat, docStat))
             {
-                stepTime = (Now - docStat.LastSeen).TotalSeconds;
-                docStat.TotalWorkSeconds += stepTime;
-                var asp = docStat.AverSecondsBetweenCommands;
-                //вообще надо чтобы от среднего квадратичного с 90% вероятностью квантилью не отличалось время
-                if(Math.Abs(stepTime-asp)< _secondsRazbrosTimeCommandMax)
+                double stepTime = (Now - docStat.LastSeen).TotalSeconds;
+                if (stepTime < 0)
                 {
-                    if (asp == 0)
-                    {
-                        docStat.AverSecondsBetweenCommands = stepTime; 
-                        pastComDoc = 0;
-                    }
-                    else
-                    {
-                        docStat.AverSecondsBetweenCommands = (stepTime + asp* pastComDoc) / (pastComDoc+1);
-                        pastComDoc++;
-                    }
+                    stepTime = 0;
                 }
-                else if(stepTime> _kratProstoiTime * docStat.AverSecondsBetweenCommands)
+
+                if (stepTime > MaxGapSeconds)
                 {
-                    //вообще правильнее простой учитывать если и вид один и тот же, но не факт, после обеда можем сначала вид сменить затем команду сделать
+                    // Долгая пауза: это не работа, а простой. Сеанс закрываем —
+                    // иначе «сеанс» растянется на обед и на ночь.
                     docStat.TotalProstoiSeconds += stepTime;
+                    CloseSession(Now);
+                    StartSession(docStat, Now);
+                }
+                else
+                {
+                    double asp = docStat.AverSecondsBetweenCommands;
+                    bool pause = asp > 0 && stepTime > _kratProstoiTime * asp;
+                    bool firstMeasurement = asp <= 0;
+
+                    if (pause || (firstMeasurement && stepTime > _kratProstoiTime * 60))
+                        docStat.TotalProstoiSeconds += stepTime;   // пауза, но сеанс не бросаем
+                    else
+                        docStat.TotalWorkSeconds += stepTime;
+
+                    if (firstMeasurement)
+                    {
+                        // самое первое измерение по документу
+                        docStat.AverSecondsBetweenCommands = stepTime;
+                        docStat.CountAverOps = 1;
+                    }
+                    else if (!pause && stepTime < asp + _secondsRazbrosTimeCommandMax &&
+                             docStat.CountAverOps < int.MaxValue)
+                    {
+                        // Среднее обновляем только по «нормальным» интервалам:
+                        // выбросы (переключился на почту, ушёл на обед) его не портят.
+                        int n = docStat.CountAverOps;
+                        docStat.AverSecondsBetweenCommands = (asp * n + stepTime) / (n + 1);
+                        docStat.CountAverOps = n + 1;
+                    }
                 }
             }
             else
             {
-                _pastViewStat=null;//на всякий случай сбрасываем вид, а то вдруг у нас id совпали??
+                // другой документ/день — новый сеанс
+                CloseSession(Now);
+                _pastViewStat = null;//сбрасываем вид: в другом документе свои виды
                 _pastDocStat = docStat;
                 docStat.CountActiveDoc++;
-                pastComDoc = 0;
+                StartSession(docStat, Now);
             }
 
             //всегда может оказаться последним сеансом
             docStat.LastSeen = Now;
             docStat.TotalOps++;                                   // ← общий счётчик действий
+            _sessionOps++;
 
-            docStat.CommandHits.TryGetValue(key, out var cmdHits);
+            if (string.IsNullOrEmpty(docStat.FirstCommand)) docStat.FirstCommand = key;
+            docStat.LastCommand = key;
+
+            EStatActivity activity = StatTaxonomy.Classify(key);
+            string actKey = activity.ToString();
+            int actHits;
+            docStat.ActivityHits.TryGetValue(actKey, out actHits);
+            docStat.ActivityHits[actKey] = actHits + 1;
+
+            // разрез по именам команд
+            int cmdHits;
+            docStat.CommandHits.TryGetValue(key, out cmdHits);
             docStat.CommandHits[key] = cmdHits + 1;
 
-            docStat.CommandHitsHours.TryGetValue(_hour, out var cmdHitsH);
-            docStat.CommandHitsHours[_hour] = (cmdHitsH.cliks + 1, cmdHitsH.time + stepTime);//почасовая характеристика для оценки
-
+            //почасовая характеристика для оценки
+            (int cliks, double time) cmdHitsH;
+            docStat.CommandHitsHours.TryGetValue(_hour, out cmdHitsH);
+            docStat.CommandHitsHours[_hour] = (cmdHitsH.cliks + 1, cmdHitsH.time);
 
             if (commandType != 0)
             {
@@ -291,7 +556,6 @@ namespace Reinforcement
                         docStat.SaveCount++;
                         docStat.LastSaveSeconds = App.secondSaveModel;
                         docStat.LastSave = DateTime.Now;
-
                         break;
                     case (EDocStatsOptions.Sync):
                         docStat.SyncCount++;
@@ -307,81 +571,216 @@ namespace Reinforcement
                 }
             }
         }
+
+        // ============================================================================
+        //  СЕАНСЫ
+        // ============================================================================
+
+        private static void StartSession(DocStats docStat, DateTime now)
+        {
+            _sessionDocStat = docStat;
+            _sessionStart = now;
+            _sessionLast = now;
+            _sessionOps = 0;
+        }
+        private static void CloseSession(DateTime now)
+        {
+            if (_sessionDocStat == null) return;
+
+            double seconds = (now - _sessionStart).TotalSeconds;
+            if (seconds < 0) seconds = 0;
+
+            _sessionDocStat.SessionCount++;
+            if (_sessionOps < EmptySessionOps) _sessionDocStat.EmptySessionCount++;
+            else if (_sessionOps < ShortSessionOps) _sessionDocStat.ShortSessionCount++;
+
+            _sessionDocStat.TotalSessionSeconds += seconds;
+            if (seconds > _sessionDocStat.MaxSessionSeconds)
+                _sessionDocStat.MaxSessionSeconds = seconds;
+
+            _sessionDocStat = null;
+            _sessionOps = 0;
+        }
+
+        // ============================================================================
+        //  СТАТИСТИКА ПО ВИДУ
+        // ============================================================================
+
         private const string None = "None";
-        private static void ProcessWriterViewStat(DocStats docStat, Document doc, UIDocument uiDoc)
+
+        private static void ProcessWriterViewStat(DocStats docStat, Document doc, UIDocument uiDoc, string key)
         {
             //запись характеристик вида
+            View activeView = uiDoc.ActiveView;
+            if (activeView == null) return;
 
-           View activeView = uiDoc.ActiveView;
-
-            string viewName = None;
-
-            if (activeView != null && !string.IsNullOrEmpty(activeView.Name))
-            {
-                viewName = activeView.Name;
-            }
-            else
-            {
-                return;
-            }
+            string viewName = activeView.Name;
+            if (string.IsNullOrEmpty(viewName)) viewName = None;
 
             //добавка активного вида для статистики оч полезно знать сколько времени надо для создания вида и тд
             if (!docStat.ActiveViews.TryGetValue(viewName, out var viewData) || viewData == null)
             {
-                ElementId viewId = activeView.Id;
-                int ViewId = (int)viewId.Value;
+                int viewIntId;
+                try { viewIntId = (int)activeView.Id.Value; } catch { viewIntId = 0; }
                 viewData = new ViewStat
                 {
                     NameView = viewName,
-                    ViewId = ViewId,
+                    ViewId = viewIntId,
                     FirstSeen = Now,
                     LastSeen = Now,
-
                 };
                 docStat.ActiveViews[viewName] = viewData;
             }
 
+            // Если событие ViewActivated НЕ подключено — считаем переключения здесь,
+            // по разнице активного вида между двумя командами. Это та же методика,
+            // по которой собраны все прошлые данные, поэтому сравнение остаётся корректным.
+            // Минус: переключение без последующего изменения модели не попадёт в счётчик.
+            if (!_viewEventActive)
+            {
+                if (!ReferenceEquals(_pastViewStat, viewData))
+                {
+                    viewData.CountActiveView++;
+                    _pastViewStat = viewData;
+                }
+                else if (viewData.LastSeen != default(DateTime))
+                {
+                    double step = (Now - viewData.LastSeen).TotalSeconds;
+                    if (step > 0 && step <= MaxGapSeconds)
+                    {
+                        viewData.TotalWorkSeconds += step;
+                        if (step > viewData.MaxVisitSeconds) viewData.MaxVisitSeconds = step;
+                    }
+                }
+            }
+
             viewData.TotalOps++;
-            double stepTime = 0;
-            if (_pastViewStat == viewData)
-            {
-                stepTime = (Now - _pastViewStat.LastSeen).TotalSeconds;
-                viewData.TotalWorkSeconds += stepTime;
-
-            }
-            else
-            {
-                _pastViewStat = viewData;
-                viewData.CountActiveView++;//переход в активный вид
-            }
-            viewData.CommandHitsHours.TryGetValue(_hour, out var cmdHitsH);
-            viewData.CommandHitsHours[_hour] = (cmdHitsH.cliks + 1, cmdHitsH.time + stepTime);//почасовая характеристика для оценки
-
             viewData.LastSeen = Now;
-            
 
-            //попытка найти активный лист
-            if (string.IsNullOrEmpty(viewData.NameSheet) || viewData.NameSheet == None)
+            (int cliks, double time) cmdHitsH;
+            viewData.CommandHitsHours.TryGetValue(_hour, out cmdHitsH);
+            viewData.CommandHitsHours[_hour] = (cmdHitsH.cliks + 1, cmdHitsH.time);
+
+            // Привязка вида к листу — один раз на вид, а не на каждое действие.
+            if (!viewData.SheetLookupTried)
             {
-                //попытка найти лист
+                viewData.SheetLookupTried = true;
+                TryBindViewToSheet(viewData, activeView, doc);
+            }
+        }
+
+        /// <summary>
+        /// ОПЦИОНАЛЬНО: точные визиты на вид. Вызывать из подписки на
+        /// UIApplication.ViewActivated, если нужна настоящая длительность визита.
+        /// Пока подписки нет — метод не вызывается и ничего не стоит.
+        /// При первом вызове счётчики переключений переходят на этот источник,
+        /// и оценка по командам отключается, чтобы не было двойного счёта.
+        /// </summary>
+        public static void OnViewActivated(Document doc, View view)
+        {
+            if (!SborStat || doc == null || view == null) return;
+
+            try
+            {
+                DateTime now = DateTime.Now;
+                if ((now - _pastViewActivate) < ViewThrottleWindow) return;
+                if (ReferenceEquals(doc, _viewDoc) && view.Id == _viewId)
+                {
+                    // тот же вид (событие приходит и на диалоги/перерисовки)
+                    _pastViewActivate = now;
+                    if (_viewStat != null && now > _viewStat.LastSeen) _viewStat.LastSeen = now;
+                    return;
+                }
+                _pastViewActivate = now;
+                _viewEventActive = true;
+
+                DocStats docStat;
+                lock (_lock)
+                {
+                    docStat = GetOrCreateDocStat(doc, now);
+                }
+                if (docStat == null) return;
+
+                string viewName = string.IsNullOrEmpty(view.Name) ? None : view.Name;
+
+                lock (_lock)
+                {
+                    // 1. Закрываем предыдущий визит
+                    CloseViewVisit(now);
+
+                    // 2. Открываем новый
+                    ViewStat viewStat;
+                    if (!docStat.ActiveViews.TryGetValue(viewName, out viewStat) || viewStat == null)
+                    {
+                        int viewIntId;
+                        try { viewIntId = (int)view.Id.Value; } catch { viewIntId = 0; }
+                        viewStat = new ViewStat
+                        {
+                            NameView = viewName,
+                            ViewId = viewIntId,
+                            FirstSeen = now,
+                            LastSeen = now,
+                        };
+                        docStat.ActiveViews[viewName] = viewStat;
+                    }
+
+                    viewStat.CountActiveView++;
+                    viewStat.LastSeen = now;
+                    _viewStat = viewStat;
+                    _viewDocStat = docStat;
+                    _viewDoc = doc;
+                    _viewId = view.Id;
+                    _viewVisitStart = now;
+                }
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+            }
+        }
+
+        private static void CloseViewVisit(DateTime now)
+        {
+            if (_viewStat == null || _viewDocStat == null) return;
+
+            double seconds = (now - _viewVisitStart).TotalSeconds;
+            if (seconds < 0) seconds = 0;
+            if (seconds > MaxViewVisitSeconds) seconds = MaxViewVisitSeconds;
+
+            _viewStat.TotalWorkSeconds += seconds;
+            if (seconds > _viewStat.MaxVisitSeconds) _viewStat.MaxVisitSeconds = seconds;
+            if (seconds < ShortViewVisitSeconds) _viewStat.VisitsShort++;
+            else if (seconds > LongViewVisitSeconds) _viewStat.VisitsLong++;
+
+            if (seconds < ShortViewVisitSeconds) _viewDocStat.ViewVisitShort++;
+            else if (seconds > LongViewVisitSeconds) _viewDocStat.ViewVisitLong++;
+            if (seconds > _viewDocStat.MaxViewVisitSeconds)
+                _viewDocStat.MaxViewVisitSeconds = seconds;
+
+            _viewStat = null;
+            _viewDocStat = null;
+        }
+
+        /// <summary>
+        /// Пытается понять, на каком листе размещён вид. Дорогой перебор Viewport'ов
+        /// выполняется ровно один раз для вида.
+        /// </summary>
+        private static void TryBindViewToSheet(ViewStat viewData, View activeView, Document doc)
+        {
+            if (!string.IsNullOrEmpty(viewData.NameSheet) && viewData.NameSheet != None) return;
+
+            try
+            {
                 string sheetName = None;
                 string sheetNum = None;
                 int sheetId = 0;
-                // 1. Активный вид — сам лист
-                if (activeView is ViewSheet sheet)
-                {
-                    if (!string.IsNullOrEmpty(sheet.Name))
-                    {
-                        sheetName = sheet.Name;
-                    }
-                    if (!string.IsNullOrEmpty(sheet.SheetNumber))
-                    {
-                        sheetNum = sheet.SheetNumber;
-                    }
-                    //попытка id установить 
-                    ElementId viewId = activeView.Id;
-                    sheetId = (int)viewId.Value;
 
+                ViewSheet sheet = activeView as ViewSheet;
+                if (sheet != null)
+                {
+                    if (!string.IsNullOrEmpty(sheet.Name)) sheetName = sheet.Name;
+                    if (!string.IsNullOrEmpty(sheet.SheetNumber)) sheetNum = sheet.SheetNumber;
+                    sheetId = (int)activeView.Id.Value;
                 }
                 else
                 {
@@ -389,119 +788,161 @@ namespace Reinforcement
                     if (param != null && param.HasValue)
                     {
                         string n = param.AsString();
-                        if (!string.IsNullOrEmpty(n))
+                        if (!string.IsNullOrEmpty(n)) sheetName = n;
+
+                        var numParam = activeView.get_Parameter(BuiltInParameter.VIEWPORT_SHEET_NUMBER);
+                        if (numParam != null && numParam.HasValue)
                         {
-                            sheetName = n;
+                            string num = numParam.AsString();
+                            if (!string.IsNullOrEmpty(num)) sheetNum = num;
+                        }
 
-                            // дополнительно достаём номер листа через VIEWPORT_SHEET_NUMBER
-                            string num = null;
-                            var numParam = activeView.get_Parameter(BuiltInParameter.VIEWPORT_SHEET_NUMBER);
+                        Viewport vp = new FilteredElementCollector(doc)
+                            .OfClass(typeof(Viewport))
+                            .Cast<Viewport>()
+                            .FirstOrDefault(v => v.ViewId == activeView.Id);
 
-                            //как id sheet достать??
-                            ElementId viewId = activeView.Id;
-                            sheetId = (int)viewId.Value;
+                        if (vp != null)
+                        {
+                            ElementId sheetElemId = vp.SheetId;
+                            sheetId = (int)sheetElemId.Value;
 
-                            if (numParam != null && numParam.HasValue)
-                                num = numParam.AsString();
-                            if (!string.IsNullOrEmpty(num))
+                            ViewSheet owner = doc.GetElement(sheetElemId) as ViewSheet;
+                            if (owner != null)
                             {
-                                sheetNum = num;
+                                if (!string.IsNullOrEmpty(owner.Name)) sheetName = owner.Name;
+                                if (!string.IsNullOrEmpty(owner.SheetNumber)) sheetNum = owner.SheetNumber;
                             }
-
-                            // Пытаемся найти Viewport, через который вид размещён на листе
-                            Viewport vp = new FilteredElementCollector(doc)
-                                .OfClass(typeof(Viewport))
-                                .Cast<Viewport>()
-                                .FirstOrDefault(v => v.ViewId == activeView.Id);
-
-                            if (vp != null)
-                            {
-                                ElementId sheetElemId = vp.SheetId;
-                                sheetId = (int)sheetElemId.Value;
-
-                                // Имя и номер листа можно взять прямо из листа, а не из параметров вида
-                                ViewSheet Sheet = doc.GetElement(sheetElemId) as ViewSheet;
-                                if (Sheet != null)
-                                {
-                                    if (!string.IsNullOrEmpty(Sheet.Name))
-                                        sheetName = Sheet.Name;
-                                    if (!string.IsNullOrEmpty(Sheet.SheetNumber))
-                                        sheetNum = Sheet.SheetNumber;
-                                }
-                            }
-
+                        }
+                        else
+                        {
+                            sheetId = (int)activeView.Id.Value;
                         }
                     }
                 }
 
                 if (!string.IsNullOrEmpty(sheetName) && sheetName != None)
                 {
-                    viewData.DateInSheet = Now;//первое размещение на листе
-                                               //записываем
+                    viewData.DateInSheet = Now;
                     viewData.NumSheet = sheetNum;
                     viewData.NameSheet = sheetName;
                     viewData.IdSheet = sheetId;
                 }
             }
-
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+            }
         }
 
+        // ============================================================================
+        //  ЗАПИСЬ
+        // ============================================================================
 
-
-        
-
-        private static DateTime _pastDateFlush = DateTime.MinValue;
-        private static readonly TimeSpan _flushInterval = TimeSpan.FromHours(3.5);
-        private static int _inFlush;
+        /// <summary>
+        /// Записывает накопленное на диск. Сам ввод-вывод выполняется ВНЕ lock,
+        /// поэтому интерфейс Revit не ждёт диск. При неудаче данные возвращаются в буфер.
+        /// </summary>
         public static void Flush()
         {
             //при закрытии ревита эта команда вызывается напрямую
-            
-            
-            InitializationWriteAndRead();
-            if (writeAndRead == null) { AppErrors.LogError(new Exception("InitializationWriteAndRead()")); return; }
-            bool ok;
-            lock (_lock)
+            if (Interlocked.CompareExchange(ref _inFlush, 1, 0) != 0) return;
+            try
             {
-                _pastDateFlush = DateTime.Now;//пусть будет тут, чтобы повторно часто не вызываться при неудачи
-                ok = writeAndRead.Flush(_statElement);
-                if (ok)
+                InitializationWriteAndRead();
+                if (writeAndRead == null) { AppErrors.LogError(new Exception("InitializationWriteAndRead()")); return; }
+
+                StatElement snapshot;
+                lock (_lock)
                 {
+                    Now = DateTime.Now;      // дата могла смениться, пока данные копились
+                    DrainPendingChange();
+                    CloseSession(Now);
+                    CloseViewVisit(Now);
+
+                    _pastDateFlush = DateTime.Now;
+                    if (_statElement.Count() == 0) return;
+
+                    snapshot = _statElement;
                     _statElement = new StatElement();
+
                     _pastDocStat = null;
                     _pastViewStat = null;
                 }
 
-                UpdaterCheck.GetResult();
-            }
-            if (!ok) { /* лог */ }
+                bool ok = writeAndRead.Flush(snapshot);
+                if (ok)
+                {
+                    _statElement.WriteStats.Add(writeAndRead.LastSerializeMs, writeAndRead.LastIoMs);
+                }
+                else
+                {
+                    // запись не удалась — возвращаем данные в буфер, чтобы не потерять
+                    lock (_lock)
+                    {
+                        _statElement.Merge(snapshot);
+                    }
+                }
 
-            //так же ошибки выгружаем
-            AppErrors.FlushErrorsToLog();
+                UpdaterCheck.GetResult();
+
+                // ошибки тоже выгружаем
+                AppErrors.FlushErrorsToLog();
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _inFlush, 0);
+            }
         }
 
-        
-       
-       
+        // ============================================================================
+        //  ОПРЕДЕЛЕНИЕ ИМЕНИ КОМАНДЫ
+        // ============================================================================
 
+        /// <summary>
+        /// Пытается определить, кто вызвал Update, по стеку.
+        /// Идём по кадрам и ищем первый «наш» тип: жёсткий frames[4] возвращал null
+        /// при другой вложенности, и действие молча терялось.
+        /// </summary>
         private static string GetCallerName(EDocStatsOptions commandType)
         {
-            // 0 — GetCallerName, 1 — Update, 2 — вызывающий команду
-            var st = new StackTrace(false);
-            var frames = st.GetFrames();
-            if (frames == null || frames.Length < 5)
-                return null;
-           
-            var caller = frames[4].GetMethod();
-            var typeName = caller?.DeclaringType?.Name;
-            var methodName = caller?.Name;
-            if (string.IsNullOrEmpty(typeName))
-                return null;
+            try
+            {
+                var st = new StackTrace(false);
+                var frames = st.GetFrames();
+                if (frames == null) return null;
 
-            return $"{typeName}.{methodName}";
+                for (int i = 2; i < frames.Length; i++)   // 0..1 — сам StatUsers
+                {
+                    var method = frames[i].GetMethod();
+                    if (method == null || method.DeclaringType == null) continue;
+
+                    Type type = method.DeclaringType;
+                    string ns = type.Namespace ?? string.Empty;
+                    if (!ns.StartsWith("Reinforcement", StringComparison.Ordinal)) continue;
+                    if (type == typeof(StatUsers)) continue;
+                    if (method.Name.StartsWith("<", StringComparison.Ordinal)) continue;  // лямбда
+
+                    return type.Name + "." + method.Name;
+                }
+
+                // Резерв: историческое поведение (frames[3]/[4]).
+                for (int i = 3; i <= 4 && i < frames.Length; i++)
+                {
+                    var method = frames[i].GetMethod();
+                    if (method != null && method.DeclaringType != null)
+                        return method.DeclaringType.Name + "." + method.Name;
+                }
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+            }
+            return null;
         }
-       
-
-
     }
 }

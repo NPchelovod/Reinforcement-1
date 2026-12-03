@@ -322,6 +322,7 @@
       <DependentUpon>StairParametersWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="KR_vstavka\VstavkaAnyElement.cs" />
+    <Compile Include="Opcii\5_0_StatTaxonomy.cs" />
     <Compile Include="Opcii\5_1_Statist.cs" />
     <Compile Include="Opcii\5_2_PasswordForm.cs">
       <SubType>Form</SubType>
@@ -331,6 +332,7 @@
     </Compile>
     <Compile Include="Opcii\5_4_StatLoad.cs" />
     <Compile Include="Opcii\5_5_StatLoad.cs" />
+    <Compile Include="Opcii\5_7_StatNominations.cs" />
     <Compile Include="Opcii\ErrorAdminWindow.xaml.cs">
       <DependentUpon>ErrorAdminWindow.xaml</DependentUpon>
     </Compile>

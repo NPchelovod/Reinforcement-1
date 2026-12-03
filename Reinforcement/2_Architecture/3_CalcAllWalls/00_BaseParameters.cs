@@ -64,19 +64,19 @@ namespace Reinforcement
         Wall_Doors_Ids,
         Wall_Doors_L_Average_m,//средняя длина двери среди всех дверей стены
         Wall_Doors_H_Average_m,//средняя высота двери среди всех дверей стены
-
+        Wall_Doors_AreaM2,
         //Параметры окон в стене
         Wall_Window_Count,
         Wall_Window_Ids,
         Wall_Window_L_Average_m,//средняя длина двери среди всех дверей стены
         Wall_Window_H_Average_m,//средняя высота двери среди всех дверей стены
-
+        Wall_Window_AreaM2,
         // параметры витражай
         Wall_Vitrage_Count,
         Wall_Vitrage_Ids,
         Wall_Vitrage_L_Average_m,//средняя длина двери среди всех дверей стены
         Wall_Vitrage_H_Average_m,//средняя высота двери среди всех дверей стены
-
+        Wall_Vitrage_AreaM2,
         //Тип стены
         WallType_Id,
         WallType_LayersCount,
@@ -87,6 +87,20 @@ namespace Reinforcement
         Wall_Insulation_OutSideWallName, //по имени bool =true если стена наружная
         Wall_Insulation_OutSideWallContur,
         Wall_Insulation_LengthM,
+
+        Wall_Insulation_Line1,
+        Wall_Insulation_Line2,
+        Wall_Insulation_Line3,
+        Wall_Insulation_Line4,
+        Wall_Insulation_Line5,
+        Wall_Insulation_Line6,
+        Wall_Insulation_Line7,
+        Wall_Insulation_Line8,
+        Wall_Insulation_Line9,
+        Wall_Insulation_Line10,
+        Wall_Insulation_Line11,
+        Wall_Insulation_Line12,
+
         //Wall_LayersCount,//колво слоев у стены
         //Уровень
         //Wall_Level_Name,

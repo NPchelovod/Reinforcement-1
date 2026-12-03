@@ -21,21 +21,26 @@ namespace Reinforcement
         DateTime DateEnd();
 
         int Count();
-        
+
     }
 
     public class WriteAndRead<T> where T : class, IJsonStorable<T>, new()
     {
-        
+
         public string FileName;//основное имя файла .json!
         public string FileNameWithoutExtension => Path.GetFileNameWithoutExtension(FileName);
         public string FolderPath;//основная папка
         public string FolderPathTemp;//временная папка
-        
-        
+
+
         public string RelativeFolderHistory = "_history";
 
-        public WriteAndRead(string folderPath,string folderPathTemp, string fileName)
+        /// <summary>Сколько длилась последняя сериализация в JSON (мс) — для WritePerfStats.</summary>
+        public double LastSerializeMs { get; private set; }
+        /// <summary>Сколько длилась последняя запись/подмена файла (мс).</summary>
+        public double LastIoMs { get; private set; }
+
+        public WriteAndRead(string folderPath, string folderPathTemp, string fileName)
         {
             FolderPath = folderPath;
             FolderPathTemp = folderPathTemp;
@@ -43,16 +48,16 @@ namespace Reinforcement
 
         }
 
-       
 
-        
+
+
         public string HistoryName(DateTime from, DateTime to, string rizon, int i)
         {
             //имя для записи в историю
-            string hn=$"{FileNameWithoutExtension}_" +
+            string hn = $"{FileNameWithoutExtension}_" +
                                      $"{from.Year}_{from.Month}_{from.Day}To" +
                                      $"{to.Year}_{to.Month}_{to.Day}_{rizon}";
-            if(i>0)
+            if (i > 0)
             {
                 hn += $"_{i}";
             }
@@ -60,15 +65,16 @@ namespace Reinforcement
             return hn;
         }
 
-        
 
-        public string GetFileName(string path)=> Path.Combine(path, FileName);
+
+        public string GetFileName(string path) => Path.Combine(path, FileName);
         //public string GetPathHistory(string path) => Path.Combine(path, FileName);
 
-        private  int _inFlush;
-        private  readonly object _lock = new object();
+        private int _inFlush;
+        private readonly object _lock = new object();
         public bool Flush(T sc)
         {
+            if (sc == null) return false;
             //при закрытии ревита эта команда вызывается напрямую
             if (Interlocked.CompareExchange(ref _inFlush, 1, 0) != 0)
             {
@@ -76,7 +82,7 @@ namespace Reinforcement
             }
             try
             {
-               
+
                 lock (_lock)
                 {
                     if (sc.Count() == 0) { return false; }//пустой значит
@@ -98,13 +104,13 @@ namespace Reinforcement
                     }
 
                     T pastT2 = null;
-                    
+
                     string filepath2 = GetFileName(FolderPathTemp);
                     if (!string.Equals(Path.GetFullPath(FolderPath), Path.GetFullPath(FolderPathTemp),
                    StringComparison.OrdinalIgnoreCase) && FastDirectoryChecker.DirectoryExistsFast(FolderPathTemp))
                     {
                         //возможно в temp есть файл когда диск основной был недоступен, надо его прочитать, и удалить
-                        
+
                         pastT2 = ReadFileAndControlSize(filepath2, FolderPathTemp);
 
                         if (pastT2 != null)
@@ -147,12 +153,12 @@ namespace Reinforcement
                         return false;
                     }
                 }
-                
+
 
             }
             catch (Exception ex)
             {
-                AppErrors.LogError(ex); return false; 
+                AppErrors.LogError(ex); return false;
             }
             finally
             {
@@ -166,16 +172,19 @@ namespace Reinforcement
             {
                 Directory.CreateDirectory(folder);//если создана - не создастся
                 if (!Directory.Exists(folder)) { return false; }
+
+                // --- 1. Сериализация: замеряем отдельно ---
+                var sw = Stopwatch.StartNew();
                 string json = JsonSerializer.Serialize(sc, RevitAPI.Options);
+                LastSerializeMs = sw.Elapsed.TotalMilliseconds;
 
                 // Пишем во временный файл рядом с целевым (в той же папке —
                 // это важно: File.Replace/File.Move работают атомарно только
                 // в пределах одного тома)
                 string tmp = filePath + ".tmp";
-                // --- 2. Замер I/O ---
-               
 
-                // 2. Потом пишем новый
+                // --- 2. Ввод-вывод: замеряем отдельно ---
+                sw.Restart();
                 File.WriteAllText(tmp, json);
                 try
                 {
@@ -185,6 +194,8 @@ namespace Reinforcement
                 {
                     File.Move(tmp, filePath);  // файла не было — просто переносим
                 }
+                LastIoMs = sw.Elapsed.TotalMilliseconds;
+                sw.Stop();
             }
             catch (Exception ex)
             {
@@ -192,7 +203,7 @@ namespace Reinforcement
                 return false;
             }
             return true;
-            
+
         }
 
         private const long maxFileSizeBytes = 5L * 1024 * 1024;   // 5 МБ
@@ -207,11 +218,11 @@ namespace Reinforcement
                     return null;
                 }
                 DateTime NowDay = DateTime.Now.Date;//обрезанная дата
-                                                           //првоерка размера до парсига
+                                                    //првоерка размера до парсига
                 long sizeBytes = new FileInfo(path).Length;
                 if (sizeBytes > hardFileSizeBytes)
                 {
-                    
+
                     MoveToHistory(path, folder, NowDay, NowDay, "hardSize");
                     return null;
 
@@ -236,7 +247,7 @@ namespace Reinforcement
                 {
                     DateTime from = data.DateStart();
                     DateTime to = data.DateEnd();
-                    if(from==DateTime.MinValue)
+                    if (from == DateTime.MinValue)
                     {
                         from = NowDay;
                     }
@@ -244,7 +255,7 @@ namespace Reinforcement
                     {
                         to = NowDay;
                     }
-                    
+
                     MoveToHistory(path, folder, from, to, "maxSize");
                     return null;
                 }
@@ -262,7 +273,7 @@ namespace Reinforcement
         }
         private bool MoveToHistory(string filePath, string folder, DateTime from, DateTime to, string rizon)
         {
-            
+
             string historyFolder = Path.Combine(folder, RelativeFolderHistory);
             try
             {
@@ -286,7 +297,7 @@ namespace Reinforcement
                 return false;
             }
         }
-        
+
     }
     public static class FastDirectoryChecker
     {

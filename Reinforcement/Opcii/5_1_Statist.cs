@@ -24,7 +24,8 @@ namespace Reinforcement
         Summary,    // общая сводка
         ByUsers,    // по пользователям
         ByFiles,    // по файлам
-        ByDays      // по дням
+        ByDays,     // по дням
+        Nominations // номинации: создатель, копирователь, рассеянный, наблюдатель…
     }
     [Transaction(TransactionMode.Manual)]
     public class Statist : IExternalCommand
@@ -44,7 +45,7 @@ namespace Reinforcement
                     return Result.Cancelled;
                 }
 
-                
+
                 var SettingsWindow = new StatistWindow();
                 //Фикс — обязательно задавать Owner через HWND Revit:
                 var helper = new System.Windows.Interop.WindowInteropHelper(SettingsWindow);
@@ -55,17 +56,17 @@ namespace Reinforcement
                     return Result.Cancelled;
                 }
             }
-            catch (Exception ex) 
+            catch (Exception ex)
             {
-               AppErrors.LogError(ex);
+                AppErrors.LogError(ex);
             }
 
             return Result.Succeeded;
         }
 
-       
 
-        
+
+
     }
     internal class RevitWindowHandle : System.Windows.Forms.IWin32Window
     {

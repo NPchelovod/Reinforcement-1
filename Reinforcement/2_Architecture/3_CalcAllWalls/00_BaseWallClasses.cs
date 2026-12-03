@@ -372,13 +372,16 @@ namespace Reinforcement
 
                 new ExportElement("Стена окна, колво", winds.Count,data, EValuesExportData.Wall_Window_Count),
                   new ExportElement("Стена окна, Id", string.Join(",", winds.Select(x => x.Id)),data, EValuesExportData.Wall_Window_Ids),
+                  new ExportElement("Стена окна площадь, м2", winds.Select(x => x.AreaM2).Sum(),data, EValuesExportData.Wall_Window_AreaM2),
+
 
                 new ExportElement("Стена двери, колво", doors.Count,data,EValuesExportData.Wall_Doors_Count),
                 new ExportElement("Стена двери, Id", string.Join(",", doors.Select(x => x.Id)),data, EValuesExportData.Wall_Doors_Ids),
+                 new ExportElement("Стена двери площадь, м2", doors.Select(x => x.AreaM2).Sum(),data, EValuesExportData.Wall_Doors_AreaM2),
 
                 new ExportElement("Стена витражи, колво", vitrage.Count,data,EValuesExportData.Wall_Vitrage_Count),
                 new ExportElement("Стена витражи, Id", string.Join(",", vitrage.Select(x => x.Id)),data, EValuesExportData.Wall_Vitrage_Count),
-
+                 new ExportElement("Стена витражи площадь, м2",vitrage.Select(x => x.AreaM2).Sum(),data, EValuesExportData.Wall_Vitrage_AreaM2),
 
                 new ExportElement("Стена окно, средняя высота, м",
                     winds.Select(x => x.HeightM).DefaultIfEmpty(0).Average(), data,EValuesExportData.Wall_Window_H_Average_m),
@@ -700,6 +703,8 @@ namespace Reinforcement
                 EValuesExportData.Wall_Id, EValuesExportData.Wall_Name, EValuesExportData.Wall_EWallTypes ,
                  EValuesExportData.Level_Name,EValuesExportData.Level_Elevation,
                 EValuesExportData.Wall_Length_m, EValuesExportData.Wall_Width_m, EValuesExportData.Wall_Height_m,EValuesExportData.Wall_DoorsAndWindows_Count,
+                EValuesExportData.Wall_Doors_AreaM2, EValuesExportData.Wall_Window_AreaM2,
+                EValuesExportData.Wall_Vitrage_AreaM2,
             });
 
 
@@ -714,11 +719,30 @@ namespace Reinforcement
 
             //линейные элементы
             var lineEl = ECWall.ECDoorOrWindows.SelectMany(x=>x.ECLineElements).OrderBy(x=>x.ELineElement).ToList();
+            
+            PlaceElement(data, lineEl);
             GenerateLineEl(data, lineEl);
             _exportElements = data;
             return data;
         }
+        /// <summary>
+        /// плоский элемент самой стены
+        /// </summary>
+        /// <param name="data"></param>
+        /// <param name="eCLineElements"></param>
+        private void PlaceElement(List<ExportElement> data, List<ECLineElement> eCLineElements)
+        {
+            //плоский элемент стены
+            if (LengthInsideM <= 0) {  return; }
+            string nameWall = ECWall.EWallTypes.ToString() + (int)Math.Round(ECWall.WidthM*1000);
+            data.Add(new ExportElement($"{nameWall}", LengthInsideM, data));
+        }
 
+        /// <summary>
+        /// отливы и тд окон...
+        /// </summary>
+        /// <param name="data"></param>
+        /// <param name="eCLineElements"></param>
         private void GenerateLineEl(List<ExportElement> data, List<ECLineElement> eCLineElements)
         {
             var dictWriter = new Dictionary<ELineElement, double>();
@@ -736,7 +760,7 @@ namespace Reinforcement
                 {
                     int num = (int)type;
                    
-                    data.Add(new ExportElement($"Линейный эл {num}", val, data));
+                    data.Add(new ExportElement($"Линейный эл {num}", val, data, InsulationsWalls.ToExportData(type)));
                 }
             }
         }
@@ -810,14 +834,21 @@ namespace Reinforcement
     /// </summary>
     public class ECLineElement
     {
+
         public ELineElement ELineElement;
         public ECDoorOrWindow ECDoorOrWindow;
         public double LengthM;
+
+        /// <summary>
+        /// для сопоставления с переменной
+        /// </summary>
+        public EValuesExportData EValuesExportData;
         public ECLineElement(ELineElement eLineElement, ECDoorOrWindow eCDoorOrWindow, double lengthM)
         {
             ELineElement = eLineElement;
             ECDoorOrWindow = eCDoorOrWindow;
             LengthM = lengthM;
+            EValuesExportData=InsulationsWalls.ToExportData(eLineElement);
         }
     }
 

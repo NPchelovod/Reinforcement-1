@@ -435,8 +435,8 @@ namespace Reinforcement
                 app.ApplicationClosing += OnRevitClosing;
                 var controlledApp = app.ControlledApplication;
 
-                
-
+                //подписка на смену активного вида
+                app.ViewActivated += OnViewActivated;
                 // Подписываемся на события сохранения моделей
                 controlledApp.DocumentSaving += OnDocumentSaving;
                 controlledApp.DocumentSynchronizingWithCentral += OnDocumentSynchronizing;//начало синхронизации
@@ -507,6 +507,9 @@ namespace Reinforcement
                 // Отписываемся (хорошая практика)
                 application.ControlledApplication.FailuresProcessing -= OnFailuresProcessing;
                 application.ControlledApplication.DocumentChanged -= OnDocumentChanged;
+
+                application.ViewActivated -= OnViewActivated;
+                
                 //Но есть и практический смысл. OnShutdown вызывается, когда Revit закрывается штатно. Это последний момент, когда ваш код ещё может что-то сделать
                 //UpdaterSubscriber.Shutdown();
             }

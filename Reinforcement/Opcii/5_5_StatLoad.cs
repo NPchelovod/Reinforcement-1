@@ -29,7 +29,7 @@ namespace Reinforcement
                 default:
                     return new DataTable();
             }
-           
+
         }
 
         // ==== Методы построения таблиц ====
@@ -181,6 +181,16 @@ namespace Reinforcement
 
         // ==== Вспомогательное ====
 
+        /// <summary>
+        /// Сколько файлов (документов) выводить столбцами. 564 документа — это 564 столбца,
+        /// DataGrid такое не переваривает. По умолчанию показываем самые «тяжёлые» файлы.
+        /// </summary>
+        public int MaxFileColumns { get; set; } = 40;
+
+        /// <summary>Сколько документов было всего и сколько попало в таблицу.</summary>
+        public int LastTotalFiles { get; private set; }
+        public int LastShownFiles { get; private set; }
+
         private IEnumerable<KeyValuePair<string, FileDataLook>> FilterFiles()
         {
             foreach (var kv in DictFileDataLook)
@@ -191,24 +201,56 @@ namespace Reinforcement
             }
         }
 
-        private static Dictionary<string, FileDataLook> AddFileColumns(
+        /// <summary>Оставляет самые «нагруженные» файлы: по сумме кликов.</summary>
+        private List<KeyValuePair<string, FileDataLook>> TopFiles(
+            List<KeyValuePair<string, FileDataLook>> files)
+        {
+            LastTotalFiles = files.Count;
+            var ordered = files
+                .OrderByDescending(kv => kv.Value.DatesProjectCountClick.Values.Sum())
+                .ThenBy(kv => Path.GetFileName(kv.Key))
+                .ToList();
+
+            int limit = MaxFileColumns <= 0 ? ordered.Count : MaxFileColumns;
+            var top = ordered.Take(limit).ToList();
+            LastShownFiles = top.Count;
+            return top;
+        }
+
+        /// <summary>Имя столбца: без символов, ломающих привязку DataGrid.</summary>
+        private static string SafeColumnName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "Файл";
+            var sb = new System.Text.StringBuilder(name.Length);
+            foreach (char c in name)
+            {
+                if (c == '[' || c == ']') sb.Append('(');
+                else if (char.IsControl(c)) sb.Append(' ');
+                else sb.Append(c);
+            }
+            string result = sb.ToString().Trim();
+            return result.Length == 0 ? "Файл" : result;
+        }
+
+        private Dictionary<string, FileDataLook> AddFileColumns(
             DataTable table,
             List<KeyValuePair<string, FileDataLook>> files)
         {
             var map = new Dictionary<string, FileDataLook>();
             int idx = 0;
 
-            foreach (var kv in files)
+            foreach (var kv in TopFiles(files))
             {
                 string shortName = Path.GetFileName(kv.Key);
                 if (string.IsNullOrEmpty(shortName))
-                    shortName = $"Файл{idx}";
+                    shortName = "Файл" + idx;
                 idx++;
 
-                string columnName = shortName;
-                int suffix = 1;
+                string baseName = SafeColumnName(shortName);
+                string columnName = baseName;
+                int suffix = 2;
                 while (table.Columns.Contains(columnName))
-                    columnName = $"{shortName} ({suffix++})";
+                    columnName = baseName + " (" + (suffix++) + ")";
 
                 table.Columns.Add(columnName, typeof(int));
                 map[columnName] = kv.Value;
