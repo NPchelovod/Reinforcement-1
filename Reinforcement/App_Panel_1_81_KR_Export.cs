@@ -29,7 +29,7 @@ namespace Reinforcement
             //предполагается тест и так далее
             App_Helper_Button.AddButtonToPullDownButton(item, "Экспорт\nExcel", assemblyPath, "Reinforcement.ExportImport", "Позволяет импортировать или экспортировать\nданные спецификаций из/в Excel", OV1);
             //App_Helper_Button.AddButtonToPullDownButton(item, "Отверстия\n в плите", assemblyPath, "Reinforcement.RoundDistanceForOpeningsInSlabs", "Дорабатывает отверстия в плите для корректного отображения в ведомости отверстий\n\nОкругляет привязки выбранных отверстий до 5 мм. Поворачивает отверстия, чтобы Ширина - был размер по Х. Поворачивает отверстия для корректного отображения знака проема", OV2);
-
+            App_Helper_Button.AddButtonToPullDownButton(item, "Арм/Спец", assemblyPath, "Reinforcement.CalculateSteelConsumptionCommand", "Позволяет проверить ВРС из спецификаций гнутых и тд", OV1);
             // Устанавливаем иконку для самой PulldownButton
             ImageSource imageSource = App_Helper_Button.Convert(OV1);
             item.LargeImage = imageSource;

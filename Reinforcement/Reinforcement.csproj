@@ -291,12 +291,20 @@
     <Compile Include="FOP_Add\WPF_FOP.xaml.cs">
       <DependentUpon>WPF_FOP.xaml</DependentUpon>
     </Compile>
+    <Compile Include="KR_ExportImport\21_SteelConsumptionCalculator.cs" />
+    <Compile Include="KR_ExportImport\22_CalculateSteelConsumptionCommand.cs" />
     <Compile Include="KR_ExportImport\ExcelImportWindow.xaml.cs">
       <DependentUpon>ExcelImportWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_ExportImport\ExcellLoadData.cs" />
-    <Compile Include="KR_ExportImport\ExportImport.cs" />
-    <Compile Include="KR_ExportImport\ImportExcel.cs" />
+    <Compile Include="KR_ExportImport\10_ExcellLoadData.cs" />
+    <Compile Include="KR_ExportImport\11_ExportImport.cs" />
+    <Compile Include="KR_ExportImport\12_ImportExcel.cs" />
+    <Compile Include="KR_ExportImport\SteelCalculationWindow.xaml.cs">
+      <DependentUpon>SteelCalculationWindow.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="KR_ExportImport\SteelReportWindow.xaml.cs">
+      <DependentUpon>SteelReportWindow.xaml</DependentUpon>
+    </Compile>
     <Compile Include="KR_SAPR\5_SeachDublicateOnView.cs" />
     <Compile Include="KR_SAPR\6_DeleteDublicateFamily.cs" />
     <Compile Include="KR_SAPR\7_DeleteDublicateFamilyAllViews.cs" />
@@ -671,6 +679,14 @@
       <Generator>MSBuild:Compile</Generator>
     </Page>
     <Page Include="KR_ExportImport\ExcelImportWindow.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="KR_ExportImport\SteelCalculationWindow.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="KR_ExportImport\SteelReportWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
