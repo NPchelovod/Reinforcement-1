@@ -291,8 +291,10 @@
     <Compile Include="FOP_Add\WPF_FOP.xaml.cs">
       <DependentUpon>WPF_FOP.xaml</DependentUpon>
     </Compile>
+    <Compile Include="KR_ExportImport\20_ECArmElement.cs" />
     <Compile Include="KR_ExportImport\21_SteelConsumptionCalculator.cs" />
     <Compile Include="KR_ExportImport\22_CalculateSteelConsumptionCommand.cs" />
+    <Compile Include="KR_ExportImport\23_SteelVrsExport.cs" />
     <Compile Include="KR_ExportImport\ExcelImportWindow.xaml.cs">
       <DependentUpon>ExcelImportWindow.xaml</DependentUpon>
     </Compile>

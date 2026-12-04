@@ -28,6 +28,17 @@ namespace Reinforcement
         public List<List<IExportStringDoubleData>> exportStringDoubleDatas;
         public string SheetName;
 
+        /// <summary>
+        /// Необязательный порядок столбцов в шапке.
+        /// <para>
+        /// Если задан, шапка строится сразу в этом порядке, а колонки, которых
+        /// нет в конкретной строке, остаются пустыми. Нужно, когда набор столбцов
+        /// у строк разный (например, ВРС: у одной марки есть «⌀12 A500C -И»,
+        /// у другой — нет) и порядок «по первому появлению» не годится.
+        /// </para>
+        /// <para>null (по умолчанию) — прежнее поведение: столбцы добавляются по мере встречи.</para>
+        /// </summary>
+        public List<string> ColumnOrder;
     }
 
 
@@ -112,6 +123,8 @@ namespace Reinforcement
                         {
                             Worksheet sheet = workbook.Worksheets.Add(exportElement.SheetName);
                             var exporter = new ExcelGroupExporter(sheet);
+                            // если задан порядок столбцов — сразу фиксируем шапку
+                            exporter.PresetHeaders(exportElement.ColumnOrder);
                             foreach (var exportData in exportElement.exportStringDoubleDatas)
                                 exporter.AppendGroup(exportData);
                             exporter.FinalizeSheet();
@@ -221,6 +234,29 @@ namespace Reinforcement
         }
 
         /// <summary>
+        /// Задаёт шапку заранее, в нужном порядке. Колонки, которых нет
+        /// в строках, остаются пустыми, но место в шапке сохраняют.
+        /// Признаки «число»/«суммировать» проставятся, когда такая колонка
+        /// встретится в строках (см. <see cref="MergeHeaders"/>).
+        /// </summary>
+        public void PresetHeaders(IEnumerable<string> headers)
+        {
+            if (headers == null) return;
+
+            foreach (string header in headers)
+            {
+                if (string.IsNullOrEmpty(header)) continue;
+                if (_headerToCol.ContainsKey(header)) continue;
+
+                int col = _nextHeaderCol++;
+                _sheet.Range[1, col].Text = header;
+                _headerToCol[header] = col;
+            }
+
+            if (_headerToCol.Count > 0) _headersWritten = true;
+        }
+
+        /// <summary>
         /// Дописывает одну группу (List&lt;IExportStringDoubleData&gt;) ниже уже
         /// записанного. Новые колонки добавляются в шапку на лету.
         /// После строк группы ставит итоговую строку.
@@ -254,7 +290,7 @@ namespace Reinforcement
             }
             if (allData.Count == 0) return;
 
-            
+
             // 2) объединяем шапку по ВСЕМ строкам группы,
             //    иначе колонки, встречающиеся не в первой строке, теряются
             foreach (var rowData in allData)

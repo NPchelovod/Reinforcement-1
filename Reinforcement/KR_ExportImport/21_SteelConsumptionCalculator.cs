@@ -10,9 +10,9 @@ using Autodesk.Revit.DB;
 namespace Reinforcement
 {
     /// <summary>
-    /// Расчёт расхода стали по спецификациям Revit.
+    /// Расчёт расхода стали (ВРС) по спецификациям Revit.
     /// <para>
-    /// Каждая строка спецификации превращается в <see cref="ECElementArm"/>
+    /// Каждая строка спецификации превращается в <see cref="ECArmElement"/>
     /// (одна позиция арматуры). Масса строки = «Кол-во» × «Масса ед.».
     /// </para>
     /// <para>
@@ -22,24 +22,57 @@ namespace Reinforcement
     /// «⌀12 A500C ГОСТ 34028-2016 L=3180», затем правее ищутся числовые колонки
     /// «Кол-во» (целочисленная) и «Масса ед.».
     /// </para>
+    /// <para>
+    /// Вид элемента (изделие / каркас / стержень) берётся из строки-заголовка
+    /// группы внутри спецификации («Детали», «Стержни», «Каркасы»), а если её нет —
+    /// из имени спецификации («…_Гнутые», «…_Прямые», «…_Фоновая»).
+    /// </para>
     /// </summary>
     public static class SteelConsumptionCalculator
     {
         #region Результат расчёта
 
+        /// <summary>Результат расчёта ВРС.</summary>
         public class CalcResult
         {
             /// <summary>Разобранные строки спецификаций (одна строка = одна позиция арматуры).</summary>
-            public List<ECElementArm> Elements = new List<ECElementArm>();
+            public List<ECArmElement> Elements = new List<ECArmElement>();
 
             /// <summary>Суммы по маркам элементов (для таблицы на экране и ВРС).</summary>
-            public List<ECElementArmMark> Marks = new List<ECElementArmMark>();
+            public List<ECArmElementMark> Marks = new List<ECArmElementMark>();
 
-            /// <summary>Таблица для отображения: марка элемента × класс/диаметр.</summary>
-            public DataTable Table;
+            /// <summary>Сквозной порядок столбцов «⌀12 A500C -И» и т. п.</summary>
+            public List<string> Columns = new List<string>();
+
+            /// <summary>Таблица для экрана: марка элемента × столбец «⌀…».</summary>
+            public DataTable MarkTable;
+
+            /// <summary>Таблица для экрана: сводка по классам, диаметрам и видам.</summary>
+            public DataTable SummaryTable;
 
             /// <summary>Предупреждения разбора (что не распознано и почему).</summary>
             public List<string> Warnings = new List<string>();
+
+            /// <summary>Общая масса, кг.</summary>
+            public double MassTotalKg;
+
+            /// <summary>Общее количество, шт.</summary>
+            public double CountTotal;
+
+            /// <summary>Общая длина, пог.м.</summary>
+            public double LengthTotalM;
+
+            /// <summary>Число позиций.</summary>
+            public int PositionCount
+            {
+                get { return Elements.Count; }
+            }
+
+            /// <summary>Заполнены ли данные.</summary>
+            public bool HasData
+            {
+                get { return Elements != null && Elements.Count > 0; }
+            }
         }
 
         #endregion
@@ -51,18 +84,60 @@ namespace Reinforcement
         {
             var result = new CalcResult();
             result.Elements = CalculateElements(schedules, result.Warnings);
-            result.Marks = BuildMarks(result.Elements);
-            result.Table = BuildTable(result.Marks);
+            result.Elements = MergeEqualPositions(result.Elements);
+            Refresh(result);
             return result;
+        }
+
+        /// <summary>
+        /// Собирает результат из уже готовых элементов (например, из модели Revit).
+        /// </summary>
+        public static CalcResult BuildResult(IEnumerable<ECArmElement> elements,
+            List<string> warnings = null)
+        {
+            var result = new CalcResult();
+            if (warnings != null) result.Warnings = warnings;
+            if (elements != null) result.Elements = elements.Where(x => x != null).ToList();
+            result.Elements = MergeEqualPositions(result.Elements);
+            Refresh(result);
+            return result;
+        }
+
+        /// <summary>
+        /// Пересчитывает таблицы и итоги (например, после смены
+        /// <see cref="EArmElementConstants.SplitByKind"/>).
+        /// </summary>
+        public static void Refresh(CalcResult result)
+        {
+            if (result == null) return;
+            if (result.Elements == null) result.Elements = new List<ECArmElement>();
+
+            // сбрасываем кэш строк экспорта: количество могло измениться при
+            // объединении одинаковых позиций, а имя столбца — при смене SplitByKind
+            foreach (var element in result.Elements)
+            {
+                if (element != null) element._exportElements = null;
+            }
+
+            result.Columns = BuildColumns(result.Elements);
+            result.Elements = SortElements(result.Elements, result.Columns);
+            result.Marks = BuildMarks(result.Elements, result.Columns);
+
+            result.MarkTable = BuildMarkTable(result.Marks, result.Columns);
+            result.SummaryTable = BuildSummaryTable(result.Elements, result.Columns);
+
+            result.MassTotalKg = Math.Round(result.Elements.Sum(x => x.MassAllKg), 2);
+            result.CountTotal = result.Elements.Sum(x => x.Count);
+            result.LengthTotalM = Math.Round(result.Elements.Sum(x => x.LengthAllM), 2);
         }
 
         /// <summary>
         /// Разбирает спецификации и возвращает строки арматуры.
         /// </summary>
-        public static List<ECElementArm> CalculateElements(
+        public static List<ECArmElement> CalculateElements(
             IEnumerable<ViewSchedule> schedules, List<string> warnings = null)
         {
-            var elements = new List<ECElementArm>();
+            var elements = new List<ECArmElement>();
             if (warnings == null) warnings = new List<string>();
             if (schedules == null) return elements;
 
@@ -70,7 +145,7 @@ namespace Reinforcement
             {
                 if (schedule == null) continue;
 
-                List<ECElementArm> parsed;
+                List<ECArmElement> parsed;
                 try
                 {
                     parsed = ParseSchedule(schedule, warnings);
@@ -115,14 +190,14 @@ namespace Reinforcement
             }
         }
 
-        private static List<ECElementArm> ParseSchedule(ViewSchedule schedule, List<string> warnings)
+        private static List<ECArmElement> ParseSchedule(ViewSchedule schedule, List<string> warnings)
         {
             TableData tableData = schedule.GetTableData();
             TableSectionData body = tableData.GetSectionData(SectionType.Body);
 
             int rows = body.NumberOfRows;
             int columns = body.NumberOfColumns;
-            if (rows <= 0 || columns <= 0) return new List<ECElementArm>();
+            if (rows <= 0 || columns <= 0) return new List<ECArmElement>();
 
             var cells = new string[rows, columns];
             for (int r = 0; r < rows; r++)
@@ -139,89 +214,109 @@ namespace Reinforcement
                 warnings.Add(string.Format(
                     "«{0}»: не удалось определить колонки «Наименование / Кол-во / Масса ед.».",
                     schedule.Name));
-                return new List<ECElementArm>();
+                return new List<ECArmElement>();
             }
 
-            return ParseRows(cells, rows, layout, GetElementMark(schedule.Name), schedule.Name, warnings);
+            return ParseRows(cells, rows, columns, layout, GetElementMark(schedule.Name),
+                schedule.Name, warnings);
         }
 
         /// <summary>
         /// Разбирает уже прочитанное тело таблицы (без обращения к Revit API).
         /// Колонки определяются по содержимому — удобно для проверки на выгрузках.
         /// </summary>
-        public static List<ECElementArm> ParseTable(
+        public static List<ECArmElement> ParseTable(
             string[,] cells, string mark, string scheduleName, List<string> warnings = null)
         {
-            if (cells == null) return new List<ECElementArm>();
+            if (cells == null) return new List<ECArmElement>();
 
             int rows = cells.GetLength(0);
             int columns = cells.GetLength(1);
-            if (rows <= 0 || columns <= 0) return new List<ECElementArm>();
+            if (rows <= 0 || columns <= 0) return new List<ECArmElement>();
             if (warnings == null) warnings = new List<string>();
 
             ScheduleLayout layout = DetectLayoutFromBody(cells, rows, columns);
-            if (!layout.IsComplete) return new List<ECElementArm>();
+            if (!layout.IsComplete) return new List<ECArmElement>();
 
-            return ParseRows(cells, rows, layout, mark, scheduleName, warnings);
+            return ParseRows(cells, rows, columns, layout, mark, scheduleName, warnings);
         }
 
-        private static List<ECElementArm> ParseRows(
-            string[,] cells, int rows, ScheduleLayout layout,
+        private static List<ECArmElement> ParseRows(
+            string[,] cells, int rows, int columns, ScheduleLayout layout,
             string mark, string scheduleName, List<string> warnings)
         {
-            var result = new List<ECElementArm>();
+            var result = new List<ECArmElement>();
             int skipped = 0;
+
+            // Вид элемента по умолчанию — из имени спецификации («…_Гнутые» → изделие).
+            EArmElementKind kind = EArmElementConstants.KindFromText(scheduleName);
+            if (kind == EArmElementKind.None) kind = EArmElementKind.Izdelie;
 
             for (int r = 0; r < rows; r++)
             {
+                // Строка-заголовок группы («Детали», «Стержни», «Каркасы») —
+                // задаёт вид для всех следующих строк.
+                EArmElementKind groupKind;
+                if (TryReadGroupHeader(cells, r, columns, out groupKind))
+                {
+                    kind = groupKind;
+                    continue;
+                }
+
                 string name = Clean(cells[r, layout.Name]);
                 if (string.IsNullOrEmpty(name)) continue;
                 if (IsTotalRowText(name)) continue;
 
-                double diameter;
-                string steelClass;
-                if (!TryParseRebarName(name, out diameter, out steelClass))
-                {
-                    // Строки-заголовки групп («Детали», «Стержни») не считаем ошибкой,
-                    // а вот строку с цифрами, но без диаметра/класса — считаем.
-                    if (name.Any(char.IsDigit)) skipped++;
-                    continue;
-                }
-
                 double qty;
-                if (!TryParseNumber(cells[r, layout.Qty], out qty) || qty <= 0)
-                {
-                    skipped++;
-                    continue;
-                }
+                bool hasQty = TryParseNumber(cells[r, layout.Qty], out qty) && qty > 0;
 
                 double mass;
-                if (!TryParseNumber(cells[r, layout.Mass], out mass) || mass <= 0)
+                bool hasMass = TryParseNumber(cells[r, layout.Mass], out mass) && mass > 0;
+
+                if (!hasQty || !hasMass)
                 {
-                    skipped++;
+                    // Строка без количества и массы — заголовок, примечание, «1шт.»
+                    // в шапке и т. п. Ошибкой считаем только частично заполненную.
+                    if (hasQty || hasMass) skipped++;
                     continue;
                 }
 
                 string position = layout.Position >= 0 ? Clean(cells[r, layout.Position]) : string.Empty;
 
-                double lengthM;
-                if (!TryParseLengthM(name, out lengthM) && !TryParseLengthM(position, out lengthM))
+                double lengthMm;
+                bool perMeter;
+                if (!TryParseLength(name, out lengthMm, out perMeter)
+                    && !TryParseLength(position, out lengthMm, out perMeter))
                 {
-                    lengthM = 0;
+                    lengthMm = 0;
+                    perMeter = false;
                 }
 
-                double massPerUnit = NormalizeUnitMass(mass, qty, diameter, lengthM, layout.MassKind);
+                // Арматура с диаметром и классом («⌀12 A500C … L=1980»).
+                double diameter;
+                string steelClass;
+                bool isRebar = TryParseRebarName(name, out diameter, out steelClass);
 
-                var element = new ECElementArm
+                double massPerUnit = NormalizeUnitMass(mass, qty, isRebar ? diameter : 0,
+                    lengthMm / 1000.0, layout.MassKind);
+
+                var element = new ECArmElement
                 {
                     Mark = mark,
                     ScheduleName = scheduleName,
                     Position = position,
-                    NameArm = name,
-                    SteelClass = steelClass,
-                    DiameterMm = Math.Round(diameter, 2),
+                    Naimenovanie = name,
+                    SteelClass = isRebar ? steelClass : string.Empty,
+                    GosT = ParseGost(name),
+                    DiameterMm = isRebar ? Math.Round(diameter, 2) : 0.0,
+                    LengthMm = lengthMm,
+                    IsPerMeter = perMeter,
                     Count = qty,
-                    MassPerUnitKg = Math.Round(massPerUnit, 6)
+                    MassEdKg = Math.Round(massPerUnit, 6),
+                    Kind = kind,
+                    // Состав арматуры неизвестен («Каркас плоский КР1, L=п.м») —
+                    // считаем позицию отдельным типоразмером со своим столбцом.
+                    IsNamed = !isRebar,
                 };
 
                 if (element.IsValid) result.Add(element);
@@ -235,6 +330,95 @@ namespace Reinforcement
 
             return result;
         }
+
+        /// <summary>
+        /// Определяет вид элемента по строке-заголовку группы внутри тела таблицы.
+        /// Строка считается заголовком, если в ней нет ни одного имени арматуры,
+        /// ни одного числа (у данных всегда есть количество и масса),
+        /// но есть текст вида «Детали», «Стержни», «Каркасы», «Изделия», «Сетки».
+        /// </summary>
+        private static bool TryReadGroupHeader(
+            string[,] cells, int row, int columns, out EArmElementKind kind)
+        {
+            kind = EArmElementKind.None;
+
+            EArmElementKind found = EArmElementKind.None;
+            for (int c = 0; c < columns; c++)
+            {
+                string text = Clean(cells[row, c]);
+                if (string.IsNullOrEmpty(text)) continue;
+                if (IsTotalRowText(text)) return false;
+
+                double diameter;
+                string steelClass;
+                if (TryParseRebarName(text, out diameter, out steelClass))
+                {
+                    // В строке есть арматура — это не заголовок группы.
+                    return false;
+                }
+
+                double number;
+                if (TryParseNumber(text, out number) && number > 0)
+                {
+                    // В заголовке группы чисел не бывает, а в данных («КР1», «592») — бывают.
+                    return false;
+                }
+
+                if (found == EArmElementKind.None)
+                {
+                    EArmElementKind candidate = EArmElementConstants.KindFromText(text);
+                    if (candidate != EArmElementKind.None) found = candidate;
+                }
+            }
+
+            if (found == EArmElementKind.None) return false;
+
+            kind = found;
+            return true;
+        }
+
+        /// <summary>
+        /// Склеивает полностью совпадающие позиции (одна и та же арматура,
+        /// попавшая в несколько выбранных спецификаций), чтобы не задваивать ВРС.
+        /// Масса единицы должна совпадать — иначе строки считаются разными.
+        /// </summary>
+        public static List<ECArmElement> MergeEqualPositions(IEnumerable<ECArmElement> elements)
+        {
+            var result = new List<ECArmElement>();
+            if (elements == null) return result;
+
+            var index = new Dictionary<string, ECArmElement>(StringComparer.Ordinal);
+
+            foreach (var element in elements)
+            {
+                if (element == null) continue;
+
+                string key = string.Join("|", new[]
+                {
+                    element.Mark ?? string.Empty,
+                    element.Position ?? string.Empty,
+                    element.Naimenovanie ?? string.Empty,
+                    element.Kind.ToString(),
+                    element.MassEdKg.ToString("0.######", CultureInfo.InvariantCulture),
+                });
+
+                ECArmElement existing;
+                if (index.TryGetValue(key, out existing))
+                {
+                    existing.Count += element.Count;
+                    continue;
+                }
+
+                index[key] = element;
+                result.Add(element);
+            }
+
+            return result;
+        }
+
+        #endregion
+
+        #region Определение колонок
 
         /// <summary>
         /// Определяет колонки: по заголовкам, а при их отсутствии — по содержимому тела.
@@ -291,29 +475,36 @@ namespace Reinforcement
                     if (string.IsNullOrEmpty(text)) continue;
                     string lower = text.ToLowerInvariant();
 
-                    bool isMass = lower.Contains("масс");
+                    bool isMass = lower.IndexOf("масс", StringComparison.Ordinal) >= 0;
 
                     if (layout.Name < 0 && !isMass
-                        && (lower.Contains("наимен") || lower.Contains("назван") || lower.Contains("эскиз")))
+                        && (lower.IndexOf("наимен", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("назван", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("эскиз", StringComparison.Ordinal) >= 0))
                     {
                         layout.Name = c;
                     }
                     if (layout.Position < 0 && !isMass
-                        && (lower.Contains("позиц") || lower.Contains("поз.")))
+                        && (lower.IndexOf("позиц", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("поз.", StringComparison.Ordinal) >= 0))
                     {
                         layout.Position = c;
                     }
                     if (layout.Qty < 0 && !isMass
-                        && (lower.Contains("кол-во") || lower.Contains("количество")
-                            || lower.Contains("кол.") || lower.Contains("шт")))
+                        && (lower.IndexOf("кол-во", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("количество", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("кол.", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("шт", StringComparison.Ordinal) >= 0))
                     {
                         layout.Qty = c;
                     }
                     if (layout.Mass < 0 && isMass)
                     {
                         layout.Mass = c;
-                        if (lower.Contains("ед")) layout.MassKind = 1;
-                        else if (lower.Contains("общ") || lower.Contains("всего") || lower.Contains("итог"))
+                        if (lower.IndexOf("ед", StringComparison.Ordinal) >= 0) layout.MassKind = 1;
+                        else if (lower.IndexOf("общ", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("всего", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("итог", StringComparison.Ordinal) >= 0)
                             layout.MassKind = 2;
                         else layout.MassKind = 0;
                     }
@@ -326,9 +517,15 @@ namespace Reinforcement
         /// <summary>Определяет колонки по содержимому тела спецификации (заголовки не нужны).</summary>
         private static ScheduleLayout DetectLayoutFromBody(string[,] cells, int rows, int columns)
         {
-            var layout = new ScheduleLayout();
+            // 1) сначала пробуем найти строку-шапку внутри тела
+            //    (выгрузки «ручных» спецификаций пишут её как обычную строку)
+            ScheduleLayout layout = DetectLayoutFromHeaderRows(cells, rows, columns);
 
-            layout.Name = DetectNameColumn(cells, rows, columns);
+            // 2) имя колонки — по содержимому, если шапка не помогла
+            if (layout.Name < 0)
+            {
+                layout.Name = DetectNameColumn(cells, rows, columns);
+            }
             if (layout.Name < 0) return layout;
 
             // Числовые колонки: сначала справа от «Наименования», иначе слева.
@@ -358,37 +555,113 @@ namespace Reinforcement
                     break;
                 }
             }
-            layout.Qty = qty;
+            if (layout.Qty < 0) layout.Qty = qty;
 
             // «Масса» — следующая числовая после «Кол-ва», иначе ближайшая перед ним.
-            int mass = -1;
-            foreach (int c in numeric)
+            if (layout.Mass < 0)
             {
-                if (c > qty)
+                int mass = -1;
+                foreach (int c in numeric)
                 {
-                    mass = c;
-                    break;
-                }
-            }
-            if (mass < 0)
-            {
-                for (int i = numeric.Count - 1; i >= 0; i--)
-                {
-                    if (numeric[i] != qty)
+                    if (c > qty)
                     {
-                        mass = numeric[i];
+                        mass = c;
                         break;
                     }
                 }
+                if (mass < 0)
+                {
+                    for (int i = numeric.Count - 1; i >= 0; i--)
+                    {
+                        if (numeric[i] != qty)
+                        {
+                            mass = numeric[i];
+                            break;
+                        }
+                    }
+                }
+                layout.Mass = mass;
+                layout.MassKind = 0;
             }
-            layout.Mass = mass;
-            layout.MassKind = 0;
 
-            layout.Position = DetectPositionColumn(cells, rows, layout.Name);
+            if (layout.Position < 0) layout.Position = DetectPositionColumn(cells, rows, layout.Name);
             return layout;
         }
 
-        /// <summary>Колонка с максимальным числом распознанных имён арматуры.</summary>
+        /// <summary>
+        /// Ищет строку с заголовками колонок («Поз. | Наименование | Кол. | Масса…»)
+        /// в первых строках тела — так выглядят спецификации, у которых шапка
+        /// нарисована вручную, а не секцией Header.
+        /// </summary>
+        private static ScheduleLayout DetectLayoutFromHeaderRows(string[,] cells, int rows, int columns)
+        {
+            var layout = new ScheduleLayout();
+
+            int scan = Math.Min(rows, 8);
+            for (int r = 0; r < scan; r++)
+            {
+                int name = -1, qty = -1, mass = -1, position = -1, massKind = 0;
+
+                for (int c = 0; c < columns; c++)
+                {
+                    string text = Clean(cells[r, c]);
+                    if (string.IsNullOrEmpty(text)) continue;
+
+                    string lower = text.ToLowerInvariant();
+                    bool isMass = lower.IndexOf("масс", StringComparison.Ordinal) >= 0;
+
+                    if (name < 0 && !isMass
+                        && (lower.IndexOf("наимен", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("назван", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("эскиз", StringComparison.Ordinal) >= 0))
+                    {
+                        name = c;
+                    }
+                    if (position < 0 && !isMass
+                        && (lower.IndexOf("позиц", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("поз.", StringComparison.Ordinal) >= 0))
+                    {
+                        position = c;
+                    }
+                    if (qty < 0 && !isMass
+                        && (lower.IndexOf("кол-во", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("количество", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("кол.", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("шт", StringComparison.Ordinal) >= 0))
+                    {
+                        qty = c;
+                    }
+                    if (mass < 0 && isMass)
+                    {
+                        mass = c;
+                        if (lower.IndexOf("ед", StringComparison.Ordinal) >= 0) massKind = 1;
+                        else if (lower.IndexOf("общ", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("всего", StringComparison.Ordinal) >= 0
+                            || lower.IndexOf("итог", StringComparison.Ordinal) >= 0)
+                            massKind = 2;
+                    }
+                }
+
+                if (name >= 0 && qty >= 0 && mass >= 0)
+                {
+                    layout.Name = name;
+                    layout.Qty = qty;
+                    layout.Mass = mass;
+                    layout.MassKind = massKind;
+                    layout.Position = position;
+                    return layout;
+                }
+            }
+
+            return layout;
+        }
+
+        /// <summary>
+        /// Колонка «Наименование»: сначала по максимальному числу имён арматуры
+        /// («⌀12 A500C …»). Если таких имён нет (каркасы, закладные), берём
+        /// текстовую колонку, где чаще встречаются слова «Каркас»/«Сетка»/«Деталь»,
+        /// иначе — самую «длиннотекстовую».
+        /// </summary>
         private static int DetectNameColumn(string[,] cells, int rows, int columns)
         {
             int best = -1;
@@ -404,7 +677,54 @@ namespace Reinforcement
                 }
             }
 
-            return bestCount > 0 ? best : -1;
+            if (bestCount > 0) return best;
+
+            // Имён с диаметром нет — ищем текстовую колонку-наименование.
+            int bestKindColumn = -1;
+            int bestKindHits = 0;
+            int bestLengthColumn = -1;
+            double bestAverage = 0;
+
+            for (int c = 0; c < columns; c++)
+            {
+                if (IsNumericColumn(cells, rows, c)) continue;
+
+                int filled = 0;
+                int kindHits = 0;
+                int totalLength = 0;
+
+                for (int r = 0; r < rows; r++)
+                {
+                    string text = Clean(cells[r, c]);
+                    if (string.IsNullOrEmpty(text)) continue;
+                    if (IsTotalRowText(text)) continue;
+                    if (IsPureNumber(text)) continue;
+
+                    filled++;
+                    totalLength += text.Length;
+                    if (EArmElementConstants.KindFromText(text) != EArmElementKind.None) kindHits++;
+                }
+
+                if (filled == 0) continue;
+
+                double average = (double)totalLength / filled;
+
+                if (kindHits > bestKindHits)
+                {
+                    bestKindHits = kindHits;
+                    bestKindColumn = c;
+                }
+                if (average > bestAverage)
+                {
+                    bestAverage = average;
+                    bestLengthColumn = c;
+                }
+            }
+
+            if (bestKindHits > 0) return bestKindColumn;
+
+            // совсем без подсказок: колонка с самыми длинными текстами
+            return bestAverage >= 8 ? bestLengthColumn : -1;
         }
 
         private static int CountRebarRows(string[,] cells, int rows, int column)
@@ -424,6 +744,27 @@ namespace Reinforcement
         {
             double integerShare;
             return IsNumericColumn(cells, rows, column, out integerShare);
+        }
+
+        /// <summary>
+        /// Ячейка — «чистое» число, без букв. «592» → true, «504 шт» → false,
+        /// «КР1» → false (иначе обозначения позиций считались бы числами).
+        /// </summary>
+        private static bool IsPureNumber(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+
+            foreach (char c in text)
+            {
+                if (char.IsDigit(c) || c == ' ' || c == '.' || c == ',' || c == '-' || c == '+')
+                {
+                    continue;
+                }
+                return false;
+            }
+
+            double value;
+            return TryParseNumber(text, out value);
         }
 
         /// <summary>Колонка числовая, если ≥60% заполненных ячеек — числа.</summary>
@@ -455,13 +796,21 @@ namespace Reinforcement
             return true;
         }
 
-        /// <summary>Ближайшая текстовая колонка слева от «Наименования» — позиция/марка стержня.</summary>
+        /// <summary>
+        /// Текстовая колонка слева от «Наименования» — позиция/марка стержня.
+        /// Предпочитаем короткие подписи («КР1», «12-М1»), а не длинные обозначения
+        /// вида «2023-14-0-1-1.3-КЖ1.И-КР1».
+        /// </summary>
         private static int DetectPositionColumn(string[,] cells, int rows, int columnName)
         {
+            int nearestText = -1;
+            int nearestShort = -1;
+
             for (int c = columnName - 1; c >= 0; c--)
             {
                 int filled = 0;
                 int text = 0;
+                int totalLength = 0;
 
                 for (int r = 0; r < rows; r++)
                 {
@@ -470,14 +819,22 @@ namespace Reinforcement
                     if (IsTotalRowText(text2)) continue;
 
                     filled++;
-                    double value;
-                    if (!TryParseNumber(text2, out value)) text++;
+                    if (!IsPureNumber(text2))
+                    {
+                        text++;
+                        totalLength += text2.Length;
+                    }
                 }
 
-                if (filled > 0 && text * 2 >= filled) return c;
+                if (filled == 0 || text * 2 < filled) continue;
+
+                if (nearestText < 0) nearestText = c;
+
+                double average = text > 0 ? (double)totalLength / text : 0;
+                if (average <= 12 && nearestShort < 0) nearestShort = c;
             }
 
-            return -1;
+            return nearestShort >= 0 ? nearestShort : nearestText;
         }
 
         /// <summary>Строка-итог внутри тела («Итого», «Всего», «В том числе»).</summary>
@@ -485,8 +842,10 @@ namespace Reinforcement
         {
             if (string.IsNullOrWhiteSpace(text)) return false;
             string lower = text.Trim().ToLowerInvariant();
-            return lower.StartsWith("итого") || lower.StartsWith("всего")
-                || lower.StartsWith("в том числе") || lower.StartsWith("в т.ч")
+            return lower.StartsWith("итого", StringComparison.Ordinal)
+                || lower.StartsWith("всего", StringComparison.Ordinal)
+                || lower.StartsWith("в том числе", StringComparison.Ordinal)
+                || lower.StartsWith("в т.ч", StringComparison.Ordinal)
                 || lower == "итог";
         }
 
@@ -498,7 +857,7 @@ namespace Reinforcement
         /// Приводит число из колонки «Масса» к массе единицы.
         /// <para>Если в шапке явно написано «Масса ед.» — берём как есть; если «Масса всего» —
         /// делим на количество. Если шапки нет, проверяем геометрию: масса единицы ≈
-        /// (длина из «L=...» ) × 0,006165·d². Когда значение ближе к «всему» — делим на количество.</para>
+        /// (длина из «L=...») × 0,006165·d². Когда значение ближе к «всему» — делим на количество.</para>
         /// </summary>
         private static double NormalizeUnitMass(
             double mass, double qty, double diameter, double lengthM, int massKind)
@@ -508,7 +867,7 @@ namespace Reinforcement
 
             if (qty > 1.5 && lengthM > 0.05 && diameter > 0)
             {
-                double kgPerMeter = 0.006165 * diameter * diameter;
+                double kgPerMeter = EArmElementConstants.MassPerMeterKg(diameter);
                 double expectedTotal = kgPerMeter * lengthM * qty;
                 if (expectedTotal > 0)
                 {
@@ -524,13 +883,21 @@ namespace Reinforcement
         }
 
         private static readonly Regex LengthRegex = new Regex(
-            @"L\s*=\s*(\d{2,6})",
+            @"L\s*=\s*(\d{2,7})",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        /// <summary>Длина стержня из наименования («L=3180» → 3.18 м) или из позиции («12-3180»).</summary>
-        public static bool TryParseLengthM(string text, out double lengthM)
+        private static readonly Regex GostRegex = new Regex(
+            @"ГОСТ\s*([0-9]{1,5}(?:[.\-][0-9]{1,4})*)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>
+        /// Длина элемента из наименования или позиции:
+        /// «L=1980» → 1980 мм; «п.м» → 1000 мм (и признак «в погонных метрах»).
+        /// </summary>
+        public static bool TryParseLength(string text, out double lengthMm, out bool perMeter)
         {
-            lengthM = 0;
+            lengthMm = 0;
+            perMeter = false;
             if (string.IsNullOrWhiteSpace(text)) return false;
 
             Match match = LengthRegex.Match(text);
@@ -540,19 +907,40 @@ namespace Reinforcement
                 if (int.TryParse(match.Groups[1].Value, NumberStyles.Integer,
                     CultureInfo.InvariantCulture, out mm) && mm > 0)
                 {
-                    lengthM = mm / 1000.0;
+                    lengthMm = mm;
                     return true;
                 }
             }
 
             if (text.IndexOf("п.м", StringComparison.OrdinalIgnoreCase) >= 0
-                || text.IndexOf("пог.м", StringComparison.OrdinalIgnoreCase) >= 0)
+                || text.IndexOf("пог.м", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("пог м", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                lengthM = 1.0;
+                lengthMm = 1000.0;
+                perMeter = true;
                 return true;
             }
 
             return false;
+        }
+
+        /// <summary>Длина в метрах (совместимый вход).</summary>
+        public static bool TryParseLengthM(string text, out double lengthM)
+        {
+            double lengthMm;
+            bool perMeter;
+            bool ok = TryParseLength(text, out lengthMm, out perMeter);
+            lengthM = lengthMm / 1000.0;
+            return ok;
+        }
+
+        /// <summary>Стандарт из наименования: «ГОСТ 34028-2016».</summary>
+        public static string ParseGost(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+            Match match = GostRegex.Match(text);
+            if (!match.Success) return string.Empty;
+            return "ГОСТ " + match.Groups[1].Value;
         }
 
         #endregion
@@ -590,7 +978,7 @@ namespace Reinforcement
                     return false;
                 }
 
-                steelClass = ECElementArm.NormalizeClass(match.Groups["cls"].Value);
+                steelClass = EArmElementConstants.NormalizeClass(match.Groups["cls"].Value);
                 return diameter > 0 && diameter <= 200;
             }
 
@@ -698,11 +1086,93 @@ namespace Reinforcement
 
         #endregion
 
-        #region Таблица для экрана
+        #region Столбцы и таблицы
 
-        private static List<ECElementArmMark> BuildMarks(List<ECElementArm> elements)
+        /// <summary>Описание столбца «⌀12 A500C -И».</summary>
+        private sealed class ColumnInfo
         {
-            var marks = new List<ECElementArmMark>();
+            public string Name;
+            public string SteelClass;
+            public double DiameterMm;
+            public EArmElementKind Kind;
+
+            /// <summary>Столбец по наименованию (позиция без ⌀/класса).</summary>
+            public bool IsNamed;
+
+            public double MassKg;
+        }
+
+        /// <summary>
+        /// Сквозной список столбцов: сначала класс с большей массой,
+        /// внутри класса — диаметр по возрастанию, затем вид элемента.
+        /// </summary>
+        private static List<string> BuildColumns(List<ECArmElement> elements)
+        {
+            var infos = new Dictionary<string, ColumnInfo>(StringComparer.Ordinal);
+
+            foreach (var element in elements)
+            {
+                if (element == null) continue;
+                string name = element.ColumnName;
+
+                ColumnInfo info;
+                if (!infos.TryGetValue(name, out info))
+                {
+                    info = new ColumnInfo
+                    {
+                        Name = name,
+                        SteelClass = EArmElementConstants.NormalizeClass(element.SteelClass),
+                        DiameterMm = element.DiameterMm,
+                        Kind = element.Kind,
+                        // позиции без ⌀/класса идут отдельными столбцами в конце
+                        IsNamed = element.IsNamed || element.DiameterMm <= 0,
+                    };
+                    infos[name] = info;
+                }
+                info.MassKg += element.MassAllKg;
+            }
+
+            var classMass = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            foreach (var info in infos.Values)
+            {
+                double current;
+                if (classMass.TryGetValue(info.SteelClass, out current)) classMass[info.SteelClass] = current + info.MassKg;
+                else classMass[info.SteelClass] = info.MassKg;
+            }
+
+            return infos.Values
+                .OrderBy(i => i.IsNamed ? 1 : 0)
+                .ThenByDescending(i => classMass.ContainsKey(i.SteelClass) ? classMass[i.SteelClass] : 0)
+                .ThenBy(i => i.SteelClass, StringComparer.Ordinal)
+                .ThenBy(i => i.DiameterMm)
+                .ThenBy(i => (int)i.Kind)
+                .ThenBy(i => i.Name, StringComparer.Ordinal)
+                .Select(i => i.Name)
+                .ToList();
+        }
+
+        /// <summary>Порядок строк: столбец, затем позиция (как в примере ВРС).</summary>
+        private static List<ECArmElement> SortElements(
+            List<ECArmElement> elements, List<string> columns)
+        {
+            var order = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (int i = 0; i < columns.Count; i++) order[columns[i]] = i;
+
+            return elements
+                .OrderBy(e =>
+                {
+                    int index;
+                    return order.TryGetValue(e.ColumnName, out index) ? index : int.MaxValue;
+                })
+                .ThenBy(e => e.Position ?? string.Empty, StringComparer.Ordinal)
+                .ThenBy(e => e.Naimenovanie ?? string.Empty, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        private static List<ECArmElementMark> BuildMarks(
+            List<ECArmElement> elements, List<string> columns)
+        {
+            var marks = new List<ECArmElementMark>();
             var indexByMark = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var element in elements)
@@ -718,136 +1188,111 @@ namespace Reinforcement
                 {
                     index = marks.Count;
                     indexByMark[key] = index;
-                    marks.Add(ECElementArmMark.Create(key));
+
+                    ECArmElementMark mark = ECArmElementMark.Create(key);
+                    mark.ColumnsOrder = columns;
+                    marks.Add(mark);
                 }
                 marks[index].Add(element);
             }
 
-            return marks;
+            // марки — по имени, чтобы порядок строк ВРС не зависел от порядка столбцов
+            return marks
+                .OrderBy(m => m.Mark, StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
 
-        private static DataTable BuildTable(List<ECElementArmMark> marks)
+        /// <summary>Таблица «марка × столбец» с итоговой строкой.</summary>
+        private static DataTable BuildMarkTable(List<ECArmElementMark> marks, List<string> columns)
         {
             var table = new DataTable();
             if (marks == null || marks.Count == 0) return table;
 
-            var columnClass = new Dictionary<string, string>(StringComparer.Ordinal);
-            var columnDiameter = new Dictionary<string, double>(StringComparer.Ordinal);
-            var columnMass = new Dictionary<string, double>(StringComparer.Ordinal);
-            var classMass = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var mark in marks)
-            {
-                foreach (var pair in mark.MassByColumn)
-                {
-                    double diameter;
-                    string steelClass;
-                    if (!ECElementArm.TryParseColumnName(pair.Key, out diameter, out steelClass)) continue;
-
-                    columnClass[pair.Key] = steelClass;
-                    columnDiameter[pair.Key] = diameter;
-                    columnMass[pair.Key] = (columnMass.ContainsKey(pair.Key) ? columnMass[pair.Key] : 0)
-                                           + pair.Value;
-                    classMass[steelClass] = (classMass.ContainsKey(steelClass) ? classMass[steelClass] : 0)
-                                            + pair.Value;
-                }
-            }
-
-            var classes = classMass.Keys
-                .OrderByDescending(c => classMass[c])
-                .ThenBy(c => c, StringComparer.Ordinal)
-                .ToList();
-
-            var columns = columnMass.Keys
-                .OrderBy(c => string.IsNullOrEmpty(columnClass[c]) ? 1 : 0)
-                .ThenByDescending(c => classMass[columnClass[c]])
-                .ThenBy(c => columnDiameter[c])
-                .ThenBy(c => c, StringComparer.Ordinal)
-                .ToList();
-
-            var headerByColumn = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (string column in columns)
-            {
-                headerByColumn[column] = string.Format(CultureInfo.InvariantCulture, "{0} ∅{1:0.##}",
-                    columnClass[column], columnDiameter[column]);
-            }
-
             table.Columns.Add("Марка элемента", typeof(string));
-            foreach (string column in columns)
-            {
-                table.Columns.Add(headerByColumn[column], typeof(double));
-            }
-            foreach (string steelClass in classes)
-            {
-                table.Columns.Add(steelClass + " Итого", typeof(double));
-            }
-            table.Columns.Add("Всего", typeof(double));
+            foreach (string column in columns) table.Columns.Add(column, typeof(double));
+            table.Columns.Add("Всего, кг", typeof(double));
 
             foreach (var mark in marks)
             {
                 DataRow row = table.NewRow();
                 row["Марка элемента"] = mark.Mark;
 
-                double markTotal = 0;
                 foreach (string column in columns)
                 {
-                    double value = mark.MassByColumn.ContainsKey(column) ? mark.MassByColumn[column] : 0;
-                    row[headerByColumn[column]] = Math.Round(value, 2);
-                    markTotal += value;
+                    double value;
+                    row[column] = mark.MassByColumn.TryGetValue(column, out value)
+                        ? Math.Round(value, 2) : 0.0;
                 }
-
-                foreach (string steelClass in classes)
-                {
-                    double value = 0;
-                    foreach (string column in columns)
-                    {
-                        if (string.Equals(columnClass[column], steelClass, StringComparison.OrdinalIgnoreCase))
-                        {
-                            value += mark.MassByColumn.ContainsKey(column) ? mark.MassByColumn[column] : 0;
-                        }
-                    }
-                    row[steelClass + " Итого"] = Math.Round(value, 2);
-                }
-
-                row["Всего"] = Math.Round(markTotal, 2);
+                row["Всего, кг"] = mark.MassTotalKg;
                 table.Rows.Add(row);
             }
 
-            if (marks.Count > 1)
+            DataRow total = table.NewRow();
+            total["Марка элемента"] = "ИТОГО";
+            foreach (string column in columns)
             {
-                DataRow totalRow = table.NewRow();
-                totalRow["Марка элемента"] = "ИТОГО";
-
-                foreach (string column in columns)
+                total[column] = Math.Round(marks.Sum(m =>
                 {
-                    double sum = 0;
-                    foreach (var mark in marks)
-                    {
-                        if (mark.MassByColumn.ContainsKey(column)) sum += mark.MassByColumn[column];
-                    }
-                    totalRow[headerByColumn[column]] = Math.Round(sum, 2);
-                }
-
-                foreach (string steelClass in classes)
-                {
-                    double sum = 0;
-                    foreach (var mark in marks)
-                    {
-                        foreach (var pair in mark.MassByColumn)
-                        {
-                            if (string.Equals(columnClass.ContainsKey(pair.Key) ? columnClass[pair.Key] : string.Empty,
-                                steelClass, StringComparison.OrdinalIgnoreCase))
-                            {
-                                sum += pair.Value;
-                            }
-                        }
-                    }
-                    totalRow[steelClass + " Итого"] = Math.Round(sum, 2);
-                }
-
-                totalRow["Всего"] = Math.Round(marks.Sum(m => m.MassTotalKg), 2);
-                table.Rows.Add(totalRow);
+                    double value;
+                    return m.MassByColumn.TryGetValue(column, out value) ? value : 0.0;
+                }), 2);
             }
+            total["Всего, кг"] = Math.Round(marks.Sum(m => m.MassTotalKg), 2);
+            table.Rows.Add(total);
+
+            return table;
+        }
+
+        /// <summary>Сводка по классам, диаметрам и видам с долей от общей массы.</summary>
+        private static DataTable BuildSummaryTable(List<ECArmElement> elements, List<string> columns)
+        {
+            var table = new DataTable();
+            if (elements == null || elements.Count == 0) return table;
+
+            table.Columns.Add("Обозначение", typeof(string));
+            table.Columns.Add("Класс стали", typeof(string));
+            table.Columns.Add("Диаметр, мм", typeof(double));
+            table.Columns.Add("Вид", typeof(string));
+            table.Columns.Add("Позиций", typeof(int));
+            table.Columns.Add("Кол-во, шт", typeof(double));
+            table.Columns.Add("Пог.м", typeof(double));
+            table.Columns.Add("Масса, кг", typeof(double));
+            table.Columns.Add("Доля, %", typeof(double));
+
+            double totalMass = elements.Sum(e => e.MassAllKg);
+
+            foreach (string column in columns)
+            {
+                var group = elements.Where(e => e.ColumnName == column).ToList();
+                if (group.Count == 0) continue;
+
+                var first = group[0];
+                double mass = Math.Round(group.Sum(e => e.MassAllKg), 2);
+
+                DataRow row = table.NewRow();
+                row["Обозначение"] = column;
+                row["Класс стали"] = first.SteelClass ?? string.Empty;
+                row["Диаметр, мм"] = first.DiameterMm;
+                row["Вид"] = first.KindName;
+                row["Позиций"] = group.Count;
+                row["Кол-во, шт"] = group.Sum(e => e.Count);
+                row["Пог.м"] = Math.Round(group.Sum(e => e.LengthAllM), 2);
+                row["Масса, кг"] = mass;
+                row["Доля, %"] = totalMass > 0 ? Math.Round(mass / totalMass * 100.0, 1) : 0.0;
+                table.Rows.Add(row);
+            }
+
+            DataRow total = table.NewRow();
+            total["Обозначение"] = "ИТОГО";
+            total["Класс стали"] = string.Empty;
+            total["Диаметр, мм"] = DBNull.Value;
+            total["Вид"] = string.Empty;
+            total["Позиций"] = elements.Count;
+            total["Кол-во, шт"] = elements.Sum(e => e.Count);
+            total["Пог.м"] = Math.Round(elements.Sum(e => e.LengthAllM), 2);
+            total["Масса, кг"] = Math.Round(totalMass, 2);
+            total["Доля, %"] = totalMass > 0 ? 100.0 : 0.0;
+            table.Rows.Add(total);
 
             return table;
         }

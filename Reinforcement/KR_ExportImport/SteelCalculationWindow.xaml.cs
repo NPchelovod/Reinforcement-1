@@ -117,5 +117,25 @@ namespace Reinforcement
             DialogResult = false;
             Close();
         }
+
+        /// <summary>Отметить всё, что сейчас видно в списке (с учётом фильтра).</summary>
+        private void SelectAllButton_Click(object sender, RoutedEventArgs e)
+        {
+            foreach (var item in ScheduleListBox.Items.OfType<ScheduleItem>().ToList())
+            {
+                item.IsChecked = true;
+            }
+            UpdateButtonsState();
+        }
+
+        /// <summary>Снять все отметки.</summary>
+        private void ClearAllButton_Click(object sender, RoutedEventArgs e)
+        {
+            foreach (var item in _allItems)
+            {
+                item.IsChecked = false;
+            }
+            UpdateButtonsState();
+        }
     }
 }

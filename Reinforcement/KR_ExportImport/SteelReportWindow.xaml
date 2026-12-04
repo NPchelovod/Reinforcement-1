@@ -1,10 +1,11 @@
 ﻿<Window x:Class="Reinforcement.SteelReportWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Ведомость расхода стали на элемент"
-        Height="520" Width="1000"
+        Title="Ведомость расхода стали — итоговое армирование"
+        Height="640" Width="1180"
         WindowStartupLocation="CenterOwner"
-        ResizeMode="CanResize">
+        ResizeMode="CanResize"
+        FontFamily="Segoe UI">
     <Grid Margin="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -14,35 +15,90 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0" Text="Ведомость расхода стали на элемент, кг"
-                   FontSize="14" FontWeight="Bold"
+        <TextBlock Grid.Row="0"
+                   Text="Ведомость расхода стали (ВРС)"
+                   FontSize="15" FontWeight="Bold"
                    HorizontalAlignment="Center" Margin="0,0,0,6"/>
 
-        <TextBlock Grid.Row="1"
-                   Text="Классы — по убыванию общей массы. ГОСТ 34028-2016."
-                   FontSize="10" FontStyle="Italic" Foreground="Gray"
-                   HorizontalAlignment="Center" Margin="0,0,0,8"/>
+        <Border Grid.Row="1" Background="#F2F5F9" BorderBrush="#CBD5E1"
+                BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0,0,0,8">
+            <DockPanel LastChildFill="True">
+                <CheckBox x:Name="SplitByKindCheckBox"
+                          DockPanel.Dock="Right"
+                          Content="Разделять по видам (-И / -К / -С)"
+                          VerticalAlignment="Center" Margin="12,0,0,0"
+                          Checked="SplitByKindCheckBox_Changed"
+                          Unchecked="SplitByKindCheckBox_Changed"
+                          ToolTip="Формировать отдельные столбцы для изделий (-И), каркасов (-К) и стержней (-С)."/>
+                <TextBlock x:Name="SummaryTextBlock"
+                           FontSize="12" FontWeight="SemiBold"
+                           VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </DockPanel>
+        </Border>
 
-        <DataGrid x:Name="ReportGrid" Grid.Row="2"
-                  AutoGenerateColumns="False"
-                  IsReadOnly="True"
-                  CanUserAddRows="False"
-                  HeadersVisibility="Column"
-                  GridLinesVisibility="All"
-                  FontSize="11"/>
+        <TabControl x:Name="ReportTabs" Grid.Row="2">
+
+            <TabItem Header="Итоги по маркам">
+                <DataGrid x:Name="MarkGrid"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          CanUserAddRows="False"
+                          HeadersVisibility="Column"
+                          GridLinesVisibility="All"
+                          AlternatingRowBackground="#FAFAFA"
+                          FontSize="11"/>
+            </TabItem>
+
+            <TabItem Header="По классам и диаметрам">
+                <DataGrid x:Name="SummaryGrid"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          CanUserAddRows="False"
+                          HeadersVisibility="Column"
+                          GridLinesVisibility="All"
+                          AlternatingRowBackground="#FAFAFA"
+                          FontSize="11"/>
+            </TabItem>
+
+            <TabItem Header="Арматурные элементы">
+                <DataGrid x:Name="ElementsGrid"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          CanUserAddRows="False"
+                          HeadersVisibility="Column"
+                          GridLinesVisibility="All"
+                          AlternatingRowBackground="#FAFAFA"
+                          FontSize="11">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Марка" Binding="{Binding Mark}" Width="70"/>
+                        <DataGridTextColumn Header="Позиция" Binding="{Binding Position}" Width="95"/>
+                        <DataGridTextColumn Header="Наименование" Binding="{Binding Naimenovanie}" Width="*"/>
+                        <DataGridTextColumn Header="Вид" Binding="{Binding KindName}" Width="85"/>
+                        <DataGridTextColumn Header="Класс" Binding="{Binding SteelClass}" Width="70"/>
+                        <DataGridTextColumn Header="⌀, мм" Binding="{Binding DiameterText}" Width="60"/>
+                        <DataGridTextColumn Header="Длина, мм" Binding="{Binding LengthText}" Width="85"/>
+                        <DataGridTextColumn Header="Кол-во, шт" Binding="{Binding Count, StringFormat=0.##}" Width="85"/>
+                        <DataGridTextColumn Header="Масса ед., кг" Binding="{Binding MassEdKg, StringFormat=0.###}" Width="100"/>
+                        <DataGridTextColumn Header="Масса, кг" Binding="{Binding MassAllKg, StringFormat=0.##}" Width="90"/>
+                        <DataGridTextColumn Header="Столбец" Binding="{Binding ColumnName}" Width="120"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+        </TabControl>
 
         <TextBlock x:Name="WarningsTextBlock" Grid.Row="3"
                    Foreground="DarkOrange" FontSize="10"
-                   TextWrapping="Wrap" Margin="0,6,0,0"/>
+                   TextWrapping="Wrap" MaxHeight="60" Margin="0,6,0,0"/>
 
         <StackPanel Grid.Row="4" Orientation="Horizontal"
                     HorizontalAlignment="Right" Margin="0,10,0,0">
             <Button x:Name="ExportVrsButton" Content="Экспорт ВРС в Excel"
                     Width="170" Height="30" Margin="0,0,8,0"
                     Click="ExportVrsButton_Click"
-                    ToolTip="Создаст файл Excel: лист «ВРС» (по маркам элементов) и лист «ВРС_детали»."/>
+                    ToolTip="Файл Excel: лист «ВРС» (по маркам) и лист «ВРС_элементы» (построчно, с суммой внизу)."/>
             <Button Content="Копировать в буфер" Width="160" Height="30"
-                    Margin="0,0,8,0" Click="CopyButton_Click"/>
+                    Margin="0,0,8,0" Click="CopyButton_Click"
+                    ToolTip="Таблица ВРС уходит в буфер обмена (TSV — вставляется в Excel)."/>
             <Button Content="Закрыть" Width="90" Height="30"
                     IsCancel="True" Click="CloseButton_Click"/>
         </StackPanel>

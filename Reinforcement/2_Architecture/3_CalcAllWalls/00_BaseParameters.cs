@@ -140,7 +140,7 @@ namespace Reinforcement
         Room_Volume_m3,
 
 
-       
+
 
         //Армирование стен
         //Кирпич
@@ -189,7 +189,7 @@ namespace Reinforcement
 
         Wall_Arm_Vilaterm_Itog_m,
         Wall_Arm_Vilaterm_Itog_m2,
-       
+
         Wall_Arm_Itog_m,
         Wall_Arm_Itog_m2,
         Wall_Arm_Itog_pog_m,
@@ -199,7 +199,7 @@ namespace Reinforcement
     public static class EValuesGetter
     {
 
-        
+
 
         /// <summary>
         /// Русские названия числовых параметров армирования (для заголовков экспорта).
@@ -327,7 +327,7 @@ namespace Reinforcement
 
     { EValuesExportData.Wall_Arm_Itog_m,              "Арм. итог, пог.м одного прута" },
     { EValuesExportData.Wall_Arm_Itog_m2,             "Арм. итог, м2" },
-   
+
     { EValuesExportData.Wall_Arm_Itog_pog_m,          "Арм. итог, пог.м" },
 
 };
@@ -346,7 +346,7 @@ namespace Reinforcement
         };
         public static string GetName(EValuesExportData eValuesExportData)
         {
-            if(eValuesExportData != EValuesExportData.None && DictNamesParam.TryGetValue(eValuesExportData, out var name))
+            if (eValuesExportData != EValuesExportData.None && DictNamesParam.TryGetValue(eValuesExportData, out var name))
             {
                 return name;
             }
@@ -359,15 +359,15 @@ namespace Reinforcement
         /// <param name="exportElementsOuter"></param>
         /// <param name="valuesExportDatas"></param>
         /// <param name="notPovtor"></param>
-        public static void AddExportElementInOurExportElements(List<ExportElement> exportElementsInner,List<ExportElement> exportElementsOuter, HashSet<EValuesExportData> valuesExportDatas, bool notPovtor=true)
+        public static void AddExportElementInOurExportElements(List<ExportElement> exportElementsInner, List<ExportElement> exportElementsOuter, HashSet<EValuesExportData> valuesExportDatas, bool notPovtor = true)
         {
-            var pastEValuesExportData = exportElementsInner.Select(x=>x.EValuesExportData).ToHashSet();
+            var pastEValuesExportData = exportElementsInner.Select(x => x.EValuesExportData).ToHashSet();
             foreach (var exportElement in exportElementsOuter)
             {
-                if(valuesExportDatas.Contains(exportElement.EValuesExportData))
+                if (valuesExportDatas.Contains(exportElement.EValuesExportData))
                 {
                     //Только те - что раньше не были, иерархия вложенных данныеъ
-                    if (!notPovtor||pastEValuesExportData.Add(exportElement.EValuesExportData))
+                    if (!notPovtor || pastEValuesExportData.Add(exportElement.EValuesExportData))
                     {
                         exportElementsInner.Add(exportElement);
                         exportElement.RelationsElements = exportElementsInner;
@@ -384,7 +384,7 @@ namespace Reinforcement
         {
             var pastEValuesExportData = new HashSet<EValuesExportData>();
 
-            var group = exportElements.GroupBy(x=>x.EValuesExportData);
+            var group = exportElements.GroupBy(x => x.EValuesExportData);
             var answer = new List<ExportElement>();
             foreach (var gr in group)
             {
@@ -396,13 +396,13 @@ namespace Reinforcement
                 else
                 {
                     var add = gr.OrderByDescending(x => x.ValueDouble).ThenByDescending(x => x.ValueString).FirstOrDefault();
-                    if(add != null)
+                    if (add != null)
                     {
                         answer.Add(add);
                     }
                 }
             }
-            answer = answer.OrderBy(x=>x.EValuesExportData).ToList();
+            answer = answer.OrderBy(x => x.EValuesExportData).ToList();
             return answer;
         }
         public static void AddExportElementInOurExportElements(List<ExportElement> exportElementsInner, List<ExportElement> exportElementsOuter)
@@ -416,7 +416,7 @@ namespace Reinforcement
                     exportElementsInner.Add(exportElement);
                     exportElement.RelationsElements = exportElementsInner;
                 }
-                
+
             }
         }
         /// <summary>
