@@ -162,12 +162,13 @@ namespace Reinforcement
                 bool adjustPilePositions = false;
                 double roundingStep = 25;
                 double minDistanceBetweenPiles = 900;
-
+                bool correctDistance3DPiles = false;
                 var settingsWindow = new PileDWGSettingsWindow(
-                    adjustPilePositions,
-                    roundingStep,
-                    minDistanceBetweenPiles
-                );
+                 adjustPilePositions,
+                 correctDistance3DPiles,      // <-- добавить
+                 roundingStep,
+                 minDistanceBetweenPiles
+             );
                 bool CorrectDistance3DPiles;
                 if (settingsWindow.ShowDialog() == true && settingsWindow.ContinueExecution)
                 {

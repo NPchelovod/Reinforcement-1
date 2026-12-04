@@ -1,0 +1,185 @@
+﻿<Window x:Class="Reinforcement.CubeCreationSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Настройки создания кубиков перекрытий"
+        Height="950" Width="620"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="CanResize"
+        MinWidth="560" MinHeight="600">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20">
+
+            <TextBlock Text="Параметры создания кубиков"
+                       FontSize="16" FontWeight="Bold"
+                       HorizontalAlignment="Center" Margin="0,0,0,15"/>
+            <!-- Подсказка про предварительное выделение -->
+            <TextBlock Text="До открытия этого окна желательно открыть 3D вид, 1) выделить все вентшахты 2) или связанную модель. 3) Если ничего не выделено — плагин найдёт все ВШ на виде с заданным префиксом на активном виде автоматически."
+           FontSize="10"
+           FontStyle="Italic"
+           Foreground="Gray"
+           TextWrapping="Wrap"
+           TextAlignment="Center"
+           HorizontalAlignment="Center"
+           Margin="0,0,0,15"/>
+            <!-- Семейство кубика -->
+            <GroupBox Header="Семейство кубика" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Префикс имени семейства:" Width="200" VerticalAlignment="Center"/>
+                        <TextBox x:Name="CubeFamilyTextBox" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- Вентшахты -->
+            <GroupBox Header="Вентшахты, (длина и ширина кубиков могут быть наоборот)" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Префикс имени семейства:" Width="200" VerticalAlignment="Center"/>
+                        <TextBox x:Name="ShaftPrefixTextBox" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Мин. ширина, мм:" Width="200" VerticalAlignment="Center"/>
+                        <TextBox x:Name="MinWidthTextBox" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Мин. длина, мм:" Width="200" VerticalAlignment="Center"/>
+                        <TextBox x:Name="MinLengthTextBox" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <!-- 3) Режим для мелких шахт -->
+                    <CheckBox x:Name="SkipSmallShaftsCheckBox" Margin="0,5,0,0">
+                        <TextBlock TextWrapping="Wrap"
+               Text="Не создавать кубик, если сторона меньше минимума (иначе — округлять до минимума)"/>
+                    </CheckBox>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- Округление -->
+            <GroupBox Header="Округление размеров кубика" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Шаг округления длины/ширины, мм:" Width="200" VerticalAlignment="Center"/>
+                        <TextBox x:Name="RoundStepTextBox" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- Сетка -->
+            <GroupBox Header="Привязка центра кубика к сетке X,Y" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+                    <CheckBox x:Name="SnapToGridCheckBox"
+                              Content="Размещать центр кубика кратно шагу от 0,0"
+                              Checked="SnapToGrid_Checked"
+                              Unchecked="SnapToGrid_Unchecked"/>
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Шаг сетки, мм:" Width="200" VerticalAlignment="Center"/>
+                        <TextBox x:Name="GridStepTextBox" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- Пересечения со старыми кубиками -->
+            <GroupBox Header="Пересечения с существующими кубиками" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+                    <!-- 7) Удалять старые -->
+                    <CheckBox x:Name="DeleteOldCubesCheckBox">
+                        <TextBlock TextWrapping="Wrap"
+               Text="Удалять старые кубики, которые пересекает новый"/>
+                    </CheckBox>
+                    <!-- 8) Не создавать новые -->
+                    <CheckBox x:Name="SkipNewCubesCheckBox" Margin="0,5,0,0">
+                        <TextBlock TextWrapping="Wrap"
+               Text="Не создавать новый кубик, если он попадает на старый"/>
+                    </CheckBox>
+                    <TextBlock Text="(опции взаимоисключающие)"
+                               FontSize="10" FontStyle="Italic"
+                               Foreground="Gray" Margin="0,4,0,0"/>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- Источник -->
+            <GroupBox Header="Источник вентшахт" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+                    <!-- 9) Из связанной модели -->
+                    <CheckBox x:Name="UseLinkedModelCheckBox">
+                        <TextBlock TextWrapping="Wrap"
+               Text="Брать вентшахты из выделенной связанной модели (найти все ВШ в ней)"/>
+                    </CheckBox>
+                    <TextBlock Text="При включении нужно выделить связанную модель (RevitLinkInstance)."
+                               FontSize="10" FontStyle="Italic"
+                               Foreground="Gray" Margin="0,4,0,0"/>
+                </StackPanel>
+            </GroupBox>
+            <!-- Разрешённые размеры -->
+            <GroupBox Header="Разрешённые размеры кубиков" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+
+                    <!-- Ширины -->
+                    <CheckBox x:Name="UseAllowedWidthsCheckBox"
+                  Checked="UseAllowedWidths_Checked"
+                  Unchecked="UseAllowedWidths_Unchecked">
+                        <TextBlock TextWrapping="Wrap"
+                       Text="Применять разрешённые ширины (мм, через запятую)"/>
+                    </CheckBox>
+                    <DockPanel Margin="0,4,0,8">
+                        <TextBlock Text="Ширины:" Width="200"
+                       VerticalAlignment="Center"
+                       IsEnabled="{Binding IsChecked, ElementName=UseAllowedWidthsCheckBox}"/>
+                        <TextBox x:Name="AllowedWidthsTextBox"
+                     VerticalAlignment="Center"
+                     IsEnabled="{Binding IsChecked, ElementName=UseAllowedWidthsCheckBox}"/>
+                    </DockPanel>
+
+                    <!-- Длины -->
+                    <CheckBox x:Name="UseAllowedLengthsCheckBox"
+                  Checked="UseAllowedLengths_Checked"
+                  Unchecked="UseAllowedLengths_Unchecked">
+                        <TextBlock TextWrapping="Wrap"
+                       Text="Применять разрешённые длины (мм, через запятую)"/>
+                    </CheckBox>
+                    <DockPanel Margin="0,4,0,4">
+                        <TextBlock Text="Длины:" Width="200"
+                       VerticalAlignment="Center"
+                       IsEnabled="{Binding IsChecked, ElementName=UseAllowedLengthsCheckBox}"/>
+                        <TextBox x:Name="AllowedLengthsTextBox"
+                     VerticalAlignment="Center"
+                     IsEnabled="{Binding IsChecked, ElementName=UseAllowedLengthsCheckBox}"/>
+                    </DockPanel>
+
+                    <TextBlock Text="Если включено — шаг округления для этого измерения игнорируется. Ближайшее разрешённое значение предпочитается."
+                   FontSize="10" FontStyle="Italic"
+                   Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </StackPanel>
+            </GroupBox>
+            <!-- Страховка: кубик должен пересекать свою ВШ -->
+            <GroupBox Header="Страховка после создания" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+                    <CheckBox x:Name="DeleteNonIntersectingCubesCheckBox">
+                        <TextBlock TextWrapping="Wrap"
+                       Text="Удалять созданные кубики, если они не пересекают свою вентшахту (замедляет работу)"/>
+                    </CheckBox>
+                    <DockPanel Margin="0,5,0,0">
+                        <TextBlock Text="Минимальная доля пересечения, %:"
+                       Width="220" VerticalAlignment="Center"
+                       IsEnabled="{Binding IsChecked, ElementName=DeleteNonIntersectingCubesCheckBox}"/>
+                        <TextBox x:Name="MinIntersectionFractionTextBox"
+                     VerticalAlignment="Center"
+                     IsEnabled="{Binding IsChecked, ElementName=DeleteNonIntersectingCubesCheckBox}"/>
+                    </DockPanel>
+                    <TextBlock Text="Объём пересечения кубика с исходной ВШ сравнивается с объёмом piece × доля. Ниже порога — кубик удаляется. Рекомендуется 10 %."
+                   FontSize="10" FontStyle="Italic"
+                   Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- Кнопки -->
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Center" Margin="0,10,0,0">
+                <Button Content="Продолжить" Width="120" Height="32" Margin="5"
+                        IsDefault="True" Click="OkButton_Click"/>
+                <Button Content="Отмена" Width="120" Height="32" Margin="5"
+                        IsCancel="True" Click="CancelButton_Click"/>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

@@ -13,19 +13,22 @@ namespace Reinforcement
         public double MinDistanceBetweenPiles { get; set; }
         public bool ContinueExecution { get; set; }
 
-        public PileDWGSettingsWindow(bool currentAdjustPilePositions,
-            double currentRoundingStep, double currentMinDistanceBetweenPiles)
+        public PileDWGSettingsWindow(
+        bool currentAdjustPilePositions,
+        bool currentCorrectDistance3DPiles,
+        double currentRoundingStep,
+        double currentMinDistanceBetweenPiles)
         {
             InitializeComponent();
 
             AdjustPilePositions = currentAdjustPilePositions;
+            CorrectDistance3DPiles = currentCorrectDistance3DPiles;   // было пропущено
             RoundingStep = currentRoundingStep;
             MinDistanceBetweenPiles = currentMinDistanceBetweenPiles;
             ContinueExecution = false;
 
-            // Заполняем поля текущими значениями
             adjustPositionsCheckBox.IsChecked = currentAdjustPilePositions;
-            correctDistance3DPilesCheckBox.IsChecked = CorrectDistance3DPiles;
+            correctDistance3DPilesCheckBox.IsChecked = currentCorrectDistance3DPiles; // теперь корректно
             roundingStepTextBox.Text = currentRoundingStep.ToString("F0");
             minDistanceTextBox.Text = currentMinDistanceBetweenPiles.ToString("F0");
         }
@@ -55,15 +58,16 @@ namespace Reinforcement
             };
             mainStackPanel.Children.Add(titleText);
 
-            // Галочка для корректировки положений свай
-            var adjustPositionsPanel = new StackPanel
+
+            // Строка 1: Округление координат свай
+            var roundingRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Margin = new Thickness(0, 0, 0, 15)
+                Margin = new Thickness(0, 0, 0, 10)
             };
-            var adjustPositionsLabel = new TextBlock
+            var roundingLabel = new TextBlock
             {
-                Text = "Корректировать положения свай друг от друга:",
+                Text = "Округлять координаты свай кратно:",
                 FontSize = 12,
                 Width = 220,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -74,25 +78,36 @@ namespace Reinforcement
                 IsChecked = AdjustPilePositions,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(5, 0, 0, 0),
-                ToolTip = "Округлять координаты свай кратно"
+                ToolTip = "Округлять координаты свай кратно шагу округления"
+            };
+            roundingRow.Children.Add(roundingLabel);
+            roundingRow.Children.Add(adjustPositionsCheckBox);
+            mainStackPanel.Children.Add(roundingRow);
+
+            // Строка 2: Корректировка положений свай друг от друга
+            var distanceRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 0, 0, 15)
+            };
+            var distanceLabel = new TextBlock
+            {
+                Text = "Корректировать положения свай друг от друга:",
+                FontSize = 12,
+                Width = 220,
+                VerticalAlignment = VerticalAlignment.Center,
+                FontWeight = FontWeights.Bold
             };
             correctDistance3DPilesCheckBox = new CheckBox
             {
                 IsChecked = CorrectDistance3DPiles,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(5, 0, 0, 0),
-                ToolTip = "Корректировать дистанцию между сваями"
+                ToolTip = "Смещать сваи, находящиеся ближе минимальной дистанции"
             };
-
-
-
-            adjustPositionsPanel.Children.Add(adjustPositionsLabel);
-            adjustPositionsPanel.Children.Add(adjustPositionsCheckBox);
-            adjustPositionsPanel.Children.Add(correctDistance3DPilesCheckBox);
-            mainStackPanel.Children.Add(adjustPositionsPanel);
-
-
-
+            distanceRow.Children.Add(distanceLabel);
+            distanceRow.Children.Add(correctDistance3DPilesCheckBox);
+            mainStackPanel.Children.Add(distanceRow);
 
 
 
@@ -125,10 +140,10 @@ namespace Reinforcement
             var hintsText = new TextBlock
             {
                 Text = "Подсказки:\n" +
-                "• Округлять координаты свай кратно: если включено округляет координаты до кратного по шагу округления\n" +
-                       "• Корректировать положения свай друг от друга: если включено, сваи, расположенные ближе минимальной дистанции, будут автоматически смещены\n" +
-                       "• Шаг округления координат: координаты из DWG будут округляться до ближайшего кратного значения\n" +
-                       "• Минимальная дистанция между сваями: расстояние, меньше которого считается пересечением (рекомендуется 900 мм для стандартных свай)",
+            "• Округлять координаты свай кратно — если включено, координаты из DWG округляются до значения, кратного шагу округления\n" +
+            "• Корректировать положения свай друг от друга — если включено, сваи, расположенные ближе минимальной дистанции, будут автоматически смещены\n" +
+            "• Шаг округления координат — координаты из DWG будут округляться до ближайшего кратного значения\n" +
+            "• Минимальная дистанция между сваями — расстояние, меньше которого считается пересечением (рекомендуется 900 мм для стандартных свай)",
                 FontSize = 10,
                 FontStyle = FontStyles.Italic,
                 TextWrapping = TextWrapping.Wrap,

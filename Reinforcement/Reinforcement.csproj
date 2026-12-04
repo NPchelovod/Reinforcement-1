@@ -204,7 +204,12 @@
     <Compile Include="2_Architecture\4_WorkNabors\WorksetManager.xaml.cs">
       <DependentUpon>WorksetManager.xaml</DependentUpon>
     </Compile>
-    <Compile Include="2_Architecture\5_Cubics\10_CreateCubesAtIntersections.cs" />
+    <Compile Include="2_Architecture\5_Cubics\11_RoundingMemory.cs" />
+    <Compile Include="2_Architecture\5_Cubics\15_CreateCubesAtIntersections.cs" />
+    <Compile Include="2_Architecture\5_Cubics\10_CubeSettings.cs" />
+    <Compile Include="2_Architecture\5_Cubics\CubeCreationSettingsWindow.xaml.cs">
+      <DependentUpon>CubeCreationSettingsWindow.xaml</DependentUpon>
+    </Compile>
     <Compile Include="4_LiraSapr\20_PodlogkaExport.cs" />
     <Compile Include="Administrator\1_StatUsers.cs" />
     <Compile Include="Administrator\0_WriteAndRead.cs" />
@@ -646,6 +651,10 @@
       <Generator>MSBuild:Compile</Generator>
     </Page>
     <Page Include="2_Architecture\4_WorkNabors\WorksetManager.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="2_Architecture\5_Cubics\CubeCreationSettingsWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
