@@ -1,0 +1,153 @@
+﻿<Window x:Class="Reinforcement.RoundOpeningsSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Округление отверстий в перекрытиях"
+        Height="680" Width="560"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="CanResize"
+        MinWidth="520" MinHeight="560">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20">
+
+            <TextBlock Text="Настройки округления"
+                       FontSize="16" FontWeight="Bold"
+                       HorizontalAlignment="Center" Margin="0,0,0,10"/>
+
+            <TextBlock Text="До открытия окна можно выделить кубики — они будут обработаны без повторного выбора. Если ничего не выделено, плагин попросит показать кубики прямоугольной рамкой."
+                       FontSize="10" FontStyle="Italic"
+                       Foreground="Gray" TextWrapping="Wrap"
+                       TextAlignment="Center"
+                       HorizontalAlignment="Center"
+                       Margin="0,0,0,15"/>
+
+            <!-- ===== Что обрабатываем ===== -->
+            <GroupBox Header="Обрабатываемые кубики" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Имя семейства (подстрока):"
+                       Width="240" VerticalAlignment="Center"/>
+                        <TextBox x:Name="FamilyNameTextBox" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock Text="Команда обрабатывает элементы, в имени семейства которых встречается эта подстрока."
+                   FontSize="10" FontStyle="Italic"
+                   Foreground="Gray" TextWrapping="Wrap" Margin="0,2,0,8"/>
+
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Параметр «Длина»:"
+                       Width="240" VerticalAlignment="Center"/>
+                        <TextBox x:Name="LengthParamTextBox" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Параметр «Ширина»:"
+                       Width="240" VerticalAlignment="Center"/>
+                        <TextBox x:Name="WidthParamTextBox" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock Text="Имена параметров на вкладке «Изменить тип» у семейства кубика (как в проекте/шаблоне)."
+                   FontSize="10" FontStyle="Italic"
+                   Foreground="Gray" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                </StackPanel>
+            </GroupBox>
+            <!-- ===== Округление координат ===== -->
+            <GroupBox Header="Округление координат (X / Y / Z)" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Шаг округления координат, мм:" Width="240" VerticalAlignment="Center"/>
+                        <TextBox x:Name="CoordStepTextBox" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock Text="Округление выполняется от внутреннего начала координат (Internal Origin)."
+                               FontSize="10" FontStyle="Italic"
+                               Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- ===== Округление размеров кубика ===== -->
+            <GroupBox Header="Округление ширины и длины кубиков" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+
+                    <CheckBox x:Name="RoundCubeSizesCheckBox"
+                              Content="Округлять ширину и длину кубика"
+                              Checked="RoundCubeSizes_Checked"
+                              Unchecked="RoundCubeSizes_Unchecked"/>
+
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Шаг округления размеров, мм:"
+                                   Width="240" VerticalAlignment="Center"
+                                   IsEnabled="{Binding IsChecked, ElementName=RoundCubeSizesCheckBox}"/>
+                        <TextBox x:Name="CubeSizeStepTextBox"
+                                 VerticalAlignment="Center"
+                                 IsEnabled="{Binding IsChecked, ElementName=RoundCubeSizesCheckBox}"/>
+                    </DockPanel>
+
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Мин. ширина, мм:"
+                                   Width="240" VerticalAlignment="Center"
+                                   IsEnabled="{Binding IsChecked, ElementName=RoundCubeSizesCheckBox}"/>
+                        <TextBox x:Name="MinWidthTextBox"
+                                 VerticalAlignment="Center"
+                                 IsEnabled="{Binding IsChecked, ElementName=RoundCubeSizesCheckBox}"/>
+                    </DockPanel>
+
+                    <DockPanel Margin="0,5">
+                        <TextBlock Text="Мин. длина, мм:"
+                                   Width="240" VerticalAlignment="Center"
+                                   IsEnabled="{Binding IsChecked, ElementName=RoundCubeSizesCheckBox}"/>
+                        <TextBox x:Name="MinLengthTextBox"
+                                 VerticalAlignment="Center"
+                                 IsEnabled="{Binding IsChecked, ElementName=RoundCubeSizesCheckBox}"/>
+                    </DockPanel>
+
+                    <CheckBox x:Name="SkipSmallSizesCheckBox" Margin="0,5,0,0"
+                              IsEnabled="{Binding IsChecked, ElementName=RoundCubeSizesCheckBox}">
+                        <TextBlock TextWrapping="Wrap"
+                                   Text="Не изменять кубик, если сторона меньше минимума (иначе — поднять до минимума)"/>
+                    </CheckBox>
+
+                    <!-- Разрешённые ширины -->
+                    <CheckBox x:Name="UseAllowedWidthsCheckBox" Margin="0,10,0,0"
+                              IsEnabled="{Binding IsChecked, ElementName=RoundCubeSizesCheckBox}"
+                              Checked="UseAllowedWidths_Checked"
+                              Unchecked="UseAllowedWidths_Unchecked">
+                        <TextBlock TextWrapping="Wrap"
+                                   Text="Применять разрешённые ширины (мм, через запятую)"/>
+                    </CheckBox>
+                    <DockPanel Margin="0,4,0,8">
+                        <TextBlock Text="Ширины:" Width="240" VerticalAlignment="Center"
+                                   IsEnabled="{Binding IsChecked, ElementName=UseAllowedWidthsCheckBox}"/>
+                        <TextBox x:Name="AllowedWidthsTextBox"
+                                 VerticalAlignment="Center"
+                                 IsEnabled="{Binding IsChecked, ElementName=UseAllowedWidthsCheckBox}"/>
+                    </DockPanel>
+
+                    <!-- Разрешённые длины -->
+                    <CheckBox x:Name="UseAllowedLengthsCheckBox"
+                              IsEnabled="{Binding IsChecked, ElementName=RoundCubeSizesCheckBox}"
+                              Checked="UseAllowedLengths_Checked"
+                              Unchecked="UseAllowedLengths_Unchecked">
+                        <TextBlock TextWrapping="Wrap"
+                                   Text="Применять разрешённые длины (мм, через запятую)"/>
+                    </CheckBox>
+                    <DockPanel Margin="0,4,0,4">
+                        <TextBlock Text="Длины:" Width="240" VerticalAlignment="Center"
+                                   IsEnabled="{Binding IsChecked, ElementName=UseAllowedLengthsCheckBox}"/>
+                        <TextBox x:Name="AllowedLengthsTextBox"
+                                 VerticalAlignment="Center"
+                                 IsEnabled="{Binding IsChecked, ElementName=UseAllowedLengthsCheckBox}"/>
+                    </DockPanel>
+
+                    <TextBlock Text="Если включено — шаг округления размеров для этого измерения игнорируется. Ближайшее разрешённое значение предпочитается уже использованному."
+                               FontSize="10" FontStyle="Italic"
+                               Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- Кнопки -->
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Center" Margin="0,10,0,0">
+                <Button Content="Продолжить" Width="120" Height="32" Margin="5"
+                        IsDefault="True" Click="OkButton_Click"/>
+                <Button Content="Отмена" Width="120" Height="32" Margin="5"
+                        IsCancel="True" Click="CancelButton_Click"/>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

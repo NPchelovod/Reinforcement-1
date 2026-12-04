@@ -9,6 +9,28 @@ using Autodesk.Revit.UI;
 
 namespace Reinforcement
 {
+    public class CubicElPlit
+    {
+        public long CubicId;
+        public long IdLevel;
+        public long IdSlab;
+        public long IdShaft;          // ← реальный id шахты вместо «номера», пока номер
+        public string KeyDoc;
+        public string CreatedUtc;     // ← полезно для диагностики
+
+        public CubicElPlit() { }
+
+        public CubicElPlit(long cubicId, long idLevel, long idSlab, long idShaft, string keyDoc, DateTime dateTime)
+        {
+            CubicId = cubicId;
+            IdLevel = idLevel;
+            IdSlab = idSlab;
+            IdShaft = idShaft;
+            KeyDoc = keyDoc;
+            CreatedUtc = DateTime.UtcNow.ToString("o");
+        }
+    }
+
     [Transaction(TransactionMode.Manual)]
     public class CreateCubesAtIntersections : IExternalCommand
     {
@@ -17,11 +39,30 @@ namespace Reinforcement
         // Порог «улёта»: доля в % от объёма piece задаётся в
         // CubeSettings.MinIntersectionFractionPct (поле окна настроек).
 
+        /// <summary>
+        /// последний список
+        /// </summary>
+        public static HashSet<long> CreatedCubeIdsLong = new HashSet<long>();
+
+        /// <summary>
+        /// Для истории чтобы знать id кубика - класс CubicElPlit
+        /// </summary>
+        public static Dictionary<(long id, string docKey), CubicElPlit> HistoryCubics = new Dictionary<(long id, string docKey), CubicElPlit>();
+
+
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             UIDocument uidoc = commandData.Application.ActiveUIDocument;
             Document doc = uidoc.Document;
 
+            DateTime now = DateTime.Now;
+
+            DocumentInfo documentInfo = RevitAPIDoc.GetDocumentInfo(doc);
+            string FullPath = documentInfo.GetPathKey();//путь к централу
+            string keyDoc = FullPath;//кодовое имя документа
+
+            CreatedCubeIdsLong.Clear();
+            Dictionary <long, CubicElPlit> historyTemp = new Dictionary<long, CubicElPlit> ();
             // ===== 1. Окно настроек =====
             var win = new CubeCreationSettingsWindow();
             if (win.ShowDialog() != true || !win.ContinueExecution) return Result.Cancelled;
@@ -48,7 +89,7 @@ namespace Reinforcement
 
             // ===== 2. Сбор солидов ВШ =====
             ICollection<ElementId> selectedIds = uidoc.Selection.GetElementIds();
-            var shaftSolids = new List<Solid>();
+            var shaftSolids = new List<(Solid solid, long OwnerId)>();
             var tempCopyIds = new HashSet<ElementId>();
 
             try
@@ -110,7 +151,10 @@ namespace Reinforcement
                     foreach (var id in tempCopyIds)
                     {
                         var el = doc.GetElement(id);
-                        if (el != null) shaftSolids.AddRange(GetAllSolids(el));
+                        if (el != null)
+                        {
+                            shaftSolids.AddRange(GetAllSolids(el));  // OwnerId = id шахты
+                        }
                     }
                 }
                 else
@@ -208,8 +252,12 @@ namespace Reinforcement
                     if (!cubeSymbol.IsActive) cubeSymbol.Activate();
 
                     // ===== 5. Основной цикл — ВЕРНУЛИ ElementIntersectsSolidFilter =====
-                    foreach (var shaftSolid in shaftSolids)
+                    int numShaft = 0;
+                    foreach (var shaftSolidData in shaftSolids)
                     {
+                        var shaftSolid = shaftSolidData.solid;
+                        long shaftId = shaftSolidData.OwnerId;   // ← вот настоящий id шахты
+                        numShaft++;
                         List<Element> floors;
                         try
                         {
@@ -228,19 +276,19 @@ namespace Reinforcement
                             double floorThickness = GetFloorThickness(floor);
                             var floorLevel = doc.GetElement(floor.LevelId) as Level;
 
-                            double fMinZ = double.MaxValue, fMaxZ = double.MinValue;
-                            foreach (var sf0 in fSolids)
-                            {
-                                var bb = sf0.GetBoundingBox();
-                                if (bb == null) continue;
-                                fMinZ = Math.Min(fMinZ, bb.Min.Z);
-                                fMaxZ = Math.Max(fMaxZ, bb.Max.Z);
-                            }
+                            var idFloor = floor.Id.Value;
+                            // Z-диапазон плиты в МИРОВЫХ координатах: Element.get_BoundingBox(null)
+                            // даёт гарантированно модельные координаты, в отличие от Solid.GetBoundingBox()
+                            var floorBb = floor.get_BoundingBox(null);
+                            if (floorBb == null) continue;
+                            double fMinZ = floorBb.Min.Z;
+                            double fMaxZ = floorBb.Max.Z;
                             if (fMaxZ <= fMinZ) continue;
                             double floorCenterZ = (fMinZ + fMaxZ) / 2.0;
 
-                            foreach (var sf in fSolids)
+                            foreach (var sfData in fSolids)
                             {
+                                var sf = sfData.solid;
                                 Solid inter;
                                 try { inter = BooleanOperationsUtils.ExecuteBooleanOperation(shaftSolid, sf, BooleanOperationsType.Intersect); }
                                 catch { continue; }
@@ -281,10 +329,22 @@ namespace Reinforcement
                                     SetParameter(cube, "Ширина", width);
                                     if (floorThickness > Tol) SetParameter(cube, "Толщина плиты", floorThickness);
 
+                                    // Сброс смещения (для level-based), чтобы стартовать с известного состояния
                                     if (isLevelBased && floorLevel != null) SetOffsetToZero(cube);
-                                    else pendingAligns.Add((cube, fMinZ, fMaxZ));
 
+                                    // ФИКС: выравниваем по фактическому Z-диапазону плиты ВСЕГДА,
+                                    // в т.ч. для level-based — MoveElement корректно сдвинет offset от уровня
+                                    pendingAligns.Add((cube, fMinZ, fMaxZ));
                                     newCubes.Add((cube, shaftSolid, piece.Volume));
+                                    long idLevel = floorLevel != null ? floorLevel.Id.Value : 0;
+                                    
+                                    historyTemp[cube.Id.Value] = new CubicElPlit(
+                                        cubicId: cube.Id.Value,
+                                        idLevel: idLevel,              // ← уровень плиты
+                                        idSlab: idFloor,       // ← сама плита
+                                        idShaft: shaftId,//неверно, пусть пока будет номер щахты
+                                        keyDoc: keyDoc,
+                                        dateTime: now);
                                 }
                             }
                         }
@@ -349,12 +409,41 @@ namespace Reinforcement
                     }
 
                     tx.Commit();
+                } // ← конец using (var tx = new Transaction(...))
+                  // ===== 8.5. Выделяем созданные кубики в проекте =====
+                var createdCubeIds = new List<ElementId>();
+                foreach (var info in newCubes)
+                {
+                    if (info.Cube == null || !info.Cube.IsValidObject) continue;
+                    var id = info.Cube.Id;
+                    if (id == null || id == ElementId.InvalidElementId) continue;
+                    if (doc.GetElement(id) == null) continue; // мог быть удалён в п.8
+                    createdCubeIds.Add(id);
+                    CreatedCubeIdsLong.Add(id.Value);
                 }
 
+                if (createdCubeIds.Count > 0)
+                {
+                    try { uidoc.Selection.SetElementIds(createdCubeIds); }
+                    catch { /* не критично, если вид не поддерживает выделение */ }
+                }
+                var ht = historyTemp.Where(x=> CreatedCubeIdsLong.Contains(x.Key)).Select(x => x.Value);
+                foreach (var cubicElPlit in ht)
+                {
+                    HistoryCubics[(cubicElPlit.CubicId, keyDoc)] = cubicElPlit;
+                }
                 TaskDialog.Show("Готово",
                     $"Создано кубиков: {newCubes.Count}\n" +
+                    $"Выделено в модели: {createdCubeIds.Count}\n" +
                     $"Отброшено на страховке (не пересекают ВШ): {badCubeIdsCountForInfo}");
-
+                //var diag = string.Join("\n", newCubes.Take(5).Select(i =>
+                //{
+                //    var b = i.Cube.IsValidObject ? i.Cube.get_BoundingBox(null) : null;
+                //    var lvl = doc.GetElement(i.Cube.LevelId) as Level;
+                //    return $"id={i.Cube.Id.IntegerValue} lvl={lvl?.Name} " +
+                //           $"bbZ=[{(b != null ? b.Min.Z : 0):F2}..{(b != null ? b.Max.Z : 0):F2}]";
+                //}));
+                //TaskDialog.Show("Диагностика", diag);
                 return Result.Succeeded;
             }
             finally
@@ -421,8 +510,9 @@ namespace Reinforcement
                 }
             }
             double zMin = double.MaxValue, zMax = double.MinValue;
-            foreach (var s in GetAllSolids(floor))
+            foreach (var sData in GetAllSolids(floor))
             {
+                var s = sData.solid;
                 var bb = s.GetBoundingBox(); if (bb == null) continue;
                 zMin = Math.Min(zMin, bb.Min.Z); zMax = Math.Max(zMax, bb.Max.Z);
             }
@@ -431,35 +521,60 @@ namespace Reinforcement
 
         private static void AlignZToRange(Document doc, FamilyInstance cube, double targetMinZ, double targetMaxZ)
         {
-            var cbb = cube.get_BoundingBox(null); if (cbb == null) return;
+            if (cube == null || !cube.IsValidObject) return;
+            var cbb = cube.get_BoundingBox(null);
+            if (cbb == null) return;
+
             double cCenterZ = (cbb.Min.Z + cbb.Max.Z) / 2.0;
             double tCenterZ = (targetMinZ + targetMaxZ) / 2.0;
             double deltaZ = tCenterZ - cCenterZ;
-            if (Math.Abs(deltaZ) > Tol)
-                ElementTransformUtils.MoveElement(doc, cube.Id, new XYZ(0, 0, deltaZ));
+            if (Math.Abs(deltaZ) <= Tol) return;
+
+            // 1) "Отметка от уровня" — первичный параметр Z для level-based
+            var p = cube.get_Parameter(BuiltInParameter.INSTANCE_ELEVATION_PARAM);
+            // 2) "Смещение" (на случай других шаблонов)
+            if (p == null || p.IsReadOnly || p.StorageType != StorageType.Double)
+                p = cube.get_Parameter(BuiltInParameter.INSTANCE_FREE_HOST_OFFSET_PARAM);
+            // 3) по именам
+            if (p == null || p.IsReadOnly || p.StorageType != StorageType.Double)
+                p = cube.LookupParameter("Отметка от уровня")
+                 ?? cube.LookupParameter("Смещение")
+                 ?? cube.LookupParameter("Elevation from Level")
+                 ?? cube.LookupParameter("Offset");
+
+            if (p != null && !p.IsReadOnly && p.StorageType == StorageType.Double)
+            {
+                p.Set(p.AsDouble() + deltaZ);
+                return;
+            }
+
+            // 4) последний резерв — MoveElement
+            try { ElementTransformUtils.MoveElement(doc, cube.Id, new XYZ(0, 0, deltaZ)); }
+            catch { }
         }
 
-        private static List<Solid> GetAllSolids(Element element)
+        private static List<(Solid solid, long OwnerId)> GetAllSolids(Element element)
         {
-            var result = new List<Solid>();
+            var result = new List<(Solid solid, long IdShaft)>();
             var options = new Options { ComputeReferences = false, DetailLevel = ViewDetailLevel.Fine };
             var geometry = element.get_Geometry(options);
             if (geometry == null) return result;
-            CollectSolids(geometry, result);
+            long IdShaft = element.Id.Value;
+            CollectSolids(geometry, result, IdShaft);
             return result;
         }
 
-        private static void CollectSolids(GeometryElement geometry, List<Solid> result)
+        private static void CollectSolids(GeometryElement geometry, List<(Solid solid, long IdShaft)> result, long IdShaft)
         {
             foreach (var geoObj in geometry)
             {
-                if (geoObj is Solid solid) { if (solid.Volume > 0) result.Add(solid); }
+                if (geoObj is Solid solid) { if (solid.Volume > 0) result.Add((solid, IdShaft)); }
                 else if (geoObj is GeometryInstance gi)
                 {
                     GeometryElement ig = null;
                     try { ig = gi.GetInstanceGeometry(); }
                     catch { }
-                    if (ig != null) CollectSolids(ig, result);
+                    if (ig != null) CollectSolids(ig, result, IdShaft);
                 }
             }
         }
@@ -478,9 +593,10 @@ namespace Reinforcement
             if (shaft == null) return 0;
 
             double total = 0;
-            foreach (var s in GetAllSolids(cube))
+            foreach (var sData in GetAllSolids(cube))
             {
                 Solid inter;
+                var s = sData.solid;
                 try
                 {
                     inter = BooleanOperationsUtils.ExecuteBooleanOperation(

@@ -27,7 +27,7 @@ namespace Reinforcement
             Image OV1 = Properties.Resources.file_excel_icon;
             Image OV2 = Properties.Resources.Properties;
 
-            App_Helper_Button.AddButtonToPullDownButton(item, "КубикАР", assemblyPath, "Reinforcement.CreateCubesAtIntersections",
+            App_Helper_Button.AddButtonToPullDownButton(item, "КубикАр", assemblyPath, "Reinforcement.CreateCubesAtIntersections",
            "Кубик из ВШ... \n" + "кубики по перекрытиям", OV1);
 
 
