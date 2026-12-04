@@ -14,369 +14,367 @@ namespace Reinforcement
     {
         private const double Tol = 1e-6;
 
-        // Кубик должен пересекать «свою» ВШ хотя бы на эту долю от объёма piece.
-        // 0.1 = 10% — очень мягкий порог, отсекает только реальный «улёт» кубика.
-        
+        // Порог «улёта»: доля в % от объёма piece задаётся в
+        // CubeSettings.MinIntersectionFractionPct (поле окна настроек).
+
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             UIDocument uidoc = commandData.Application.ActiveUIDocument;
             Document doc = uidoc.Document;
 
-
-
-
-            // ===== 1. Показ окна настроек =====
-            
+            // ===== 1. Окно настроек =====
             var win = new CubeCreationSettingsWindow();
             if (win.ShowDialog() != true || !win.ContinueExecution) return Result.Cancelled;
 
             double minFraction = Math.Max(0.0, Math.Min(1.0, CubeSettings.MinIntersectionFractionPct / 100.0));
-            // мм → футы
             double roundStep = UnitUtils.ConvertToInternalUnits(CubeSettings.RoundStepMm, UnitTypeId.Millimeters);
             double minWidth = UnitUtils.ConvertToInternalUnits(CubeSettings.MinWidthMm, UnitTypeId.Millimeters);
             double minLength = UnitUtils.ConvertToInternalUnits(CubeSettings.MinLengthMm, UnitTypeId.Millimeters);
             double gridStep = CubeSettings.SnapToGrid
-                ? UnitUtils.ConvertToInternalUnits(CubeSettings.GridStepMm, UnitTypeId.Millimeters)
-                : 0;
-            // Снэпперы для размеров:
-            AllowedValueMemory widthAllowed = null;
-            AllowedValueMemory lengthAllowed = null;
-            RoundingMemory stepSnapper = new RoundingMemory(roundStep, roundStep);
+                ? UnitUtils.ConvertToInternalUnits(CubeSettings.GridStepMm, UnitTypeId.Millimeters) : 0;
 
+            AllowedValueMemory widthAllowed = null, lengthAllowed = null;
+            RoundingMemory stepSnapper = new RoundingMemory(roundStep, roundStep);
             if (CubeSettings.UseAllowedWidths && CubeSettings.AllowedWidthsMm?.Count > 0)
                 widthAllowed = new AllowedValueMemory(CubeSettings.AllowedWidthsMm
                     .Select(v => UnitUtils.ConvertToInternalUnits(v, UnitTypeId.Millimeters)));
-
             if (CubeSettings.UseAllowedLengths && CubeSettings.AllowedLengthsMm?.Count > 0)
                 lengthAllowed = new AllowedValueMemory(CubeSettings.AllowedLengthsMm
                     .Select(v => UnitUtils.ConvertToInternalUnits(v, UnitTypeId.Millimeters)));
-
-            // Шаг-округление используется только для тех измерений, где разрешённые НЕ включены
             RoundingMemory widthStepSnapper = widthAllowed == null ? stepSnapper : null;
             RoundingMemory lengthStepSnapper = lengthAllowed == null ? stepSnapper : null;
-
-            // «Банки» округлений — живут в пределах одного запуска
-            //var sizeSnapper = new RoundingMemory(roundStep, roundStep);
             var xSnapper = new RoundingMemory(gridStep, gridStep * 0.4);
             var ySnapper = new RoundingMemory(gridStep, gridStep * 0.4);
 
-            // ===== 2. Сбор солидов ВШ (в координатах хоста) =====
-            // ===== 2. Сбор солидов ВШ (в координатах хоста) =====
+            // ===== 2. Сбор солидов ВШ =====
             ICollection<ElementId> selectedIds = uidoc.Selection.GetElementIds();
-
             var shaftSolids = new List<Solid>();
-            Transform linkTransform = null;
-            Document linkDoc = null;
+            var tempCopyIds = new HashSet<ElementId>();
 
-            if (CubeSettings.UseLinkedModel)
+            try
             {
-                // Для связанной модели нужно выделить сам RevitLinkInstance
-                var linkId = selectedIds.FirstOrDefault(id => doc.GetElement(id) is RevitLinkInstance);
-                if (linkId == null || linkId == ElementId.InvalidElementId)
+                if (CubeSettings.UseLinkedModel)
                 {
-                    message = "Для опции 'из связанной модели' выделите связанную модель (RevitLinkInstance).";
-                    return Result.Cancelled;
-                }
-
-                var linkInst = (RevitLinkInstance)doc.GetElement(linkId);
-                linkDoc = linkInst.GetLinkDocument();
-                if (linkDoc == null) { message = "Связанная модель не загружена."; return Result.Cancelled; }
-                linkTransform = linkInst.GetTotalTransform();
-
-                var shaftsInLink = new FilteredElementCollector(linkDoc)
-                 .WhereElementIsNotElementType()
-                 .Where(e => e.Category?.Id.IntegerValue == (int)BuiltInCategory.OST_VerticalCirculation)
-                 .Where(e =>
-                 {
-                     var fs = linkDoc.GetElement(e.GetTypeId()) as FamilySymbol;
-                     return fs != null &&
-                            fs.Family.Name.StartsWith(CubeSettings.ShaftPrefix, StringComparison.OrdinalIgnoreCase);
-                 })
-                 .ToList();
-
-                if (shaftsInLink.Count == 0)
-                {
-                    message = $"В связанной модели не найдено ВШ с типом '{CubeSettings.ShaftPrefix}...'.";
-                    return Result.Cancelled;
-                }
-
-                foreach (var el in shaftsInLink)
-                foreach (var s in GetAllSolids(el))
-                {
-                    try { shaftSolids.Add(SolidUtils.CreateTransformed(s, linkTransform)); }
-                    catch { }
-                }
-            }
-            else
-            {
-                IEnumerable<Element> sourceElements = new List<Element>();
-
-                if (selectedIds.Count == 0)
-                {
-                    View activeView = doc.ActiveView;
-                    if (activeView is ViewSheet || activeView is ViewSchedule)
+                    // --- 2а. Из связи: копируем ВШ в хост ---
+                    var linkId = selectedIds.FirstOrDefault(id => doc.GetElement(id) is RevitLinkInstance);
+                    if (linkId == null || linkId == ElementId.InvalidElementId)
                     {
-                        message = "Пустое выделение: активный вид должен быть планом или 3D-видом, чтобы найти ВШ автоматически.";
+                        message = "Для опции 'из связанной модели' выделите связанную модель (RevitLinkInstance).";
                         return Result.Cancelled;
                     }
 
-                    sourceElements = new FilteredElementCollector(doc, activeView.Id)
+                    var linkInst = (RevitLinkInstance)doc.GetElement(linkId);
+                    var linkDoc = linkInst.GetLinkDocument();
+                    if (linkDoc == null) { message = "Связанная модель не загружена."; return Result.Cancelled; }
+                    var linkTransform = linkInst.GetTotalTransform();
+
+                    var linkShaftIds = new FilteredElementCollector(linkDoc)
                         .WhereElementIsNotElementType()
                         .Where(e => e.Category?.Id.IntegerValue == (int)BuiltInCategory.OST_VerticalCirculation)
                         .Where(e =>
                         {
-                            var fs = doc.GetElement(e.GetTypeId()) as FamilySymbol;
+                            var fs = linkDoc.GetElement(e.GetTypeId()) as FamilySymbol;
                             return fs != null &&
                                    fs.Family.Name.StartsWith(CubeSettings.ShaftPrefix, StringComparison.OrdinalIgnoreCase);
                         })
+                        .Select(e => e.Id)
                         .ToList();
 
-                    if (!sourceElements.Any())
+                    if (linkShaftIds.Count == 0)
                     {
-                        message = $"Ничего не выделено, и на виде '{activeView.Name}' не найдено ВШ с семейством '{CubeSettings.ShaftPrefix}...'.";
+                        message = $"В связанной модели не найдено ВШ с семейством '{CubeSettings.ShaftPrefix}...'.";
                         return Result.Cancelled;
+                    }
+
+                    // Копия в хост — отдельная транзакция
+                    using (var txCopy = new Transaction(doc, "Временное копирование ВШ из связи"))
+                    {
+                        txCopy.Start();
+                        try
+                        {
+                            var copied = ElementTransformUtils.CopyElements(
+                                linkDoc, linkShaftIds, doc, linkTransform, new CopyPasteOptions());
+                            foreach (var id in copied) tempCopyIds.Add(id);
+                            doc.Regenerate();
+                            txCopy.Commit();
+                        }
+                        catch (Exception ex)
+                        {
+                            if (txCopy.GetStatus() == TransactionStatus.Started) txCopy.RollBack();
+                            message = $"Не удалось скопировать ВШ из связи: {ex.Message}";
+                            return Result.Cancelled;
+                        }
+                    }
+
+                    // Солиды из копий — это уже host-геометрия, ElementIntersectsSolidFilter работает
+                    foreach (var id in tempCopyIds)
+                    {
+                        var el = doc.GetElement(id);
+                        if (el != null) shaftSolids.AddRange(GetAllSolids(el));
                     }
                 }
                 else
                 {
-                    var verticalElements = new List<Element>();
-                    foreach (var id in selectedIds)
+                    // --- 2б. Из хоста: выделение или автопоиск ---
+                    IEnumerable<Element> sourceElements = new List<Element>();
+
+                    if (selectedIds.Count == 0)
                     {
-                        var el = doc.GetElement(id);
-                        if (el == null) continue;
-                        if (el.Category?.Id.IntegerValue != (int)BuiltInCategory.OST_VerticalCirculation) continue;
+                        View activeView = doc.ActiveView;
+                        if (activeView is ViewSheet || activeView is ViewSchedule)
+                        {
+                            message = "Пустое выделение: активный вид должен быть планом или 3D-видом.";
+                            return Result.Cancelled;
+                        }
 
-                        var fs = doc.GetElement(el.GetTypeId()) as FamilySymbol;
-                        if (fs == null) continue;
-                        if (!fs.Family.Name.StartsWith(CubeSettings.ShaftPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                        sourceElements = new FilteredElementCollector(doc, activeView.Id)
+                            .WhereElementIsNotElementType()
+                            .Where(e => e.Category?.Id.IntegerValue == (int)BuiltInCategory.OST_VerticalCirculation)
+                            .Where(e =>
+                            {
+                                var fs = doc.GetElement(e.GetTypeId()) as FamilySymbol;
+                                return fs != null &&
+                                       fs.Family.Name.StartsWith(CubeSettings.ShaftPrefix, StringComparison.OrdinalIgnoreCase);
+                            })
+                            .ToList();
 
-                        verticalElements.Add(el);
+                        if (!sourceElements.Any())
+                        {
+                            message = $"На виде '{activeView.Name}' не найдено ВШ с семейством '{CubeSettings.ShaftPrefix}...'.";
+                            return Result.Cancelled;
+                        }
                     }
-                    sourceElements = verticalElements;
-
-                    if (!sourceElements.Any())
+                    else
                     {
-                        message = $"Среди выделенных нет ВШ с семейством '{CubeSettings.ShaftPrefix}...'.";
-                        return Result.Cancelled;
+                        var verticalElements = new List<Element>();
+                        foreach (var id in selectedIds)
+                        {
+                            var el = doc.GetElement(id);
+                            if (el == null) continue;
+                            if (el.Category?.Id.IntegerValue != (int)BuiltInCategory.OST_VerticalCirculation) continue;
+                            var fs = doc.GetElement(el.GetTypeId()) as FamilySymbol;
+                            if (fs == null) continue;
+                            if (!fs.Family.Name.StartsWith(CubeSettings.ShaftPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                            verticalElements.Add(el);
+                        }
+                        sourceElements = verticalElements;
+
+                        if (!sourceElements.Any())
+                        {
+                            message = $"Среди выделенных нет ВШ с семейством '{CubeSettings.ShaftPrefix}...'.";
+                            return Result.Cancelled;
+                        }
                     }
+
+                    foreach (var el in sourceElements)
+                        shaftSolids.AddRange(GetAllSolids(el));
                 }
 
-                foreach (var el in sourceElements)
-                    shaftSolids.AddRange(GetAllSolids(el));
-            }
-
-            if (shaftSolids.Count == 0)
-            {
-                message = "Не найдено валидных солидов ВШ.";
-                return Result.Cancelled;
-            }
-
-            // ===== 3. Символ кубика =====
-            var cubeSymbol = new FilteredElementCollector(doc)
-                .OfClass(typeof(FamilySymbol))
-                .OfCategory(BuiltInCategory.OST_GenericModel)
-                .Cast<FamilySymbol>()
-                .FirstOrDefault(fs =>
-                    fs.Family.Name.IndexOf(CubeSettings.CubeFamilyName, StringComparison.OrdinalIgnoreCase) >= 0
-                 || fs.Name.IndexOf(CubeSettings.CubeFamilyName, StringComparison.OrdinalIgnoreCase) >= 0);
-
-            if (cubeSymbol == null) { message = $"Не найден типоразмер '{CubeSettings.CubeFamilyName}'."; return Result.Cancelled; }
-            bool isLevelBased = cubeSymbol.Family.FamilyPlacementType == FamilyPlacementType.OneLevelBased;
-
-            // ===== 4. Старые кубики (до создания) =====
-            var oldCubeIds = new HashSet<ElementId>(
-                new FilteredElementCollector(doc)
-                    .OfClass(typeof(FamilyInstance))
-                    .OfCategory(BuiltInCategory.OST_GenericModel)
-                    .Cast<FamilyInstance>()
-                    .Where(fi => fi.Symbol.Family.Name.IndexOf(CubeSettings.CubeFamilyName, StringComparison.OrdinalIgnoreCase) >= 0
-                              || fi.Symbol.Name.IndexOf(CubeSettings.CubeFamilyName, StringComparison.OrdinalIgnoreCase) >= 0)
-                    .Select(fi => fi.Id));
-
-            int createdCount = 0;
-            int badCubeIdsCountForInfo = 0;
-            // Cube — созданный экземпляр, SourceShaft — солид ВШ, из которого получен piece,
-            // PieceVolume — объём piece (пересечение ВШ и перекрытия), эталон для проверки.
-            var newCubes = new List<(FamilyInstance Cube, Solid SourceShaft, double PieceVolume)>();
-
-            var pendingAligns = new List<(FamilyInstance Cube, double MinZ, double MaxZ)>();
-
-            using (var tx = new Transaction(doc, "Создание кубиков по пересечениям ВШ и перекрытий"))
-            {
-                tx.Start();
-                if (!cubeSymbol.IsActive) cubeSymbol.Activate();
-
-                // ===== 5. Основной цикл =====
-                foreach (var shaftSolid in shaftSolids)
+                if (shaftSolids.Count == 0)
                 {
-                    var floors = new FilteredElementCollector(doc)
-                        .OfClass(typeof(Floor))
-                        .WherePasses(new ElementIntersectsSolidFilter(shaftSolid))
-                        .ToList();
+                    message = "Не найдено валидных солидов ВШ.";
+                    return Result.Cancelled;
+                }
 
-                    foreach (var floor in floors)
+                // ===== 3. Символ кубика =====
+                var cubeSymbol = new FilteredElementCollector(doc)
+                    .OfClass(typeof(FamilySymbol))
+                    .OfCategory(BuiltInCategory.OST_GenericModel)
+                    .Cast<FamilySymbol>()
+                    .FirstOrDefault(fs =>
+                        fs.Family.Name.IndexOf(CubeSettings.CubeFamilyName, StringComparison.OrdinalIgnoreCase) >= 0
+                     || fs.Name.IndexOf(CubeSettings.CubeFamilyName, StringComparison.OrdinalIgnoreCase) >= 0);
+
+                if (cubeSymbol == null) { message = $"Не найден типоразмер '{CubeSettings.CubeFamilyName}'."; return Result.Cancelled; }
+                bool isLevelBased = cubeSymbol.Family.FamilyPlacementType == FamilyPlacementType.OneLevelBased;
+
+                // ===== 4. Старые кубики =====
+                var oldCubeIds = new HashSet<ElementId>(
+                    new FilteredElementCollector(doc)
+                        .OfClass(typeof(FamilyInstance))
+                        .OfCategory(BuiltInCategory.OST_GenericModel)
+                        .Cast<FamilyInstance>()
+                        .Where(fi => fi.Symbol.Family.Name.IndexOf(CubeSettings.CubeFamilyName, StringComparison.OrdinalIgnoreCase) >= 0
+                                  || fi.Symbol.Name.IndexOf(CubeSettings.CubeFamilyName, StringComparison.OrdinalIgnoreCase) >= 0)
+                        .Select(fi => fi.Id));
+
+                int badCubeIdsCountForInfo = 0;
+                var newCubes = new List<(FamilyInstance Cube, Solid SourceShaft, double PieceVolume)>();
+                var pendingAligns = new List<(FamilyInstance Cube, double MinZ, double MaxZ)>();
+
+                using (var tx = new Transaction(doc, "Создание кубиков по пересечениям ВШ и перекрытий"))
+                {
+                    tx.Start();
+                    if (!cubeSymbol.IsActive) cubeSymbol.Activate();
+
+                    // ===== 5. Основной цикл — ВЕРНУЛИ ElementIntersectsSolidFilter =====
+                    foreach (var shaftSolid in shaftSolids)
                     {
-                        var fSolids = GetAllSolids(floor);
-                        if (fSolids.Count == 0) continue;
-
-                        double floorThickness = GetFloorThickness(floor);
-                        var floorLevel = doc.GetElement(floor.LevelId) as Level;
-
-                        double fMinZ = double.MaxValue, fMaxZ = double.MinValue;
-                        foreach (var sf0 in fSolids)
+                        List<Element> floors;
+                        try
                         {
-                            var bb = sf0.GetBoundingBox();
-                            if (bb == null) continue;
-                            fMinZ = Math.Min(fMinZ, bb.Min.Z);
-                            fMaxZ = Math.Max(fMaxZ, bb.Max.Z);
+                            floors = new FilteredElementCollector(doc)
+                                .OfClass(typeof(Floor))
+                                .WherePasses(new ElementIntersectsSolidFilter(shaftSolid))
+                                .ToList();
                         }
-                        if (fMaxZ <= fMinZ) continue;
-                        double floorCenterZ = (fMinZ + fMaxZ) / 2.0;
+                        catch { continue; } // на всякий случай, если солид окажется «грязным»
 
-                        foreach (var sf in fSolids)
+                        foreach (var floor in floors)
                         {
-                            Solid inter;
-                            try { inter = BooleanOperationsUtils.ExecuteBooleanOperation(shaftSolid, sf, BooleanOperationsType.Intersect); }
-                            catch { continue; }
-                            if (inter == null || inter.Volume <= Tol) continue;
+                            var fSolids = GetAllSolids(floor);
+                            if (fSolids.Count == 0) continue;
 
-                            IList<Solid> pieces;
-                            try { pieces = SolidUtils.SplitVolumes(inter); }
-                            catch { pieces = new List<Solid> { inter }; }
+                            double floorThickness = GetFloorThickness(floor);
+                            var floorLevel = doc.GetElement(floor.LevelId) as Level;
 
-                            foreach (var piece in pieces)
+                            double fMinZ = double.MaxValue, fMaxZ = double.MinValue;
+                            foreach (var sf0 in fSolids)
                             {
-                                if (piece == null || piece.Volume <= Tol) continue;
-                                var bbox = piece.GetBoundingBox();
-                                if (bbox == null) continue;
+                                var bb = sf0.GetBoundingBox();
+                                if (bb == null) continue;
+                                fMinZ = Math.Min(fMinZ, bb.Min.Z);
+                                fMaxZ = Math.Max(fMaxZ, bb.Max.Z);
+                            }
+                            if (fMaxZ <= fMinZ) continue;
+                            double floorCenterZ = (fMinZ + fMaxZ) / 2.0;
 
-                                // --- Размеры ---
-                                double rawWidth = bbox.Max.X - bbox.Min.X;
-                                double rawLength = bbox.Max.Y - bbox.Min.Y;
+                            foreach (var sf in fSolids)
+                            {
+                                Solid inter;
+                                try { inter = BooleanOperationsUtils.ExecuteBooleanOperation(shaftSolid, sf, BooleanOperationsType.Intersect); }
+                                catch { continue; }
+                                if (inter == null || inter.Volume <= Tol) continue;
 
-                                double width = ApplySize(rawWidth, minWidth, CubeSettings.SkipIfSmallerThanMin,
-                          widthAllowed, widthStepSnapper);
-                                double length = ApplySize(rawLength, minLength, CubeSettings.SkipIfSmallerThanMin,
-                                                          lengthAllowed, lengthStepSnapper);
-                                if (width < 0 || length < 0) continue;
+                                IList<Solid> pieces;
+                                try { pieces = SolidUtils.SplitVolumes(inter); }
+                                catch { pieces = new List<Solid> { inter }; }
 
-                                // --- Позиция ---
-                                var centroid = piece.ComputeCentroid();
+                                foreach (var piece in pieces)
+                                {
+                                    if (piece == null || piece.Volume <= Tol) continue;
+                                    var bbox = piece.GetBoundingBox();
+                                    if (bbox == null) continue;
 
-                                double x = CubeSettings.SnapToGrid ? xSnapper.Snap(centroid.X) : centroid.X;
-                                double y = CubeSettings.SnapToGrid ? ySnapper.Snap(centroid.Y) : centroid.Y;
-                                double z = (isLevelBased && floorLevel != null) ? floorLevel.Elevation : floorCenterZ;
+                                    double rawWidth = bbox.Max.X - bbox.Min.X;
+                                    double rawLength = bbox.Max.Y - bbox.Min.Y;
 
-                                XYZ placement = new XYZ(x, y, z);
+                                    double width = ApplySize(rawWidth, minWidth, CubeSettings.SkipIfSmallerThanMin, widthAllowed, widthStepSnapper);
+                                    double length = ApplySize(rawLength, minLength, CubeSettings.SkipIfSmallerThanMin, lengthAllowed, lengthStepSnapper);
+                                    if (width < 0 || length < 0) continue;
 
-                                // --- Создание ---
-                                FamilyInstance cube;
-                                if (isLevelBased && floorLevel != null)
-                                    cube = doc.Create.NewFamilyInstance(placement, cubeSymbol, floorLevel, StructuralType.NonStructural);
-                                else
-                                    cube = doc.Create.NewFamilyInstance(placement, cubeSymbol, StructuralType.NonStructural);
+                                    var centroid = piece.ComputeCentroid();
 
-                                SetParameter(cube, "Длина", length);
-                                SetParameter(cube, "Ширина", width);
-                                if (floorThickness > Tol) SetParameter(cube, "Толщина плиты", floorThickness);
+                                    double x = CubeSettings.SnapToGrid ? xSnapper.Snap(centroid.X) : centroid.X;
+                                    double y = CubeSettings.SnapToGrid ? ySnapper.Snap(centroid.Y) : centroid.Y;
+                                    double z = (isLevelBased && floorLevel != null) ? floorLevel.Elevation : floorCenterZ;
 
-                                if (isLevelBased && floorLevel != null)
-                                    SetOffsetToZero(cube);
-                                else
-                                    pendingAligns.Add((cube, fMinZ, fMaxZ));
+                                    XYZ placement = new XYZ(x, y, z);
 
-                                newCubes.Add((cube, shaftSolid, piece.Volume));
-                                createdCount++;
+                                    FamilyInstance cube;
+                                    if (isLevelBased && floorLevel != null)
+                                        cube = doc.Create.NewFamilyInstance(placement, cubeSymbol, floorLevel, StructuralType.NonStructural);
+                                    else
+                                        cube = doc.Create.NewFamilyInstance(placement, cubeSymbol, StructuralType.NonStructural);
+
+                                    SetParameter(cube, "Длина", length);
+                                    SetParameter(cube, "Ширина", width);
+                                    if (floorThickness > Tol) SetParameter(cube, "Толщина плиты", floorThickness);
+
+                                    if (isLevelBased && floorLevel != null) SetOffsetToZero(cube);
+                                    else pendingAligns.Add((cube, fMinZ, fMaxZ));
+
+                                    newCubes.Add((cube, shaftSolid, piece.Volume));
+                                }
                             }
                         }
                     }
-                }
 
-                // ===== 6. Один Regenerate =====
-                doc.Regenerate();
+                    // ===== 6. Regenerate =====
+                    doc.Regenerate();
 
-                // ===== 7. Выравнивание не-level-based по Z =====
-                foreach (var (cube, minZ, maxZ) in pendingAligns)
-                    AlignZToRange(doc, cube, minZ, maxZ);
+                    // ===== 7. Z-выравнивание =====
+                    foreach (var (cube, minZ, maxZ) in pendingAligns)
+                        AlignZToRange(doc, cube, minZ, maxZ);
+                    doc.Regenerate();
 
-                doc.Regenerate();
-                // ===== 7.5. Страховка: каждый кубик должен пересекать свою ВШ =====
-                if (CubeSettings.DeleteNonIntersectingCubes)
-                {
-                    var badCubeIds = new HashSet<ElementId>();
-                    var badCubeVolumes = new Dictionary<ElementId, double>();  // для диагностики, опционально
-
-                    foreach (var info in newCubes)
+                    // ===== 7.5. Страховка =====
+                    if (CubeSettings.DeleteNonIntersectingCubes)
                     {
-                        if (!info.Cube.IsValidObject) { badCubeIds.Add(info.Cube.Id); continue; }
-
-                        double intersectVol = IntersectionVolumeWithShaft(info.Cube, info.SourceShaft);
-                        double threshold = info.PieceVolume * minFraction;
-
-                        if (intersectVol < threshold)
+                        var badCubeIds = new HashSet<ElementId>();
+                        foreach (var info in newCubes)
                         {
-                            badCubeIds.Add(info.Cube.Id);
-                            badCubeVolumes[info.Cube.Id] = intersectVol;
+                            if (!info.Cube.IsValidObject) { badCubeIds.Add(info.Cube.Id); continue; }
+                            double intersectVol = IntersectionVolumeWithShaft(info.Cube, info.SourceShaft);
+                            double threshold = info.PieceVolume * minFraction;
+                            if (intersectVol < threshold) badCubeIds.Add(info.Cube.Id);
+                        }
+
+                        if (badCubeIds.Count > 0)
+                        {
+                            foreach (var id in badCubeIds)
+                                if (doc.GetElement(id) != null) doc.Delete(id);
+                            newCubes.RemoveAll(i => badCubeIds.Contains(i.Cube.Id));
+                            badCubeIdsCountForInfo = badCubeIds.Count;
+                            doc.Regenerate();
                         }
                     }
 
-                    if (badCubeIds.Count > 0)
+                    // ===== 8. Пересечения со старыми кубиками =====
+                    if (CubeSettings.DeleteOldOverlappingCubes || CubeSettings.SkipNewOverlappingCubes)
                     {
-                        foreach (var id in badCubeIds)
-                            if (doc.GetElement(id) != null)
-                                doc.Delete(id);
+                        var oldToDelete = new HashSet<ElementId>();
+                        var newToDelete = new HashSet<ElementId>();
+                        foreach (var info in newCubes)
+                        {
+                            var newCube = info.Cube;
+                            if (!newCube.IsValidObject) continue;
 
-                        newCubes.RemoveAll(i => badCubeIds.Contains(i.Cube.Id));
-                        createdCount -= badCubeIds.Count;
-                        badCubeIdsCountForInfo = badCubeIds.Count;
-                        doc.Regenerate();
+                            var hits = new FilteredElementCollector(doc)
+                                .OfClass(typeof(FamilyInstance))
+                                .WherePasses(new ElementIntersectsElementFilter(newCube))
+                                .Where(e => e.Id != newCube.Id && oldCubeIds.Contains(e.Id))
+                                .ToList();
 
-                        // Для отладки:
-                        // TaskDialog.Show("Страховка",
-                        //     $"Удалено кубиков, не пересекающих ВШ: {badCubeIds.Count}");
-                    }
-                }
-                // ===== 8. Обработка пересечений со старыми кубиками =====
-                if (CubeSettings.DeleteOldOverlappingCubes || CubeSettings.SkipNewOverlappingCubes)
-                {
-                    var oldToDelete = new HashSet<ElementId>();
-                    var newToDelete = new HashSet<ElementId>();
+                            if (hits.Count == 0) continue;
 
-                    foreach (var info in newCubes)
-                    {
-                        var newCube = info.Cube;
-                        if (!newCube.IsValidObject) continue;
+                            if (CubeSettings.SkipNewOverlappingCubes) newToDelete.Add(newCube.Id);
+                            else foreach (var h in hits) oldToDelete.Add(h.Id);
+                        }
 
-                        var hits = new FilteredElementCollector(doc)
-                            .OfClass(typeof(FamilyInstance))
-                            .WherePasses(new ElementIntersectsElementFilter(newCube))
-                            .Where(e => e.Id != newCube.Id && oldCubeIds.Contains(e.Id))
-                            .ToList();
-
-                        if (hits.Count == 0) continue;
-
-                        if (CubeSettings.SkipNewOverlappingCubes)
-                            newToDelete.Add(newCube.Id);
-                        else
-                            foreach (var h in hits) oldToDelete.Add(h.Id);
+                        foreach (var id in oldToDelete)
+                            if (doc.GetElement(id) != null) doc.Delete(id);
+                        foreach (var id in newToDelete)
+                            if (doc.GetElement(id) != null) doc.Delete(id);
                     }
 
-                    foreach (var id in oldToDelete)
-                        if (doc.GetElement(id) != null) doc.Delete(id);
-
-                    foreach (var id in newToDelete)
-                        if (doc.GetElement(id) != null) doc.Delete(id);
-
-                    createdCount -= newToDelete.Count;
+                    tx.Commit();
                 }
 
-                tx.Commit();
+                TaskDialog.Show("Готово",
+                    $"Создано кубиков: {newCubes.Count}\n" +
+                    $"Отброшено на страховке (не пересекают ВШ): {badCubeIdsCountForInfo}");
+
+                return Result.Succeeded;
             }
-
-            TaskDialog.Show("Готово",
-            $"Создано кубиков: {newCubes.Count}\n" +
-            $"Отброшено на страховке (не пересекают ВШ): {badCubeIdsCountForInfo}");
-            return Result.Succeeded;
+            finally
+            {
+                // ===== 9. Удаляем временные копии ВШ (всегда) =====
+                if (tempCopyIds.Count > 0)
+                {
+                    try
+                    {
+                        using (var txDel = new Transaction(doc, "Удаление временных копий ВШ"))
+                        {
+                            txDel.Start();
+                            foreach (var id in tempCopyIds)
+                                if (doc.GetElement(id) != null) doc.Delete(id);
+                            txDel.Commit();
+                        }
+                    }
+                    catch { /* ничего не поделать, копии останутся — пользователь удалит вручную */ }
+                }
+            }
         }
 
         // ===== Вспомогательные =====
@@ -458,7 +456,9 @@ namespace Reinforcement
                 if (geoObj is Solid solid) { if (solid.Volume > 0) result.Add(solid); }
                 else if (geoObj is GeometryInstance gi)
                 {
-                    var ig = gi.GetInstanceGeometry();
+                    GeometryElement ig = null;
+                    try { ig = gi.GetInstanceGeometry(); }
+                    catch { }
                     if (ig != null) CollectSolids(ig, result);
                 }
             }

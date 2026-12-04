@@ -34,7 +34,7 @@ namespace Reinforcement
         public static List<double> AllowedLengthsMm { get; set; } = new List<double> { 140, 270, 400, 530, 660, 790, 920, 1050, 1180 };
 
         // Страховка: удалять созданные кубики, не пересекающие свою ВШ
-        public static bool DeleteNonIntersectingCubes { get; set; } = true;
+        public static bool DeleteNonIntersectingCubes { get; set; } = false;
         // Доля объёма piece (в процентах, 0–100), ниже которой кубик считается «улётом»
         public static double MinIntersectionFractionPct { get; set; } = 10.0;
     }
