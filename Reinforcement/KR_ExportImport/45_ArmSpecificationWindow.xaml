@@ -6,6 +6,12 @@
         WindowStartupLocation="CenterOwner"
         ResizeMode="CanResize"
         FontFamily="Segoe UI">
+    <Window.InputBindings>
+        <KeyBinding Key="Escape" Command="ApplicationCommands.Close"/>
+    </Window.InputBindings>
+    <Window.CommandBindings>
+        <CommandBinding Command="ApplicationCommands.Close" Executed="CloseButton_Click"/>
+    </Window.CommandBindings>
     <Grid Margin="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -104,7 +110,7 @@
 
                         <CheckBox x:Name="SplitKarkasSettingsCheckBox"
                                   Content="ВРС: разбирать каркасы на внутреннюю арматуру (ЕС_m…)"
-                                  Margin="0,4"
+                                  Margin="0,4" IsChecked="True"
                                   Checked="SplitKarkasSettings_Changed" Unchecked="SplitKarkasSettings_Changed"/>
 
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
@@ -197,7 +203,7 @@
                 <Button Content="Копировать" Width="120" Height="30" Margin="0,0,8,0"
                         Click="CopyButton_Click"/>
                 <Button Content="Закрыть" Width="90" Height="30"
-                        IsCancel="True" Click="CloseButton_Click"/>
+                        Click="CloseButton_Click"/>
             </StackPanel>
 
             <StackPanel DockPanel.Dock="Left" Orientation="Vertical"

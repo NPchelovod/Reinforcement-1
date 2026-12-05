@@ -316,7 +316,8 @@ namespace Reinforcement
                     IsPerMeter = perMeter,
                     Count = qty,
                     MassEdKg = Math.Round(massPerUnit, 6),
-                    Kind = kind,
+                    Kind = EArmElementConstants.KindFromText(name) == EArmElementKind.Zakladnoe
+                        ? EArmElementKind.Zakladnoe : kind,
                     // Состав арматуры неизвестен («Каркас плоский КР1, L=п.м») —
                     // считаем позицию отдельным типоразмером со своим столбцом.
                     IsNamed = !isRebar,
@@ -1112,17 +1113,12 @@ namespace Reinforcement
             public string Name;
             public string SteelClass;
             public double DiameterMm;
-            public EArmElementKind Kind;
-
-            /// <summary>Столбец по наименованию (позиция без ⌀/класса).</summary>
-            public bool IsNamed;
-
-            public double MassKg;
+            public int Group;
         }
 
         /// <summary>
-        /// Сквозной список столбцов: сначала класс с большей массой,
-        /// внутри класса — диаметр по возрастанию, затем вид элемента.
+        /// Столбцы арматурных изделий, затем каркасов и закладных — в каждой группе по диаметру.
+        /// Позиции без разбивки по диаметрам идут после них.
         /// </summary>
         private static List<string> BuildColumns(List<ECArmElement> elements)
         {
@@ -1133,37 +1129,25 @@ namespace Reinforcement
                 if (element == null) continue;
                 string name = element.ColumnName;
 
-                ColumnInfo info;
-                if (!infos.TryGetValue(name, out info))
+                if (!infos.ContainsKey(name))
                 {
-                    info = new ColumnInfo
+                    bool isNamed = element.IsNamed || element.DiameterMm <= 0;
+                    bool isFrameOrInsert = (element.SplitByKind ?? EArmElementConstants.SplitByKind)
+                        && (element.Kind == EArmElementKind.Karkas || element.Kind == EArmElementKind.Zakladnoe);
+                    infos.Add(name, new ColumnInfo
                     {
                         Name = name,
-                        SteelClass = EArmElementConstants.NormalizeClass(element.SteelClass),
-                        DiameterMm = element.DiameterMm,
-                        Kind = element.Kind,
-                        // позиции без ⌀/класса идут отдельными столбцами в конце
-                        IsNamed = element.IsNamed || element.DiameterMm <= 0,
-                    };
-                    infos[name] = info;
+                        SteelClass = isNamed ? string.Empty : EArmElementConstants.NormalizeClass(element.SteelClass),
+                        DiameterMm = isNamed ? 0 : Math.Round(element.DiameterMm, 2),
+                        Group = isNamed ? 2 : isFrameOrInsert ? 1 : 0,
+                    });
                 }
-                info.MassKg += element.MassAllKg;
-            }
-
-            var classMass = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-            foreach (var info in infos.Values)
-            {
-                double current;
-                if (classMass.TryGetValue(info.SteelClass, out current)) classMass[info.SteelClass] = current + info.MassKg;
-                else classMass[info.SteelClass] = info.MassKg;
             }
 
             return infos.Values
-                .OrderBy(i => i.IsNamed ? 1 : 0)
-                .ThenByDescending(i => classMass.ContainsKey(i.SteelClass) ? classMass[i.SteelClass] : 0)
-                .ThenBy(i => i.SteelClass, StringComparer.Ordinal)
+                .OrderBy(i => i.Group)
                 .ThenBy(i => i.DiameterMm)
-                .ThenBy(i => (int)i.Kind)
+                .ThenBy(i => i.SteelClass, StringComparer.Ordinal)
                 .ThenBy(i => i.Name, StringComparer.Ordinal)
                 .Select(i => i.Name)
                 .ToList();

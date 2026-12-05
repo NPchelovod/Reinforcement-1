@@ -109,7 +109,7 @@ namespace Reinforcement
         {
             get
             {
-                return EArmElementConstants.ColumnName(DiameterMm, SteelClass, EArmElementKind.Karkas);
+                return EArmElementConstants.ColumnName(DiameterMm, SteelClass, EArmElementKind.Karkas, true);
             }
         }
 
@@ -292,7 +292,7 @@ namespace Reinforcement
         public string DesignationSuffix { get; set; } = ".И-";
 
         /// <summary>ВРС: разбирать каркасы на внутреннюю арматуру (ЕС_m…).</summary>
-        public bool SplitKarkasOnVrs { get; set; }
+        public bool SplitKarkasOnVrs { get; set; } = true;
 
         public ArmSpecSettings Clone()
         {
@@ -311,6 +311,8 @@ namespace Reinforcement
     /// </summary>
     public class ArmSpecificationData
     {
+        internal bool IsComplete { get; set; } = true;
+
         /// <summary>Доступные марки конструкций («Пм1», «Стм1»…).</summary>
         public List<string> ConstructionMarks { get; set; } = new List<string>();
 

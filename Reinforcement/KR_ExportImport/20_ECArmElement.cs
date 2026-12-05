@@ -11,7 +11,7 @@ namespace Reinforcement
     /// <summary>
     /// Вид арматурного элемента.
     /// От вида зависит суффикс столбца при экспорте:
-    /// «-И» — изделие (гнутая деталь), «-К» — каркас, «-С» — стержень/сетка.
+    /// «-И» — арматурное изделие, «-К» — каркас, «-З» — закладное изделие.
     /// </summary>
     public enum EArmElementKind
     {
@@ -24,11 +24,14 @@ namespace Reinforcement
         /// <summary>Каркас — столбец «⌀12 A500C -К».</summary>
         Karkas = 2,
 
-        /// <summary>Прямой стержень (фоновая арматура) — столбец «⌀12 A500C -С».</summary>
+        /// <summary>Прямой стержень (фоновая арматура) — столбец «⌀12 A500C -И».</summary>
         Strizhen = 3,
 
-        /// <summary>Сетка — столбец «⌀12 A500C -С».</summary>
+        /// <summary>Сетка — столбец «⌀12 A500C -И».</summary>
         Setka = 4,
+
+        /// <summary>Закладное изделие — столбец «⌀12 A500C -З».</summary>
+        Zakladnoe = 5,
     }
 
     /// <summary>
@@ -41,6 +44,7 @@ namespace Reinforcement
 
         public const string SuffixIzdelie = "-И";
         public const string SuffixKarkas = "-К";
+        public const string SuffixZakladnoe = "-З";
 
         /// <summary>Прямой стержень — тоже арматурное изделие, поэтому «-И».</summary>
         public const string SuffixStrizhen = "-И";
@@ -50,7 +54,7 @@ namespace Reinforcement
 
         /// <summary>
         /// Разделять массу по видам элементов в столбцах экспорта:
-        /// «⌀12 A500C -И», «⌀12 A500C -К», «⌀12 A500C -С».
+        /// «⌀12 A500C -И», «⌀12 A500C -К», «⌀12 A500C -З».
         /// <para>false — столбцы только по диаметру и классу: «⌀12 A500C».</para>
         /// </summary>
         public static bool SplitByKind = true;
@@ -75,6 +79,7 @@ namespace Reinforcement
                 case EArmElementKind.Karkas: return SuffixKarkas;
                 case EArmElementKind.Strizhen: return SuffixStrizhen;
                 case EArmElementKind.Setka: return SuffixSetka;
+                case EArmElementKind.Zakladnoe: return SuffixZakladnoe;
                 default: return string.Empty;
             }
         }
@@ -88,6 +93,7 @@ namespace Reinforcement
                 case EArmElementKind.Karkas: return "Каркас";
                 case EArmElementKind.Strizhen: return "Стержень";
                 case EArmElementKind.Setka: return "Сетка";
+                case EArmElementKind.Zakladnoe: return "Закладное изделие";
                 default: return "Не определён";
             }
         }
@@ -104,6 +110,7 @@ namespace Reinforcement
 
             string t = text.Trim().ToLowerInvariant();
 
+            if (t.IndexOf("закладн", StringComparison.Ordinal) >= 0) return EArmElementKind.Zakladnoe;
             if (t.IndexOf("каркас", StringComparison.Ordinal) >= 0) return EArmElementKind.Karkas;
             if (t.IndexOf("сетк", StringComparison.Ordinal) >= 0) return EArmElementKind.Setka;
 
@@ -164,6 +171,11 @@ namespace Reinforcement
         /// </summary>
         public static string ColumnName(double diameterMm, string steelClass, EArmElementKind kind)
         {
+            return ColumnName(diameterMm, steelClass, kind, null);
+        }
+
+        internal static string ColumnName(double diameterMm, string steelClass, EArmElementKind kind, bool? splitByKind)
+        {
             var builder = new StringBuilder();
             builder.Append(DiameterPrefix);
             builder.Append(diameterMm.ToString("0.##", CultureInfo.InvariantCulture));
@@ -175,7 +187,7 @@ namespace Reinforcement
                 builder.Append(steel);
             }
 
-            if (SplitByKind)
+            if (splitByKind ?? SplitByKind)
             {
                 string suffix = KindSuffix(kind);
                 if (!string.IsNullOrEmpty(suffix))
@@ -287,6 +299,8 @@ namespace Reinforcement
         /// <summary>Вид элемента (изделие / каркас / стержень / сетка).</summary>
         public EArmElementKind Kind { get; set; } = EArmElementKind.Izdelie;
 
+        internal bool? SplitByKind { get; set; }
+
         /// <summary>
         /// Позиция без диаметра и класса стали: каркас, закладная деталь и т. п.
         /// («Каркас плоский КР1, L=п.м»). Состав арматуры неизвестен, поэтому
@@ -367,7 +381,7 @@ namespace Reinforcement
             get
             {
                 if (IsNamed || DiameterMm <= 0) return NamedColumnName;
-                return EArmElementConstants.ColumnName(DiameterMm, SteelClass, Kind);
+                return EArmElementConstants.ColumnName(DiameterMm, SteelClass, Kind, SplitByKind);
             }
         }
 

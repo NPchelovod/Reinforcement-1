@@ -7,11 +7,20 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Media;
 using System.Windows.Threading;
-using Autodesk.Revit.DB;
 
 namespace Reinforcement
 {
+    internal sealed class ArmSpecificationWindowState
+    {
+        public ArmSpecificationData Data;
+        public bool IsStale;
+        public List<string> Marks;
+        public string Section;
+        public HashSet<string> ExcludedSchedules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// Окно «Спецификация арматуры и ВРС конструкции».
     /// <para>
@@ -24,9 +33,13 @@ namespace Reinforcement
     public partial class ArmSpecificationWindow : Window
     {
         private const string AllSectionsLabel = "(все разделы)";
+        private static readonly Brush LoadNeededBrush = new SolidColorBrush(Color.FromRgb(166, 37, 37));
 
         private ArmSpecificationData _data;
-        private Action<IEnumerable<string>> _loadPublishedRows;
+        private ArmSpecificationWindowState _state;
+        private Func<Action, bool> _queueRead;
+        private Func<Action<int, int>, Func<bool>, ArmSpecificationData> _readDocument;
+        private Action<ArmSpecificationData, IEnumerable<string>> _readPublished;
         private readonly List<string> _warnings = new List<string>();
         private readonly List<ArmMarkItem> _markItems = new List<ArmMarkItem>();
         private readonly HashSet<string> _excludedSchedules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -39,7 +52,9 @@ namespace Reinforcement
 
         private bool _initializing;
         private bool _loading;
+        private bool _reading;
         private bool _cancelRequested;
+        private bool _closed;
 
         /// <summary>Конструктор для Revit: данные не читаются до нажатия «Загрузить данные».</summary>
         public ArmSpecificationWindow()
@@ -58,6 +73,7 @@ namespace Reinforcement
             _initializing = false;
 
             Closing += Window_Closing;
+            Closed += (sender, args) => _closed = true;
 
             if (data != null)
             {
@@ -68,55 +84,119 @@ namespace Reinforcement
             {
                 UpdateSummary();
             }
+            UpdateLoadIndicator();
         }
 
         #region Загрузка данных
 
+        internal void Connect(ArmSpecificationWindowState state, Func<Action, bool> queueRead,
+            Func<Action<int, int>, Func<bool>, ArmSpecificationData> readDocument,
+            Action<ArmSpecificationData, IEnumerable<string>> readPublished)
+        {
+            _state = state;
+            _queueRead = queueRead;
+            _readDocument = readDocument;
+            _readPublished = readPublished;
+            _excludedSchedules.UnionWith(state.ExcludedSchedules);
+            if (state.Data != null) ApplyData(state.Data);
+            else UpdateLoadIndicator();
+        }
+
         private void LoadButton_Click(object sender, RoutedEventArgs e)
         {
-            if (_loading) return;
+            if (_loading || _readDocument == null) return;
+            StoreSelection();
+            QueueRead(ReadModel, "Ожидание Revit…", true);
+        }
 
-            Document doc = RevitAPI.Document;
-            if (doc == null)
-            {
-                MessageBox.Show("Нет открытого документа Revit.", "Загрузка данных",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
+        private bool QueueRead(Action read, string status, bool canCancel)
+        {
             _loading = true;
             _cancelRequested = false;
             SetBusy(true);
-
+            CancelLoadButton.IsEnabled = canCancel;
+            LoadStatusTextBlock.Text = status;
             try
             {
-                ArmSpecificationData data = ArmModelReader.LoadFromDocument(
-                    doc, OnLoadProgress, () => _cancelRequested);
-
-                _loadPublishedRows = marks => ArmModelReader.LoadPublishedRows(doc, data, marks);
-                ApplyData(data);
-
-                if (data.HasData)
+                if (_queueRead != null && _queueRead(() =>
                 {
-                    ReportTabs.SelectedIndex = 0;
-                    LoadStatusTextBlock.Text = string.Format("Загружено деталей: {0}", data.Elements.Count);
-                }
-                else
-                {
-                    LoadStatusTextBlock.Text = "Данные не загружены";
-                }
+                    _reading = true;
+                    try { read(); }
+                    finally { _reading = false; }
+                })) return true;
             }
             catch (Exception ex)
             {
                 AppErrors.LogError(ex);
-                LoadStatusTextBlock.Text = "Ошибка загрузки";
-                MessageBox.Show("Не удалось прочитать модель: " + ex.Message,
-                    "Загрузка данных", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+
+            FinishRead();
+            LoadStatusTextBlock.Text = "Revit занят. Повторите загрузку.";
+            return false;
+        }
+
+        private void ReadModel()
+        {
+            ArmSpecificationData data = null;
+            string failure = null;
+            try
+            {
+                if (!_cancelRequested) data = _readDocument(OnLoadProgress, () => _cancelRequested);
+
+                if (_cancelRequested) failure = "Загрузка отменена.";
+                else if (!data.IsComplete) failure = string.Join("\n", data.Warnings);
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                failure = ex.Message;
+            }
+
+            if (failure == null)
+            {
+                _state.Data = data;
+                _state.IsStale = false;
+            }
+
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_closed) return;
+                FinishRead();
+                if (failure != null)
+                {
+                    if (!_cancelRequested) MessageBox.Show(this, failure, "Загрузка данных",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    LoadStatusTextBlock.Text = _cancelRequested ? failure : "Ошибка загрузки.";
+                    return;
+                }
+
+                ApplyData(data);
+                if (data.HasData) ReportTabs.SelectedIndex = 0;
+            }));
+        }
+
+        private void ReadSchedules(ArmSpecificationData data, List<string> marks)
+        {
+            try
+            {
+                if (!_state.IsStale) _readPublished(data, marks);
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                foreach (string mark in marks)
+                    if (!data.PublishedRows.ContainsKey(mark))
+                        data.PublishedRows.Add(mark, new List<ArmSpecRow>());
+                data.Warnings.Add("Ошибка чтения спецификаций Revit. " + ex.Message);
             }
             finally
             {
-                _loading = false;
-                SetBusy(false);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_closed) return;
+                    FinishRead();
+                    RebuildAll();
+                }));
             }
         }
 
@@ -139,23 +219,14 @@ namespace Reinforcement
                 ? string.Format("Загрузка: {0} из {1}", done, total)
                 : string.Format("Загрузка: {0}", done);
 
-            try
-            {
-                Dispatcher.Invoke(new Action(() => { }), DispatcherPriority.Background);
-            }
-            catch
-            {
-                // окно закрыто — не мешаем чтению
-            }
+            Dispatcher.Invoke(new Action(() => { }), DispatcherPriority.Background);
         }
 
         private void SetBusy(bool busy)
         {
             LoadButton.IsEnabled = !busy;
             CancelLoadButton.IsEnabled = busy;
-            MarkListBox.IsEnabled = !busy;
-            SectionComboBox.IsEnabled = !busy;
-            MarkFilterTextBox.IsEnabled = !busy;
+            ReportTabs.IsEnabled = !busy;
 
             LoadProgressBar.Visibility = busy ? System.Windows.Visibility.Visible : System.Windows.Visibility.Hidden;
 
@@ -166,13 +237,54 @@ namespace Reinforcement
             }
         }
 
+        private void FinishRead()
+        {
+            _loading = false;
+            SetBusy(false);
+            UpdateLoadIndicator();
+            UpdateSummary();
+        }
+
+        internal void UpdateLoadIndicator()
+        {
+            if (_loading) return;
+
+            bool hasSnapshot = _data != null;
+            bool needsLoad = !hasSnapshot || _state?.IsStale == true;
+            LoadButton.Content = hasSnapshot ? "Обновить данные" : "Загрузить данные";
+            if (needsLoad)
+            {
+                LoadButton.Background = LoadNeededBrush;
+                LoadButton.Foreground = Brushes.White;
+            }
+            else
+            {
+                LoadButton.ClearValue(BackgroundProperty);
+                LoadButton.ClearValue(ForegroundProperty);
+            }
+
+            LoadStatusTextBlock.Text = !hasSnapshot ? "Данные не загружены"
+                : _state?.IsStale == true ? "Модель изменилась. Обновите данные."
+                : $"Данные в памяти · деталей: {_data.Elements.Count}";
+        }
+
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
-            if (_loading)
+            if (_reading)
             {
                 e.Cancel = true;
                 _cancelRequested = true;
+                return;
             }
+            StoreSelection();
+        }
+
+        private void StoreSelection()
+        {
+            if (_state == null || _data == null) return;
+            _state.Marks = SelectedMarks();
+            _state.Section = SelectedSection();
+            _state.ExcludedSchedules = new HashSet<string>(_excludedSchedules, StringComparer.OrdinalIgnoreCase);
         }
 
         private void ApplyData(ArmSpecificationData data)
@@ -181,11 +293,7 @@ namespace Reinforcement
             FillMarks();
             FillSections();
             RebuildAll();
-
-            LoadProgressBar.Visibility = System.Windows.Visibility.Hidden;
-            LoadStatusTextBlock.Text = _data.HasData
-                ? string.Format("Загружено деталей: {0}", _data.Elements.Count)
-                : "Данные не загружены";
+            UpdateLoadIndicator();
         }
 
         private void FillMarks()
@@ -212,7 +320,15 @@ namespace Reinforcement
                 _markItems.Add(new ArmMarkItem { Name = mark, Count = count });
             }
 
-            if (_markItems.Count > 0) _markItems[0].IsChecked = true;
+            if (_state?.Marks != null)
+            {
+                var selected = new HashSet<string>(_state.Marks, StringComparer.OrdinalIgnoreCase);
+                foreach (ArmMarkItem item in _markItems) item.IsChecked = selected.Contains(item.Name);
+            }
+            else if (_markItems.Count > 0)
+            {
+                _markItems[0].IsChecked = true;
+            }
 
             FillMarkList(MarkFilterTextBox.Text);
 
@@ -252,7 +368,8 @@ namespace Reinforcement
 
             _initializing = true;
             SectionComboBox.ItemsSource = items;
-            SectionComboBox.SelectedIndex = 0;
+            SectionComboBox.SelectedIndex = Math.Max(0, items.FindIndex(
+                item => string.Equals(item, _state?.Section, StringComparison.OrdinalIgnoreCase)));
             _initializing = false;
         }
 
@@ -405,6 +522,8 @@ namespace Reinforcement
 
         private void RebuildAll()
         {
+            if (_loading) return;
+
             try
             {
                 _warnings.Clear();
@@ -437,7 +556,19 @@ namespace Reinforcement
                     && settings.OnlyIncluded && !settings.UseConstructionCount
                     && settings.DesignationSuffix == ArmSpecParameters.DefaultDesignationSuffix;
                 FillPublishedSchedules(marks, usePublished);
-                if (usePublished) _loadPublishedRows?.Invoke(marks);
+                if (usePublished && _readPublished != null && _state.IsStale == false)
+                {
+                    var missing = marks.Where(mark => _data.PublishedViews.ContainsKey(mark)
+                        && !_data.PublishedRows.ContainsKey(mark)).ToList();
+                    if (missing.Count > 0 && QueueRead(() => ReadSchedules(_data, missing), "Чтение спецификаций…", false))
+                    {
+                        ClearResults();
+                        UpdateSummary();
+                        return;
+                    }
+                }
+                if (_state?.IsStale == true)
+                    _warnings.Add("Показаны данные из памяти. Чтобы учесть изменения в модели, обновите данные.");
                 _warnings.AddRange(_data.Warnings);
                 _rows = ArmSpecificationBuilder.BuildSelection(_data, marks, section, settings, usePublished, _warnings,
                     _excludedSchedules);
@@ -499,7 +630,8 @@ namespace Reinforcement
 
             if (_data == null || !_data.HasData)
             {
-                builder.Append("Данные не загружены — нажмите «Загрузить данные».");
+                builder.Append(_data == null ? "Данные не загружены — нажмите «Загрузить данные»."
+                    : "В модели нет данных для спецификации.");
                 SummaryTextBlock.Text = builder.ToString();
 
                 ExportSpecButton.IsEnabled = false;
@@ -736,12 +868,6 @@ namespace Reinforcement
 
         private void CloseButton_Click(object sender, RoutedEventArgs e)
         {
-            if (_loading)
-            {
-                _cancelRequested = true;
-                return;
-            }
-
             Close();
         }
 

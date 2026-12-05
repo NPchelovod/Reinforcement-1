@@ -120,6 +120,7 @@ namespace Reinforcement
                     MassEdKg = mass,
                     IncludeInQuantityTotals = first,
                     Kind = EArmElementKind.Karkas,
+                    SplitByKind = true,
                     IsNamed = false,
                 });
             }
@@ -139,6 +140,10 @@ namespace Reinforcement
             bool hasDiameter = !karkas && source != null
                 && source.DiameterMm > 0
                 && !string.IsNullOrWhiteSpace(source.SteelClass);
+            EArmElementKind kind = karkas ? EArmElementKind.Karkas : EArmElementKind.Izdelie;
+            if (!karkas && (EArmElementConstants.KindFromText(source?.ElementType) == EArmElementKind.Zakladnoe
+                || EArmElementConstants.KindFromText(row.Name) == EArmElementKind.Zakladnoe))
+                kind = EArmElementKind.Zakladnoe;
 
             return new ECArmElement
             {
@@ -153,7 +158,8 @@ namespace Reinforcement
                 IsPerMeter = row.Unit == ArmSpecParameters.UnitMeter,
                 Count = row.Count,
                 MassEdKg = row.MassEdKg,
-                Kind = karkas ? EArmElementKind.Karkas : EArmElementKind.Izdelie,
+                Kind = kind,
+                SplitByKind = true,
                 // каркас без ⌀ и класса — отдельный столбец по наименованию
                 IsNamed = !hasDiameter,
             };

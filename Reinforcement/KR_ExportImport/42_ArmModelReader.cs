@@ -55,6 +55,7 @@ namespace Reinforcement
             var data = new ArmSpecificationData();
             if (doc == null)
             {
+                data.IsComplete = false;
                 data.Warnings.Add("Нет открытого документа Revit.");
                 return data;
             }
@@ -137,6 +138,7 @@ namespace Reinforcement
             }
             catch (Exception ex)
             {
+                data.IsComplete = false;
                 data.Warnings.Add("Ошибка чтения арматуры: " + ex.Message);
             }
 
@@ -151,9 +153,14 @@ namespace Reinforcement
                 }
                 catch (Exception ex)
                 {
+                    data.IsComplete = false;
                     data.Warnings.Add("Не удалось прочитать список спецификаций Revit. " + ex.Message);
                 }
                 marks.UnionWith(data.PublishedViews.Keys);
+            }
+            else
+            {
+                data.IsComplete = false;
             }
 
             data.ConstructionMarks = marks
