@@ -74,6 +74,73 @@ namespace Reinforcement
             return Build(elements, new ArmSpecSettings(), warnings);
         }
 
+        internal static List<ArmSpecRow> BuildSelection(
+            ArmSpecificationData data, List<string> marks, string section,
+            ArmSpecSettings settings, bool usePublished, List<string> warnings,
+            ISet<string> excludedSchedules = null)
+        {
+            var rows = new List<ArmSpecRow>();
+            foreach (string mark in marks)
+            {
+                if (usePublished && data.PublishedRows.TryGetValue(mark, out List<ArmSpecRow> published)
+                    && published.Count > 0)
+                {
+                    var selected = published.Where(row => excludedSchedules == null
+                        || !excludedSchedules.Contains(row.ScheduleName)).ToList();
+                    bool duplicates = selected.GroupBy(row => row.Group).Any(group =>
+                        group.Select(row => row.ScheduleName).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any());
+                    if (!duplicates)
+                    {
+                        rows.AddRange(selected);
+                        continue;
+                    }
+                    AddWarning(warnings, $"{mark}: выбрано несколько спецификаций одной группы. Расчёт по параметрам деталей.");
+                }
+                else if (usePublished)
+                    AddWarning(warnings, $"{mark}: оформленные спецификации Revit не найдены. Расчёт по параметрам деталей.");
+                var elements = FilterElements(data.Elements, new[] { mark }, section);
+                rows.AddRange(Build(elements, settings, warnings));
+            }
+            return rows.OrderBy(row => row.Group)
+                .ThenBy(row => row.ConstructionMark, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        internal static List<ArmSpecRow> FromSchedule(
+            string mark, EArmSpecGroup group, IEnumerable<ECArmElement> entries, IEnumerable<ArmSpecElement> modelFrames)
+        {
+            var frames = modelFrames.Where(x => ArmSpecGroupNames.FromElementType(x.ElementType) == group)
+                .ToLookup(x => x.ElementMark, StringComparer.OrdinalIgnoreCase);
+
+            return entries.Select(entry =>
+            {
+                var candidates = frames[entry.Position].ToList();
+                var profiles = candidates.GroupBy(InnerSignature, StringComparer.Ordinal).ToList();
+                return new ArmSpecRow
+                {
+                    Group = group,
+                    ConstructionMark = mark,
+                    ScheduleName = entry.ScheduleName,
+                    Position = entry.Position,
+                    Designation = entry.Designation,
+                    Name = entry.Naimenovanie,
+                    Count = entry.Count,
+                    Unit = entry.IsPerMeter ? ArmSpecParameters.UnitMeter : ArmSpecParameters.UnitPiece,
+                    MassEdKg = entry.MassEdKg,
+                    MassKg = entry.MassAllKg,
+                    Source = new ArmSpecElement
+                    {
+                        DiameterMm = entry.DiameterMm,
+                        SteelClass = entry.SteelClass,
+                        LengthMm = entry.LengthMm,
+                        MassKg = entry.MassEdKg,
+                        InnerMasses = profiles.Count == 1
+                            ? profiles[0].First().InnerMasses
+                            : new List<ArmInnerMass>(),
+                    },
+                };
+            }).ToList();
+        }
+
         /// <summary>
         /// Спецификация по элементам: строки, сгруппированные и отсортированные
         /// по «Марке элемента» (порядок групп — 1…6).
@@ -116,7 +183,7 @@ namespace Reinforcement
             return rows
                 .OrderBy(r => (int)r.Group)
                 .ThenBy(r => r.ConstructionMark ?? string.Empty, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(r => r.Position ?? string.Empty, StringComparer.Ordinal)
+                .ThenBy(r => r.Source.ElementMark, ElementMarkComparer)
                 .ThenBy(r => r.Name ?? string.Empty, StringComparer.Ordinal)
                 .ToList();
         }
@@ -142,9 +209,11 @@ namespace Reinforcement
                 case EArmSpecGroup.Supporting:
                     row.Position = element.ElementMark;
                     row.Designation = Concat(element.Section, suffix, element.ElementMark);
-                    row.Name = Join(element.Name, element.AssemblyMark);
+                    row.Name = Join(element.Name,
+                        string.IsNullOrEmpty(element.AssemblyMark) ? element.ElementMark : element.AssemblyMark)
+                        + ", " + ArmSpecParameters.PerMeterSuffix;
                     row.Count = element.Quantity;
-                    row.Unit = ArmSpecParameters.UnitPiece;
+                    row.Unit = ArmSpecParameters.UnitMeter;
                     row.MassEdKg = element.MassKg;
                     break;
 
@@ -178,8 +247,7 @@ namespace Reinforcement
                     row.Designation = string.Empty;
                     row.Name = RebarName(diameter, element.SteelClass, element.Manufacturer,
                         ArmSpecParameters.PerMeterSuffix, element);
-                    row.Count = Math.Round(
-                        element.LengthMm / 1000.0 * element.Quantity * AssemblyFactor(element.AssemblyCount), 3);
+                    row.Count = element.LengthMm / 1000.0 * element.Quantity * Math.Max(0, element.AssemblyCount);
                     row.Unit = ArmSpecParameters.UnitMeter;
                     row.MassEdKg = ArmRebarMass.KgPerMeter(diameter);
                     break;
@@ -192,7 +260,7 @@ namespace Reinforcement
                     row.Name = RebarName(diameter, element.SteelClass, element.Manufacturer,
                         element.LengthMm > 0 ? "L=" + element.LengthMm.ToString("0") : ArmSpecParameters.PerMeterSuffix,
                         element);
-                    row.Count = element.Quantity * AssemblyFactor(element.AssemblyCount);
+                    row.Count = element.Quantity * Math.Max(0, element.AssemblyCount);
                     row.Unit = ArmSpecParameters.UnitPiece;
                     row.MassEdKg = element.MassKg;
                     break;
@@ -214,7 +282,7 @@ namespace Reinforcement
             // «Количество конструкций» — множитель (настройка, по умолчанию выключена)
             if (settings.UseConstructionCount && element.ConstructionCount > 0)
             {
-                row.Count = Math.Round(row.Count * element.ConstructionCount, 3);
+                row.Count *= element.ConstructionCount;
             }
 
             if (row.Count <= 0 && row.MassEdKg <= 0)
@@ -251,6 +319,7 @@ namespace Reinforcement
                     row.Name ?? string.Empty,
                     row.Unit ?? string.Empty,
                     row.MassEdKg.ToString("0.######", CultureInfo.InvariantCulture),
+                    InnerSignature(row.Source),
                 });
 
                 ArmSpecRow existing;
@@ -271,6 +340,24 @@ namespace Reinforcement
         #endregion
 
         #region Форматирование
+
+        private static readonly System.Text.RegularExpressions.Regex MarkNumber =
+            new System.Text.RegularExpressions.Regex(@"\d+", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        private static readonly IComparer<string> ElementMarkComparer = Comparer<string>.Create((a, b) =>
+            StringComparer.OrdinalIgnoreCase.Compare(
+                MarkNumber.Replace(a ?? string.Empty, m => m.Value.PadLeft(12, '0')),
+                MarkNumber.Replace(b ?? string.Empty, m => m.Value.PadLeft(12, '0'))));
+
+        private static string InnerSignature(ArmSpecElement source)
+        {
+            if (source == null || !source.HasInnerMasses) return string.Empty;
+            return string.Join(";", source.InnerMasses
+                .Where(x => x != null && x.MassKg > 0)
+                .GroupBy(x => x.ColumnName, StringComparer.Ordinal)
+                .OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => g.Key + "=" + g.Sum(x => x.MassKg).ToString("G17", CultureInfo.InvariantCulture)));
+        }
 
         /// <summary>«12-М1»: диаметр и марка элемента.</summary>
         public static string DiameterPosition(double diameterMm, string elementMark)

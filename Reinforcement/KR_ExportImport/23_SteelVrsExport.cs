@@ -133,10 +133,10 @@ namespace Reinforcement
         /// </summary>
         public static string SingleMark(SteelConsumptionCalculator.CalcResult result)
         {
-            if (result == null || result.Marks == null || result.Marks.Count != 1) return string.Empty;
-
-            string mark = result.Marks[0].Mark;
-            return string.IsNullOrWhiteSpace(mark) ? string.Empty : mark.Trim();
+            if (result == null) return string.Empty;
+            var marks = result.Elements.Select(x => x.Mark).Where(x => !string.IsNullOrWhiteSpace(x))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToList();
+            return marks.Count == 1 ? marks[0].Trim() : string.Empty;
         }
 
         /// <summary>Excel: имя листа ≤ 31 символа и без \ / ? * : [ ].</summary>

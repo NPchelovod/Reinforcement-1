@@ -89,9 +89,7 @@ namespace Reinforcement
         public static string WithoutPrefix(string name)
         {
             if (string.IsNullOrEmpty(name)) return name;
-            if (name.StartsWith("◦ ", StringComparison.Ordinal)) return name.Substring(2);
-            if (name.StartsWith("• ", StringComparison.Ordinal)) return name.Substring(2);
-            return name;
+            return "◦•*".IndexOf(name[0]) >= 0 ? name.Substring(1).TrimStart() : name;
         }
     }
 
@@ -114,7 +112,7 @@ namespace Reinforcement
             if (diameterMm <= 0) return 0;
 
             double value;
-            if (Table.TryGetValue(Math.Round(diameterMm, 0), out value)) return value;
+            if (Table.TryGetValue(Math.Round(diameterMm, 6), out value)) return value;
 
             return Math.Round(EArmElementConstants.MassPerMeterKg(diameterMm), 4);
         }
@@ -135,13 +133,15 @@ namespace Reinforcement
             if (guid != Guid.Empty)
             {
                 Parameter byGuid = GetByGuid(instance, guid) ?? GetByGuid(type, guid);
-                if (byGuid != null) return byGuid;
+                if (byGuid != null && byGuid.HasValue) return byGuid;
             }
 
             foreach (string variant in NameVariants(name))
             {
-                Parameter parameter = Lookup(instance, variant) ?? Lookup(type, variant);
-                if (parameter != null) return parameter;
+                Parameter parameter = Lookup(instance, variant);
+                if (parameter != null && parameter.HasValue) return parameter;
+                parameter = Lookup(type, variant);
+                if (parameter != null && parameter.HasValue) return parameter;
             }
 
             return null;
@@ -152,16 +152,9 @@ namespace Reinforcement
             yield return name;
 
             string bare = ArmSpecParameters.WithoutPrefix(name);
-            if (!string.Equals(bare, name, StringComparison.Ordinal))
+            foreach (string variant in new[] { bare, "◦ " + bare, "• " + bare, "* " + bare, "*" + bare })
             {
-                yield return bare;
-            }
-
-            if (!name.StartsWith("◦ ", StringComparison.Ordinal)
-                && !name.StartsWith("• ", StringComparison.Ordinal))
-            {
-                yield return "◦ " + name;
-                yield return "• " + name;
+                if (variant != name) yield return variant;
             }
         }
 
@@ -257,40 +250,26 @@ namespace Reinforcement
         /// </summary>
         public static double ReadLengthMm(Element instance, Element type, string name, double fallback = 0)
         {
-            Parameter parameter = Find(instance, type, name);
-            if (parameter == null || !parameter.HasValue) return fallback;
+            return ReadInUnits(Find(instance, type, name), UnitTypeId.Millimeters, fallback);
+        }
+
+        internal static double ReadInUnits(Parameter parameter, ForgeTypeId units, double fallback = 0)
+        {
+            double value = ReadParameterNumber(parameter, fallback);
+            if (parameter == null || !parameter.HasValue || parameter.StorageType != StorageType.Double)
+                return value;
 
             try
             {
-                if (parameter.StorageType == StorageType.Integer) return parameter.AsInteger();
-                if (parameter.StorageType != StorageType.Double) return ReadParameterNumber(parameter, fallback);
-
-                double value = parameter.AsDouble();
-                if (IsLengthParameter(parameter))
-                {
-                    return UnitUtils.ConvertFromInternalUnits(value, UnitTypeId.Millimeters);
-                }
-                return value;
+                ForgeTypeId spec = parameter.Definition.GetDataType();
+                if (!UnitUtils.IsMeasurableSpec(spec) || spec.Equals(SpecTypeId.Number)) return value;
+                return UnitUtils.IsValidUnit(spec, units)
+                    ? UnitUtils.ConvertFromInternalUnits(value, units)
+                    : fallback;
             }
             catch
             {
                 return fallback;
-            }
-        }
-
-        private static bool IsLengthParameter(Parameter parameter)
-        {
-            try
-            {
-                Definition definition = parameter.Definition;
-                if (definition == null) return false;
-
-                ForgeTypeId dataType = definition.GetDataType();
-                return dataType != null && dataType.Equals(SpecTypeId.Length);
-            }
-            catch
-            {
-                return false;
             }
         }
 
@@ -342,7 +321,7 @@ namespace Reinforcement
 
                 foreach (Parameter parameter in parameters)
                 {
-                    if (parameter == null || parameter.Definition == null) continue;
+                    if (parameter == null || !parameter.HasValue || parameter.Definition == null) continue;
                     if (!seen.Add(parameter.Definition.Name)) continue;
                     result.Add(parameter);
                 }

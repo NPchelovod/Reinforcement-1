@@ -93,12 +93,12 @@ namespace Reinforcement
         /// Собирает результат из уже готовых элементов (например, из модели Revit).
         /// </summary>
         public static CalcResult BuildResult(IEnumerable<ECArmElement> elements,
-            List<string> warnings = null)
+            List<string> warnings = null, bool mergePositions = true)
         {
             var result = new CalcResult();
             if (warnings != null) result.Warnings = warnings;
             if (elements != null) result.Elements = elements.Where(x => x != null).ToList();
-            result.Elements = MergeEqualPositions(result.Elements);
+            if (mergePositions) result.Elements = MergeEqualPositions(result.Elements);
             Refresh(result);
             return result;
         }
@@ -127,7 +127,7 @@ namespace Reinforcement
             result.SummaryTable = BuildSummaryTable(result.Elements, result.Columns);
 
             result.MassTotalKg = Math.Round(result.Elements.Sum(x => x.MassAllKg), 2);
-            result.CountTotal = result.Elements.Sum(x => x.Count);
+            result.CountTotal = result.Elements.Where(x => x.IncludeInQuantityTotals).Sum(x => x.Count);
             result.LengthTotalM = Math.Round(result.Elements.Sum(x => x.LengthAllM), 2);
         }
 
@@ -180,6 +180,7 @@ namespace Reinforcement
             public int Qty = -1;
             public int Mass = -1;
             public int Position = -1;
+            public int Designation = -1;
 
             /// <summary>0 — неизвестно, 1 — «Масса ед.», 2 — «Масса всего».</summary>
             public int MassKind = 0;
@@ -190,7 +191,7 @@ namespace Reinforcement
             }
         }
 
-        private static List<ECArmElement> ParseSchedule(ViewSchedule schedule, List<string> warnings)
+        internal static List<ECArmElement> ParseSchedule(ViewSchedule schedule, List<string> warnings)
         {
             TableData tableData = schedule.GetTableData();
             TableSectionData body = tableData.GetSectionData(SectionType.Body);
@@ -204,7 +205,8 @@ namespace Reinforcement
             {
                 for (int c = 0; c < columns; c++)
                 {
-                    cells[r, c] = SafeCell(schedule, SectionType.Body, r, c);
+                    cells[r, c] = SafeCell(schedule, SectionType.Body,
+                        body.FirstRowNumber + r, body.FirstColumnNumber + c);
                 }
             }
 
@@ -305,6 +307,7 @@ namespace Reinforcement
                     Mark = mark,
                     ScheduleName = scheduleName,
                     Position = position,
+                    Designation = layout.Designation >= 0 ? Clean(cells[r, layout.Designation]) : string.Empty,
                     Naimenovanie = name,
                     SteelClass = isRebar ? steelClass : string.Empty,
                     GosT = ParseGost(name),
@@ -396,9 +399,11 @@ namespace Reinforcement
                 string key = string.Join("|", new[]
                 {
                     element.Mark ?? string.Empty,
+                    element.ReportMark ?? string.Empty,
                     element.Position ?? string.Empty,
                     element.Naimenovanie ?? string.Empty,
                     element.Kind.ToString(),
+                    element.IncludeInQuantityTotals.ToString(),
                     element.MassEdKg.ToString("0.######", CultureInfo.InvariantCulture),
                 });
 
@@ -426,7 +431,7 @@ namespace Reinforcement
         private static ScheduleLayout BuildLayout(
             ViewSchedule schedule, TableData tableData, string[,] cells, int rows, int columns)
         {
-            ScheduleLayout layout = ReadLayoutFromHeader(schedule, tableData);
+            ScheduleLayout layout = ReadLayoutFromHeader(schedule, tableData, columns);
             ScheduleLayout bodyLayout = DetectLayoutFromBody(cells, rows, columns);
 
             if (bodyLayout.Name >= 0)
@@ -444,12 +449,18 @@ namespace Reinforcement
                 layout.MassKind = bodyLayout.MassKind;
             }
             if (layout.Position < 0) layout.Position = bodyLayout.Position;
+            if (layout.Designation < 0) layout.Designation = bodyLayout.Designation;
+
+            // В типовой форме между «Поз.» и «Наименование» стоит «Обозначение».
+            if (layout.Designation < 0 && layout.Position >= 0 && layout.Name == layout.Position + 2)
+                layout.Designation = layout.Position + 1;
 
             return layout;
         }
 
         /// <summary>Ищет колонки по тексту заголовков (если они есть).</summary>
-        private static ScheduleLayout ReadLayoutFromHeader(ViewSchedule schedule, TableData tableData)
+        private static ScheduleLayout ReadLayoutFromHeader(
+            ViewSchedule schedule, TableData tableData, int bodyColumnCount)
         {
             var layout = new ScheduleLayout();
 
@@ -471,7 +482,9 @@ namespace Reinforcement
             {
                 for (int c = 0; c < headerColumns; c++)
                 {
-                    string text = Clean(SafeCell(schedule, SectionType.Header, r, c));
+                    if (c >= bodyColumnCount) continue;
+                    string text = Clean(SafeCell(schedule, SectionType.Header,
+                        header.FirstRowNumber + r, header.FirstColumnNumber + c));
                     if (string.IsNullOrEmpty(text)) continue;
                     string lower = text.ToLowerInvariant();
 
@@ -490,6 +503,7 @@ namespace Reinforcement
                     {
                         layout.Position = c;
                     }
+                    if (layout.Designation < 0 && lower == "обозначение") layout.Designation = c;
                     if (layout.Qty < 0 && !isMass
                         && (lower.IndexOf("кол-во", StringComparison.Ordinal) >= 0
                             || lower.IndexOf("количество", StringComparison.Ordinal) >= 0
@@ -585,6 +599,8 @@ namespace Reinforcement
             }
 
             if (layout.Position < 0) layout.Position = DetectPositionColumn(cells, rows, layout.Name);
+            if (layout.Designation < 0 && layout.Position >= 0 && layout.Name == layout.Position + 2)
+                layout.Designation = layout.Position + 1;
             return layout;
         }
 
@@ -600,7 +616,7 @@ namespace Reinforcement
             int scan = Math.Min(rows, 8);
             for (int r = 0; r < scan; r++)
             {
-                int name = -1, qty = -1, mass = -1, position = -1, massKind = 0;
+                int name = -1, qty = -1, mass = -1, position = -1, designation = -1, massKind = 0;
 
                 for (int c = 0; c < columns; c++)
                 {
@@ -609,6 +625,7 @@ namespace Reinforcement
 
                     string lower = text.ToLowerInvariant();
                     bool isMass = lower.IndexOf("масс", StringComparison.Ordinal) >= 0;
+                    if (lower == "обозначение") designation = c;
 
                     if (name < 0 && !isMass
                         && (lower.IndexOf("наимен", StringComparison.Ordinal) >= 0
@@ -649,6 +666,7 @@ namespace Reinforcement
                     layout.Mass = mass;
                     layout.MassKind = massKind;
                     layout.Position = position;
+                    layout.Designation = designation;
                     return layout;
                 }
             }
@@ -1179,9 +1197,9 @@ namespace Reinforcement
             {
                 if (element == null || !element.IsValid) continue;
 
-                string key = string.IsNullOrWhiteSpace(element.Mark)
+                string key = element.ReportMark ?? (string.IsNullOrWhiteSpace(element.Mark)
                     ? (element.ScheduleName ?? string.Empty)
-                    : element.Mark;
+                    : element.Mark);
 
                 int index;
                 if (!indexByMark.TryGetValue(key, out index))
@@ -1209,6 +1227,8 @@ namespace Reinforcement
             if (marks == null || marks.Count == 0) return table;
 
             table.Columns.Add("Марка элемента", typeof(string));
+            table.Columns.Add("Кол-во, шт", typeof(double));
+            table.Columns.Add("Итого, пог.м", typeof(double));
             foreach (string column in columns) table.Columns.Add(column, typeof(double));
             table.Columns.Add("Всего, кг", typeof(double));
 
@@ -1216,6 +1236,8 @@ namespace Reinforcement
             {
                 DataRow row = table.NewRow();
                 row["Марка элемента"] = mark.Mark;
+                row["Кол-во, шт"] = mark.CountTotal;
+                row["Итого, пог.м"] = mark.LengthTotalM;
 
                 foreach (string column in columns)
                 {
@@ -1229,6 +1251,8 @@ namespace Reinforcement
 
             DataRow total = table.NewRow();
             total["Марка элемента"] = "ИТОГО";
+            total["Кол-во, шт"] = marks.Sum(m => m.CountTotal);
+            total["Итого, пог.м"] = Math.Round(marks.Sum(m => m.LengthTotalM), 2);
             foreach (string column in columns)
             {
                 total[column] = Math.Round(marks.Sum(m =>
@@ -1275,7 +1299,7 @@ namespace Reinforcement
                 row["Диаметр, мм"] = first.DiameterMm;
                 row["Вид"] = first.KindName;
                 row["Позиций"] = group.Count;
-                row["Кол-во, шт"] = group.Sum(e => e.Count);
+                row["Кол-во, шт"] = group.Where(e => e.IncludeInQuantityTotals).Sum(e => e.Count);
                 row["Пог.м"] = Math.Round(group.Sum(e => e.LengthAllM), 2);
                 row["Масса, кг"] = mass;
                 row["Доля, %"] = totalMass > 0 ? Math.Round(mass / totalMass * 100.0, 1) : 0.0;
@@ -1288,7 +1312,7 @@ namespace Reinforcement
             total["Диаметр, мм"] = DBNull.Value;
             total["Вид"] = string.Empty;
             total["Позиций"] = elements.Count;
-            total["Кол-во, шт"] = elements.Sum(e => e.Count);
+            total["Кол-во, шт"] = elements.Where(e => e.IncludeInQuantityTotals).Sum(e => e.Count);
             total["Пог.м"] = Math.Round(elements.Sum(e => e.LengthAllM), 2);
             total["Масса, кг"] = Math.Round(totalMass, 2);
             total["Доля, %"] = totalMass > 0 ? 100.0 : 0.0;

@@ -26,8 +26,11 @@ namespace Reinforcement
         private const string AllSectionsLabel = "(все разделы)";
 
         private ArmSpecificationData _data;
+        private Action<IEnumerable<string>> _loadPublishedRows;
         private readonly List<string> _warnings = new List<string>();
         private readonly List<ArmMarkItem> _markItems = new List<ArmMarkItem>();
+        private readonly HashSet<string> _excludedSchedules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _updatingScheduleList;
 
         private List<ArmSpecRow> _rows = new List<ArmSpecRow>();
         private SteelConsumptionCalculator.CalcResult _vrsPlain;
@@ -35,7 +38,6 @@ namespace Reinforcement
         private SteelConsumptionCalculator.CalcResult _vrs;
 
         private bool _initializing;
-        private bool _syncing;
         private bool _loading;
         private bool _cancelRequested;
 
@@ -48,14 +50,13 @@ namespace Reinforcement
         /// <summary>Конструктор на готовых данных (тесты, отладка).</summary>
         public ArmSpecificationWindow(ArmSpecificationData data)
         {
+            _initializing = true;
             InitializeComponent();
 
-            _initializing = true;
             OnlyIncludedCheckBox.IsChecked = true;
             SuffixTextBox.Text = ArmSpecParameters.DefaultDesignationSuffix;
             _initializing = false;
 
-            VrsGrid.LoadingRow += Grid_LoadingRow;
             Closing += Window_Closing;
 
             if (data != null)
@@ -92,6 +93,7 @@ namespace Reinforcement
                 ArmSpecificationData data = ArmModelReader.LoadFromDocument(
                     doc, OnLoadProgress, () => _cancelRequested);
 
+                _loadPublishedRows = marks => ArmModelReader.LoadPublishedRows(doc, data, marks);
                 ApplyData(data);
 
                 if (data.HasData)
@@ -352,8 +354,49 @@ namespace Reinforcement
 
         private void SplitKarkasSettings_Changed(object sender, RoutedEventArgs e)
         {
-            if (_initializing || _syncing) return;
-            RebuildAll();
+            if (_initializing) return;
+            RefreshVrsView(ReadSettings());
+            UpdateSummary();
+        }
+
+        private void PublishedSchedule_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializing || _updatingScheduleList) return;
+            var checkBox = (CheckBox)sender;
+            if (!(checkBox.DataContext is ArmMarkItem item)) return;
+            bool changed = checkBox.IsChecked == true
+                ? _excludedSchedules.Remove(item.Name)
+                : _excludedSchedules.Add(item.Name);
+            if (changed) RebuildAll();
+        }
+
+        private void FillPublishedSchedules(List<string> marks, bool usePublished)
+        {
+            var names = new List<string>();
+            if (usePublished)
+            {
+                foreach (string mark in marks)
+                    if (_data.PublishedViews.TryGetValue(mark, out var views))
+                        names.AddRange(views.Select(view => view.Name));
+            }
+            PublishedSchedulePanel.Visibility = names.Count > 0
+                ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+
+            var current = PublishedScheduleListBox.ItemsSource as List<ArmMarkItem>;
+            if (current != null && names.SequenceEqual(current.Select(item => item.Name))) return;
+            _updatingScheduleList = true;
+            try
+            {
+                PublishedScheduleListBox.ItemsSource = names.Select(name => new ArmMarkItem
+                {
+                    Name = name,
+                    IsChecked = !_excludedSchedules.Contains(name),
+                }).ToList();
+            }
+            finally
+            {
+                _updatingScheduleList = false;
+            }
         }
 
         #endregion
@@ -375,13 +418,13 @@ namespace Reinforcement
                     return;
                 }
 
-                if (_data.Warnings != null) _warnings.AddRange(_data.Warnings);
-
                 ArmSpecSettings settings = ReadSettings();
 
                 List<string> marks = SelectedMarks();
                 if (marks.Count == 0)
                 {
+                    FillPublishedSchedules(marks, false);
+                    _warnings.AddRange(_data.Warnings);
                     _warnings.Add("Марки конструкций не выбраны — отметьте хотя бы одну на вкладке «Настройки».");
                     ClearResults();
                     UpdateSummary();
@@ -390,22 +433,23 @@ namespace Reinforcement
                 }
 
                 string section = SelectedSection();
-                List<ArmSpecElement> elements =
-                    ArmSpecificationBuilder.FilterElements(_data.Elements, marks, section);
-
-                _rows = ArmSpecificationBuilder.Build(elements, settings, _warnings);
-                SpecGrid.ItemsSource = _rows;
+                bool usePublished = UsePublishedCheckBox.IsChecked == true && section.Length == 0
+                    && settings.OnlyIncluded && !settings.UseConstructionCount
+                    && settings.DesignationSuffix == ArmSpecParameters.DefaultDesignationSuffix;
+                FillPublishedSchedules(marks, usePublished);
+                if (usePublished) _loadPublishedRows?.Invoke(marks);
+                _warnings.AddRange(_data.Warnings);
+                _rows = ArmSpecificationBuilder.BuildSelection(_data, marks, section, settings, usePublished, _warnings,
+                    _excludedSchedules);
 
                 string fallbackMark = marks.Count == 1 ? marks[0] : "Конструкции";
 
                 var splitWarnings = new List<string>();
-                _vrsPlain = ArmSpecificationVrs.Build(_rows, fallbackMark, false, null);
-                _vrsSplit = ArmSpecificationVrs.Build(_rows, fallbackMark, true, splitWarnings);
-                _warnings.AddRange(splitWarnings);
+                _vrsPlain = ArmSpecificationVrs.Build(_rows, fallbackMark, false, groupFrames: true);
+                _vrsSplit = ArmSpecificationVrs.Build(_rows, fallbackMark, true, splitWarnings, groupFrames: true);
 
                 RefreshVrsView(settings);
                 UpdateSummary();
-                ShowWarnings();
             }
             catch (Exception ex)
             {
@@ -421,8 +465,8 @@ namespace Reinforcement
             _vrsPlain = null;
             _vrsSplit = null;
 
-            SpecGrid.ItemsSource = null;
-            VrsGrid.ItemsSource = null;
+            FillGrid(SpecGrid, null);
+            FillGrid(VrsGrid, null);
             ElementsGrid.ItemsSource = null;
         }
 
@@ -437,8 +481,10 @@ namespace Reinforcement
                 return;
             }
 
+            FillGrid(SpecGrid, ArmSpecificationExport.BuildTable(_rows, _vrs.Columns, settings.SplitKarkasOnVrs));
             FillGrid(VrsGrid, _vrs.MarkTable);
             ElementsGrid.ItemsSource = _vrs.Elements;
+            ShowWarnings();
         }
 
         private void UpdateSummary()
@@ -492,18 +538,22 @@ namespace Reinforcement
 
         private void ShowWarnings()
         {
-            if (_warnings.Count == 0)
+            var warnings = _warnings.Concat(_vrs == _vrsSplit && _vrsSplit != null
+                ? _vrsSplit.Warnings : Enumerable.Empty<string>()).Distinct().ToList();
+            if (warnings.Count == 0)
             {
                 WarningsTextBlock.Text = string.Empty;
+                WarningsTextBlock.ToolTip = null;
                 return;
             }
 
-            string text = "Предупреждения:\n" + string.Join("\n", _warnings.Take(6));
-            if (_warnings.Count > 6)
+            string text = "Предупреждения:\n" + string.Join("\n", warnings.Take(6));
+            if (warnings.Count > 6)
             {
-                text += string.Format("\n… и ещё {0}", _warnings.Count - 6);
+                text += string.Format("\n… и ещё {0}", warnings.Count - 6);
             }
             WarningsTextBlock.Text = text;
+            WarningsTextBlock.ToolTip = string.Join("\n", warnings);
         }
 
         #endregion
@@ -526,17 +576,17 @@ namespace Reinforcement
 
             foreach (DataColumn column in table.Columns)
             {
-                bool isFirst = column.Ordinal == 0;
                 bool isNumber = column.DataType == typeof(double) || column.DataType == typeof(int);
 
                 var binding = new System.Windows.Data.Binding("Row[" + column.Ordinal.ToString(CultureInfo.InvariantCulture) + "]");
-                if (isNumber) binding.StringFormat = column.DataType == typeof(int) ? "0" : "0.##";
+                if (isNumber) binding.StringFormat = column.ColumnName == "Кол-во" || column.ColumnName == "Масса ед., кг"
+                    ? "0.###" : "0.##";
 
                 var textColumn = new DataGridTextColumn
                 {
                     Header = column.ColumnName,
                     Binding = binding,
-                    Width = isFirst ? new DataGridLength(180) : new DataGridLength(110),
+                    Width = new DataGridLength(ColumnWidth(column.ColumnName)),
                     IsReadOnly = true,
                 };
 
@@ -546,6 +596,24 @@ namespace Reinforcement
             }
 
             grid.ItemsSource = table.DefaultView;
+        }
+
+        private static int ColumnWidth(string name)
+        {
+            switch (name)
+            {
+                case "Марка элемента": return 270;
+                case "Конструкция": return 95;
+                case "Группа": return 185;
+                case "Позиция": return 85;
+                case "Обозначение": return 195;
+                case "Наименование": return 300;
+                case "Кол-во": return 75;
+                case "Ед.": return 45;
+                case "Масса ед., кг":
+                case "Масса, кг": return 95;
+                default: return 110;
+            }
         }
 
         private static readonly Style RightAlignedCellStyle = CreateRightAlignedCellStyle();
@@ -564,10 +632,8 @@ namespace Reinforcement
             if (view == null || view.Row.Table.Columns.Count == 0) return;
 
             string first = Convert.ToString(view.Row[0], CultureInfo.CurrentCulture) ?? string.Empty;
-            if (first.StartsWith("ИТОГО", StringComparison.OrdinalIgnoreCase))
-            {
-                e.Row.FontWeight = FontWeights.Bold;
-            }
+            e.Row.FontWeight = first.Equals("ИТОГО", StringComparison.OrdinalIgnoreCase)
+                ? FontWeights.Bold : FontWeights.Normal;
         }
 
         #endregion
@@ -591,7 +657,8 @@ namespace Reinforcement
                     return;
                 }
 
-                ArmSpecificationExport.Exporter(_rows, SheetNameHint());
+                ArmSpecificationExport.Exporter(_rows, SheetNameHint(), massColumns: _vrs.Columns,
+                    splitKarkas: SplitKarkasSettingsCheckBox.IsChecked == true);
             }
             catch (Exception ex)
             {

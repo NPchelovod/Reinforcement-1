@@ -29,22 +29,12 @@
                           AutoGenerateColumns="False"
                           IsReadOnly="True"
                           CanUserAddRows="False"
+                          FrozenColumnCount="3"
                           HeadersVisibility="Column"
                           GridLinesVisibility="All"
                           AlternatingRowBackground="#FAFAFA"
-                          FontSize="11">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="Конструкция" Binding="{Binding ConstructionMark}" Width="110"/>
-                        <DataGridTextColumn Header="Группа" Binding="{Binding GroupName}" Width="190"/>
-                        <DataGridTextColumn Header="Позиция" Binding="{Binding Position}" Width="105"/>
-                        <DataGridTextColumn Header="Обозначение" Binding="{Binding Designation}" Width="220"/>
-                        <DataGridTextColumn Header="Наименование" Binding="{Binding Name}" Width="*"/>
-                        <DataGridTextColumn Header="Кол-во" Binding="{Binding Count, StringFormat=0.###}" Width="80"/>
-                        <DataGridTextColumn Header="Ед." Binding="{Binding Unit}" Width="45"/>
-                        <DataGridTextColumn Header="Масса ед., кг" Binding="{Binding MassEdKg, StringFormat=0.###}" Width="105"/>
-                        <DataGridTextColumn Header="Масса, кг" Binding="{Binding MassKg, StringFormat=0.##}" Width="95"/>
-                    </DataGrid.Columns>
-                </DataGrid>
+                          LoadingRow="Grid_LoadingRow"
+                          FontSize="11"/>
             </TabItem>
 
             <TabItem Header="ВРС">
@@ -52,9 +42,11 @@
                           AutoGenerateColumns="False"
                           IsReadOnly="True"
                           CanUserAddRows="False"
+                          FrozenColumnCount="1"
                           HeadersVisibility="Column"
                           GridLinesVisibility="All"
                           AlternatingRowBackground="#FAFAFA"
+                          LoadingRow="Grid_LoadingRow"
                           FontSize="11"/>
             </TabItem>
 
@@ -93,6 +85,12 @@
                     <!-- левая колонка: правила + марки -->
                     <StackPanel Grid.Column="0" Margin="0,0,20,0">
                         <TextBlock Text="Что попадает в спецификацию" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+                        <CheckBox x:Name="UsePublishedCheckBox"
+                                  Content="Использовать оформленные спецификации Revit"
+                                  Margin="0,4" IsChecked="True"
+                                  Checked="Settings_Changed" Unchecked="Settings_Changed"
+                                  ToolTip="Учитывает фильтры, обозначения и порядок строк исходных спецификаций."/>
 
                         <CheckBox x:Name="OnlyIncludedCheckBox"
                                   Content="Только с «• Учет в спецификации» = Да"
@@ -154,8 +152,21 @@
                         <TextBlock Text="Не выбран — без фильтра по разделу."
                                    FontSize="11" Foreground="Gray" TextWrapping="Wrap" Margin="0,6,0,0"/>
 
+                        <StackPanel x:Name="PublishedSchedulePanel" Visibility="Collapsed">
+                            <TextBlock Text="Спецификации выбранных марок" FontWeight="SemiBold" Margin="0,16,0,6"/>
+                            <ListBox x:Name="PublishedScheduleListBox" MaxHeight="280"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <CheckBox Content="{Binding Name}" IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                                                  Checked="PublishedSchedule_Changed" Unchecked="PublishedSchedule_Changed"/>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </StackPanel>
+
                         <TextBlock Margin="0,20,0,0" FontSize="11" Foreground="Gray" TextWrapping="Wrap"
-                                   Text="Данные читаются из модели по кнопке «Загрузить данные» (только 2D «Детали», OST_DetailComponents). Пока идёт чтение, его можно прервать кнопкой «Отмена загрузки»."/>
+                                   Text="Выбор раздела, изменение правил учёта и суффикса переключают расчёт на параметры деталей."/>
                     </StackPanel>
                 </Grid>
             </TabItem>

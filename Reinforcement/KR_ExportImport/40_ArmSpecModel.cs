@@ -187,7 +187,7 @@ namespace Reinforcement
         public double Number { get; set; }
 
         /// <summary>«Количество сборок» (◦, экземпляр).</summary>
-        public double AssemblyCount { get; set; }
+        public double AssemblyCount { get; set; } = 1;
 
         /// <summary>«Количество конструкций» (◦, экземпляр) — сколько таких конструкций в проекте.</summary>
         public double ConstructionCount { get; set; }
@@ -238,6 +238,8 @@ namespace Reinforcement
 
         /// <summary>Марка конструкции, к которой относится строка.</summary>
         public string ConstructionMark { get; set; } = string.Empty;
+
+        public string ScheduleName { get; set; } = string.Empty;
 
         /// <summary>Позиция.</summary>
         public string Position { get; set; } = string.Empty;
@@ -318,6 +320,12 @@ namespace Reinforcement
         /// <summary>Все арматурные элементы проекта (по всем маркам).</summary>
         public List<ArmSpecElement> Elements { get; set; } = new List<ArmSpecElement>();
 
+        public Dictionary<string, List<ArmSpecRow>> PublishedRows { get; } =
+            new Dictionary<string, List<ArmSpecRow>>(StringComparer.OrdinalIgnoreCase);
+
+        internal Dictionary<string, List<(EArmSpecGroup Group, long ViewId, string Name)>> PublishedViews { get; } =
+            new Dictionary<string, List<(EArmSpecGroup Group, long ViewId, string Name)>>(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>Предупреждения чтения модели.</summary>
         public List<string> Warnings { get; set; } = new List<string>();
 
@@ -326,7 +334,7 @@ namespace Reinforcement
 
         public bool HasData
         {
-            get { return Elements != null && Elements.Count > 0; }
+            get { return (Elements != null && Elements.Count > 0) || PublishedViews.Count > 0 || PublishedRows.Count > 0; }
         }
     }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Globalization;
 using System.Linq;
 
@@ -26,10 +27,11 @@ namespace Reinforcement
         /// <param name="splitKarkas">Раскладывать каркасы на внутреннюю арматуру.</param>
         /// <param name="warnings">Куда складывать предупреждения.</param>
         public static SteelConsumptionCalculator.CalcResult Build(
-            List<ArmSpecRow> rows, string mark, bool splitKarkas, List<string> warnings = null)
+            List<ArmSpecRow> rows, string mark, bool splitKarkas, List<string> warnings = null,
+            bool groupFrames = false)
         {
-            List<ECArmElement> elements = BuildElements(rows, mark, splitKarkas, warnings);
-            return SteelConsumptionCalculator.BuildResult(elements, warnings);
+            List<ECArmElement> elements = BuildElements(rows, mark, splitKarkas, warnings, groupFrames);
+            return SteelConsumptionCalculator.BuildResult(elements, warnings, mergePositions: false);
         }
 
         /// <summary>
@@ -38,7 +40,8 @@ namespace Reinforcement
         /// несколько конструкций.
         /// </summary>
         public static List<ECArmElement> BuildElements(
-            List<ArmSpecRow> rows, string mark, bool splitKarkas, List<string> warnings = null)
+            IEnumerable<ArmSpecRow> rows, string mark, bool splitKarkas, List<string> warnings = null,
+            bool groupFrames = false)
         {
             var elements = new List<ECArmElement>();
             if (rows == null) return elements;
@@ -55,42 +58,55 @@ namespace Reinforcement
 
                 bool karkas = ArmSpecGroupNames.IsKarkas(row.Group);
                 bool hasInner = row.Source != null && row.Source.HasInnerMasses;
+                if (row.Count <= 0 || (row.MassEdKg <= 0 && !(splitKarkas && karkas && hasInner))) continue;
+                string reportMark = rowMark;
+                if (groupFrames && karkas)
+                {
+                    string groupName = string.IsNullOrEmpty(row.ScheduleName) ? row.GroupName
+                        : row.ScheduleName.Substring(row.ScheduleName.LastIndexOf('_') + 1);
+                    reportMark += "_" + groupName;
+                }
 
                 if (splitKarkas && karkas && hasInner)
                 {
-                    AddInnerElements(elements, row, rowMark, warnings);
+                    AddInnerElements(elements, row, rowMark, reportMark, warnings);
                     continue;
                 }
 
                 if (splitKarkas && karkas && !hasInner && warnings != null)
                 {
                     warnings.Add(string.Format(
-                        "{0}: у каркаса нет параметров «{1}…» — считается отдельной позицией.",
-                        row.Position, ArmSpecParameters.InnerMassPrefix));
+                        "{0}, {1}: состав «{2}…» не определён однозначно. Учтена масса каркаса целиком.",
+                        rowMark, row.Position, ArmSpecParameters.InnerMassPrefix));
                 }
 
-                elements.Add(CreateElement(row, rowMark, karkas));
+                ECArmElement element = CreateElement(row, rowMark, karkas);
+                element.ReportMark = reportMark;
+                elements.Add(element);
             }
 
             return elements;
         }
 
         private static void AddInnerElements(
-            List<ECArmElement> elements, ArmSpecRow row, string mark, List<string> warnings)
+            List<ECArmElement> elements, ArmSpecRow row, string mark, string reportMark, List<string> warnings)
         {
             ArmSpecElement source = row.Source;
             double innerTotal = 0;
 
-            foreach (ArmInnerMass inner in source.InnerMasses)
+            foreach (var bars in source.InnerMasses.Where(x => x != null && x.MassKg > 0)
+                .GroupBy(x => x.ColumnName, StringComparer.Ordinal))
             {
-                if (inner == null || inner.MassKg <= 0) continue;
-
-                innerTotal += inner.MassKg;
+                ArmInnerMass inner = bars.First();
+                double mass = bars.Sum(x => x.MassKg);
+                bool first = innerTotal == 0;
+                innerTotal += mass;
 
                 elements.Add(new ECArmElement
                 {
                     Mark = mark,
-                    ScheduleName = row.GroupName,
+                    ReportMark = reportMark,
+                    ScheduleName = string.IsNullOrEmpty(row.ScheduleName) ? row.GroupName : row.ScheduleName,
                     Position = row.Position,
                     Naimenovanie = string.Format(CultureInfo.InvariantCulture,
                         "{0}{1:0.##} {2} — {3}",
@@ -99,23 +115,20 @@ namespace Reinforcement
                         row.Name),
                     SteelClass = inner.SteelClass,
                     DiameterMm = inner.DiameterMm,
-                    LengthMm = 0,
+                    LengthMm = first ? ReportedLengthMm(row) : 0,
                     Count = row.Count,
-                    MassEdKg = inner.MassKg,
+                    MassEdKg = mass,
+                    IncludeInQuantityTotals = first,
                     Kind = EArmElementKind.Karkas,
                     IsNamed = false,
                 });
             }
 
-            if (warnings != null && source.MassKg > 0 && innerTotal > 0)
+            if (warnings != null && Math.Abs((innerTotal - row.MassEdKg) * row.Count) >= 0.01)
             {
-                double delta = Math.Abs(innerTotal - source.MassKg);
-                if (delta > source.MassKg * 0.05)
-                {
-                    warnings.Add(string.Format(CultureInfo.InvariantCulture,
-                        "{0}: внутренняя арматура {1:0.##} кг ≠ масса каркаса {2:0.##} кг.",
-                        row.Position, innerTotal, source.MassKg));
-                }
+                warnings.Add(string.Format(CultureInfo.CurrentCulture,
+                    "{0}, {1}: по составу {2:0.##} кг, по спецификации {3:0.##} кг.",
+                    mark, row.Position, innerTotal * row.Count, row.MassKg));
             }
         }
 
@@ -123,25 +136,32 @@ namespace Reinforcement
         {
             ArmSpecElement source = row.Source;
 
-            bool hasDiameter = source != null
+            bool hasDiameter = !karkas && source != null
                 && source.DiameterMm > 0
                 && !string.IsNullOrWhiteSpace(source.SteelClass);
 
             return new ECArmElement
             {
                 Mark = mark,
-                ScheduleName = row.GroupName,
+                ScheduleName = string.IsNullOrEmpty(row.ScheduleName) ? row.GroupName : row.ScheduleName,
                 Position = row.Position,
                 Naimenovanie = row.Name,
                 SteelClass = hasDiameter ? source.SteelClass : string.Empty,
                 DiameterMm = hasDiameter ? source.DiameterMm : 0,
-                LengthMm = source != null ? source.LengthMm : 0,
+                GosT = SteelConsumptionCalculator.ParseGost(row.Name),
+                LengthMm = ReportedLengthMm(row),
+                IsPerMeter = row.Unit == ArmSpecParameters.UnitMeter,
                 Count = row.Count,
                 MassEdKg = row.MassEdKg,
                 Kind = karkas ? EArmElementKind.Karkas : EArmElementKind.Izdelie,
                 // каркас без ⌀ и класса — отдельный столбец по наименованию
                 IsNamed = !hasDiameter,
             };
+        }
+
+        private static double ReportedLengthMm(ArmSpecRow row)
+        {
+            return row.Unit == ArmSpecParameters.UnitMeter ? 1000 : row.Source?.LengthMm ?? 0;
         }
     }
 
@@ -151,10 +171,12 @@ namespace Reinforcement
     public sealed class ArmSpecRowExport : IExportStringDoubleData
     {
         private readonly ArmSpecRow _row;
+        private readonly bool _split;
 
-        public ArmSpecRowExport(ArmSpecRow row)
+        public ArmSpecRowExport(ArmSpecRow row, bool split = false)
         {
             _row = row;
+            _split = split;
         }
 
         public string NameThisClass
@@ -184,14 +206,19 @@ namespace Reinforcement
                 }
             );
 
+            foreach (var group in ArmSpecificationVrs.BuildElements(new[] { _row }, null, _split)
+                .GroupBy(element => element.ColumnName, StringComparer.Ordinal))
+            {
+                data.Add(new ExportElement(group.Key, group.Sum(element => element.MassAllKg), data));
+            }
+
             _exportElements = data;
             return data;
         }
     }
 
     /// <summary>
-    /// Выгрузка спецификации арматуры в Excel: один лист, по группам
-    /// (после каждой группы — «Итого» по массе).
+    /// Выгрузка спецификации арматуры в Excel: один лист, общий итог по массе.
     /// </summary>
     public static class ArmSpecificationExport
     {
@@ -207,7 +234,8 @@ namespace Reinforcement
 
         /// <summary>Листы для <see cref="ExcelGroupExporter"/>.</summary>
         public static List<ExportElementOnSheetExcell> BuildSheets(
-            List<ArmSpecRow> rows, string constructionMark)
+            List<ArmSpecRow> rows, string constructionMark, IEnumerable<string> massColumns = null,
+            bool splitKarkas = false)
         {
             var sheets = new List<ExportElementOnSheetExcell>();
             if (rows == null || rows.Count == 0) return sheets;
@@ -220,15 +248,11 @@ namespace Reinforcement
                 SheetName = SteelVrsExport.SanitizeSheetName(
                     string.IsNullOrEmpty(mark) ? "Спецификация" : mark + "_Спецификация"),
                 exportStringDoubleDatas = new List<List<IExportStringDoubleData>>(),
-                ColumnOrder = Columns(),
+                ColumnOrder = Columns().Concat(massColumns ?? Enumerable.Empty<string>()).ToList(),
             };
 
-            foreach (List<ArmSpecRow> group in ArmSpecificationBuilder.GroupRows(rows))
-            {
-                var groupRows = new List<IExportStringDoubleData>();
-                foreach (ArmSpecRow row in group) groupRows.Add(new ArmSpecRowExport(row));
-                if (groupRows.Count > 0) sheet.exportStringDoubleDatas.Add(groupRows);
-            }
+            sheet.exportStringDoubleDatas.Add(rows.Select(row =>
+                (IExportStringDoubleData)new ArmSpecRowExport(row, splitKarkas)).ToList());
 
             sheets.Add(sheet);
             return sheets;
@@ -237,7 +261,8 @@ namespace Reinforcement
         /// <summary>Экспорт спецификации. outputPath = null — диалог сохранения.</summary>
         public static void Exporter(
             List<ArmSpecRow> rows, string constructionMark,
-            string fileName = null, string outputPath = null)
+            string fileName = null, string outputPath = null, IEnumerable<string> massColumns = null,
+            bool splitKarkas = false)
         {
             if (rows == null || rows.Count == 0) return;
 
@@ -248,7 +273,40 @@ namespace Reinforcement
                 ? mark + "_Спецификация_арматуры"
                 : fileName;
 
-            ExcelGroupExporter.Exporter(BuildSheets(rows, constructionMark), name, outputPath);
+            ExcelGroupExporter.Exporter(BuildSheets(rows, constructionMark, massColumns, splitKarkas), name, outputPath);
+        }
+
+        internal static DataTable BuildTable(List<ArmSpecRow> rows,
+            IEnumerable<string> massColumns, bool splitKarkas)
+        {
+            var table = new DataTable();
+            if (rows.Count == 0) return table;
+
+            List<string> columns = Columns();
+            foreach (string name in columns)
+                table.Columns.Add(name, name == "Кол-во" || name.StartsWith("Масса", StringComparison.Ordinal)
+                    ? typeof(double) : typeof(string));
+            foreach (string name in massColumns)
+                if (!table.Columns.Contains(name)) table.Columns.Add(name, typeof(double));
+
+            foreach (ArmSpecRow row in rows)
+            {
+                DataRow values = table.Rows.Add(row.ConstructionMark, row.GroupName, row.Position,
+                    row.Designation, row.Name, row.Count, row.Unit, row.MassEdKg, row.MassKg);
+                foreach (var group in ArmSpecificationVrs.BuildElements(new[] { row }, null, splitKarkas)
+                    .GroupBy(element => element.ColumnName, StringComparer.Ordinal))
+                    values[group.Key] = group.Sum(element => element.MassAllKg);
+            }
+
+            DataRow total = table.NewRow();
+            total[0] = "Итого";
+            foreach (DataColumn column in table.Columns)
+                if (column.DataType == typeof(double) && column.ColumnName != "Кол-во"
+                    && column.ColumnName != "Масса ед., кг")
+                    total[column] = Math.Round(table.Rows.Cast<DataRow>()
+                        .Sum(row => row.IsNull(column) ? 0 : (double)row[column]), 2);
+            table.Rows.Add(total);
+            return table;
         }
     }
 

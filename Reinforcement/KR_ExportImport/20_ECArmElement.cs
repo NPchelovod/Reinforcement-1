@@ -244,6 +244,11 @@ namespace Reinforcement
     /// </summary>
     public class ECArmElement : IExportStringDoubleData
     {
+        public string Designation { get; set; } = string.Empty;
+        internal string ReportMark { get; set; }
+
+        /// <summary>При разборе каркаса количество учитывается один раз.</summary>
+        public bool IncludeInQuantityTotals { get; set; } = true;
         #region Данные элемента
 
         /// <summary>Марка элемента, например «Стм1» (из имени спецификации).</summary>
@@ -460,7 +465,7 @@ namespace Reinforcement
                     new ExportElement("Диаметр, мм", DiameterMm, data) { SumItog = false },
                     new ExportElement("Длина, мм", LengthMm, data) { SumItog = false },
 
-                    new ExportElement("Кол-во, шт", Count, data),
+                    new ExportElement("Кол-во, шт", IncludeInQuantityTotals ? Count : 0, data),
                     new ExportElement("Масса ед., кг", MassEdKg, data) { SumItog = false },
                     new ExportElement("Масса, кг", MassAllKg, data),
                     new ExportElement("Итого, пог.м", LengthAllM, data),
@@ -534,7 +539,7 @@ namespace Reinforcement
         /// <summary>Количество, шт.</summary>
         public double CountTotal
         {
-            get { return Elements.Sum(x => x.Count); }
+            get { return Elements.Where(x => x.IncludeInQuantityTotals).Sum(x => x.Count); }
         }
 
         /// <summary>Суммарная длина, пог.м.</summary>
