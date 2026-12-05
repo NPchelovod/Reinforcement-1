@@ -1,0 +1,201 @@
+<Window x:Class="Reinforcement.ArmSpecificationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Спецификация арматуры и ВРС конструкции"
+        Height="760" Width="1340"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResize"
+        FontFamily="Segoe UI">
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- ===== сводка ===== -->
+        <Border Grid.Row="0" Background="#F2F5F9" BorderBrush="#CBD5E1"
+                BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0,0,0,8">
+            <TextBlock x:Name="SummaryTextBlock" FontSize="12" FontWeight="SemiBold"
+                       TextWrapping="Wrap"/>
+        </Border>
+
+        <!-- ===== вкладки ===== -->
+        <TabControl x:Name="ReportTabs" Grid.Row="1" SelectedIndex="3">
+
+            <TabItem Header="Спецификация">
+                <DataGrid x:Name="SpecGrid"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          CanUserAddRows="False"
+                          HeadersVisibility="Column"
+                          GridLinesVisibility="All"
+                          AlternatingRowBackground="#FAFAFA"
+                          FontSize="11">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Конструкция" Binding="{Binding ConstructionMark}" Width="110"/>
+                        <DataGridTextColumn Header="Группа" Binding="{Binding GroupName}" Width="190"/>
+                        <DataGridTextColumn Header="Позиция" Binding="{Binding Position}" Width="105"/>
+                        <DataGridTextColumn Header="Обозначение" Binding="{Binding Designation}" Width="220"/>
+                        <DataGridTextColumn Header="Наименование" Binding="{Binding Name}" Width="*"/>
+                        <DataGridTextColumn Header="Кол-во" Binding="{Binding Count, StringFormat=0.###}" Width="80"/>
+                        <DataGridTextColumn Header="Ед." Binding="{Binding Unit}" Width="45"/>
+                        <DataGridTextColumn Header="Масса ед., кг" Binding="{Binding MassEdKg, StringFormat=0.###}" Width="105"/>
+                        <DataGridTextColumn Header="Масса, кг" Binding="{Binding MassKg, StringFormat=0.##}" Width="95"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+
+            <TabItem Header="ВРС">
+                <DataGrid x:Name="VrsGrid"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          CanUserAddRows="False"
+                          HeadersVisibility="Column"
+                          GridLinesVisibility="All"
+                          AlternatingRowBackground="#FAFAFA"
+                          FontSize="11"/>
+            </TabItem>
+
+            <TabItem Header="Элементы ВРС">
+                <DataGrid x:Name="ElementsGrid"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          CanUserAddRows="False"
+                          HeadersVisibility="Column"
+                          GridLinesVisibility="All"
+                          AlternatingRowBackground="#FAFAFA"
+                          FontSize="11">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Конструкция" Binding="{Binding Mark}" Width="110"/>
+                        <DataGridTextColumn Header="Группа" Binding="{Binding ScheduleName}" Width="190"/>
+                        <DataGridTextColumn Header="Позиция" Binding="{Binding Position}" Width="95"/>
+                        <DataGridTextColumn Header="Наименование" Binding="{Binding Naimenovanie}" Width="*"/>
+                        <DataGridTextColumn Header="Вид" Binding="{Binding KindName}" Width="85"/>
+                        <DataGridTextColumn Header="Класс" Binding="{Binding SteelClass}" Width="70"/>
+                        <DataGridTextColumn Header="⌀, мм" Binding="{Binding DiameterText}" Width="60"/>
+                        <DataGridTextColumn Header="Кол-во" Binding="{Binding Count, StringFormat=0.###}" Width="80"/>
+                        <DataGridTextColumn Header="Масса ед., кг" Binding="{Binding MassEdKg, StringFormat=0.###}" Width="100"/>
+                        <DataGridTextColumn Header="Масса, кг" Binding="{Binding MassAllKg, StringFormat=0.##}" Width="95"/>
+                        <DataGridTextColumn Header="Столбец ВРС" Binding="{Binding ColumnName}" Width="150"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+
+            <TabItem Header="Настройки">
+                <Grid Margin="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="340"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- левая колонка: правила + марки -->
+                    <StackPanel Grid.Column="0" Margin="0,0,20,0">
+                        <TextBlock Text="Что попадает в спецификацию" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+                        <CheckBox x:Name="OnlyIncludedCheckBox"
+                                  Content="Только с «• Учет в спецификации» = Да"
+                                  Margin="0,4" IsChecked="True"
+                                  Checked="Settings_Changed" Unchecked="Settings_Changed"/>
+
+                        <CheckBox x:Name="ConstructionCountCheckBox"
+                                  Content="Умножать количество на «◦ Количество конструкций»"
+                                  Margin="0,4"
+                                  Checked="Settings_Changed" Unchecked="Settings_Changed"/>
+
+                        <CheckBox x:Name="SplitKarkasSettingsCheckBox"
+                                  Content="ВРС: разбирать каркасы на внутреннюю арматуру (ЕС_m…)"
+                                  Margin="0,4"
+                                  Checked="SplitKarkasSettings_Changed" Unchecked="SplitKarkasSettings_Changed"/>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <TextBlock Text="Суффикс обозначения:" VerticalAlignment="Center"/>
+                            <TextBox x:Name="SuffixTextBox" Width="120" Margin="8,0,0,0"
+                                     TextChanged="SuffixTextBox_TextChanged"/>
+                        </StackPanel>
+
+                        <TextBlock Text="Марки конструкций (можно несколько)"
+                                   FontWeight="SemiBold" Margin="0,18,0,6"/>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <TextBlock Text="Фильтр:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBox x:Name="MarkFilterTextBox" Width="300"
+                                     TextChanged="MarkFilterTextBox_TextChanged"
+                                     ToolTip="Фильтр по имени марки — галочки не сбрасываются."/>
+                        </StackPanel>
+
+                        <ListBox x:Name="MarkListBox" Height="240"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <CheckBox Content="{Binding DisplayName}"
+                                              IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                                              Checked="MarkItem_Checked"
+                                              Unchecked="MarkItem_Unchecked"
+                                              Margin="2"/>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <Button Content="Выделить все" Width="120" Height="26" Margin="0,0,8,0"
+                                    Click="SelectAllMarksButton_Click"/>
+                            <Button Content="Снять все" Width="110" Height="26"
+                                    Click="ClearAllMarksButton_Click"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- правая колонка: раздел -->
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="Раздел конструкций" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <ComboBox x:Name="SectionComboBox"
+                                  SelectionChanged="SectionComboBox_SelectionChanged"/>
+                        <TextBlock Text="Не выбран — без фильтра по разделу."
+                                   FontSize="11" Foreground="Gray" TextWrapping="Wrap" Margin="0,6,0,0"/>
+
+                        <TextBlock Margin="0,20,0,0" FontSize="11" Foreground="Gray" TextWrapping="Wrap"
+                                   Text="Данные читаются из модели по кнопке «Загрузить данные» (только 2D «Детали», OST_DetailComponents). Пока идёт чтение, его можно прервать кнопкой «Отмена загрузки»."/>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <TextBlock x:Name="WarningsTextBlock" Grid.Row="2"
+                   Foreground="DarkOrange" FontSize="10"
+                   TextWrapping="Wrap" MaxHeight="64" Margin="0,6,0,0"/>
+
+        <!-- ===== низ: прогресс слева, кнопки справа ===== -->
+        <DockPanel Grid.Row="3" Margin="0,10,0,0" LastChildFill="False">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="LoadButton" Content="Загрузить данные"
+                        Width="160" Height="30" Margin="0,0,8,0"
+                        Click="LoadButton_Click"
+                        ToolTip="Прочитать арматуру из проекта (2D «Детали»)."/>
+                <Button x:Name="CancelLoadButton" Content="Отмена загрузки"
+                        Width="150" Height="30" Margin="0,0,16,0"
+                        IsEnabled="False"
+                        Click="CancelLoadButton_Click"
+                        ToolTip="Прервать чтение модели."/>
+                <Button x:Name="ExportSpecButton" Content="Экспорт спецификации"
+                        Width="180" Height="30" Margin="0,0,8,0"
+                        Click="ExportSpecButton_Click"/>
+                <Button x:Name="ExportVrsButton" Content="Экспорт ВРС"
+                        Width="150" Height="30" Margin="0,0,8,0"
+                        Click="ExportVrsButton_Click"/>
+                <Button Content="Копировать" Width="120" Height="30" Margin="0,0,8,0"
+                        Click="CopyButton_Click"/>
+                <Button Content="Закрыть" Width="90" Height="30"
+                        IsCancel="True" Click="CloseButton_Click"/>
+            </StackPanel>
+
+            <StackPanel DockPanel.Dock="Left" Orientation="Vertical"
+                        VerticalAlignment="Center" Width="360">
+                <TextBlock x:Name="LoadStatusTextBlock" FontSize="11" Foreground="#555"
+                           Text="Данные не загружены"/>
+                <ProgressBar x:Name="LoadProgressBar" Height="8" Margin="0,3,0,0"
+                             Visibility="Hidden"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

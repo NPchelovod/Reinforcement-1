@@ -1,0 +1,392 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+
+namespace Reinforcement
+{
+    /// <summary>
+    /// Построение спецификации арматуры конструкции по правилам ведомости:
+    /// 6 групп, свои «Позиция / Обозначение / Наименование / Количество / Масса».
+    /// <para>
+    /// Работает на <see cref="ArmSpecElement"/>, поэтому не требует Revit API
+    /// и может быть проверено на тестовых данных.
+    /// </para>
+    /// </summary>
+    public static class ArmSpecificationBuilder
+    {
+        /// <summary>Элементы выбранной марки конструкции.</summary>
+        public static List<ArmSpecElement> FilterByMark(
+            IEnumerable<ArmSpecElement> elements, string constructionMark)
+        {
+            if (elements == null) return new List<ArmSpecElement>();
+
+            if (string.IsNullOrWhiteSpace(constructionMark))
+            {
+                return elements.Where(x => x != null).ToList();
+            }
+
+            string key = constructionMark.Trim();
+            return elements
+                .Where(x => x != null
+                    && string.Equals((x.ConstructionMark ?? string.Empty).Trim(), key,
+                        StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        /// <summary>
+        /// Элементы по нескольким маркам конструкций и (необязательно) разделу.
+        /// Пустой список марок — пустой результат (нужно явно выбрать марки).
+        /// </summary>
+        public static List<ArmSpecElement> FilterElements(
+            IEnumerable<ArmSpecElement> elements,
+            IEnumerable<string> constructionMarks,
+            string section)
+        {
+            if (elements == null) return new List<ArmSpecElement>();
+
+            var marks = new HashSet<string>(
+                (constructionMarks ?? Enumerable.Empty<string>())
+                    .Where(x => !string.IsNullOrWhiteSpace(x))
+                    .Select(x => x.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+
+            if (marks.Count == 0) return new List<ArmSpecElement>();
+
+            string sectionKey = (section ?? string.Empty).Trim();
+
+            return elements
+                .Where(x => x != null
+                    && marks.Contains((x.ConstructionMark ?? string.Empty).Trim())
+                    && (sectionKey.Length == 0
+                        || string.Equals((x.Section ?? string.Empty).Trim(), sectionKey,
+                            StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+        }
+
+        /// <summary>
+        /// Спецификация по элементам с настройками по умолчанию.
+        /// </summary>
+        public static List<ArmSpecRow> Build(
+            IEnumerable<ArmSpecElement> elements, List<string> warnings = null)
+        {
+            return Build(elements, new ArmSpecSettings(), warnings);
+        }
+
+        /// <summary>
+        /// Спецификация по элементам: строки, сгруппированные и отсортированные
+        /// по «Марке элемента» (порядок групп — 1…6).
+        /// </summary>
+        public static List<ArmSpecRow> Build(
+            IEnumerable<ArmSpecElement> elements, ArmSpecSettings settings, List<string> warnings = null)
+        {
+            var rows = new List<ArmSpecRow>();
+            if (elements == null) return rows;
+
+            settings = settings ?? new ArmSpecSettings();
+
+            foreach (ArmSpecElement element in elements)
+            {
+                if (element == null) continue;
+
+                if (!element.Included && settings.OnlyIncluded)
+                {
+                    AddWarning(warnings, string.Format(
+                        "{0}: «{1}» = нет — в спецификацию не включено.",
+                        element.ElementMark, ArmSpecParameters.IncludeInSpec));
+                    continue;
+                }
+
+                EArmSpecGroup group = ArmSpecGroupNames.FromElementType(element.ElementType);
+                if (group == EArmSpecGroup.None)
+                {
+                    group = EArmSpecGroup.Other;
+                    AddWarning(warnings, string.Format(
+                        "{0}: «{1}» — неизвестный тип элемента, отнесён в «Прочее».",
+                        element.ElementMark, element.ElementType));
+                }
+
+                ArmSpecRow row = BuildRow(group, element, settings, warnings);
+                if (row != null) rows.Add(row);
+            }
+
+            rows = MergeEqualRows(rows);
+
+            return rows
+                .OrderBy(r => (int)r.Group)
+                .ThenBy(r => r.ConstructionMark ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(r => r.Position ?? string.Empty, StringComparer.Ordinal)
+                .ThenBy(r => r.Name ?? string.Empty, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        #region Строка
+
+        private static ArmSpecRow BuildRow(
+            EArmSpecGroup group, ArmSpecElement element, ArmSpecSettings settings, List<string> warnings)
+        {
+            var row = new ArmSpecRow
+            {
+                Group = group,
+                Source = element,
+                ConstructionMark = (element.ConstructionMark ?? string.Empty).Trim(),
+            };
+
+            double diameter = element.DiameterMm;
+            string suffix = settings.DesignationSuffix ?? ArmSpecParameters.DefaultDesignationSuffix;
+
+            switch (group)
+            {
+                // 1. Каркасы поддерживающие
+                case EArmSpecGroup.Supporting:
+                    row.Position = element.ElementMark;
+                    row.Designation = Concat(element.Section, suffix, element.ElementMark);
+                    row.Name = Join(element.Name, element.AssemblyMark);
+                    row.Count = element.Quantity;
+                    row.Unit = ArmSpecParameters.UnitPiece;
+                    row.MassEdKg = element.MassKg;
+                    break;
+
+                // 2. Каркасы продавливания / 3. Балконные каркасы
+                case EArmSpecGroup.Punching:
+                case EArmSpecGroup.Balcony:
+                    row.Position = element.ElementMark;
+                    row.Designation = Concat(element.ProjectNumber, element.Section,
+                        suffix, element.AssemblyMark);
+                    row.Name = Join(element.Name, element.AssemblyMark);
+                    row.Count = element.Number > 0 ? element.Number : element.Quantity;
+                    row.Unit = ArmSpecParameters.UnitPiece;
+                    row.MassEdKg = element.MassKg;
+                    break;
+
+                // 4. Детали (гнутые стержни)
+                case EArmSpecGroup.BentDetail:
+                    row.Position = DiameterPosition(diameter, element.ElementMark);
+                    row.Designation = string.Empty;
+                    row.Name = RebarName(diameter, element.SteelClass, element.Manufacturer,
+                        element.LengthMm > 0 ? "L=" + element.LengthMm.ToString("0") : ArmSpecParameters.PerMeterSuffix,
+                        element);
+                    row.Count = element.Quantity * AssemblyFactor(element.AssemblyCount);
+                    row.Unit = ArmSpecParameters.UnitPiece;
+                    row.MassEdKg = element.MassKg;
+                    break;
+
+                // 5. Стержни (фоновая арматура) — количество в погонных метрах
+                case EArmSpecGroup.BackgroundBar:
+                    row.Position = DiameterPosition(diameter, element.ElementMark);
+                    row.Designation = string.Empty;
+                    row.Name = RebarName(diameter, element.SteelClass, element.Manufacturer,
+                        ArmSpecParameters.PerMeterSuffix, element);
+                    row.Count = Math.Round(
+                        element.LengthMm / 1000.0 * element.Quantity * AssemblyFactor(element.AssemblyCount), 3);
+                    row.Unit = ArmSpecParameters.UnitMeter;
+                    row.MassEdKg = ArmRebarMass.KgPerMeter(diameter);
+                    break;
+
+                // 6. Стержни (прямые)
+                case EArmSpecGroup.StraightBar:
+                    row.Position = DiameterPosition(diameter,
+                        element.LengthMm > 0 ? element.LengthMm.ToString("0") : element.ElementMark);
+                    row.Designation = string.Empty;
+                    row.Name = RebarName(diameter, element.SteelClass, element.Manufacturer,
+                        element.LengthMm > 0 ? "L=" + element.LengthMm.ToString("0") : ArmSpecParameters.PerMeterSuffix,
+                        element);
+                    row.Count = element.Quantity * AssemblyFactor(element.AssemblyCount);
+                    row.Unit = ArmSpecParameters.UnitPiece;
+                    row.MassEdKg = element.MassKg;
+                    break;
+
+                // Тип не распознан — показываем как штучное изделие
+                default:
+                    row.Position = string.IsNullOrEmpty(element.ElementMark)
+                        ? element.ElementId.ToString(CultureInfo.InvariantCulture)
+                        : element.ElementMark;
+                    row.Designation = Concat(element.ProjectNumber, element.Section,
+                        suffix, element.AssemblyMark);
+                    row.Name = Join(element.Name, element.AssemblyMark);
+                    row.Count = element.Quantity > 0 ? element.Quantity : element.Number;
+                    row.Unit = ArmSpecParameters.UnitPiece;
+                    row.MassEdKg = element.MassKg;
+                    break;
+            }
+
+            // «Количество конструкций» — множитель (настройка, по умолчанию выключена)
+            if (settings.UseConstructionCount && element.ConstructionCount > 0)
+            {
+                row.Count = Math.Round(row.Count * element.ConstructionCount, 3);
+            }
+
+            if (row.Count <= 0 && row.MassEdKg <= 0)
+            {
+                AddWarning(warnings, string.Format(
+                    "{0}: нет ни количества, ни массы — строка пропущена.", element.ElementMark));
+                return null;
+            }
+
+            if (row.Count <= 0)
+            {
+                AddWarning(warnings, string.Format(
+                    "{0}: количество = 0 (тип «{1}»).", element.ElementMark, element.ElementType));
+            }
+
+            row.MassKg = Math.Round(row.Count * row.MassEdKg, 2);
+            return row;
+        }
+
+        /// <summary>Склеивает одинаковые строки (та же позиция, наименование и масса).</summary>
+        private static List<ArmSpecRow> MergeEqualRows(List<ArmSpecRow> rows)
+        {
+            var result = new List<ArmSpecRow>();
+            var index = new Dictionary<string, ArmSpecRow>(StringComparer.Ordinal);
+
+            foreach (ArmSpecRow row in rows)
+            {
+                string key = string.Join("|", new[]
+                {
+                    ((int)row.Group).ToString(CultureInfo.InvariantCulture),
+                    row.ConstructionMark ?? string.Empty,
+                    row.Position ?? string.Empty,
+                    row.Designation ?? string.Empty,
+                    row.Name ?? string.Empty,
+                    row.Unit ?? string.Empty,
+                    row.MassEdKg.ToString("0.######", CultureInfo.InvariantCulture),
+                });
+
+                ArmSpecRow existing;
+                if (index.TryGetValue(key, out existing))
+                {
+                    existing.Count += row.Count;
+                    existing.MassKg = Math.Round(existing.Count * existing.MassEdKg, 2);
+                    continue;
+                }
+
+                index[key] = row;
+                result.Add(row);
+            }
+
+            return result;
+        }
+
+        #endregion
+
+        #region Форматирование
+
+        /// <summary>«12-М1»: диаметр и марка элемента.</summary>
+        public static string DiameterPosition(double diameterMm, string elementMark)
+        {
+            string diameter = diameterMm > 0
+                ? diameterMm.ToString("0.##", CultureInfo.InvariantCulture)
+                : string.Empty;
+
+            if (string.IsNullOrWhiteSpace(elementMark)) return diameter;
+            if (string.IsNullOrEmpty(diameter)) return elementMark.Trim();
+
+            return diameter + "-" + elementMark.Trim();
+        }
+
+        /// <summary>«⌀12 A500C ГОСТ 34028-2016 L=1980».</summary>
+        public static string RebarName(
+            double diameterMm, string steelClass, string manufacturer, string lengthText,
+            ArmSpecElement fallback = null)
+        {
+            if (diameterMm <= 0)
+            {
+                if (fallback != null) return Join(fallback.Name, fallback.AssemblyMark);
+                return string.IsNullOrEmpty(lengthText) ? string.Empty : lengthText;
+            }
+
+            var builder = new StringBuilder();
+            builder.Append(EArmElementConstants.DiameterPrefix);
+            builder.Append(diameterMm.ToString("0.##", CultureInfo.InvariantCulture));
+
+            if (!string.IsNullOrWhiteSpace(steelClass))
+            {
+                builder.Append(' ');
+                builder.Append(steelClass.Trim());
+            }
+            if (!string.IsNullOrWhiteSpace(manufacturer))
+            {
+                builder.Append(' ');
+                builder.Append(manufacturer.Trim());
+            }
+            if (!string.IsNullOrWhiteSpace(lengthText))
+            {
+                builder.Append(' ');
+                builder.Append(lengthText.Trim());
+            }
+
+            return builder.ToString();
+        }
+
+        /// <summary>Склейка частей через пробел (пустые пропускаются).</summary>
+        public static string Join(params string[] parts)
+        {
+            if (parts == null) return string.Empty;
+
+            var builder = new StringBuilder();
+            foreach (string part in parts)
+            {
+                if (string.IsNullOrWhiteSpace(part)) continue;
+                if (builder.Length > 0) builder.Append(' ');
+                builder.Append(part.Trim());
+            }
+            return builder.ToString();
+        }
+
+        /// <summary>Склейка без разделителя (обозначение: раздел + суффикс + марка).</summary>
+        public static string Concat(params string[] parts)
+        {
+            if (parts == null) return string.Empty;
+
+            var builder = new StringBuilder();
+            foreach (string part in parts)
+            {
+                if (string.IsNullOrWhiteSpace(part)) continue;
+                builder.Append(part.Trim());
+            }
+            return builder.ToString();
+        }
+
+        /// <summary>«Количество сборок»: 0 трактуем как 1.</summary>
+        private static double AssemblyFactor(double assemblyCount)
+        {
+            return assemblyCount > 0 ? assemblyCount : 1.0;
+        }
+
+        private static void AddWarning(List<string> warnings, string text)
+        {
+            if (warnings != null) warnings.Add(text);
+        }
+
+        #endregion
+
+        #region Итоги
+
+        /// <summary>Суммарная масса строк, кг.</summary>
+        public static double TotalMassKg(IEnumerable<ArmSpecRow> rows)
+        {
+            if (rows == null) return 0;
+            return Math.Round(rows.Where(r => r != null).Sum(r => r.MassKg), 2);
+        }
+
+        /// <summary>Строки по группам (для экспорта в секции).</summary>
+        public static List<List<ArmSpecRow>> GroupRows(IEnumerable<ArmSpecRow> rows)
+        {
+            var result = new List<List<ArmSpecRow>>();
+            if (rows == null) return result;
+
+            foreach (var group in rows
+                .Where(r => r != null)
+                .GroupBy(r => r.Group)
+                .OrderBy(g => (int)g.Key))
+            {
+                result.Add(group.ToList());
+            }
+
+            return result;
+        }
+
+        #endregion
+    }
+}

@@ -295,18 +295,27 @@
     <Compile Include="KR_ExportImport\21_SteelConsumptionCalculator.cs" />
     <Compile Include="KR_ExportImport\22_CalculateSteelConsumptionCommand.cs" />
     <Compile Include="KR_ExportImport\23_SteelVrsExport.cs" />
-    <Compile Include="KR_ExportImport\ExcelImportWindow.xaml.cs">
-      <DependentUpon>ExcelImportWindow.xaml</DependentUpon>
+    <Compile Include="KR_ExportImport\13_ExcelImportWindow.xaml.cs">
+      <DependentUpon>13_ExcelImportWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="KR_ExportImport\10_ExcellLoadData.cs" />
     <Compile Include="KR_ExportImport\11_ExportImport.cs" />
     <Compile Include="KR_ExportImport\12_ImportExcel.cs" />
-    <Compile Include="KR_ExportImport\SteelCalculationWindow.xaml.cs">
-      <DependentUpon>SteelCalculationWindow.xaml</DependentUpon>
+    <Compile Include="KR_ExportImport\24_SteelCalculationWindow.xaml.cs">
+      <DependentUpon>24_SteelCalculationWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_ExportImport\SteelReportWindow.xaml.cs">
-      <DependentUpon>SteelReportWindow.xaml</DependentUpon>
+    <Compile Include="KR_ExportImport\25_SteelReportWindow.xaml.cs">
+      <DependentUpon>25_SteelReportWindow.xaml</DependentUpon>
     </Compile>
+    <Compile Include="KR_ExportImport\40_ArmSpecModel.cs" />
+    <Compile Include="KR_ExportImport\41_ArmSpecParameters.cs" />
+    <Compile Include="KR_ExportImport\42_ArmModelReader.cs" />
+    <Compile Include="KR_ExportImport\43_ArmSpecificationBuilder.cs" />
+    <Compile Include="KR_ExportImport\44_ArmSpecificationVrs.cs" />
+    <Compile Include="KR_ExportImport\45_ArmSpecificationWindow.xaml.cs">
+      <DependentUpon>45_ArmSpecificationWindow.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="KR_ExportImport\46_GenerateArmSpecificationCommand.cs" />
     <Compile Include="KR_SAPR\5_SeachDublicateOnView.cs" />
     <Compile Include="KR_SAPR\6_DeleteDublicateFamily.cs" />
     <Compile Include="KR_SAPR\7_DeleteDublicateFamilyAllViews.cs" />
@@ -680,17 +689,21 @@
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="KR_ExportImport\ExcelImportWindow.xaml">
+    <Page Include="KR_ExportImport\13_ExcelImportWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="KR_ExportImport\SteelCalculationWindow.xaml">
+    <Page Include="KR_ExportImport\24_SteelCalculationWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="KR_ExportImport\SteelReportWindow.xaml">
+    <Page Include="KR_ExportImport\25_SteelReportWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="KR_ExportImport\45_ArmSpecificationWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
     </Page>
     <Page Include="KR_SAPR\CopySelectedSchedules\ViewCopySelectedSchedules.xaml">
       <SubType>Designer</SubType>
