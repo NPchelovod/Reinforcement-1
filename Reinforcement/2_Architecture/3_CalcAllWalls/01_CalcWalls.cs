@@ -257,7 +257,8 @@ namespace Reinforcement
             {
                 eWallTypes = EWallTypes.AR_Aerocrete;
             }
-            if (name.Contains("Вентфасад") || name.Contains("Венфасад"))
+            if (name.IndexOf("Вентфасад", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Венфасад", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 eWallTypes = EWallTypes.AR_VentFasad;
             }
@@ -269,7 +270,8 @@ namespace Reinforcement
             {
                 eWallTypes = EWallTypes.AR_Brick;
             }
-            else if (name.Contains("Утеплитель") || name.StartsWith("СШ"))
+            else if (name.IndexOf("Утеплитель", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.StartsWith("СШ", StringComparison.OrdinalIgnoreCase))
             {
                 eWallTypes = EWallTypes.AR_Uteplitel;
             }
@@ -286,7 +288,7 @@ namespace Reinforcement
                 //ненадежно да и ладно, пусть
                 eWallTypes = EWallTypes.AR_Vitrage;
             }
-            else if (name.Contains("штукатурка"))
+            else if (name.IndexOf("штукатур", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 //но это может быть просто многослойная стена
                 eWallTypes = EWallTypes.AR_shutkarutorka;
@@ -524,7 +526,7 @@ namespace Reinforcement
                 // если пол балкона смещён (порог, плита).
                 var zProbes = new List<double> { center.Z };
                 if (dw.HeightM > 0.01)
-                    zProbes.Add(center.Z + RevitAPI.ToFoot(dw.HeightM) * 0.5);
+                    zProbes.Add(center.Z + UnitUtils.ConvertToInternalUnits(dw.HeightM / 2.0, UnitTypeId.Meters));
 
                 foreach (double sign in new[] { 1.0, -1.0 })
                 {
@@ -759,7 +761,6 @@ namespace Reinforcement
                 if (dw != null)
                 {
                     eCWall.ECDoorOrWindows.Add(dw);
-                    OthersECWallsForDoors(dw, eCWall);
                 }
 
             }
@@ -884,7 +885,7 @@ namespace Reinforcement
                         ? doc.GetElement(doorOrWind.LevelId) as Level
                         : null;
                     if (wLevel != null && oLevel != null && oLevel.Id != wLevel.Id)
-                        levelDiffFt = oLevel.Elevation - wLevel.Elevation;
+                        levelDiffFt = oLevel.ProjectElevation - wLevel.ProjectElevation;
 
                     double diffFt = sillFt + levelDiffFt - baseOffsetFt;
                     dw.BottomRelWallM = UnitUtils.ConvertFromInternalUnits(diffFt, UnitTypeId.Meters);
@@ -929,7 +930,7 @@ namespace Reinforcement
 
                 double normCenter = (projection.Parameter - p0) / (p1 - p0);
                 double centerDist = normCenter * wallLen;
-                double halfWidthFt = RevitAPI.ToFoot(widthM) / 2.0;
+                double halfWidthFt = UnitUtils.ConvertToInternalUnits(widthM / 2.0, UnitTypeId.Meters);
 
                 startDistRaw = centerDist - halfWidthFt;
                 endDistRaw = centerDist + halfWidthFt;
@@ -960,16 +961,16 @@ namespace Reinforcement
             return dw;
         }
 
-        private static void OthersECWallsForDoors(
-     ECDoorOrWindow eCDoorOrWindow, ECWall eCWall)
+        internal static void UpdateOpeningNeighbours(ECDoorOrWindow eCDoorOrWindow, ECWall eCWall)
         {
+            if (eCDoorOrWindow == null || eCWall == null) return;
             var answer = new HashSet<ECWall>();
-            if (eCDoorOrWindow == null || eCWall == null) return ;
+            eCDoorOrWindow.ECWallsNearly = answer;
             if (eCWall.RelationsWalls == null || eCWall.RelationsWalls.Count == 0) return;
             if (eCDoorOrWindow.StartPt == null || eCDoorOrWindow.EndPt == null) return;
 
             // Порог 20 мм в футах (внутренние единицы Revit)
-            double toleranceFt = RevitAPI.ToFoot(0.020);
+            double toleranceFt = UnitUtils.ConvertToInternalUnits(20, UnitTypeId.Millimeters);
 
             // ---------- Геометрия проёма ----------
             XYZ pStart = eCDoorOrWindow.StartPt;      // на оси host-стены
@@ -983,7 +984,7 @@ namespace Reinforcement
             if (normal.GetLength() < 1e-9) return;
             normal = normal.Normalize();
 
-            double hostHalfT = RevitAPI.ToFoot(eCWall.WidthM) / 2.0;
+            double hostHalfT = UnitUtils.ConvertToInternalUnits(eCWall.WidthM / 2.0, UnitTypeId.Meters);
 
             // Вертикальный диапазон проёма — по bounding box элемента
             double zMinOpen, zMaxOpen;
@@ -995,8 +996,8 @@ namespace Reinforcement
             }
             else
             {
-                zMinOpen = pStart.Z + RevitAPI.ToFoot(eCDoorOrWindow.SillAboveLevelM);
-                zMaxOpen = zMinOpen + RevitAPI.ToFoot(eCDoorOrWindow.HeightM);
+                zMinOpen = pStart.Z + UnitUtils.ConvertToInternalUnits(eCDoorOrWindow.BottomRelWallM, UnitTypeId.Meters);
+                zMaxOpen = zMinOpen + UnitUtils.ConvertToInternalUnits(eCDoorOrWindow.HeightM, UnitTypeId.Meters);
             }
 
             // 4 вертикальных ребра проёма (по углам проёма в плане, через всю толщу host-стены)
@@ -1023,9 +1024,10 @@ namespace Reinforcement
                 Curve nAxis = neighbor.Curve;
                 if (nAxis == null) continue;
 
-                double neighborHalfT = RevitAPI.ToFoot(neighbor.WidthM) / 2.0;
-                double nZMin = Math.Min(nAxis.GetEndPoint(0).Z, nAxis.GetEndPoint(1).Z);
-                double nZMax = nZMin + RevitAPI.ToFoot(neighbor.HeightM);
+                double neighborHalfT = UnitUtils.ConvertToInternalUnits(neighbor.WidthM / 2.0, UnitTypeId.Meters);
+                BoundingBoxXYZ neighborBox = neighbor.Element?.get_BoundingBox(null);
+                double nZMin = neighborBox?.Min.Z ?? Math.Min(nAxis.GetEndPoint(0).Z, nAxis.GetEndPoint(1).Z);
+                double nZMax = neighborBox?.Max.Z ?? nZMin + UnitUtils.ConvertToInternalUnits(neighbor.HeightM, UnitTypeId.Meters);
 
                 double minDist = double.MaxValue;
                 foreach (var edge in openingEdges)
@@ -1042,7 +1044,6 @@ namespace Reinforcement
                 if (minDist < toleranceFt)
                     answer.Add(neighbor);
             }
-            eCDoorOrWindow.ECWallsNearly = answer;
             
         }
 

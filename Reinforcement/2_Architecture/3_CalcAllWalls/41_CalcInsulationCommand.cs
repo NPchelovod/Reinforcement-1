@@ -71,7 +71,9 @@ namespace Reinforcement
             if (walls.Count == 0)
                 throw new InvalidOperationException("На активном виде нет стен после фильтрации типов.");
 
-            IntersectWalls.CalcIntersects(doc, walls);
+            // Для материала откосов и фасада нужны также стены, отсечённые из ведомости.
+            IntersectWalls.CalcIntersects(doc, wallsOnView);
+            var firstFloor = GetFirstFloor(doc);
             var groups = walls.GroupBy(w => w.ECLevel.Id).OrderBy(g => g.First().ECLevel.LevelElevation);
             var answerWalls = new List<List<IExportStringDoubleData>>();
             var answerInsulation = new List<List<IExportStringDoubleData>>();
@@ -82,7 +84,7 @@ namespace Reinforcement
                 List<ECWall> ordered = ECWallPerimeterChainBuilder.FillLengthInsideM(group.ToList(), doc, diagnostics);
                 if (ordered.Count == 0) continue;
                 //рассчитываем другие свойства
-                CalcOtherProp(ordered, diagnostics);
+                CalcOtherProp(ordered, firstFloor, diagnostics);
 
                 allWalls.AddRange(ordered);
                 answerWalls.Add(ordered.Cast<IExportStringDoubleData>().ToList());
@@ -113,7 +115,8 @@ namespace Reinforcement
         /// поэтому её можно проверять тестами и менять независимо от обхода модели.
         /// </summary>
         /// <param name="eCWalls">Стены одного уровня в порядке контура.</param>
-        private static void CalcOtherProp(List<ECWall> eCWalls, List<string> diagnostics)
+        private static void CalcOtherProp(List<ECWall> eCWalls,
+            (double? FloorFt, double? NextStoryFt) firstFloor, List<string> diagnostics)
         {
             if (eCWalls == null || eCWalls.Count == 0) return;
 
@@ -131,8 +134,6 @@ namespace Reinforcement
                 }
             }
 
-            double firstFloorElevationFt = GetFirstFloorElevationFt(eCWalls);
-
             foreach (var pair in firstHost)
             {
                 ECDoorOrWindow opening = pair.Key;
@@ -140,7 +141,8 @@ namespace Reinforcement
 
                 opening.ECLineElements.Clear();
 
-                OpeningLineContext context = BuildLineContext(opening, host, firstFloorElevationFt);
+                CalcWalls.UpdateOpeningNeighbours(opening, host);
+                OpeningLineContext context = BuildLineContext(opening, host, firstFloor);
                 LineLengths lengths = OpeningLineRules.Calculate(context);
                 AddLineElements(opening, lengths);
 
@@ -162,7 +164,7 @@ namespace Reinforcement
 
         /// <summary>Собирает исходные данные для правил по конкретному проёму.</summary>
         private static OpeningLineContext BuildLineContext(ECDoorOrWindow opening, ECWall host,
-            double firstFloorElevationFt)
+            (double? FloorFt, double? NextStoryFt) firstFloor)
         {
             var context = new OpeningLineContext();
             if (opening == null || host == null) return context;
@@ -197,7 +199,7 @@ namespace Reinforcement
             else if (IsMasonry(bottomWall)) context.BottomMaterial = OpeningWallMaterial.Masonry;
             else context.BottomMaterial = OpeningWallMaterial.Unknown;
 
-            context.Facade = GetFacadeKind(host, cutWalls);
+            context.Facade = GetFacadeKind(host, cutWalls, nearly);
 
             // --- Помещения по обе стороны проёма ---
             var rooms = opening.ECRooms == null
@@ -233,9 +235,16 @@ namespace Reinforcement
                 || OpeningLineRules.IsVitrageName(openingName)
                 || cutWalls.Any(x => x.EWallTypes == EWallTypes.AR_Vitrage);
 
-            // Нижний откос есть, если проём не «в пол».
-            double bottomOffsetM = Math.Max(opening.BottomRelWallM, opening.SillAboveLevelM);
-            context.BottomSlope = bottomOffsetM > SlopeToleranceM;
+            // Для нижнего откоса отметки проёма и пола должны быть в одних координатах.
+            var element = opening.Element;
+            Level openingLevel = GetLevel(element);
+            double? bottomFt = GetOpeningBottom(opening, openingLevel);
+            double? floorFt = GetFloorElevation(warmRooms.Count > 0 ? warmRooms : rooms,
+                bottomFt ?? openingLevel?.ProjectElevation) ?? openingLevel?.ProjectElevation;
+            context.BottomSlope = bottomFt.HasValue && floorFt.HasValue
+                ? OpeningLineRules.HasBottomSlope(bottomFt, floorFt,
+                    UnitUtils.ConvertToInternalUnits(SlopeToleranceM, UnitTypeId.Meters))
+                : opening.SillAboveLevelM > SlopeToleranceM;
 
             // Верхний откос есть, если проём не доходит до верха стены.
             double wallHeightM = host.HeightM;
@@ -243,7 +252,8 @@ namespace Reinforcement
             double openingTopM = opening.BottomRelWallM + opening.HeightM;
             context.TopSlope = wallHeightM <= 0.1 || openingTopM < wallHeightM - SlopeToleranceM;
 
-            context.FirstFloor = IsFirstFloorLevel(host.ECLevel, firstFloorElevationFt);
+            context.FirstFloor = OpeningLineRules.IsOnFirstFloor(floorFt, bottomFt,
+                firstFloor.FloorFt, firstFloor.NextStoryFt, UnitUtils.ConvertToInternalUnits(0.5, UnitTypeId.Meters));
             return context;
         }
 
@@ -283,30 +293,37 @@ namespace Reinforcement
         /// Тип фасада определяем по стенам, которые проём режет или к которым примыкает:
         /// вентфасад — НВФ, утеплитель/штукатурка — штукатурный.
         /// </summary>
-        private static OpeningFacadeKind GetFacadeKind(ECWall host, List<ECWall> cutWalls)
+        private static OpeningFacadeKind GetFacadeKind(ECWall host, List<ECWall> cutWalls, List<ECWall> nearbyWalls)
         {
-            var types = new HashSet<EWallTypes>();
-            if (cutWalls != null)
+            var candidates = cutWalls.Concat(nearbyWalls).Concat(new[] { host }).Distinct().ToList();
+            OpeningFacadeKind local = ClassifyFacade(candidates, insulationAsPlaster: false);
+            if (local != OpeningFacadeKind.Unknown) return local;
+            return ClassifyFacade(candidates.Concat(host.RelationsWalls), insulationAsPlaster: true);
+        }
+
+        private static OpeningFacadeKind ClassifyFacade(IEnumerable<ECWall> walls, bool insulationAsPlaster)
+        {
+            bool plaster = false;
+            foreach (ECWall wall in walls)
             {
-                foreach (var wall in cutWalls)
+                if (wall == null) continue;
+                if (wall.EWallTypes == EWallTypes.AR_VentFasad) return OpeningFacadeKind.VentFacade;
+                if (wall.EWallTypes == EWallTypes.AR_shutkarutorka
+                    || (insulationAsPlaster && wall.EWallTypes == EWallTypes.AR_Uteplitel))
+                    plaster = true;
+
+                if (wall.WallType?.ECLayerWalls == null) continue;
+                foreach (var layer in wall.WallType.ECLayerWalls)
                 {
-                    if (wall != null) types.Add(wall.EWallTypes);
+                    string name = layer?.Name ?? string.Empty;
+                    if (name.IndexOf("вентфасад", StringComparison.OrdinalIgnoreCase) >= 0
+                        || name.IndexOf("венфасад", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return OpeningFacadeKind.VentFacade;
+                    if (name.IndexOf("штукатур", StringComparison.OrdinalIgnoreCase) >= 0)
+                        plaster = true;
                 }
             }
-
-            // Если проём лежит только в одной стене, тип фасада ищем по примыкающим стенам.
-            if (types.Count <= 1 && host != null && host.RelationsWalls != null)
-            {
-                foreach (var wall in host.RelationsWalls)
-                {
-                    if (wall != null && wall != host) types.Add(wall.EWallTypes);
-                }
-            }
-
-            if (types.Contains(EWallTypes.AR_VentFasad)) return OpeningFacadeKind.VentFacade;
-            if (types.Contains(EWallTypes.AR_Uteplitel) || types.Contains(EWallTypes.AR_shutkarutorka))
-                return OpeningFacadeKind.Plaster;
-            return OpeningFacadeKind.Unknown;
+            return plaster ? OpeningFacadeKind.Plaster : OpeningFacadeKind.Unknown;
         }
 
         /// <summary>Балкон или лоджия.</summary>
@@ -338,71 +355,51 @@ namespace Reinforcement
             return OpeningRoomKind.Unknown;
         }
 
-        /// <summary>
-        /// Отметка 1-го этажа. Сначала ищем уровень с именем «1 этаж / 1-й этаж / первый этаж»,
-        /// иначе берём самый нижний уровень, кроме подвала/цоколя/паркинга.
-        /// Возвращает внутренние единицы Revit (футы), как и <see cref="ECLevel.LevelElevation"/>.
-        /// </summary>
-        private static double GetFirstFloorElevationFt(List<ECWall> walls)
+        private static Level GetLevel(Element element)
         {
-            Document doc = null;
-            if (walls != null)
-            {
-                foreach (var wall in walls)
-                {
-                    if (wall == null) continue;
-                    doc = wall.Element != null
-                        ? wall.Element.Document
-                        : (wall.Wall != null ? wall.Wall.Document : null);
-                    if (doc != null) break;
-                }
-            }
-
-            var levels = new List<Level>();
-            if (doc != null)
-            {
-                try
-                {
-                    levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().ToList();
-                }
-                catch (Exception)
-                {
-                    levels = new List<Level>();
-                }
-            }
-
-            if (levels.Count == 0)
-            {
-                double minWallElevation = double.MaxValue;
-                if (walls != null)
-                {
-                    foreach (var wall in walls)
-                    {
-                        if (wall != null && wall.ECLevel != null)
-                            minWallElevation = Math.Min(minWallElevation, wall.ECLevel.LevelElevation);
-                    }
-                }
-                return minWallElevation == double.MaxValue ? 0.0 : minWallElevation;
-            }
-
-            foreach (var level in levels)
-            {
-                if (OpeningLineRules.IsFirstFloorName(level.Name)) return level.ProjectElevation;
-            }
-
-            double min = double.MaxValue;
-            foreach (var level in levels)
-            {
-                if (!OpeningLineRules.IsBasementName(level.Name)) min = Math.Min(min, level.ProjectElevation);
-            }
-            if (min == double.MaxValue) min = levels.Min(x => x.ProjectElevation);
-            return min;
+            return element?.Document.GetElement(element.LevelId) as Level;
         }
 
-        private static bool IsFirstFloorLevel(ECLevel level, double firstFloorElevationFt)
+        private static double? GetOpeningBottom(ECDoorOrWindow opening, Level level)
         {
-            if (level == null) return false;
-            return Math.Abs(level.LevelElevation - firstFloorElevationFt) <= RevitAPI.ToFoot(0.5);
+            Element element = opening.Element;
+            Parameter sill = element?.get_Parameter(BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM);
+            if (level != null && sill != null && sill.HasValue && sill.StorageType == StorageType.Double)
+                return level.ProjectElevation + sill.AsDouble();
+
+            return element?.get_BoundingBox(null)?.Min.Z;
+        }
+
+        private static double? GetFloorElevation(IEnumerable<ECRoom> rooms, double? openingElevationFt)
+        {
+            double? floorFt = null;
+            foreach (ECRoom room in rooms)
+            {
+                Level level = GetLevel(room.Room);
+                if (level == null) continue;
+                double elevationFt = level.ProjectElevation + room.Room.BaseOffset;
+                if (!floorFt.HasValue || (openingElevationFt.HasValue
+                    && Math.Abs(elevationFt - openingElevationFt.Value) < Math.Abs(floorFt.Value - openingElevationFt.Value)))
+                    floorFt = elevationFt;
+            }
+            return floorFt;
+        }
+
+        private static (double? FloorFt, double? NextStoryFt) GetFirstFloor(Document doc)
+        {
+            var levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
+                .Where(level => !OpeningLineRules.IsBasementName(level.Name))
+                .OrderBy(level => level.ProjectElevation).ToList();
+            var stories = levels.Where(level =>
+                level.get_Parameter(BuiltInParameter.LEVEL_IS_BUILDING_STORY)?.AsInteger() == 1
+                || OpeningLineRules.IsStoryName(level.Name)).ToList();
+            Level first = levels.FirstOrDefault(level => OpeningLineRules.IsFirstFloorName(level.Name))
+                ?? stories.FirstOrDefault() ?? levels.FirstOrDefault();
+            if (first == null) return (null, null);
+
+            double aboveFt = first.ProjectElevation + UnitUtils.ConvertToInternalUnits(0.5, UnitTypeId.Meters);
+            Level next = stories.FirstOrDefault(level => level.ProjectElevation > aboveFt);
+            return (first.ProjectElevation, next?.ProjectElevation);
         }
 
         /// <summary>Переносит посчитанные длины в <see cref="ECDoorOrWindow.ECLineElements"/>.</summary>
@@ -632,7 +629,7 @@ namespace Reinforcement
                     var planar = face as PlanarFace;
                     if (planar == null) continue;
                     if (Math.Abs(planar.FaceNormal.Z) < 0.9) continue;
-                    if (maxZ - minZ > RevitAPI.ToFoot(0.02)) continue; // грань не горизонтальна
+                    if (maxZ - minZ > UnitUtils.ConvertToInternalUnits(0.02, UnitTypeId.Meters)) continue;
 
                     geometry.HorizontalFaces.Add(new BlockFace
                     {
@@ -675,14 +672,14 @@ namespace Reinforcement
             windowWidthM = 0;
             if (geometry == null) return;
 
-            double totalFt = RevitAPI.ToFoot(totalWidthM);
+            double totalFt = UnitUtils.ConvertToInternalUnits(totalWidthM, UnitTypeId.Meters);
             double expectedWindowFt = doorWidthM > MinPartM
-                ? totalFt - RevitAPI.ToFoot(doorWidthM)
+                ? totalFt - UnitUtils.ConvertToInternalUnits(doorWidthM, UnitTypeId.Meters)
                 : 0;
-            double minSillFt = RevitAPI.ToFoot(0.15);
-            double topGapFt = RevitAPI.ToFoot(0.10);
-            double minPartFt = RevitAPI.ToFoot(MinPartM);
-            double widthToleranceFt = RevitAPI.ToFoot(0.12);
+            double minSillFt = UnitUtils.ConvertToInternalUnits(0.15, UnitTypeId.Meters);
+            double topGapFt = UnitUtils.ConvertToInternalUnits(0.10, UnitTypeId.Meters);
+            double minPartFt = UnitUtils.ConvertToInternalUnits(MinPartM, UnitTypeId.Meters);
+            double widthToleranceFt = UnitUtils.ConvertToInternalUnits(0.12, UnitTypeId.Meters);
 
             BlockFace best = null;
             foreach (var face in geometry.HorizontalFaces)
@@ -759,7 +756,7 @@ namespace Reinforcement
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (Parameter parameter in element.Parameters)
             {
-                if (parameter == null || parameter.Definition == null) continue;
+                if (parameter == null || !parameter.HasValue || parameter.Definition == null) continue;
                 string name = parameter.Definition.Name;
                 if (!string.IsNullOrEmpty(name) && seen.Add(name)) yield return parameter;
             }
@@ -768,7 +765,7 @@ namespace Reinforcement
             if (symbol == null) yield break;
             foreach (Parameter parameter in symbol.Parameters)
             {
-                if (parameter == null || parameter.Definition == null) continue;
+                if (parameter == null || !parameter.HasValue || parameter.Definition == null) continue;
                 string name = parameter.Definition.Name;
                 if (!string.IsNullOrEmpty(name) && seen.Add(name)) yield return parameter;
             }
@@ -789,14 +786,7 @@ namespace Reinforcement
             }
             else if (parameter.StorageType == StorageType.String)
             {
-                // Строка: пишем как есть, больше 10 считаем миллиметрами.
-                string text = parameter.AsString();
-                double parsed;
-                if (!double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out parsed)
-                    && !double.TryParse(text, NumberStyles.Any, CultureInfo.CurrentCulture, out parsed))
-                    return 0;
-                if (Math.Abs(parsed) > 10) parsed /= 1000.0;
-                return Math.Abs(parsed);
+                return OpeningLineRules.ParseTextLengthM(parameter.AsString());
             }
             else
             {
@@ -827,8 +817,7 @@ namespace Reinforcement
     ///         В местах общего пользования: окна и витражные двери лестнично-лифтового узла.
     ///         В нежилых помещениях: витражные окна и витражные двери.
     /// Line2 — верхний откос с перемычкой.
-    ///         В жилых помещениях применяется только к окнам.
-    ///         Перемычки балконных блоков учитываются отдельно (см. Line4).
+    ///         В жилых помещениях применяется к окнам, включая балконные блоки.
     /// Line3 — боковые и нижние откосы в монолитных стенах.
     /// Line4 — нижний откос балконного блока (только для жилых помещений).
     ///         Тип фасада (НВФ или штукатурный) зависит от конкретного объекта.
@@ -971,6 +960,32 @@ namespace Reinforcement
         /// <summary>Длины меньше этого значения не пишем в линейные элементы (м).</summary>
         public const double LengthToleranceM = 0.001;
 
+        internal static bool HasBottomSlope(double? bottom, double? floor, double tolerance)
+        {
+            return bottom.HasValue && floor.HasValue && bottom.Value - floor.Value > tolerance;
+        }
+
+        internal static bool IsOnFirstFloor(double? floor, double? bottom,
+            double? firstFloor, double? nextStory, double tolerance)
+        {
+            if (!firstFloor.HasValue) return false;
+            if (bottom.HasValue && (bottom.Value < firstFloor.Value - tolerance
+                || (nextStory.HasValue && bottom.Value >= nextStory.Value))) return false;
+            if (floor.HasValue) return Math.Abs(floor.Value - firstFloor.Value) <= tolerance;
+            return bottom.HasValue && (nextStory.HasValue || bottom.Value <= firstFloor.Value + tolerance);
+        }
+
+        internal static double ParseTextLengthM(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return 0;
+            if (!double.TryParse(text.Replace(',', '.'), NumberStyles.Float,
+                CultureInfo.InvariantCulture, out double value) || double.IsNaN(value) || double.IsInfinity(value))
+                return 0;
+
+            value = Math.Abs(value);
+            return value > 10 ? value / 1000.0 : value;
+        }
+
         public static LineLengths Calculate(OpeningLineContext context)
         {
             var result = new LineLengths();
@@ -1021,8 +1036,7 @@ namespace Reinforcement
 
             AddSlopes(result, context, useBalconyLines, bottomLengthM);
 
-            // У балконного блока перемычка учитывается отдельно (Line4), Line2 не считаем.
-            if (!context.BalconyBlock && context.TopSlope)
+            if (context.TopSlope)
                 result.Add(ELineElement.Line2, context.LengthM);
 
             if (context.BalconyBlock)
@@ -1155,12 +1169,19 @@ namespace Reinforcement
         /// </summary>
         public static bool IsFirstFloorName(string name)
         {
-            if (string.IsNullOrEmpty(name)) return false;
+            if (string.IsNullOrEmpty(name) || IsBasementName(name)) return false;
             string lower = name.ToLowerInvariant().Replace('ё', 'е');
             if (lower.Contains("первый") && lower.Contains("этаж")) return true;
             if (Regex.IsMatch(lower, @"(?<!\d)1\s*[.\-]?\s*(?:й|ый)?\s*этаж")) return true;
             if (Regex.IsMatch(lower, @"этаж\s*[.\-]?\s*(?<!\d)1(?!\d)")) return true;
             return false;
+        }
+
+        internal static bool IsStoryName(string name)
+        {
+            if (string.IsNullOrEmpty(name) || IsBasementName(name)) return false;
+            return IsFirstFloorName(name) || Regex.IsMatch(name,
+                @"(?<!\d)\d+\s*[.\-]?\s*(?:й|ый)?\s*этаж|этаж\s*[.№:]?\s*\d+", RegexOptions.IgnoreCase);
         }
 
         /// <summary>Подвал, цоколь, техподполье, паркинг — это не 1-й этаж.</summary>
@@ -1170,7 +1191,8 @@ namespace Reinforcement
             string lower = name.ToLowerInvariant();
             return lower.Contains("подвал") || lower.Contains("цоколь")
                 || lower.Contains("техподполь") || lower.Contains("паркинг")
-                || lower.Contains("автостоянк") || lower.Contains("-1 этаж") || lower.Contains("-2 этаж");
+                || lower.Contains("автостоянк")
+                || Regex.IsMatch(lower, @"(?<!\d)[-−]\s*\d+\s*[.\-]?\s*(?:й|ый)?\s*этаж|этаж\s*[.№:]?\s*[-−]\s*\d+");
         }
 
         /// <summary>

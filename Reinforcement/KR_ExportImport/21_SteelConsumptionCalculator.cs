@@ -1107,18 +1107,22 @@ namespace Reinforcement
 
         #region Столбцы и таблицы
 
+        private static readonly Regex SteelClassNumber = new Regex(@"[0-9]+", RegexOptions.Compiled);
+
         /// <summary>Описание столбца «⌀12 A500C -И».</summary>
         private sealed class ColumnInfo
         {
             public string Name;
             public string SteelClass;
+            public int ClassNumber;
             public double DiameterMm;
             public int Group;
         }
 
         /// <summary>
-        /// Столбцы арматурных изделий, затем каркасов и закладных — в каждой группе по диаметру.
-        /// Позиции без разбивки по диаметрам идут после них.
+        /// Столбцы арматурных изделий, затем каркасов и закладных.
+        /// В каждой группе класс стали убывает, диаметр внутри класса возрастает.
+        /// Позиции без разбивки по диаметрам идут в конце.
         /// </summary>
         private static List<string> BuildColumns(List<ECArmElement> elements)
         {
@@ -1134,10 +1138,14 @@ namespace Reinforcement
                     bool isNamed = element.IsNamed || element.DiameterMm <= 0;
                     bool isFrameOrInsert = (element.SplitByKind ?? EArmElementConstants.SplitByKind)
                         && (element.Kind == EArmElementKind.Karkas || element.Kind == EArmElementKind.Zakladnoe);
+                    string steelClass = isNamed ? string.Empty : EArmElementConstants.NormalizeClass(element.SteelClass);
+                    int.TryParse(SteelClassNumber.Match(steelClass).Value, NumberStyles.None,
+                        CultureInfo.InvariantCulture, out int classNumber);
                     infos.Add(name, new ColumnInfo
                     {
                         Name = name,
-                        SteelClass = isNamed ? string.Empty : EArmElementConstants.NormalizeClass(element.SteelClass),
+                        SteelClass = steelClass,
+                        ClassNumber = classNumber,
                         DiameterMm = isNamed ? 0 : Math.Round(element.DiameterMm, 2),
                         Group = isNamed ? 2 : isFrameOrInsert ? 1 : 0,
                     });
@@ -1146,8 +1154,9 @@ namespace Reinforcement
 
             return infos.Values
                 .OrderBy(i => i.Group)
+                .ThenByDescending(i => i.ClassNumber)
+                .ThenByDescending(i => i.SteelClass, StringComparer.Ordinal)
                 .ThenBy(i => i.DiameterMm)
-                .ThenBy(i => i.SteelClass, StringComparer.Ordinal)
                 .ThenBy(i => i.Name, StringComparer.Ordinal)
                 .Select(i => i.Name)
                 .ToList();
