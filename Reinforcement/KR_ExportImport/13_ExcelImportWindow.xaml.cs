@@ -1,11 +1,10 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Windows;
-using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Microsoft.Win32;
 using Spire.Xls;
@@ -15,7 +14,7 @@ namespace Reinforcement
     public class ScheduleItem : INotifyPropertyChanged
     {
         public string Name { get; set; }
-        public Autodesk.Revit.DB.ViewSchedule Schedule { get; set; }
+        internal ElementId Id { get; set; }
 
         private bool _isChecked;
         public bool IsChecked
@@ -30,439 +29,312 @@ namespace Reinforcement
         }
 
         public event PropertyChangedEventHandler PropertyChanged;
+
+        internal static List<ScheduleItem> Load(Document document, IEnumerable<ElementId> checkedIds = null)
+        {
+            var selected = new HashSet<ElementId>(checkedIds ?? Enumerable.Empty<ElementId>());
+            return new FilteredElementCollector(document).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                .Where(schedule => !schedule.IsTemplate)
+                .OrderBy(schedule => schedule.Name)
+                .Select(schedule => new ScheduleItem
+                {
+                    Name = schedule.Name,
+                    Id = schedule.Id,
+                    IsChecked = selected.Contains(schedule.Id),
+                }).ToList();
+        }
+
+        internal ViewSchedule Resolve(Document document)
+        {
+            var schedule = document.GetElement(Id) as ViewSchedule;
+            if (schedule == null || schedule.IsTemplate)
+                throw new InvalidOperationException($"Спецификация «{Name}» недоступна. Обновите список.");
+            return schedule;
+        }
     }
+
     public partial class ExcelImportWindow : Window
     {
+        private readonly List<ScheduleItem> _allItems = new List<ScheduleItem>();
+        private readonly RevitModelessWindow _session;
+        private bool _busy;
+
         public string SelectedFilePath { get; private set; }
         public string SelectedSheetName { get; private set; }
-
-        // Все спецификации документа (галочки хранятся здесь — переживают смену фильтра)
-        private readonly List<ScheduleItem> _allItems = new List<ScheduleItem>();
 
         public ExcelImportWindow()
         {
             InitializeComponent();
-            LoadSchedules();
         }
 
-        // ===== Загрузка списка спецификаций =====
-        private void LoadSchedules()
+        internal ExcelImportWindow(RevitModelessWindow session) : this()
         {
-            try
-            {
-                _allItems.Clear();
-
-                Document doc = RevitAPI.Document;
-                var schedules = new FilteredElementCollector(doc)
-                    .OfClass(typeof(ViewSchedule))
-                    .Cast<ViewSchedule>()
-                    .Where(vs => vs.IsTemplate == false)
-                    .OrderBy(vs => vs.Name)
-                    .ToList();
-
-                foreach (var s in schedules)
-                    _allItems.Add(new ScheduleItem { Name = s.Name, Schedule = s });
-
-                FillScheduleList(FilterTextBox?.Text);
-            }
-            catch (Exception ex)
-            {
-                AppErrors.LogError(ex);
-                StatusTextBlock.Text = $"Ошибка загрузки спецификаций: {ex.Message}";
-            }
+            _session = session;
+            SetSchedules(ScheduleItem.Load(session.Document));
         }
 
-        // Пересобрать ItemsSource c учётом фильтра (галочки не сбрасываются)
+        private void SetSchedules(List<ScheduleItem> schedules)
+        {
+            _allItems.Clear();
+            _allItems.AddRange(schedules);
+            FillScheduleList(FilterTextBox.Text);
+        }
+
+        private void RefreshButton_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _allItems.Where(item => item.IsChecked).Select(item => item.Id).ToList();
+            _session?.Run(doc => ScheduleItem.Load(doc.Document, selected), schedules =>
+            {
+                SetSchedules(schedules);
+                ShowStatus($"Спецификаций в списке: {schedules.Count}.");
+            }, SetBusy, ShowStatus);
+        }
+
         private void FillScheduleList(string filter)
         {
-            string f = (filter ?? "").Trim();
-            IEnumerable<ScheduleItem> src = _allItems;
-
-            if (!string.IsNullOrEmpty(f))
-                src = src.Where(x => x.Name.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0);
-
-            ScheduleListBox.ItemsSource = src.ToList();
+            string text = (filter ?? string.Empty).Trim();
+            ScheduleListBox.ItemsSource = _allItems.Where(item =>
+                item.Name.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
             UpdateButtonsState();
         }
 
         private void FilterTextBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
-        {
-            FillScheduleList(FilterTextBox.Text);
-        }
+            => FillScheduleList(FilterTextBox.Text);
 
         private void ScheduleItem_Checked(object sender, RoutedEventArgs e) => UpdateButtonsState();
         private void ScheduleItem_Unchecked(object sender, RoutedEventArgs e) => UpdateButtonsState();
 
-        private void UpdateButtonsState()
+        private void UpdateButtonsState(bool updateStatus = true)
         {
-            int checkedCount = _allItems.Count(x => x.IsChecked);
+            int checkedCount = _allItems.Count(item => item.IsChecked);
+            ExportDataButton.IsEnabled = !_busy && checkedCount > 0;
+            ImportDataButton.IsEnabled = !_busy && checkedCount == 1;
+            if (updateStatus && !_busy)
+                ShowStatus(_allItems.Count == 0 ? "В проекте нет спецификаций."
+                    : $"В списке {ScheduleListBox.Items.Count} из {_allItems.Count}. Отмечено: {checkedCount}.");
+        }
 
-            ExportDataButton.IsEnabled = checkedCount > 0;
-            ImportDataButton.IsEnabled = checkedCount == 1;
+        private void SetBusy(bool busy)
+        {
+            _busy = busy;
+            ScheduleListBox.IsEnabled = !busy;
+            FilterTextBox.IsEnabled = !busy;
+            BrowseButton.IsEnabled = !busy;
+            SheetComboBox.IsEnabled = !busy && SheetComboBox.Items.Count > 0;
+            RefreshButton.IsEnabled = !busy;
+            UpdateButtonsState(false);
+            if (busy) ShowStatus("Ожидание Revit…");
+        }
 
-            if (_allItems.Count == 0)
-                StatusTextBlock.Text = "В проекте нет спецификаций. Создайте спецификацию перед импортом.";
-            else if (checkedCount == 0)
-                StatusTextBlock.Text = $"Показано {ScheduleListBox.Items?.Count ?? 0} из {_allItems.Count}. Отметьте хотя бы одну.";
-            else
-                StatusTextBlock.Text = $"Показано {ScheduleListBox.Items?.Count ?? 0} из {_allItems.Count}. Отмечено: {checkedCount}.";
+        private void ShowStatus(string message)
+        {
+            StatusTextBlock.Text = message;
+            StatusTextBlock.ToolTip = message;
         }
 
         private void BrowseButton_Click(object sender, RoutedEventArgs e)
         {
-            var openFileDialog = new OpenFileDialog
+            var dialog = new OpenFileDialog
             {
                 Filter = "Excel файлы|*.xlsx;*.xls|Все файлы|*.*",
-                Title = "Выберите Excel файл"
+                Title = "Выберите Excel файл",
             };
+            if (dialog.ShowDialog(this) != true) return;
 
-            if (openFileDialog.ShowDialog() == true)
-            {
-                string filePath = openFileDialog.FileName;
-                FilePathTextBox.Text = filePath;
-                LoadSheets(filePath);
-            }
-        }
-
-        private void LoadSheets(string filePath)
-        {
+            FilePathTextBox.Text = dialog.FileName;
+            SheetComboBox.Items.Clear();
+            SheetComboBox.IsEnabled = false;
             try
             {
-                StatusTextBlock.Text = "Загрузка списка листов...";
-                SheetComboBox.Items.Clear();
-                SheetComboBox.IsEnabled = false;
-
-                using (var workbook = new Workbook())
+                using (var book = new Workbook())
                 {
-                    workbook.LoadFromFile(filePath);
-                    var worksheets = workbook.Worksheets;
-
-                    if (worksheets.Count == 0)
-                    {
-                        StatusTextBlock.Text = "В файле нет листов.";
-                        return;
-                    }
-
-                    foreach (Worksheet sheet in worksheets)
-                        SheetComboBox.Items.Add(sheet.Name);
-
-                    if (SheetComboBox.Items.Count > 0)
-                    {
-                        SheetComboBox.SelectedIndex = 0;
-                        SheetComboBox.IsEnabled = true;
-                    }
-
-                    StatusTextBlock.Text = $"Найдено листов: {worksheets.Count}.";
+                    book.LoadFromFile(dialog.FileName);
+                    foreach (Worksheet sheet in book.Worksheets) SheetComboBox.Items.Add(sheet.Name);
                 }
+                if (SheetComboBox.Items.Count > 0)
+                {
+                    SheetComboBox.SelectedIndex = 0;
+                    SheetComboBox.IsEnabled = true;
+                }
+                ShowStatus($"Листов в файле: {SheetComboBox.Items.Count}.");
             }
             catch (Exception ex)
             {
                 AppErrors.LogError(ex);
-                StatusTextBlock.Text = $"Ошибка чтения файла: {ex.Message}";
+                ShowStatus("Ошибка чтения Excel. " + ex.Message);
             }
         }
-
-        private void CancelButton_Click(object sender, RoutedEventArgs e)
-        {
-            DialogResult = false;
-            Close();
-        }
-
-        private void InoneButton_Click(object sender, RoutedEventArgs e) { }
-
-        // ========== ИМПОРТ E=>R ==========
-        private ExcellLoadData excellLoadData = null;
 
         private void ImportDataButton_Click(object sender, RoutedEventArgs e)
         {
+            var selected = _allItems.Where(schedule => schedule.IsChecked).Take(2).ToList();
+            if (_session == null || selected.Count != 1) return;
+            ScheduleItem item = selected[0];
             if (string.IsNullOrEmpty(FilePathTextBox.Text) || SheetComboBox.SelectedItem == null)
             {
-                MessageBox.Show("Выберите файл Excel и лист.", "Внимание", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ShowStatus("Выберите файл Excel и лист для импорта.");
                 return;
             }
-
-            var checkedItems = _allItems.Where(x => x.IsChecked).ToList();
-            if (checkedItems.Count == 0)
-            {
-                MessageBox.Show("Отметьте одну спецификацию для импорта.", "Внимание", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-            if (checkedItems.Count > 1)
-            {
-                MessageBox.Show("Для импорта должна быть отмечена ровно одна спецификация.", "Внимание", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-            var schedule = checkedItems[0].Schedule;
-            string scheduleName = checkedItems[0].Name;
 
             SelectedFilePath = FilePathTextBox.Text;
             SelectedSheetName = SheetComboBox.SelectedItem.ToString();
-
             try
             {
-                excellLoadData = new ExcellLoadData(SelectedFilePath, SelectedSheetName);
+                var data = new ExcellLoadData(SelectedFilePath, SelectedSheetName);
+                if (data.ValuesCorrect.Count == 0)
+                {
+                    ShowStatus("На выбранном листе нет данных для импорта.");
+                    return;
+                }
+                _session.Run(doc => new ImportExcel().AddManualHeaderRow(item.Resolve(doc.Document), data),
+                    () => ShowStatus($"Импорт завершён в спецификацию «{item.Name}»."),
+                    SetBusy, ShowStatus);
             }
             catch (Exception ex)
             {
                 AppErrors.LogError(ex);
-                StatusTextBlock.Text = $"Ошибка импорта данных: {ex.Message}";
-                return;
-            }
-
-            if (excellLoadData == null || excellLoadData.ValuesCorrect.Count == 0)
-            {
-                MessageBox.Show("Нет импортированных данных.", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-                return;
-            }
-
-            try
-            {
-                var importClass = new ImportExcel();
-                importClass.AddManualHeaderRow(schedule, excellLoadData);
-                MessageBox.Show($"Данные успешно импортированы в: {scheduleName}",
-                    "Успех", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Ошибка записи данных: {ex.Message}", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+                ShowStatus("Ошибка импорта. " + ex.Message);
             }
         }
 
-        // ========== ЭКСПОРТ R=>E ==========
         private void ExportDataButton_Click(object sender, RoutedEventArgs e)
         {
-            var checkedItems = _allItems.Where(x => x.IsChecked).ToList();
-            if (checkedItems.Count == 0)
-            {
-                MessageBox.Show("Отметьте хотя бы одну спецификацию.", "Внимание", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
+            var selected = _allItems.Where(item => item.IsChecked).ToList();
+            if (_session == null || selected.Count == 0) return;
 
-            if (checkedItems.Count == 1)
-                ExportSingleSchedule(checkedItems[0].Schedule);
-            else
-                ExportMultipleSchedules(checkedItems);
-        }
-
-        // Одна спецификация — старое поведение (диалог + опция «в существующий лист»)
-        private void ExportSingleSchedule(ViewSchedule schedule)
-        {
-            string scheduleName = schedule.Name;
-            bool saveExistFile = false;
-            string exportPath = null;
-
-            var saveDialog = new SaveFileDialog
+            bool single = selected.Count == 1;
+            var dialog = new SaveFileDialog
             {
                 Filter = "Excel файлы|*.xlsx",
-                Title = "Сохранить экспорт спецификации как",
-                FileName = $"{scheduleName}_export.xlsx"
+                Title = single ? "Сохранить спецификацию в Excel" : "Сохранить спецификации в один файл Excel",
+                FileName = single ? $"{selected[0].Name}_export.xlsx" : $"Экспорт_спецификаций_{DateTime.Now:yyyyMMdd_HHmm}.xlsx",
+                OverwritePrompt = single,
             };
 
-            if (saveDialog.ShowDialog() == true)
+            string path;
+            string sheetOverride = null;
+            if (dialog.ShowDialog(this) == true)
             {
-                exportPath = saveDialog.FileName;
-                saveExistFile = File.Exists(exportPath);
-            }
-            else
-            {
-                if (string.IsNullOrEmpty(FilePathTextBox.Text) || SheetComboBox.SelectedItem == null)
+                path = dialog.FileName;
+                if (!single && File.Exists(path) && MessageBox.Show(this,
+                    "Листы с совпадающими именами будут обновлены. Продолжить?",
+                    "Запись в существующий файл", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                     return;
-
-                SelectedFilePath = FilePathTextBox.Text;
-                SelectedSheetName = SheetComboBox.SelectedItem.ToString();
-
-                var result = MessageBox.Show(
-                    $"Сохранить данные на лист \"{SelectedSheetName}\" в файл \"{SelectedFilePath}\"?",
-                    "Запись в существующий файл",
-                    MessageBoxButton.YesNo, MessageBoxImage.Question);
-                if (result != MessageBoxResult.Yes) return;
-
-                exportPath = SelectedFilePath;
-                saveExistFile = true;
             }
-
-            try
+            else
             {
-                StatusTextBlock.Text = "Экспорт данных из спецификации Revit...";
-                ExportScheduleToExcel(schedule, exportPath, saveExistFile);
-                StatusTextBlock.Text = $"Экспорт завершён: {exportPath}";
-                MessageBox.Show($"Данные успешно экспортированы:\n{exportPath}",
-                    "Успех", MessageBoxButton.OK, MessageBoxImage.Information);
+                if (!single || string.IsNullOrEmpty(FilePathTextBox.Text) || SheetComboBox.SelectedItem == null) return;
+                path = FilePathTextBox.Text;
+                sheetOverride = SheetComboBox.SelectedItem.ToString();
+                if (MessageBox.Show(this, $"Записать данные на лист «{sheetOverride}» в файле «{path}»?",
+                    "Запись в существующий файл", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return;
             }
-            catch (Exception ex)
-            {
-                StatusTextBlock.Text = $"Ошибка экспорта: {ex.Message}";
-                MessageBox.Show($"Ошибка при экспорте: {ex.Message}",
-                    "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+
+            _session.Run(doc => ReadSchedules(doc.Document, selected),
+                result => SaveSchedules(result.Tables, result.Errors, path, sheetOverride, selected.Count), SetBusy, ShowStatus);
         }
 
-        // Несколько — итерации: первая создаёт файл, каждая следующая добавляет лист
-        private void ExportMultipleSchedules(List<ScheduleItem> items)
+        private static (List<(string Name, string[,] Cells)> Tables, List<string> Errors) ReadSchedules(
+            Document document, List<ScheduleItem> items)
         {
-            var saveDialog = new SaveFileDialog
-            {
-                Filter = "Excel файлы|*.xlsx",
-                Title = $"Экспорт {items.Count} спецификаций в один файл",
-                FileName = $"Экспорт_спецификаций_{DateTime.Now:yyyyMMdd_HHmm}.xlsx"
-            };
-            if (saveDialog.ShowDialog() != true) return;
-
-            string path = saveDialog.FileName;
-
-            if (File.Exists(path))
-            {
-                var res = MessageBox.Show(
-                    "Файл уже существует. Листы с совпадающими именами будут перезаписаны, остальные — добавлены. Продолжить?",
-                    "Подтверждение", MessageBoxButton.YesNo, MessageBoxImage.Question);
-                if (res != MessageBoxResult.Yes) return;
-            }
-
-            int done = 0;
+            var tables = new List<(string Name, string[,] Cells)>();
             var errors = new List<string>();
-            bool fileExists = File.Exists(path);
-
-            foreach (var item in items)
+            foreach (ScheduleItem item in items)
             {
                 try
                 {
-                    StatusTextBlock.Text = $"Экспорт «{item.Name}» ({done + 1}/{items.Count})...";
-                    // sheetNameOverride — имя листа = имя спецификации (санитизируется внутри)
-                    ExportScheduleToExcel(item.Schedule, path, fileExists, item.Schedule.Name);
-                    fileExists = File.Exists(path);
+                    ViewSchedule schedule = item.Resolve(document);
+                    tables.Add((schedule.Name, ReadSchedule(schedule)));
+                }
+                catch (Exception ex)
+                {
+                    AppErrors.LogError(ex);
+                    errors.Add($"{item.Name}: {ex.Message}");
+                }
+            }
+            return (tables, errors);
+        }
+
+        private static string[,] ReadSchedule(ViewSchedule schedule)
+        {
+            TableData table = schedule.GetTableData();
+            TableSectionData header = table.GetSectionData(SectionType.Header);
+            TableSectionData body = table.GetSectionData(SectionType.Body);
+            if (body.NumberOfRows == 0)
+                throw new InvalidOperationException("Спецификация не содержит данных.");
+
+            var cells = new string[header.NumberOfRows + body.NumberOfRows,
+                Math.Max(header.NumberOfColumns, body.NumberOfColumns)];
+            ReadSection(SectionType.Header, header, 0);
+            ReadSection(SectionType.Body, body, header.NumberOfRows);
+            return cells;
+
+            void ReadSection(SectionType type, TableSectionData section, int offset)
+            {
+                for (int row = 0; row < section.NumberOfRows; row++)
+                    for (int col = 0; col < section.NumberOfColumns; col++)
+                        cells[row + offset, col] = schedule.GetCellText(type,
+                            section.FirstRowNumber + row, section.FirstColumnNumber + col);
+            }
+        }
+
+        private void SaveSchedules(List<(string Name, string[,] Cells)> tables, List<string> errors,
+            string path, string sheetOverride, int requested)
+        {
+            int done = 0;
+            foreach (var table in tables)
+            {
+                try
+                {
+                    WriteSchedule(table.Cells, path, SteelVrsExport.SanitizeSheetName(sheetOverride ?? table.Name));
                     done++;
                 }
                 catch (Exception ex)
                 {
-                    errors.Add($"{item.Name}: {ex.Message}");
                     AppErrors.LogError(ex);
-                    fileExists = File.Exists(path);
+                    errors.Add($"{table.Name}: {ex.Message}");
                 }
             }
-
-            string msg = $"Экспортировано {done} из {items.Count} спецификаций:\n{path}";
-            if (errors.Count > 0)
-                msg += "\n\nНе удалось:\n" + string.Join("\n", errors);
-
-            StatusTextBlock.Text = $"Экспорт завершён: {done}/{items.Count}. Файл: {path}";
-            MessageBox.Show(msg,
-                errors.Count > 0 ? "Готово с ошибками" : "Успех",
-                MessageBoxButton.OK,
-                errors.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            ShowStatus($"Экспортировано {done} из {requested} спецификаций. {path}"
+                + (errors.Count == 0 ? string.Empty : "\n" + string.Join("\n", errors)));
         }
 
-        // ===== Общая запись одной спецификации на лист =====
-        // sheetNameOverride == null → старое поведение (SelectedSheetName / имя спецификации)
-        private void ExportScheduleToExcel(ViewSchedule schedule, string filePath,
-            bool saveExistFile, string sheetNameOverride = null)
+        private static void WriteSchedule(string[,] cells, string path, string sheetName)
         {
-            TableData tableData = schedule.GetTableData();
-            TableSectionData headerSection = tableData.GetSectionData(SectionType.Header);
-            TableSectionData bodySection = tableData.GetSectionData(SectionType.Body);
-
-            int columnCountHeader = headerSection.NumberOfColumns;
-            int rowCountHeader = headerSection.NumberOfRows;
-            int columnCount = bodySection.NumberOfColumns;
-            int rowCount = bodySection.NumberOfRows;
-
-            if (rowCount == 0)
-                throw new Exception($"Спецификация «{schedule.Name}» не содержит данных.");
-
-            string targetSheetName = SanitizeSheetName(
-                sheetNameOverride ?? SelectedSheetName ?? schedule.Name);
-
-            using (var workbook = new Workbook())
+            using (var book = new Workbook())
             {
-                Worksheet sheet = null;
-                bool loadFromDisk = saveExistFile && File.Exists(filePath);
+                if (File.Exists(path)) book.LoadFromFile(path);
+                else book.Worksheets.Clear();
 
-                if (!loadFromDisk)
-                {
-                    workbook.Worksheets.Clear();
-                    sheet = workbook.Worksheets.Add(targetSheetName);
-                }
-                else
-                {
-                    workbook.LoadFromFile(filePath);
-                    sheet = workbook.Worksheets.Cast<Worksheet>()
-                        .FirstOrDefault(s => s.Name == targetSheetName);
-                    if (sheet == null)
-                        sheet = workbook.Worksheets.Add(targetSheetName);
-                    else
-                        sheet.Clear();
-                }
+                Worksheet sheet = book.Worksheets.Cast<Worksheet>().FirstOrDefault(item =>
+                    string.Equals(item.Name, sheetName, StringComparison.OrdinalIgnoreCase));
+                if (sheet == null) sheet = book.Worksheets.Add(sheetName);
+                else sheet.Clear();
 
-                int row = 1;
-                int relativeRow = 0;
-
-                // Заголовки
-                for (relativeRow = 0; relativeRow < rowCountHeader; relativeRow++)
+                for (int row = 0; row < cells.GetLength(0); row++)
                 {
-                    row = relativeRow + 1;
-                    for (int col = 0; col < columnCountHeader; col++)
+                    for (int col = 0; col < cells.GetLength(1); col++)
                     {
-                        string cellValue = GetCellText(schedule, SectionType.Header, relativeRow, col);
-                        if (string.IsNullOrEmpty(cellValue)) continue;
+                        string value = cells[row, col];
+                        if (string.IsNullOrEmpty(value)) continue;
 
-                        CellRange cell = sheet.Range[row, col + 1];
-                        string normalized = cellValue.Replace(',', '.');
-                        if (double.TryParse(normalized, NumberStyles.Any,
-                            CultureInfo.InvariantCulture, out double numericValue))
+                        CellRange target = sheet.Range[row + 1, col + 1];
+                        if (double.TryParse(value.Replace(',', '.'), NumberStyles.Any,
+                            CultureInfo.InvariantCulture, out double number))
                         {
-                            cell.NumberValue = numericValue;
-                            cell.NumberFormat = "0.###";
+                            target.NumberValue = number;
+                            target.NumberFormat = "0.###";
                         }
-                        else
-                        {
-                            cell.Text = cellValue;
-                        }
+                        else target.Text = value;
                     }
                 }
-
-                // Тело
-                for (relativeRow = 0; relativeRow < rowCount; relativeRow++)
-                {
-                    row++;
-                    for (int col = 0; col < columnCount; col++)
-                    {
-                        string cellValue = GetCellText(schedule, SectionType.Body, relativeRow, col);
-                        if (string.IsNullOrEmpty(cellValue)) continue;
-
-                        CellRange cell = sheet.Range[row, col + 1];
-                        string normalized = cellValue.Replace(',', '.');
-                        if (double.TryParse(normalized, NumberStyles.Any,
-                            CultureInfo.InvariantCulture, out double numericValue))
-                        {
-                            cell.NumberValue = numericValue;
-                            cell.NumberFormat = "0.###";
-                        }
-                        else
-                        {
-                            cell.Text = cellValue;
-                        }
-                    }
-                }
-
                 sheet.AllocatedRange.AutoFitColumns();
                 sheet.AllocatedRange.AutoFitRows();
-                workbook.SaveToFile(filePath, ExcelVersion.Version2016);
+                book.SaveToFile(path, ExcelVersion.Version2016);
             }
         }
 
-        // Excel: имя листа ≤ 31 символа и без \ / ? * : [ ]
-        private static string SanitizeSheetName(string name)
-        {
-            if (string.IsNullOrWhiteSpace(name)) return "Sheet";
-            foreach (var c in new[] { '\\', '/', '?', '*', ':', '[', ']' })
-                name = name.Replace(c, '_');
-            if (name.Length > 31) name = name.Substring(0, 31);
-            return name;
-        }
-
-        private string GetCellText(ViewSchedule schedule, SectionType sectionType, int row, int column)
-        {
-            try { return schedule.GetCellText(sectionType, row, column) ?? ""; }
-            catch { return ""; }
-        }
+        private void CancelButton_Click(object sender, RoutedEventArgs e) => Close();
     }
 }

@@ -1,8 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -16,25 +12,17 @@ namespace Reinforcement
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
-            RevitAPI.Initialize(commandData); // ваш существующий код инициализации
-
-            // Создаём и показываем окно выбора Excel
-            var excelWindow = new ExcelImportWindow();
-            bool? result = excelWindow.ShowDialog();
-
-            if (result == true)
+            try
             {
-                string filePath = excelWindow.SelectedFilePath;
-                string sheetName = excelWindow.SelectedSheetName;
-
-                // TODO: здесь вызовите метод формирования спецификации из выбранного листа
-                // Например: CreateSpecificationFromExcel(filePath, sheetName);
-                //TaskDialog.Show("Успех", $"Выбран файл: {filePath}\nЛист: {sheetName}");
+                RevitAPI.Initialize(commandData);
+                RevitModelessWindow.Show(commandData.Application, session => new ExcelImportWindow(session));
                 return Result.Succeeded;
             }
-            else
+            catch (Exception ex)
             {
-                return Result.Succeeded;
+                AppErrors.LogError(ex);
+                message = ex.Message;
+                return Result.Failed;
             }
         }
     }

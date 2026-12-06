@@ -1,231 +1,264 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 
 namespace Reinforcement.Aspirant
 {
-    /// <summary>Связь стержня фрактальной схемы с адаптивной балкой Revit.</summary>
+    /// <summary>Связь стержня расчётной схемы с адаптивной балкой Revit.</summary>
     public sealed class FBeamBinding
     {
         public int BarIndex;
         public ElementId BeamId;
         public ElementId PointA;
         public ElementId PointB;
-        public FVec3 A;
-        public FVec3 B;
     }
 
-    /// <summary>Состояние фрактального расчёта: модель, балки, перемещения, событие Revit.</summary>
     public static class AspFractalSession
     {
-        public static FModel Model;
-        public static FractalBuildResult BuildResult;
-        public static readonly List<FBeamBinding> Bindings = new List<FBeamBinding>();
+        private static readonly Dictionary<Document, DocumentScheme> Schemes = new Dictionary<Document, DocumentScheme>();
+        private static readonly object FrameLock = new object();
+        private static ExternalEvent _externalEvent;
+        private static FrameRequest _pendingFrame;
 
-        public static double[] U;
-        public static double Scale = 1.0;
-        public static double Factor = 0.0;
+        public static AspFractalWindow Window { get; set; }
 
-        public static Document Document;
-        public static ExternalEvent Event;
-        public static AspFrameHandler Handler;
-        public static readonly ManualResetEventSlim Applied = new ManualResetEventSlim(false);
-
-        public static CancellationTokenSource Cancellation;
-        public static AspFractalWindow Window;
-        public static string LastError;
-        public static int ApplyFailures;
-
-        public static bool HasModel
+        internal static DocumentScheme GetScheme(Document doc)
         {
-            get { return Model != null && Bindings.Count > 0; }
+            DocumentScheme scheme;
+            return doc != null && Schemes.TryGetValue(doc, out scheme) ? scheme : null;
         }
 
-        public static void EnsureEvent()
+        public static void Replace(Document doc, FModel model)
         {
-            if (Event == null)
-            {
-                Handler = new AspFrameHandler();
-                Event = ExternalEvent.Create(Handler);
-            }
-        }
-
-        /// <summary>Создаёт адаптивные балки по стержням схемы. Вызывать из потока Revit.</summary>
-        public static List<FBeamBinding> CreateBeams(Document doc, FModel model)
-        {
-            var symbol = HelperSeach.SeachElement(AspBeam.FamilyName, null,
-                                                  ElementTypeOrSymbol.Symbol, true) as FamilySymbol;
+            var symbol = new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol))
+                .Cast<FamilySymbol>()
+                .Where(item => item.FamilyName == AspBeam.FamilyName)
+                .OrderBy(item => item.Id.Value)
+                .FirstOrDefault();
             if (symbol == null)
-            {
-                throw new InvalidOperationException(
-                    "Не найден типоразмер адаптивного семейства '" + AspBeam.FamilyName + "'. " +
-                    "Загрузите семейство в проект или создайте одну балку вручную.");
-            }
+                throw new InvalidOperationException("Загрузите адаптивное семейство «" + AspBeam.FamilyName + "».");
 
+            foreach (var closed in Schemes.Keys.Where(key => !key.IsValidObject).ToArray())
+                Schemes.Remove(closed);
+            var previous = GetScheme(doc);
             var bindings = new List<FBeamBinding>(model.Bars.Count);
-            using (var transaction = new Transaction(doc, "Фрактальная схема: создание стержней"))
+            using (var transaction = new Transaction(doc, "Фрактальная схема: построение"))
             {
-                transaction.Start();
+                Start(transaction);
+                if (previous != null)
+                {
+                    var ids = previous.Bindings.Select(item => item.BeamId)
+                        .Where(id => doc.GetElement(id) != null).ToList();
+                    if (ids.Count > 0) doc.Delete(ids);
+                }
+
                 for (int i = 0; i < model.Bars.Count; i++)
                 {
                     var bar = model.Bars[i];
-                    FVec3 a = model.Nodes[bar.NodeA].Position;
-                    FVec3 b = model.Nodes[bar.NodeB].Position;
+                    var a = model.Nodes[bar.NodeA].Position;
+                    var b = model.Nodes[bar.NodeB].Position;
+                    var instance = AdaptiveBeamCreator.CreateAdaptiveBeam(doc, symbol,
+                        new XYZ(a.X, a.Y, a.Z), new XYZ(b.X, b.Y, b.Z));
+                    if (instance == null)
+                        throw new InvalidOperationException("Не удалось создать стержень №" + (i + 1) + ".");
 
-                    FamilyInstance instance = null;
-                    try
+                    var points = AdaptiveComponentInstanceUtils.GetInstancePlacementPointElementRefIds(instance);
+                    if (points == null || points.Count != 2 ||
+                        !(doc.GetElement(points[0]) is ReferencePoint) ||
+                        !(doc.GetElement(points[1]) is ReferencePoint))
                     {
-                        // AdaptiveBeamCreator принимает координаты в МИЛЛИМЕТРАХ
-                        // и сам переводит их в футы, поэтому конвертировать здесь нельзя.
-                        instance = AdaptiveBeamCreator.CreateAdaptiveBeam(
-                            doc, symbol, ToXyzMm(a), ToXyzMm(b));
+                        throw new InvalidOperationException("Семейство должно иметь две адаптивные точки.");
                     }
-                    catch (Exception ex)
-                    {
-                        AppErrors.LogError(ex);
-                    }
-                    if (instance == null) continue;
-
-                    IList<ElementId> points =
-                        AdaptiveComponentInstanceUtils.GetInstancePlacementPointElementRefIds(instance);
-                    if (points == null || points.Count < 2) continue;
-
-                    bindings.Add(new FBeamBinding
-                    {
-                        BarIndex = i,
-                        BeamId = instance.Id,
-                        PointA = points[0],
-                        PointB = points[1],
-                        A = a,
-                        B = b
-                    });
+                    bindings.Add(new FBeamBinding { BarIndex = i, BeamId = instance.Id,
+                        PointA = points[0], PointB = points[1] });
                 }
-                transaction.Commit();
+                Commit(transaction);
             }
-            return bindings;
+
+            Schemes[doc] = new DocumentScheme(model, bindings);
         }
 
-        /// <summary>Удаляет ранее созданные фрактальные балки.</summary>
-        public static void DeleteBeams(Document doc)
+        internal static void EnsureEvent()
         {
-            if (Bindings.Count == 0) return;
-            var ids = new List<ElementId>();
-            for (int i = 0; i < Bindings.Count; i++)
-            {
-                if (Bindings[i].BeamId != null) ids.Add(Bindings[i].BeamId);
-            }
-            Bindings.Clear();
-            if (ids.Count == 0) return;
+            if (_externalEvent == null)
+                _externalEvent = ExternalEvent.Create(new AspFrameHandler());
+        }
 
-            using (var transaction = new Transaction(doc, "Фрактальная схема: удаление стержней"))
+        internal static async Task<int> ApplyFrameAsync(Document document, double[] translations,
+                                                         double scale, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            using (var frameCancellation = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
-                transaction.Start();
-                for (int i = 0; i < ids.Count; i++)
+                var frame = new FrameRequest(document, translations, scale, frameCancellation.Token);
+                lock (FrameLock)
                 {
-                    try { doc.Delete(ids[i]); }
-                    catch (Exception ex) { AppErrors.LogError(ex); }
+                    _pendingFrame = frame;
                 }
-                transaction.Commit();
-            }
-        }
-
-        /// <summary>Переносит перемещения на адаптивные балки. factor = 0 — исходная геометрия.</summary>
-        public static int Apply(Document doc, double factor)
-        {
-            if (doc == null || Model == null || U == null) return 0;
-
-            double scale = Scale;
-            int failed = 0;
-            using (var transaction = new Transaction(doc, "Фрактальная схема: деформирование"))
-            {
-                transaction.Start();
-                for (int i = 0; i < Bindings.Count; i++)
+                try
                 {
-                    var binding = Bindings[i];
-                    try
+                    var status = _externalEvent.Raise();
+                    if (status != ExternalEventRequest.Accepted && status != ExternalEventRequest.Pending)
+                        throw new InvalidOperationException("Revit отклонил запрос на показ кадра: " + status + ".");
+
+                    var timeout = Task.Delay(TimeSpan.FromSeconds(15), frameCancellation.Token);
+                    var completed = await Task.WhenAny(frame.Completed.Task, timeout).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    if (completed != frame.Completed.Task)
+                        throw new TimeoutException("Revit не обработал кадр за 15 секунд.");
+                    return await frame.Completed.Task.ConfigureAwait(false);
+                }
+                finally
+                {
+                    frameCancellation.Cancel();
+                    lock (FrameLock)
                     {
-                        var bar = Model.Bars[binding.BarIndex];
-                        FVec3 ua = GetDisplacement(bar.NodeA) * (factor * scale);
-                        FVec3 ub = GetDisplacement(bar.NodeB) * (factor * scale);
-
-                        XYZ pa = ToXyz(binding.A + ua);
-                        XYZ pb = ToXyz(binding.B + ub);
-
-                        var rpA = doc.GetElement(binding.PointA) as ReferencePoint;
-                        var rpB = doc.GetElement(binding.PointB) as ReferencePoint;
-                        if (rpA == null || rpB == null) { failed++; continue; }
-
-                        rpA.Position = pa;
-                        rpB.Position = pb;
-                    }
-                    catch
-                    {
-                        failed++;
+                        if (_pendingFrame == frame) _pendingFrame = null;
                     }
                 }
-                transaction.Commit();
             }
-            return failed;
         }
 
-        private static FVec3 GetDisplacement(int nodeIndex)
+        internal static void ProcessFrame(UIApplication app)
         {
-            int d = nodeIndex * 6;
-            return new FVec3(U[d], U[d + 1], U[d + 2]);
+            FrameRequest frame;
+            lock (FrameLock)
+            {
+                frame = _pendingFrame;
+                _pendingFrame = null;
+            }
+            if (frame == null) return;
+
+            try
+            {
+                frame.Token.ThrowIfCancellationRequested();
+                var doc = app.ActiveUIDocument?.Document;
+                if (doc == null || !doc.Equals(frame.Document))
+                    throw new InvalidOperationException("Активный документ изменился. Откройте документ расчётной схемы.");
+                var scheme = GetScheme(doc);
+                if (scheme == null)
+                    throw new InvalidOperationException("Расчётная схема в документе недоступна.");
+                int skipped = MoveBeams(doc, scheme, frame.Translations, frame.Scale, frame.Token);
+                frame.Completed.TrySetResult(skipped);
+            }
+            catch (OperationCanceledException)
+            {
+                frame.Completed.TrySetCanceled();
+            }
+            catch (Exception ex)
+            {
+                frame.Completed.TrySetException(ex);
+            }
         }
 
-        /// <summary>Милليمетры → внутренние единицы Revit (футы).</summary>
-        public static XYZ ToXyz(FVec3 mm)
+        public static int ResetGeometry(Document doc)
         {
-            const double feetPerMm = 1.0 / 304.8;
-            return new XYZ(mm.X * feetPerMm, mm.Y * feetPerMm, mm.Z * feetPerMm);
+            var scheme = GetScheme(doc);
+            if (scheme == null)
+                throw new InvalidOperationException("В активном документе нет расчётной схемы.");
+            return MoveBeams(doc, scheme, null, 0, CancellationToken.None);
         }
 
-        /// <summary>Милليمетры как есть — для методов, которые сами переводят в футы.</summary>
-        public static XYZ ToXyzMm(FVec3 mm)
+        private static int MoveBeams(Document doc, DocumentScheme scheme, double[] translations,
+                                     double scale, CancellationToken token)
         {
-            return new XYZ(mm.X, mm.Y, mm.Z);
+            int skipped = 0;
+            using (var transaction = new Transaction(doc, "Фрактальная схема: положение стержней"))
+            {
+                Start(transaction);
+                foreach (var binding in scheme.Bindings)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var bar = scheme.Model.Bars[binding.BarIndex];
+                    var a = doc.GetElement(binding.PointA) as ReferencePoint;
+                    var b = doc.GetElement(binding.PointB) as ReferencePoint;
+                    if (a == null || b == null)
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    a.Position = ToRevitPosition(scheme.Model, bar.NodeA, translations, scale);
+                    b.Position = ToRevitPosition(scheme.Model, bar.NodeB, translations, scale);
+                }
+                token.ThrowIfCancellationRequested();
+                Commit(transaction);
+            }
+            return skipped;
+        }
+
+        private static XYZ ToRevitPosition(FModel model, int nodeIndex, double[] translations, double scale)
+        {
+            var position = model.Nodes[nodeIndex].Position;
+            if (translations != null)
+            {
+                int d = nodeIndex * 6;
+                position += new FVec3(translations[d], translations[d + 1], translations[d + 2]) * scale;
+            }
+            return new XYZ(
+                UnitUtils.ConvertToInternalUnits(position.X, UnitTypeId.Millimeters),
+                UnitUtils.ConvertToInternalUnits(position.Y, UnitTypeId.Millimeters),
+                UnitUtils.ConvertToInternalUnits(position.Z, UnitTypeId.Millimeters));
+        }
+
+        private static void Start(Transaction transaction)
+        {
+            if (transaction.Start() != TransactionStatus.Started)
+                throw new InvalidOperationException("Revit не открыл транзакцию.");
+        }
+
+        private static void Commit(Transaction transaction)
+        {
+            if (transaction.Commit() != TransactionStatus.Committed)
+                throw new InvalidOperationException("Revit не подтвердил транзакцию.");
         }
 
         public static void CloseWindow()
         {
             var window = Window;
             Window = null;
-            if (window != null)
+            if (window != null) window.CloseSafe();
+        }
+
+        internal sealed class DocumentScheme
+        {
+            public readonly FModel Model;
+            public readonly IReadOnlyList<FBeamBinding> Bindings;
+
+            public DocumentScheme(FModel model, List<FBeamBinding> bindings)
             {
-                try { window.CloseSafe(); }
-                catch { }
+                Model = model;
+                Bindings = bindings.AsReadOnly();
+            }
+        }
+
+        private sealed class FrameRequest
+        {
+            public readonly Document Document;
+            public readonly double[] Translations;
+            public readonly double Scale;
+            public readonly CancellationToken Token;
+            public readonly TaskCompletionSource<int> Completed =
+                new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public FrameRequest(Document document, double[] translations, double scale, CancellationToken token)
+            {
+                Document = document;
+                Translations = translations;
+                Scale = scale;
+                Token = token;
             }
         }
     }
 
-    /// <summary>Применяет текущий кадр деформации в потоке Revit.</summary>
     public sealed class AspFrameHandler : IExternalEventHandler
     {
         public void Execute(UIApplication app)
         {
-            try
-            {
-                var uidoc = app == null ? null : app.ActiveUIDocument;
-                var doc = uidoc == null ? null : uidoc.Document;
-                if (doc != null && AspFractalSession.Model != null && AspFractalSession.U != null &&
-                    (AspFractalSession.Document == null || AspFractalSession.Document.Equals(doc)))
-                {
-                    int failed = AspFractalSession.Apply(doc, AspFractalSession.Factor);
-                    AspFractalSession.ApplyFailures = failed;
-                }
-            }
-            catch (Exception ex)
-            {
-                AspFractalSession.LastError = ex.Message;
-                AppErrors.LogError(ex);
-            }
-            finally
-            {
-                AspFractalSession.Applied.Set();
-            }
+            AspFractalSession.ProcessFrame(app);
         }
 
         public string GetName()

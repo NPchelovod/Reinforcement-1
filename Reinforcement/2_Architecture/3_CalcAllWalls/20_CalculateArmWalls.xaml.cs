@@ -12,10 +12,16 @@ namespace Reinforcement
     public partial class CalculateArmWalls : Window, INotifyPropertyChanged
     {
         private readonly Document Doc;
+        private readonly RevitModelessWindow _session;
 
-        public CalculateArmWalls(Document doc)
+        public CalculateArmWalls(Document doc) : this(doc, null)
+        {
+        }
+
+        internal CalculateArmWalls(Document doc, RevitModelessWindow session)
         {
             Doc = doc;
+            _session = session;
             LoadFromConstants();      // 1) сначала заполняем поля
             InitializeComponent();
             DataContext = this;
@@ -45,6 +51,17 @@ namespace Reinforcement
         // === кнопка "Выполнить" ===
         private void OnRunClick(object sender, RoutedEventArgs e)
         {
+            if (_session != null)
+            {
+                _session.Run(doc => Calculate(), () => RunStatus.Text = "Расчёт завершён.",
+                    busy =>
+                    {
+                        RunButton.IsEnabled = !busy;
+                        SettingsContent.IsEnabled = !busy;
+                        if (busy) RunStatus.Text = "Ожидание Revit…";
+                    }, error => RunStatus.Text = error);
+                return;
+            }
             try
             {
                 // Calculate() только читает Revit и пишет в статические словари.

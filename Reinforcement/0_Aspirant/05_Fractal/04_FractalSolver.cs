@@ -1,6 +1,8 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
+using System.Threading;
 
 namespace Reinforcement.Aspirant
 {
@@ -13,6 +15,7 @@ namespace Reinforcement.Aspirant
         public double MaxTranslation;   // мм
         public double MaxReaction;      // Н
         public double TotalReactionZ;   // Н
+        public double[] AxialForces;  // Н, растяжение положительно, индекс в FModel.Bars
         public double MaxAxialForce;    // Н
         public double MaxBendingMoment; // Н·мм
         public double ElapsedMs;
@@ -27,6 +30,7 @@ namespace Reinforcement.Aspirant
     public sealed class FCgSolver
     {
         private readonly List<FFrameElement> _elements = new List<FFrameElement>();
+        private readonly List<int> _barIndices = new List<int>();
         private FModel _model;
         private int[] _map;
         private int[] _freeDof;
@@ -37,18 +41,42 @@ namespace Reinforcement.Aspirant
         public FSolverResult Solve(FModel model, double tolerance, int maxIterations,
                                    Action<int, double> progress)
         {
+            return Solve(model, tolerance, maxIterations, progress, -1, CancellationToken.None);
+        }
+
+        public FSolverResult Solve(FModel model, double tolerance, int maxIterations,
+                                   Action<int, double> progress, int excludedBarIndex,
+                                   CancellationToken token)
+        {
+            if (model == null) throw new ArgumentNullException(nameof(model));
+            if (excludedBarIndex < -1 || excludedBarIndex >= model.Bars.Count)
+                throw new ArgumentOutOfRangeException(nameof(excludedBarIndex));
+            if (!(tolerance > 0 && tolerance < 1)) throw new ArgumentOutOfRangeException(nameof(tolerance));
+            if (maxIterations < 1) throw new ArgumentOutOfRangeException(nameof(maxIterations));
+            token.ThrowIfCancellationRequested();
+
             var watch = Stopwatch.StartNew();
             _model = model;
-            var result = new FSolverResult();
+            var result = new FSolverResult { Residual = double.PositiveInfinity };
             int n = model.DofCount;
+            if (!FFractalAnalysis.IsSupported(model, excludedBarIndex))
+            {
+                result.Message = "Есть свободные узлы без связи с закреплёнными опорами.";
+                result.ElapsedMs = watch.Elapsed.TotalMilliseconds;
+                return result;
+            }
 
             _elements.Clear();
+            _barIndices.Clear();
             for (int i = 0; i < model.Bars.Count; i++)
             {
+                token.ThrowIfCancellationRequested();
+                if (i == excludedBarIndex) continue;
                 var bar = model.Bars[i];
                 var element = new FFrameElement();
                 element.Build(model, bar.NodeA, bar.NodeB, bar.E, bar.G, bar.A, bar.Iy, bar.Iz, bar.J);
                 _elements.Add(element);
+                _barIndices.Add(i);
             }
 
             _map = new int[n];
@@ -73,15 +101,6 @@ namespace Reinforcement.Aspirant
             _freeDof = free.ToArray();
             int nf = _freeDof.Length;
 
-            if (nf == 0)
-            {
-                result.U = new double[n];
-                result.Converged = true;
-                result.Message = "Все степени свободы закреплены.";
-                result.ElapsedMs = watch.Elapsed.TotalMilliseconds;
-                return result;
-            }
-
             double[] b = model.GetLoadVector();
             var bFree = new double[nf];
             double bNorm2 = 0;
@@ -96,19 +115,21 @@ namespace Reinforcement.Aspirant
 
             for (int i = 0; i < nf; i++)
             {
-                if (_diag[i] <= 0)
+                if (!(_diag[i] > 0) || double.IsInfinity(_diag[i]))
                 {
-                    throw new InvalidOperationException(
-                        "Матрица жёсткости вырождена (диагональ ≤ 0): в схеме есть незакреплённые " +
-                        "степени свободы или механизм. Проверьте опоры и связность стержней.");
+                    result.Message = "Диагональ матрицы жёсткости должна быть конечной и положительной.";
+                    result.ElapsedMs = watch.Elapsed.TotalMilliseconds;
+                    return result;
                 }
             }
 
-            if (bNorm < 1e-12)
+            if (bNorm == 0)
             {
                 result.U = new double[n];
                 result.Converged = true;
-                result.Message = "Нагрузки отсутствуют.";
+                result.Residual = 0;
+                result.Message = "Свободные степени свободы не нагружены.";
+                ComputeSummary(result, b);
                 result.ElapsedMs = watch.Elapsed.TotalMilliseconds;
                 return result;
             }
@@ -130,6 +151,7 @@ namespace Reinforcement.Aspirant
 
             for (iter = 1; iter <= maxIterations; iter++)
             {
+                token.ThrowIfCancellationRequested();
                 Array.Clear(fullP, 0, n);
                 for (int i = 0; i < nf; i++) fullP[_freeDof[i]] = p[i];
                 Multiply(fullP, kp);
@@ -137,9 +159,9 @@ namespace Reinforcement.Aspirant
                 double pKp = 0;
                 for (int i = 0; i < nf; i++) pKp += p[i] * kp[i];
 
-                if (pKp <= 1e-18)
+                if (!(pKp > 0 && rz > 0) || double.IsInfinity(pKp) || double.IsInfinity(rz))
                 {
-                    result.Message = "Итерационный процесс остановлен: матрица не положительно определена.";
+                    result.Message = "Решатель не подтвердил положительную жёсткость на итерации.";
                     break;
                 }
 
@@ -155,28 +177,30 @@ namespace Reinforcement.Aspirant
                 relRes = Math.Sqrt(rNorm2) / bNorm;
 
                 if (progress != null && (iter % 25 == 0 || iter == 1)) progress(iter, relRes);
-                if (relRes <= tolerance)
-                {
-                    result.Converged = true;
-                    break;
-                }
+                if (relRes <= tolerance) break;
 
                 for (int i = 0; i < nf; i++) z[i] = r[i] / _diag[i];
                 double rzNew = Dot(r, z);
-                if (Math.Abs(rz) < 1e-30) break;
                 double beta = rzNew / rz;
                 for (int i = 0; i < nf; i++) p[i] = z[i] + beta * p[i];
                 rz = rzNew;
             }
 
-            result.U = x;
+            // Проверяем невязку по собранному отклику, отдельно от рекуррентной оценки CG.
+            Multiply(x, kp);
+            for (int i = 0; i < nf; i++) r[i] = bFree[i] - kp[i];
             result.Iterations = Math.Min(iter, maxIterations);
-            result.Residual = relRes;
-            result.Converged = relRes <= tolerance;
-            if (!result.Converged && string.IsNullOrEmpty(result.Message))
-                result.Message = "Достигнуто предельное число итераций; решение приближённое.";
-
-            ComputeSummary(result, b);
+            result.Residual = Math.Sqrt(Dot(r, r)) / bNorm;
+            result.Converged = result.Residual <= tolerance;
+            if (result.Converged)
+            {
+                result.U = x;
+                ComputeSummary(result, b);
+            }
+            else if (string.IsNullOrEmpty(result.Message))
+            {
+                result.Message = "Требуемая точность равновесия не достигнута.";
+            }
             result.ElapsedMs = watch.Elapsed.TotalMilliseconds;
             return result;
         }
@@ -194,8 +218,6 @@ namespace Reinforcement.Aspirant
                     if (m >= 0) _diag[m] += element.Kg[i, i];
                 }
             }
-            for (int i = 0; i < nf; i++)
-                if (_diag[i] <= 1e-12) _diag[i] = 1e-12;
         }
 
         private void Multiply(double[] x, double[] result)
@@ -253,10 +275,12 @@ namespace Reinforcement.Aspirant
             result.TotalReactionZ = sumRz;
 
             double maxN = 0, maxM = 0;
+            result.AxialForces = new double[_model.Bars.Count];
             for (int e = 0; e < _elements.Count; e++)
             {
                 double[] f = _elements[e].GetLocalEndForces(u);
-                double n = Math.Max(Math.Abs(f[0]), Math.Abs(f[6]));
+                result.AxialForces[_barIndices[e]] = f[6];
+                double n = Math.Abs(f[6]);
                 double my = Math.Max(Math.Abs(f[4]), Math.Abs(f[10]));
                 double mz = Math.Max(Math.Abs(f[5]), Math.Abs(f[11]));
                 if (n > maxN) maxN = n;
@@ -272,6 +296,171 @@ namespace Reinforcement.Aspirant
             double s = 0;
             for (int i = 0; i < a.Length; i++) s += a[i] * b[i];
             return s;
+        }
+    }
+
+    public sealed class FBarFailureResult
+    {
+        public int BarIndex { get; }
+        public FSolverResult Solution { get; }
+
+        internal FBarFailureResult(int barIndex, FSolverResult solution)
+        {
+            BarIndex = barIndex;
+            Solution = solution;
+        }
+    }
+
+    /// <summary>Силовые пути и квазистатический скрининг одиночных отказов.</summary>
+    public static class FFractalAnalysis
+    {
+        public static HashSet<int> FindLoadPaths(FModel model, double[] axialForces,
+                                                  CancellationToken token)
+        {
+            if (axialForces == null || axialForces.Length != model.Bars.Count)
+                throw new ArgumentException("Нужны усилия исходной схемы по каждому стержню.", nameof(axialForces));
+
+            var paths = new HashSet<int>();
+            var supports = Enumerable.Range(0, model.Nodes.Count).Where(i => model.Nodes[i].Fixed).ToArray();
+            if (supports.Length < 2 || axialForces.Length == 0) return paths;
+
+            double maxForce = axialForces.Max(force => Math.Abs(force));
+            if (!(maxForce > 0) || double.IsInfinity(maxForce)) return paths;
+            double epsilon = Math.Max(1e-9, 0.01 * maxForce);
+            var weights = new double[model.Bars.Count];
+            var incidence = BuildIncidence(model, -1);
+            for (int i = 0; i < weights.Length; i++)
+            {
+                var bar = model.Bars[i];
+                double length = (model.Nodes[bar.NodeB].Position - model.Nodes[bar.NodeA].Position).Length;
+                weights[i] = length / (Math.Abs(axialForces[i]) + epsilon);
+            }
+
+            for (int start = 0; start < supports.Length - 1; start++)
+            {
+                var predecessor = FindShortestPaths(model, incidence, weights, supports[start], token);
+                for (int end = start + 1; end < supports.Length; end++)
+                {
+                    int node = supports[end];
+                    while (predecessor[node] >= 0)
+                    {
+                        int barIndex = predecessor[node];
+                        paths.Add(barIndex);
+                        node = OtherEnd(model.Bars[barIndex], node);
+                    }
+                }
+            }
+            return paths;
+        }
+
+        public static IList<FBarFailureResult> CheckBarFailures(FModel model, FSolverResult baseline,
+                      ISet<int> loadPathBars, int automaticCount, int selectedBarIndex,
+                      Action<int, int> progress, CancellationToken token)
+        {
+            if (!baseline.Converged) throw new ArgumentException("Сначала решите исходную схему.", nameof(baseline));
+            if (selectedBarIndex < -1 || selectedBarIndex >= model.Bars.Count)
+                throw new ArgumentOutOfRangeException(nameof(selectedBarIndex));
+
+            IEnumerable<int> candidates = selectedBarIndex >= 0
+                ? new[] { selectedBarIndex }
+                : Enumerable.Range(0, model.Bars.Count)
+                    .Where(i => Math.Abs(baseline.AxialForces[i]) > 1e-9)
+                    .OrderByDescending(i => loadPathBars.Contains(i))
+                    .ThenByDescending(i => Math.Abs(baseline.AxialForces[i]))
+                    .ThenBy(i => i)
+                    .Take(automaticCount);
+            var result = new List<FBarFailureResult>();
+            var solver = new FCgSolver();
+            foreach (int index in candidates)
+            {
+                token.ThrowIfCancellationRequested();
+                if (progress != null) progress(result.Count + 1, index);
+                // Вектор внешних узловых сил сохраняется, включая исходный собственный вес.
+                var damaged = solver.Solve(model, 1e-8, 20000, null, index, token);
+                result.Add(new FBarFailureResult(index, damaged));
+            }
+            return result;
+        }
+
+        internal static bool IsSupported(FModel model, int excludedBarIndex)
+        {
+            var incidence = BuildIncidence(model, excludedBarIndex);
+            var seen = new bool[model.Nodes.Count];
+            var queue = new Queue<int>();
+            for (int i = 0; i < seen.Length; i++)
+            {
+                if (!model.Nodes[i].Fixed) continue;
+                seen[i] = true;
+                queue.Enqueue(i);
+            }
+
+            int visited = 0;
+            while (queue.Count > 0)
+            {
+                int node = queue.Dequeue();
+                visited++;
+                foreach (int index in incidence[node])
+                {
+                    int neighbour = OtherEnd(model.Bars[index], node);
+                    if (seen[neighbour]) continue;
+                    seen[neighbour] = true;
+                    queue.Enqueue(neighbour);
+                }
+            }
+            return visited > 0 && visited == seen.Length;
+        }
+
+        private static List<int>[] BuildIncidence(FModel model, int excludedBarIndex)
+        {
+            var incidence = new List<int>[model.Nodes.Count];
+            for (int i = 0; i < incidence.Length; i++) incidence[i] = new List<int>();
+            for (int i = 0; i < model.Bars.Count; i++)
+            {
+                if (i == excludedBarIndex) continue;
+                var bar = model.Bars[i];
+                incidence[bar.NodeA].Add(i);
+                incidence[bar.NodeB].Add(i);
+            }
+            return incidence;
+        }
+
+        private static int[] FindShortestPaths(FModel model, List<int>[] incidence, double[] weights,
+                                               int source, CancellationToken token)
+        {
+            int count = incidence.Length;
+            var distance = new double[count];
+            var predecessor = new int[count];
+            for (int i = 0; i < count; i++)
+            {
+                distance[i] = double.PositiveInfinity;
+                predecessor[i] = -1;
+            }
+
+            distance[source] = 0;
+            var queue = new SortedSet<Tuple<double, int>> { Tuple.Create(0.0, source) };
+            while (queue.Count > 0)
+            {
+                token.ThrowIfCancellationRequested();
+                var next = queue.Min;
+                queue.Remove(next);
+                int node = next.Item2;
+                foreach (int index in incidence[node])
+                {
+                    int neighbour = OtherEnd(model.Bars[index], node);
+                    double candidate = distance[node] + weights[index];
+                    if (candidate >= distance[neighbour]) continue;
+                    queue.Remove(Tuple.Create(distance[neighbour], neighbour));
+                    distance[neighbour] = candidate;
+                    predecessor[neighbour] = index;
+                    queue.Add(Tuple.Create(candidate, neighbour));
+                }
+            }
+            return predecessor;
+        }
+
+        private static int OtherEnd(FBar bar, int node)
+        {
+            return bar.NodeA == node ? bar.NodeB : bar.NodeA;
         }
     }
 }

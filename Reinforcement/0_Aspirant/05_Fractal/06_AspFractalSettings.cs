@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -10,7 +10,7 @@ namespace Reinforcement.Aspirant
     /// </summary>
     public sealed class AspFractalSettings
     {
-        /// <summary>Глубина дробления: 0 — только триангуляция, 2 — 32 треугольника, 3 — 128.</summary>
+        /// <summary>Глубина дробления от 0 до 5. На каждом уровне треугольник делится на четыре.</summary>
         public int Depth = 2;
 
         /// <summary>Стрела подъёма купола, мм; 0 — автоматически (~10 % размера).</summary>
@@ -24,6 +24,9 @@ namespace Reinforcement.Aspirant
 
         public double AreaLoadKPa = 1.5;
         public double NodeLoadN = 0;
+
+        // 0 отключает автоматические сценарии. Выбранный в Revit стержень проверяется отдельно.
+        public int FailureScenarioCount = 3;
 
         public double IntervalSeconds = 10;
         public int Frames = 10;
@@ -78,28 +81,31 @@ namespace Reinforcement.Aspirant
                     if (int.TryParse(value, out i) && i >= 0 && i <= 5) Depth = i;
                     break;
                 case "risemm":
-                    if (double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out d) && d >= 0) RiseMm = d;
+                    if (TryReadDouble(value, out d) && d >= 0) RiseMm = d;
                     break;
                 case "e_mpa":
-                    if (double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out d) && d > 1) E_MPa = d;
+                    if (TryReadDouble(value, out d) && d > 1) E_MPa = d;
                     break;
                 case "densitykgm3":
-                    if (double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out d) && d > 0) DensityKgM3 = d;
+                    if (TryReadDouble(value, out d) && d > 0) DensityKgM3 = d;
                     break;
                 case "diametermm":
-                    if (double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out d) && d > 1) DiameterMm = d;
+                    if (TryReadDouble(value, out d) && d > 1) DiameterMm = d;
                     break;
                 case "wallmm":
-                    if (double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out d) && d > 0.5) WallMm = d;
+                    if (TryReadDouble(value, out d) && d > 0.5) WallMm = d;
                     break;
                 case "arealoadkpa":
-                    if (double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out d) && d >= 0) AreaLoadKPa = d;
+                    if (TryReadDouble(value, out d) && d >= 0) AreaLoadKPa = d;
                     break;
                 case "nodeloadn":
-                    if (double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out d) && d >= 0) NodeLoadN = d;
+                    if (TryReadDouble(value, out d) && d >= 0) NodeLoadN = d;
+                    break;
+                case "failurescenariocount":
+                    if (int.TryParse(value, out i) && i >= 0 && i <= 12) FailureScenarioCount = i;
                     break;
                 case "intervalseconds":
-                    if (double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out d) && d >= 0.2) IntervalSeconds = d;
+                    if (TryReadDouble(value, out d) && d >= 0.2) IntervalSeconds = d;
                     break;
                 case "frames":
                     if (int.TryParse(value, out i) && i >= 1 && i <= 200) Frames = i;
@@ -108,9 +114,15 @@ namespace Reinforcement.Aspirant
                     if (bool.TryParse(value, out b)) AutoScale = b;
                     break;
                 case "maxscale":
-                    if (double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out d) && d > 0) MaxScale = d;
+                    if (TryReadDouble(value, out d) && d > 0) MaxScale = d;
                     break;
             }
+        }
+
+        private static bool TryReadDouble(string value, out double number)
+        {
+            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out number)
+                && !double.IsNaN(number) && !double.IsInfinity(number);
         }
 
         public void Save()
@@ -129,6 +141,7 @@ namespace Reinforcement.Aspirant
                 sb.AppendLine("WallMm=" + WallMm.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("AreaLoadKPa=" + AreaLoadKPa.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("NodeLoadN=" + NodeLoadN.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("FailureScenarioCount=" + FailureScenarioCount);
                 sb.AppendLine("IntervalSeconds=" + IntervalSeconds.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("Frames=" + Frames);
                 sb.AppendLine("AutoScale=" + (AutoScale ? "true" : "false"));
@@ -145,7 +158,9 @@ namespace Reinforcement.Aspirant
         {
             double d = DiameterMm;
             double t = WallMm;
-            double inner = Math.Max(1.0, d - 2 * t);
+            if (!(d > 0 && t > 0 && 2 * t < d) || double.IsInfinity(d))
+                throw new InvalidOperationException("Диаметр и стенка трубы должны удовлетворять условию 0 < 2·WallMm < DiameterMm.");
+            double inner = d - 2 * t;
             area = Math.PI / 4.0 * (d * d - inner * inner);
             double inertia = Math.PI / 64.0 * (Math.Pow(d, 4) - Math.Pow(inner, 4));
             iy = inertia;

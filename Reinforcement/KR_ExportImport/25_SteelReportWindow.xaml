@@ -6,6 +6,12 @@
         WindowStartupLocation="CenterOwner"
         ResizeMode="CanResize"
         FontFamily="Segoe UI">
+    <Window.InputBindings>
+        <KeyBinding Key="Escape" Command="ApplicationCommands.Close"/>
+    </Window.InputBindings>
+    <Window.CommandBindings>
+        <CommandBinding Command="ApplicationCommands.Close" Executed="CloseButton_Click"/>
+    </Window.CommandBindings>
     <Grid Margin="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -99,8 +105,7 @@
             <Button Content="Копировать в буфер" Width="160" Height="30"
                     Margin="0,0,8,0" Click="CopyButton_Click"
                     ToolTip="Таблица ВРС уходит в буфер обмена (TSV — вставляется в Excel)."/>
-            <Button Content="Закрыть" Width="90" Height="30"
-                    IsCancel="True" Click="CloseButton_Click"/>
+            <Button Content="Закрыть" Width="90" Height="30" Click="CloseButton_Click"/>
         </StackPanel>
     </Grid>
 </Window>

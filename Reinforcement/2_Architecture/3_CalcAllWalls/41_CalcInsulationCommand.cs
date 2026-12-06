@@ -1,4 +1,4 @@
-﻿using Autodesk.Revit.Attributes;
+using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using System;
@@ -6,6 +6,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
+using TextBox = System.Windows.Controls.TextBox;
 
 namespace Reinforcement
 {
@@ -30,19 +33,7 @@ namespace Reinforcement
             try
             {
                 RevitAPI.Initialize(commandData);
-                UIDocument uidoc = RevitAPI.UiDocument;
-                if (uidoc == null) throw new InvalidOperationException("Нет активного документа Revit.");
-                var notes = new List<string>();
-                List<ECWall> walls = ExecuteLogic(uidoc.Document, notes, null);
-                List<ElementId> ids = walls.Where(w => w != null && w.ElementId != null)
-                    .Select(w => w.ElementId).ToList();
-                if (ids.Count > 0)
-                {
-                    uidoc.Selection.SetElementIds(ids);
-                    uidoc.ShowElements(ids);
-                }
-                if (notes.Count > 0)
-                    TaskDialog.Show("Расчёт охлаждаемой длины", string.Join(Environment.NewLine, notes.Distinct()));
+                RevitModelessWindow.Show(commandData.Application, session => new InsulationCalculationWindow(session));
                 return Result.Succeeded;
             }
             catch (Exception error)
@@ -52,9 +43,16 @@ namespace Reinforcement
             }
         }
 
-        
 
         public static List<ECWall> ExecuteLogic(Document doc, List<string> diagnostics, string outputPath)
+        {
+            var report = BuildReport(doc, diagnostics);
+            ExcelGroupExporter.Exporter(report.Sheets, "ТеплоизолСтен", outputPath);
+            return report.Walls;
+        }
+
+        internal static (List<ECWall> Walls, List<ExportElementOnSheetExcell> Sheets) BuildReport(
+            Document doc, List<string> diagnostics)
         {
             if (doc == null) throw new ArgumentNullException("doc");
             // The architects hide conflicting walls on this view. Ignore any old selection.
@@ -95,7 +93,7 @@ namespace Reinforcement
             if (allWalls.Count == 0)
                 throw new InvalidOperationException("На подготовленном виде не найдены участки стен с охлаждаемой длиной.");
 
-            ExcelGroupExporter.Exporter(new List<ExportElementOnSheetExcell>
+            var sheets = new List<ExportElementOnSheetExcell>
             {
                 new ExportElementOnSheetExcell
                 {
@@ -105,8 +103,8 @@ namespace Reinforcement
                 {
                     SheetName = "ТеплоИзол", exportStringDoubleDatas = answerInsulation
                 }
-            }, "ТеплоизолСтен", outputPath);
-            return allWalls;
+            };
+            return (allWalls, sheets);
         }
 
         /// <summary>
@@ -413,6 +411,100 @@ namespace Reinforcement
                 if (lengthM > OpeningLineRules.LengthToleranceM)
                     opening.ECLineElements.Add(new ECLineElement(line, opening, lengthM));
             }
+        }
+    }
+
+    internal sealed class InsulationCalculationWindow : Window
+    {
+        private readonly RevitModelessWindow _session;
+        private readonly Button _run;
+        private readonly TextBlock _status;
+        private readonly TextBox _diagnostics;
+
+        internal InsulationCalculationWindow(RevitModelessWindow session)
+        {
+            _session = session;
+            Title = "Расчёт охлаждаемой длины";
+            Width = 500;
+            MinWidth = 390;
+            SizeToContent = SizeToContent.Height;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            ResizeMode = ResizeMode.CanResize;
+
+            var body = new StackPanel { Margin = new Thickness(20) };
+            body.Children.Add(new TextBlock
+            {
+                Text = "Откройте в Revit подготовленный вид и оставьте видимыми стены для расчёта. " +
+                       "Нажмите «Выполнить». Команда выделит учтённые стены и предложит сохранить ведомость Excel.",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            _status = new TextBlock { Margin = new Thickness(0, 14, 0, 0), TextWrapping = TextWrapping.Wrap };
+            body.Children.Add(_status);
+            _diagnostics = new TextBox
+            {
+                IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Visibility = System.Windows.Visibility.Collapsed, MaxHeight = 160, Margin = new Thickness(0, 8, 0, 0),
+            };
+            body.Children.Add(_diagnostics);
+
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 16, 0, 0),
+            };
+            _run = new Button { Content = "Выполнить", MinWidth = 116, Height = 30, IsDefault = true };
+            _run.Click += Run_Click;
+            var close = new Button { Content = "Закрыть", MinWidth = 90, Height = 30, Margin = new Thickness(8, 0, 0, 0) };
+            close.Click += (sender, args) => Close();
+            buttons.Children.Add(_run);
+            buttons.Children.Add(close);
+            body.Children.Add(buttons);
+            Content = body;
+        }
+
+        private void Run_Click(object sender, RoutedEventArgs e)
+        {
+            _session.Run(Calculate, ShowResult, busy =>
+            {
+                _run.IsEnabled = !busy;
+                if (!busy) return;
+                _status.Text = "Ожидание Revit…";
+                _diagnostics.Visibility = System.Windows.Visibility.Collapsed;
+            }, error => _status.Text = error);
+        }
+
+        private static (int WallCount, List<ExportElementOnSheetExcell> Sheets, string Diagnostics) Calculate(UIDocument doc)
+        {
+            var notes = new List<string>();
+            var report = CalcInsulationCommand.BuildReport(doc.Document, notes);
+            foreach (var row in report.Sheets.SelectMany(sheet => sheet.exportStringDoubleDatas).SelectMany(group => group))
+                row.GetCalcData();
+
+            var ids = report.Walls.Where(wall => wall.ElementId != null).Select(wall => wall.ElementId).ToList();
+            if (ids.Count > 0)
+            {
+                doc.Selection.SetElementIds(ids);
+                try { doc.ShowElements(ids); }
+                catch (Exception ex) { notes.Add("Не удалось показать стены на виде. " + ex.Message); }
+            }
+            return (report.Walls.Count, report.Sheets, string.Join(Environment.NewLine, notes.Distinct()));
+        }
+
+        private void ShowResult((int WallCount, List<ExportElementOnSheetExcell> Sheets, string Diagnostics) result)
+        {
+            _status.Text = $"Учтено стен: {result.WallCount}.";
+            _diagnostics.Text = result.Diagnostics;
+            _diagnostics.Visibility = string.IsNullOrEmpty(result.Diagnostics) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+
+            var file = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Сохранить ведомость теплоизоляции",
+                Filter = "Excel (*.xlsx)|*.xlsx", FileName = "ТеплоизолСтен.xlsx",
+            };
+            if (file.ShowDialog(this) != true) return;
+            ExcelGroupExporter.Exporter(result.Sheets, "ТеплоизолСтен", file.FileName);
+            _status.Text += $" Ведомость сохранена в {file.FileName}.";
         }
     }
 

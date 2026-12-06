@@ -39,8 +39,7 @@ namespace Reinforcement
                     return Result.Failed;
                 }
 
-                var window = new SteelCalculationWindow();
-                window.ShowDialog();
+                RevitModelessWindow.Show(commandData.Application, session => new SteelCalculationWindow(session));
 
                 return Result.Succeeded;
             }

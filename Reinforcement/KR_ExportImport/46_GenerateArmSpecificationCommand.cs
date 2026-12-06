@@ -182,4 +182,162 @@ namespace Reinforcement
             }
         }
     }
+
+    /// <summary>Окно привязано к одной модели. Запросы к Revit выполняются по ExternalEvent.</summary>
+    internal sealed class RevitModelessWindow : IExternalEventHandler
+    {
+        private static readonly List<RevitModelessWindow> OpenWindows = new List<RevitModelessWindow>();
+        private static bool _observingDocuments;
+
+        private readonly ExternalEvent _event;
+        private Window _window;
+        private Action<UIDocument> _work;
+        private Action<Exception> _finish;
+        private bool _executing;
+        private bool _closed;
+
+        internal Document Document { get; }
+
+        private RevitModelessWindow(Document document)
+        {
+            Document = document;
+            _event = ExternalEvent.Create(this);
+        }
+
+        internal static TWindow Show<TWindow>(UIApplication application, Func<RevitModelessWindow, TWindow> create)
+            where TWindow : Window
+        {
+            Document document = application.ActiveUIDocument?.Document;
+            if (document == null) throw new InvalidOperationException("Нет активного документа Revit.");
+
+            var existing = OpenWindows.FirstOrDefault(item => item._window is TWindow
+                && item.Document.IsValidObject && item.Document.Equals(document));
+            if (existing != null)
+            {
+                if (existing._window.WindowState == WindowState.Minimized)
+                    existing._window.WindowState = WindowState.Normal;
+                existing._window.Activate();
+                return (TWindow)existing._window;
+            }
+
+            if (!_observingDocuments)
+            {
+                application.Application.DocumentClosed += DocumentClosed;
+                _observingDocuments = true;
+            }
+
+            var session = new RevitModelessWindow(document);
+            try
+            {
+                TWindow window = create(session);
+                session._window = window;
+                window.Title += " — " + document.Title;
+                new WindowInteropHelper(window).Owner = application.MainWindowHandle;
+                window.Closing += (sender, args) => { if (session._executing) args.Cancel = true; };
+                window.Closed += (sender, args) => session.Release();
+                OpenWindows.Add(session);
+                window.Show();
+                return window;
+            }
+            catch
+            {
+                session.Release();
+                throw;
+            }
+        }
+
+        internal void Run<T>(Func<UIDocument, T> work, Action<T> completed, Action<bool> setBusy,
+            Action<string> showError = null)
+        {
+            if (_closed || _finish != null) return;
+
+            T result = default(T);
+            _work = document => result = work(document);
+            _finish = error =>
+            {
+                try
+                {
+                    if (error != null) throw error;
+                    completed(result);
+                }
+                catch (Exception ex)
+                {
+                    AppErrors.LogError(ex);
+                    if (showError != null) showError(ex.Message);
+                    else MessageBox.Show(_window, ex.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                finally
+                {
+                    _finish = null;
+                    setBusy(false);
+                }
+            };
+
+            try
+            {
+                setBusy(true);
+                ExternalEventRequest status = _event.Raise();
+                if (status == ExternalEventRequest.Accepted || status == ExternalEventRequest.Pending) return;
+                throw new InvalidOperationException("Revit занят. Повторите команду.");
+            }
+            catch (Exception ex)
+            {
+                _work = null;
+                _finish?.Invoke(ex);
+            }
+        }
+
+        internal void Run(Action<UIDocument> work, Action completed, Action<bool> setBusy, Action<string> showError = null)
+        {
+            Run(document =>
+            {
+                work(document);
+                return true;
+            }, _ => completed(), setBusy, showError);
+        }
+
+        public void Execute(UIApplication application)
+        {
+            Action<UIDocument> work = _work;
+            _work = null;
+            if (work == null || _closed) return;
+
+            _executing = true;
+            Exception error = null;
+            try
+            {
+                UIDocument active = application.ActiveUIDocument;
+                if (active == null || !Document.IsValidObject || !Document.Equals(active.Document))
+                    throw new InvalidOperationException("Активируйте проект, из которого открыто это окно, и повторите команду.");
+                work(active);
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+            finally
+            {
+                _executing = false;
+            }
+            _window.Dispatcher.BeginInvoke(new Action(() => _finish?.Invoke(error)));
+        }
+
+        public string GetName() => "Обработка запроса окна Reinforcement";
+
+        private void Release()
+        {
+            if (_closed) return;
+            _closed = true;
+            _work = null;
+            _finish = null;
+            OpenWindows.Remove(this);
+            _event.Dispose();
+        }
+
+        private static void DocumentClosed(object sender, DocumentClosedEventArgs args)
+        {
+            foreach (var session in OpenWindows.Where(item => !item.Document.IsValidObject).ToList())
+                session._window.Dispatcher.BeginInvoke(new Action(session._window.Close));
+        }
+    }
 }

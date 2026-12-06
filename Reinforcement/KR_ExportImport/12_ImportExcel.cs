@@ -14,7 +14,7 @@ namespace Reinforcement
     {
         public  void AddManualHeaderRow(ViewSchedule schedule, ExcellLoadData excellLoadData)
         {
-            Document doc = RevitAPI.Document;
+            Document doc = schedule.Document;
 
             if(excellLoadData.ValuesCorrect.Count == 0) {return; }
 
@@ -53,7 +53,8 @@ namespace Reinforcement
                 }
 
                 schedule.Document.Regenerate();
-                tx.Commit();
+                if (tx.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Запись строк спецификации отменена Revit.");
                 
             }
         }

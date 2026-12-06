@@ -1,6 +1,5 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
-using Autodesk.Revit.DB;
 
 namespace Reinforcement.Aspirant
 {
@@ -19,14 +18,14 @@ namespace Reinforcement.Aspirant
     /// <summary>
     /// Перекрытие → пространственная фрактальная решётка:
     /// триангуляция контура, рекурсивное дробление треугольников (1 → 4),
-    /// подъём поверхности, назначение жёсткости по уровню (E / 2^level),
-    /// опоры в узлах, ближайших к опорным точкам, и нагрузки.
+    /// подъём поверхности и маркировка стержней по уровням,
+    /// опоры в ближайших узлах и нагрузки по грузовым площадям.
     /// </summary>
     public static class FractalGridBuilder
     {
         private const double G = 9.80665;
 
-        public static FractalBuildResult Build(List<XYZ> contourMm, List<XYZ> supportsMm,
+        public static FractalBuildResult Build(IList<FVec3> contourMm, IList<FVec3> supportsMm,
                                                AspFractalSettings settings)
         {
             if (contourMm == null || contourMm.Count < 3)
@@ -40,23 +39,37 @@ namespace Reinforcement.Aspirant
             EnsureCounterClockwise(polygon);
 
             double areaMm2 = Math.Abs(SignedArea(polygon));
+            if (!(areaMm2 > 1e-6) || double.IsInfinity(areaMm2))
+                throw new InvalidOperationException("Площадь контура в плане должна быть положительной.");
             result.AreaMm2 = areaMm2;
 
-            // 1. Триангуляция контура (с отсечением ушей).
-            var triangles = Triangulate(polygon);
-            if (triangles.Count == 0)
-            {
-                triangles = FanTriangulation(polygon);
-                result.Warnings.Add("Триангуляция ушами не удалась — применена веерная триангуляция.");
-            }
-
-            // 2. Узлы: вершины контура.
-            var model = new FModel();
-            var nodes = new List<FVec3>();
+            var center = ContourCenter(polygon);
+            double maxR = 0;
             for (int i = 0; i < polygon.Count; i++)
             {
-                var n = model.AddNode(polygon[i].X, polygon[i].Y, 0);
-                nodes.Add(n.Position);
+                double dx = polygon[i].X - center.X;
+                double dy = polygon[i].Y - center.Y;
+                maxR = Math.Max(maxR, Math.Sqrt(dx * dx + dy * dy));
+            }
+
+            // 2. Начальные узлы и треугольники.
+            var model = new FModel();
+            for (int i = 0; i < polygon.Count; i++)
+                model.AddNode(polygon[i].X, polygon[i].Y, 0);
+
+            List<int[]> triangles;
+            if (IsRegularHexagon(polygon, center, maxR))
+            {
+                int centerIndex = model.AddNode(center.X, center.Y, 0).Index;
+                triangles = new List<int[]>(polygon.Count);
+                for (int i = 0; i < polygon.Count; i++)
+                    triangles.Add(new[] { centerIndex, i, (i + 1) % polygon.Count });
+            }
+            else
+            {
+                triangles = Triangulate(polygon);
+                if (triangles.Count != polygon.Count - 2)
+                    throw new InvalidOperationException("Не удалось полностью триангулировать контур плиты.");
             }
 
             // 3. Рекурсивное дробление с общими серединами рёбер.
@@ -67,7 +80,7 @@ namespace Reinforcement.Aspirant
 
             for (int t = 0; t < triangles.Count; t++)
             {
-                AddEdges(triangles[t], 0, edgeLevel, edgeOrder, model);
+                AddEdges(triangles[t], 0, edgeLevel, edgeOrder);
             }
 
             var current = triangles;
@@ -77,9 +90,9 @@ namespace Reinforcement.Aspirant
                 for (int t = 0; t < current.Count; t++)
                 {
                     int a = current[t][0], b = current[t][1], c = current[t][2];
-                    int ab = GetMidpoint(model, midpointCache, a, b);
-                    int bc = GetMidpoint(model, midpointCache, b, c);
-                    int ca = GetMidpoint(model, midpointCache, c, a);
+                    int ab = SplitEdge(model, midpointCache, edgeLevel, edgeOrder, a, b);
+                    int bc = SplitEdge(model, midpointCache, edgeLevel, edgeOrder, b, c);
+                    int ca = SplitEdge(model, midpointCache, edgeLevel, edgeOrder, c, a);
 
                     var t1 = new[] { a, ab, ca };
                     var t2 = new[] { ab, b, bc };
@@ -87,10 +100,10 @@ namespace Reinforcement.Aspirant
                     var t4 = new[] { ab, bc, ca };
                     next.Add(t1); next.Add(t2); next.Add(t3); next.Add(t4);
 
-                    AddEdges(t1, level, edgeLevel, edgeOrder, model);
-                    AddEdges(t2, level, edgeLevel, edgeOrder, model);
-                    AddEdges(t3, level, edgeLevel, edgeOrder, model);
-                    AddEdges(t4, level, edgeLevel, edgeOrder, model);
+                    AddEdges(t1, level, edgeLevel, edgeOrder);
+                    AddEdges(t2, level, edgeLevel, edgeOrder);
+                    AddEdges(t3, level, edgeLevel, edgeOrder);
+                    AddEdges(t4, level, edgeLevel, edgeOrder);
                 }
                 current = next;
             }
@@ -99,27 +112,6 @@ namespace Reinforcement.Aspirant
             result.MaxLevel = depth;
 
             // 4. Подъём поверхности: купол над центром контура.
-            double zBase = 0;
-            for (int i = 0; i < polygon.Count; i++) zBase += polygon[i].Z;
-            zBase /= polygon.Count;
-
-            double cx = 0, cy = 0;
-            for (int i = 0; i < polygon.Count; i++)
-            {
-                cx += polygon[i].X;
-                cy += polygon[i].Y;
-            }
-            cx /= polygon.Count;
-            cy /= polygon.Count;
-
-            double maxR = 0;
-            for (int i = 0; i < polygon.Count; i++)
-            {
-                double dx = polygon[i].X - cx;
-                double dy = polygon[i].Y - cy;
-                double r = Math.Sqrt(dx * dx + dy * dy);
-                if (r > maxR) maxR = r;
-            }
             if (maxR < 1e-6) maxR = 1;
 
             double rise = settings.RiseMm;
@@ -132,14 +124,14 @@ namespace Reinforcement.Aspirant
             for (int i = 0; i < model.Nodes.Count; i++)
             {
                 var node = model.Nodes[i];
-                double dx = node.X - cx;
-                double dy = node.Y - cy;
+                double dx = node.X - center.X;
+                double dy = node.Y - center.Y;
                 double r = Math.Sqrt(dx * dx + dy * dy) / maxR;
                 if (r > 1) r = 1;
-                node.Z = zBase + rise * (1.0 - r * r);
+                node.Z = center.Z + rise * (1.0 - r * r);
             }
 
-            // 5. Стержни: жёсткость уменьшается с уровнем вложенности.
+            // 5. Физические стержни: только конечные рёбра, с наследованием уровня.
             double e0 = settings.E_MPa;
             double g0 = e0 / (2.0 * (1.0 + settings.PoissonRatio));
             double area, iy, iz, j;
@@ -150,15 +142,14 @@ namespace Reinforcement.Aspirant
             for (int i = 0; i < edgeOrder.Count; i++)
             {
                 long key = edgeOrder[i];
-                int level;
-                edgeLevel.TryGetValue(key, out level);
-                int a = (int)(key / 1000000L);
-                int b = (int)(key % 1000000L);
+                if (midpointCache.ContainsKey(key)) continue;
+                int level = edgeLevel[key];
+                int a = (int)(key >> 32);
+                int b = (int)(key & uint.MaxValue);
 
                 var bar = model.AddBar(a, b, level);
-                double factor = Math.Pow(2.0, level);
-                bar.E = e0 / factor;
-                bar.G = g0 / factor;
+                bar.E = e0;
+                bar.G = g0;
                 bar.A = area;
                 bar.Iy = iy;
                 bar.Iz = iz;
@@ -173,26 +164,33 @@ namespace Reinforcement.Aspirant
 
             // 7. Нагрузки: собственный вес + равномерная по площади.
             model.ClearLoads();
-            double totalWeight = 0;
             for (int i = 0; i < model.Bars.Count; i++)
             {
                 var bar = model.Bars[i];
                 double length = (model.Nodes[bar.NodeB].Position - model.Nodes[bar.NodeA].Position).Length;
                 double weight = bar.MassPerMm * length * G;
-                totalWeight += weight;
                 model.Nodes[bar.NodeA].Fz -= weight * 0.5;
                 model.Nodes[bar.NodeB].Fz -= weight * 0.5;
             }
 
-            int freeNodes = 0;
-            for (int i = 0; i < model.Nodes.Count; i++) if (!model.Nodes[i].Fixed) freeNodes++;
-            if (settings.AreaLoadKPa > 0 && freeNodes > 0)
+            double sumArea = 0;
+            for (int i = 0; i < current.Count; i++)
             {
-                double qNmm2 = settings.AreaLoadKPa * 1e-3;
-                double forcePerNode = qNmm2 * areaMm2 / freeNodes;
-                for (int i = 0; i < model.Nodes.Count; i++)
-                    if (!model.Nodes[i].Fixed) model.Nodes[i].Fz -= forcePerNode;
+                var triangle = current[i];
+                var a = model.Nodes[triangle[0]];
+                var b = model.Nodes[triangle[1]];
+                var c = model.Nodes[triangle[2]];
+                double triangleArea = 0.5 * Sign(a.Position, b.Position, c.Position);
+                if (!(triangleArea > 0))
+                    throw new InvalidOperationException("В расчётной сетке найден вырожденный треугольник.");
+                sumArea += triangleArea;
+                double force = settings.AreaLoadKPa * 1e-3 * triangleArea / 3.0;
+                a.Fz -= force;
+                b.Fz -= force;
+                c.Fz -= force;
             }
+            if (Math.Abs(sumArea - areaMm2) > 1e-8 * areaMm2)
+                throw new InvalidOperationException("Площади расчётной сетки и контура не совпадают.");
 
             if (settings.NodeLoadN > 0)
             {
@@ -206,16 +204,16 @@ namespace Reinforcement.Aspirant
 
         private static void AddEdges(int[] triangle, int level,
                                      Dictionary<long, int> edgeLevelCount,
-                                     List<long> order, FModel model)
+                                     List<long> order)
         {
-            AddEdge(triangle[0], triangle[1], level, edgeLevelCount, order, model);
-            AddEdge(triangle[1], triangle[2], level, edgeLevelCount, order, model);
-            AddEdge(triangle[2], triangle[0], level, edgeLevelCount, order, model);
+            AddEdge(triangle[0], triangle[1], level, edgeLevelCount, order);
+            AddEdge(triangle[1], triangle[2], level, edgeLevelCount, order);
+            AddEdge(triangle[2], triangle[0], level, edgeLevelCount, order);
         }
 
         private static void AddEdge(int a, int b, int level,
                                     Dictionary<long, int> edgeLevel,
-                                    List<long> order, FModel model)
+                                    List<long> order)
         {
             if (a == b) return;
             long key = Key(a, b);
@@ -233,24 +231,28 @@ namespace Reinforcement.Aspirant
         {
             int min = Math.Min(a, b);
             int max = Math.Max(a, b);
-            return (long)min * 1000000L + max;
+            return ((long)min << 32) | (uint)max;
         }
 
-        private static int GetMidpoint(FModel model, Dictionary<long, int> cache, int a, int b)
+        private static int SplitEdge(FModel model, Dictionary<long, int> midpoints,
+                                     Dictionary<long, int> levels, List<long> order, int a, int b)
         {
             long key = Key(a, b);
             int index;
-            if (cache.TryGetValue(key, out index)) return index;
+            if (!midpoints.TryGetValue(key, out index))
+            {
+                var mid = (model.Nodes[a].Position + model.Nodes[b].Position) * 0.5;
+                index = model.AddNode(mid.X, mid.Y, mid.Z).Index;
+                midpoints.Add(key, index);
+            }
 
-            FVec3 pa = model.Nodes[a].Position;
-            FVec3 pb = model.Nodes[b].Position;
-            FVec3 mid = (pa + pb) * 0.5;
-            var node = model.AddNode(mid.X, mid.Y, mid.Z);
-            cache[key] = node.Index;
-            return node.Index;
+            int level = levels[key];
+            AddEdge(a, index, level, levels, order);
+            AddEdge(index, b, level, levels, order);
+            return index;
         }
 
-        private static int AssignSupports(FModel model, List<XYZ> supportsMm, List<string> warnings)
+        private static int AssignSupports(FModel model, IList<FVec3> supportsMm, List<string> warnings)
         {
             if (supportsMm == null || supportsMm.Count == 0)
             {
@@ -305,17 +307,16 @@ namespace Reinforcement.Aspirant
 
         // ----------------------------- геометрия -----------------------------
 
-        private static List<FVec3> CleanPolygon(List<XYZ> contourMm)
+        private static List<FVec3> CleanPolygon(IList<FVec3> contourMm)
         {
             var result = new List<FVec3>();
             for (int i = 0; i < contourMm.Count; i++)
             {
-                var p = new FVec3(contourMm[i].X, contourMm[i].Y, contourMm[i].Z);
+                var p = contourMm[i];
                 if (result.Count > 0)
                 {
                     var last = result[result.Count - 1];
-                    if (Math.Abs(last.X - p.X) < 1e-6 && Math.Abs(last.Y - p.Y) < 1e-6 &&
-                        Math.Abs(last.Z - p.Z) < 1e-6)
+                    if (Math.Abs(last.X - p.X) < 1e-6 && Math.Abs(last.Y - p.Y) < 1e-6)
                         continue;
                 }
                 result.Add(p);
@@ -333,18 +334,40 @@ namespace Reinforcement.Aspirant
         private static double SignedArea(List<FVec3> polygon)
         {
             double sum = 0;
-            for (int i = 0; i < polygon.Count; i++)
-            {
-                var a = polygon[i];
-                var b = polygon[(i + 1) % polygon.Count];
-                sum += a.X * b.Y - b.X * a.Y;
-            }
+            var origin = polygon[0];
+            for (int i = 1; i < polygon.Count - 1; i++)
+                sum += Sign(origin, polygon[i], polygon[i + 1]);
             return sum * 0.5;
         }
 
         private static void EnsureCounterClockwise(List<FVec3> polygon)
         {
             if (SignedArea(polygon) < 0) polygon.Reverse();
+        }
+
+        private static FVec3 ContourCenter(List<FVec3> polygon)
+        {
+            var sum = FVec3.Zero;
+            foreach (var point in polygon) sum += point;
+            return new FVec3(sum.X / polygon.Count, sum.Y / polygon.Count, sum.Z / polygon.Count);
+        }
+
+        private static bool IsRegularHexagon(List<FVec3> polygon, FVec3 center, double radius)
+        {
+            if (polygon.Count != 6) return false;
+
+            // Допуск учитывает погрешность координат, сохраняя исходный контур плиты.
+            double tolerance = Math.Min(1.0, radius * 1e-4);
+            double sin60 = Math.Sqrt(3.0) * 0.5;
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                var current = polygon[i] - center;
+                var next = polygon[(i + 1) % polygon.Count] - center;
+                double dx = 0.5 * current.X - sin60 * current.Y - next.X;
+                double dy = sin60 * current.X + 0.5 * current.Y - next.Y;
+                if (dx * dx + dy * dy > tolerance * tolerance) return false;
+            }
+            return true;
         }
 
         private static List<int[]> Triangulate(List<FVec3> polygon)
@@ -387,15 +410,6 @@ namespace Reinforcement.Aspirant
             if (indices.Count == 3)
                 result.Add(new[] { indices[0], indices[1], indices[2] });
 
-            return result;
-        }
-
-        private static List<int[]> FanTriangulation(List<FVec3> polygon)
-        {
-            var result = new List<int[]>();
-            if (polygon.Count < 3) return result;
-            for (int i = 1; i < polygon.Count - 1; i++)
-                result.Add(new[] { 0, i, i + 1 });
             return result;
         }
 

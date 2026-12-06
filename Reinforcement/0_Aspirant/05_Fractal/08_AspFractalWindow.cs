@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -23,12 +23,12 @@ namespace Reinforcement.Aspirant
             _onStop = onStop;
             Title = "Фрактальная схема — расчёт";
             Width = 580;
-            Height = 230;
+            Height = 420;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            ResizeMode = ResizeMode.CanMinimize;
+            ResizeMode = ResizeMode.CanResize;
             Background = Brushes.White;
 
-            var panel = new StackPanel { Margin = new Thickness(16) };
+            var panel = new DockPanel { Margin = new Thickness(16) };
             var title = new TextBlock
             {
                 Text = "Фрактальная пространственная схема",
@@ -64,11 +64,21 @@ namespace Reinforcement.Aspirant
             };
             stop.Click += delegate { RequestStop(); };
 
+            DockPanel.SetDock(title, Dock.Top);
+            DockPanel.SetDock(_status, Dock.Top);
+            DockPanel.SetDock(_bar, Dock.Bottom);
+            DockPanel.SetDock(stop, Dock.Bottom);
             panel.Children.Add(title);
             panel.Children.Add(_status);
-            panel.Children.Add(_detail);
-            panel.Children.Add(_bar);
+
+
             panel.Children.Add(stop);
+            panel.Children.Add(_bar);
+            panel.Children.Add(new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = _detail
+            });
             Content = panel;
 
             Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
@@ -149,3 +159,4 @@ namespace Reinforcement.Aspirant
         }
     }
 }
+

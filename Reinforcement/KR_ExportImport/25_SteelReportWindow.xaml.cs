@@ -28,11 +28,11 @@ namespace Reinforcement
 
         public SteelReportWindow(SteelConsumptionCalculator.CalcResult result)
         {
+            _initializing = true;
             InitializeComponent();
 
             _result = result ?? new SteelConsumptionCalculator.CalcResult();
 
-            _initializing = true;
             SplitByKindCheckBox.IsChecked = EArmElementConstants.SplitByKind;
             _initializing = false;
 
@@ -50,6 +50,8 @@ namespace Reinforcement
             {
                 if (_result.HasData)
                 {
+                    foreach (ECArmElement element in _result.Elements)
+                        element.SplitByKind = SplitByKindCheckBox.IsChecked == true;
                     SteelConsumptionCalculator.Refresh(_result);
                 }
 

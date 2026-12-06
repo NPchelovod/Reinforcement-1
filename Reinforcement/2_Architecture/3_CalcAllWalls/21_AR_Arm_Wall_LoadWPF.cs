@@ -1,6 +1,7 @@
 ﻿using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
+using System;
 
 
 namespace Reinforcement
@@ -12,14 +13,19 @@ namespace Reinforcement
         {
 
            
-            RevitAPI.Initialize(commandData);
-            UIDocument uidoc = RevitAPI.UiDocument;
-            if (uidoc == null) return Result.Succeeded;
-            Document doc = uidoc.Document;
-            var viewModel = new CalculateArmWalls(doc);
-
-            viewModel.ShowDialog();
-            return Result.Succeeded;
+            try
+            {
+                RevitAPI.Initialize(commandData);
+                RevitModelessWindow.Show(commandData.Application,
+                    session => new CalculateArmWalls(session.Document, session));
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                message = ex.Message;
+                return Result.Failed;
+            }
 
         }
     }
