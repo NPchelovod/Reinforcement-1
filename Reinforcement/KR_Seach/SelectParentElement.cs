@@ -177,10 +177,13 @@ namespace Reinforcement
         public bool CurrentSheetOnly;
 
         /// <summary>
-        /// true — семейство и тип сравнивать по префиксу: «Кубик_Перекрытие»
+        /// true — имя семейства сравнивать по префиксу: «Кубик_Перекрытие»
         /// найдёт «Кубик_Перекрытие_А», «Кубик_Перекрытие_Б» и т. п.
         /// </summary>
         public bool NameStartsWith;
+
+        /// <summary>true — имя типа (типоразмера) сравнивать по префиксу.</summary>
+        public bool TypeNameStartsWith;
 
         /// <summary>Вернуть текущее выделение как результат (для строк спецификаций).</summary>
         public bool FromSelectionOnly;
@@ -416,7 +419,7 @@ namespace Reinforcement
                         continue;
 
                     if (!string.IsNullOrEmpty(typeQuery) &&
-                        !NameMatches(SafeTrim(sym.Name), typeQuery, req.NameStartsWith))
+                        !NameMatches(SafeTrim(sym.Name), typeQuery, req.TypeNameStartsWith))
                         continue;
 
                     targetSymbolIds.Add(sym.Id);
@@ -496,7 +499,7 @@ namespace Reinforcement
                 header += $" | семейство «{familyLabel}»"
                           + (req.NameStartsWith ? " (по префиксу)" : "");
             if (!string.IsNullOrEmpty(typeQuery))
-                header += $" [{typeLabel}]";
+                header += $" [{typeLabel}]" + (req.TypeNameStartsWith ? " (по префиксу)" : "");
 
             result.Ids = matched;
             result.Buckets = CollectBuckets(doc, matched);
@@ -667,6 +670,7 @@ namespace Reinforcement
         private System.Windows.Controls.TextBox _txtFamily;
         private System.Windows.Controls.TextBox _txtType;
         private CheckBox _chkNamePrefix;
+        private CheckBox _chkTypePrefix;
         private CheckBox _chkCurrentView;
         private CheckBox _chkCurrentSheet;
         private System.Windows.Controls.TextBox _txtSection;
@@ -736,14 +740,27 @@ namespace Reinforcement
 
             _chkNamePrefix = new CheckBox
             {
-                Content = "Совпадение по префиксу: «Кубик_Перекрытие» найдёт «Кубик_Перекрытие_А», «Кубик_Перекрытие_Б»…",
-                Margin = new Thickness(4, 4, 4, 2),
-                ToolTip = "Снято — имя семейства и типа должно совпасть точно."
+                Content = "Семейство по префиксу",
+                Margin = new Thickness(4, 4, 12, 2),
+                ToolTip = "«Кубик_Перекрытие» найдёт «Кубик_Перекрытие_А», «Кубик_Перекрытие_Б»… " +
+                          "Снято — имя семейства должно совпасть точно."
             };
             System.Windows.Controls.Grid.SetRow(_chkNamePrefix, 1);
             System.Windows.Controls.Grid.SetColumn(_chkNamePrefix, 0);
-            System.Windows.Controls.Grid.SetColumnSpan(_chkNamePrefix, 4);
+            System.Windows.Controls.Grid.SetColumnSpan(_chkNamePrefix, 2);
             fgrid.Children.Add(_chkNamePrefix);
+
+            _chkTypePrefix = new CheckBox
+            {
+                Content = "Тип по префиксу",
+                Margin = new Thickness(4, 4, 4, 2),
+                ToolTip = "Тип «А500C» найдёт «А500C_1», «А500C_2»… " +
+                          "Снято — имя типа должно совпасть точно."
+            };
+            System.Windows.Controls.Grid.SetRow(_chkTypePrefix, 1);
+            System.Windows.Controls.Grid.SetColumn(_chkTypePrefix, 2);
+            System.Windows.Controls.Grid.SetColumnSpan(_chkTypePrefix, 2);
+            fgrid.Children.Add(_chkTypePrefix);
 
             familyPanel.Content = fgrid;
             System.Windows.Controls.Grid.SetRow(familyPanel, 0);
@@ -877,7 +894,7 @@ namespace Reinforcement
             };
             _chkTakeParamsFromSelection = new CheckBox
             {
-                Content = "Взять параметры для поиска из выделенного (находим аналоги)",
+                Content = "Взять параметры для поиска из выделенного",
                 Margin = new Thickness(0, 2, 0, 2)
             };
 
@@ -1125,6 +1142,7 @@ namespace Reinforcement
                 CurrentViewOnly = _chkCurrentView.IsChecked == true,
                 CurrentSheetOnly = _chkCurrentSheet.IsChecked == true,
                 NameStartsWith = _chkNamePrefix.IsChecked == true,
+                TypeNameStartsWith = _chkTypePrefix.IsChecked == true,
                 TakeParamsFromSelection = takeParams
             };
             _session.RunSearch(req);

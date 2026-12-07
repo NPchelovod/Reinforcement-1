@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 
 namespace Reinforcement
 {
@@ -9,6 +9,8 @@ namespace Reinforcement
     public static class RoundOpeningsSettings
     {
         // ===== Округление координат =====
+        /// <summary>Округлять координаты X/Y/Z. Если false — кубик только доворачивается.</summary>
+        public static bool RoundCoordinates = true;
         public static double CoordinateStepMm = 5.0;
 
         // ===== Округление ширины/длины кубика (как в CreateCubesAtIntersections) =====

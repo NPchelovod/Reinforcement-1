@@ -1,4 +1,4 @@
-﻿using Autodesk.Revit.DB;
+using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.Attributes;
 using System.Collections.Generic;
@@ -128,27 +128,35 @@ namespace Reinforcement
 
                 var results = new List<string>();
                 int movedCount = 0;
+                int rotatedCount = 0;
 
                 foreach (Element element in selectedCubes)
                 {
                     if (element is FamilyInstance cube && cube.Location is LocationPoint location)
                     {
-                        XYZ currentPosition = location.Point;                      
+                        XYZ currentPosition = location.Point;
 
-                        // Вычисляем смещение
-                        XYZ offset = currentPosition - internalOrigin;
+                        // Округление координат можно отключить: тогда кубик остаётся на месте,
+                        // но по-прежнему доворачивается и (при повороте на 90°) меняет местами
+                        // длину и ширину, чтобы габариты по X/Y не изменились.
+                        XYZ newPosition = currentPosition;
+                        if (RoundOpeningsSettings.RoundCoordinates)
+                        {
+                            // Вычисляем смещение
+                            XYZ offset = currentPosition - internalOrigin;
 
-                        // Округляем компоненты
-                        double roundedX = xSnapper.Snap(offset.X);
-                        double roundedY = ySnapper.Snap(offset.Y);
-                        double roundedZ = zSnapper.Snap(offset.Z);
+                            // Округляем компоненты
+                            double roundedX = xSnapper.Snap(offset.X);
+                            double roundedY = ySnapper.Snap(offset.Y);
+                            double roundedZ = zSnapper.Snap(offset.Z);
 
-                        // Новая позиция
-                        XYZ newPosition = new XYZ(
-                            internalOrigin.X + roundedX,
-                            internalOrigin.Y + roundedY,
-                            internalOrigin.Z + roundedZ
-                        );
+                            // Новая позиция
+                            newPosition = new XYZ(
+                                internalOrigin.X + roundedX,
+                                internalOrigin.Y + roundedY,
+                                internalOrigin.Z + roundedZ
+                            );
+                        }
 
                         // Перемещаем при изменении позиции
                         if (!currentPosition.IsAlmostEqualTo(newPosition))
@@ -163,44 +171,50 @@ namespace Reinforcement
                             );
                             results.Add($"ID {cube.Id}: {distanceInMm:0.00} мм");
                         }
-                        // Поворачиваем элемент для Ведомости отверстий КР
-                        if (cube.FacingOrientation.IsAlmostEqualTo(XYZ.BasisX) || cube.FacingOrientation.IsAlmostEqualTo(-XYZ.BasisX))
+                        // ===== Ориентация кубика =====
+                        // Требование: длина — по вертикали плана (ось Y), ширина — по горизонтали (ось X).
+                        // FacingOrientation — это локальная ось Y (длина), поэтому цель — +Y.
+                        XYZ facing = cube.FacingOrientation;
+                        double angle = 0;
+                        if (facing.IsAlmostEqualTo(XYZ.BasisX)) angle = Math.PI / 2;        // +X → +Y
+                        else if (facing.IsAlmostEqualTo(-XYZ.BasisX)) angle = -Math.PI / 2; // -X → +Y
+                        else if (facing.IsAlmostEqualTo(-XYZ.BasisY)) angle = Math.PI;      // -Y → +Y
+
+                        bool swapSizes = Math.Abs(Math.Abs(angle) - Math.PI / 2) < 1e-9;
+
+                        var pW = cube.LookupParameter(RoundOpeningsSettings.WidthParamName);
+                        var pL = cube.LookupParameter(RoundOpeningsSettings.LengthParamName);
+                        if (pW != null && pL != null && !pW.IsReadOnly && !pL.IsReadOnly)
+                        {
+                            double wNow = pW.AsDouble();
+                            double lNow = pL.AsDouble();
+
+                            // После поворота на 90° ширина встанет по X, длина — по Y.
+                            // Чтобы габариты по X/Y остались прежними, значения длины и ширины
+                            // меняем местами: ширина (X) берёт прежнюю длину, длина (Y) — прежнюю ширину.
+                            double targetWidth = swapSizes ? lNow : wNow;
+                            double targetLength = swapSizes ? wNow : lNow;
+
+                            double wNew = ApplySize(targetWidth, minWidthFeet,
+                                RoundOpeningsSettings.SkipIfSmallerThanMin, widthAllowed, widthStepSnapper);
+                            double lNew = ApplySize(targetLength, minLengthFeet,
+                                RoundOpeningsSettings.SkipIfSmallerThanMin, lengthAllowed, lengthStepSnapper);
+
+                            // Если ApplySize вернул -1 (skip) — оставляем размер как был
+                            if (wNew >= 0 && lNew >= 0)
+                            {
+                                if (Math.Abs(wNew - wNow) > 1e-9) pW.Set(wNew);
+                                if (Math.Abs(lNew - lNow) > 1e-9) pL.Set(lNew);
+                            }
+                        }
+
+                        if (Math.Abs(angle) > 1e-9)
                         {
                             // Ось — через ЦЕЛЕВУЮ позицию: MoveElement ещё не применился,
                             // location.Point вернёт старую точку, и поворот уведёт кубик с целевой позиции.
                             Line axis = Line.CreateUnbound(newPosition, XYZ.BasisZ);
-                            ElementTransformUtils.RotateElement(doc, cube.Id, axis, Math.PI / 2);
-
-                            var pW = cube.LookupParameter(RoundOpeningsSettings.WidthParamName);
-                            var pL = cube.LookupParameter(RoundOpeningsSettings.LengthParamName);
-                            if (pW != null && pL != null && !pW.IsReadOnly && !pL.IsReadOnly)
-                            {
-                                double wNow = pW.AsDouble();
-                                double lNow = pL.AsDouble();
-
-                                double wNew = ApplySize(wNow, minWidthFeet,
-                                    RoundOpeningsSettings.SkipIfSmallerThanMin, widthAllowed, widthStepSnapper);
-                                double lNew = ApplySize(lNow, minLengthFeet,
-                                    RoundOpeningsSettings.SkipIfSmallerThanMin, lengthAllowed, lengthStepSnapper);
-
-                                // Если ApplySize вернул -1 (skip) — оставляем размер как был
-                                if (wNew < 0 || lNew < 0)
-                                {
-                                    // Одно из измерений меньше минимума и включён SkipIfSmallerThanMin —
-                                    // ничего не меняем у этого кубика
-                                }
-                                else
-                                {
-                                    if (Math.Abs(wNew - wNow) > 1e-9) pW.Set(wNew);
-                                    if (Math.Abs(lNew - lNow) > 1e-9) pL.Set(lNew);
-                                }
-                            }
-                        }
-
-                        if (cube.FacingOrientation.IsAlmostEqualTo(-XYZ.BasisY))
-                        {
-                            Line axis = Line.CreateUnbound(newPosition, XYZ.BasisZ);
-                            ElementTransformUtils.RotateElement(doc, cube.Id, axis, Math.PI);
+                            ElementTransformUtils.RotateElement(doc, cube.Id, axis, angle);
+                            rotatedCount++;
                         }
 
                     }
@@ -209,10 +223,19 @@ namespace Reinforcement
                 trans.Commit();
 
                 // Результаты
-                if (movedCount > 0)
-                    TaskDialog.Show("Успех", $"Перемещено {movedCount} объектов:\n" + string.Join("\n", results));
+                if (movedCount > 0 || rotatedCount > 0)
+                {
+                    var summary = new List<string>();
+                    if (movedCount > 0) summary.Add($"Перемещено: {movedCount}");
+                    if (rotatedCount > 0) summary.Add($"Повёрнуто: {rotatedCount}");
+
+                    TaskDialog.Show("Готово",
+                        string.Join(". ", summary) + "\n" + string.Join("\n", results));
+                }
                 else
-                    TaskDialog.Show("Информация", "Выбранные элементы не требуют перемещения");
+                {
+                    TaskDialog.Show("Информация", "Выбранные элементы не требуют перемещения или поворота");
+                }
             }
 
             return Result.Succeeded;

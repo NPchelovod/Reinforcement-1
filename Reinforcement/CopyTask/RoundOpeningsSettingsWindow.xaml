@@ -1,4 +1,4 @@
-﻿<Window x:Class="Reinforcement.RoundOpeningsSettingsWindow"
+<Window x:Class="Reinforcement.RoundOpeningsSettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Округление отверстий в перекрытиях"
@@ -50,11 +50,15 @@
             <!-- ===== Округление координат ===== -->
             <GroupBox Header="Округление координат (X / Y / Z)" Margin="0,0,0,10">
                 <StackPanel Margin="5">
+                    <CheckBox x:Name="RoundCoordinatesCheckBox"
+                              Content="Округлять координаты кубиков (X / Y / Z)"/>
                     <DockPanel Margin="0,5">
-                        <TextBlock Text="Шаг округления координат, мм:" Width="240" VerticalAlignment="Center"/>
-                        <TextBox x:Name="CoordStepTextBox" VerticalAlignment="Center"/>
+                        <TextBlock Text="Шаг округления координат, мм:" Width="240" VerticalAlignment="Center"
+                                   IsEnabled="{Binding IsChecked, ElementName=RoundCoordinatesCheckBox}"/>
+                        <TextBox x:Name="CoordStepTextBox" VerticalAlignment="Center"
+                                 IsEnabled="{Binding IsChecked, ElementName=RoundCoordinatesCheckBox}"/>
                     </DockPanel>
-                    <TextBlock Text="Округление выполняется от внутреннего начала координат (Internal Origin)."
+                    <TextBlock Text="Если снято — координаты не меняются: кубик только доворачивается (длина вверх по плану, ширина по X), при необходимости длина и ширина меняются местами, размеры по X/Y остаются прежними."
                                FontSize="10" FontStyle="Italic"
                                Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
                 </StackPanel>

@@ -302,11 +302,19 @@ namespace Reinforcement
                 // Наши спецификации называются с номера: «21_АРМ_Дж1_Каркасы», «21_Пм1_4. Гнутые».
                 if (!char.IsDigit(name[0])) continue;
 
-                // Марку сначала ищем в теле (Revit пишет её в шапке группы: «Дж1», «Дж4*»),
-                // потом в имени — так «Дж4» и «Дж4*» не путаются.
-                string mark = MatchMarkFromBody(view, marks)
-                              ?? ArmScheduleNames.MatchMarkByName(name, marks)
-                              ?? ArmScheduleNames.MarkFromLegacyName(name);
+                // Марка по имени — это дёшево. Тело спецификации (дорогое чтение
+                // GetTableData/GetCellText) читаем ТОЛЬКО когда имя неоднозначно:
+                // «Дж4» и «Дж4*» — одна марка является префиксом другой.
+                string mark = ArmScheduleNames.MatchMarkByName(name, marks);
+                if (string.IsNullOrEmpty(mark))
+                {
+                    // В имени марки нет — как раньше, по строгому шаблону.
+                    mark = ArmScheduleNames.MarkFromLegacyName(name);
+                }
+                else if (IsAmbiguousMark(mark, marks))
+                {
+                    mark = MatchMarkFromBody(view, marks) ?? mark;
+                }
                 if (string.IsNullOrEmpty(mark)) continue;
 
                 EArmSpecGroup group = ArmScheduleNames.GroupFromScheduleName(name);
@@ -349,6 +357,23 @@ namespace Reinforcement
         }
 
         /// <summary>
+        /// Марка неоднозначна, если другая марка начинается с неё же: «Дж4» и «Дж4*».
+        /// Только в этом случае читаем тело спецификации (это заметно дороже имени).
+        /// </summary>
+        private static bool IsAmbiguousMark(string mark, IEnumerable<string> marks)
+        {
+            if (string.IsNullOrEmpty(mark) || marks == null) return false;
+
+            foreach (string other in marks)
+            {
+                if (string.IsNullOrEmpty(other)) continue;
+                if (string.Equals(other, mark, StringComparison.OrdinalIgnoreCase)) continue;
+                if (other.StartsWith(mark, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Марка из тела спецификации: в шапке группы Revit пишет «Дж1» / «Дж4*».
         /// Надёжнее имени «21_АРМ_Дж4__Каркасы», где марок может быть несколько.
         /// </summary>
@@ -368,8 +393,9 @@ namespace Reinforcement
             }
             if (body == null) return null;
 
-            int rows = Math.Min(body.NumberOfRows, 12);
-            int columns = body.NumberOfColumns;
+            // Шапка группы — в первых строках тела; больше читать не нужно.
+            int rows = Math.Min(body.NumberOfRows, 6);
+            int columns = Math.Min(body.NumberOfColumns, 10);
 
             for (int r = 0; r < rows; r++)
             {

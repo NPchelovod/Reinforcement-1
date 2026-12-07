@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -19,6 +19,7 @@ namespace Reinforcement
 
         private void LoadFromSettings()
         {
+            RoundCoordinatesCheckBox.IsChecked = RoundOpeningsSettings.RoundCoordinates;
             CoordStepTextBox.Text = RoundOpeningsSettings.CoordinateStepMm.ToString(CultureInfo.InvariantCulture);
             RoundCubeSizesCheckBox.IsChecked = RoundOpeningsSettings.RoundCubeSizes;
             CubeSizeStepTextBox.Text = RoundOpeningsSettings.CubeSizeStepMm.ToString(CultureInfo.InvariantCulture);
@@ -59,7 +60,10 @@ namespace Reinforcement
                 RoundOpeningsSettings.LengthParamName = lenParam;
                 RoundOpeningsSettings.WidthParamName = wParam;
 
-                RoundOpeningsSettings.CoordinateStepMm = ParsePositive(CoordStepTextBox.Text, "Шаг округления координат");
+                RoundOpeningsSettings.RoundCoordinates = RoundCoordinatesCheckBox.IsChecked == true;
+                if (RoundOpeningsSettings.RoundCoordinates)
+                    RoundOpeningsSettings.CoordinateStepMm = ParsePositive(CoordStepTextBox.Text, "Шаг округления координат");
+
                 RoundOpeningsSettings.RoundCubeSizes = RoundCubeSizesCheckBox.IsChecked == true;
                 RoundOpeningsSettings.CubeSizeStepMm = ParsePositive(CubeSizeStepTextBox.Text, "Шаг округления размеров");
                 RoundOpeningsSettings.MinWidthMm = ParsePositive(MinWidthTextBox.Text, "Мин. ширина");
