@@ -282,6 +282,17 @@ namespace Reinforcement
     /// </summary>
     public class ArmSpecSettings
     {
+        /// <summary>
+        /// «Если есть спецификации, собирать со спецификации» (галочка на вкладке «Настройки»).
+        /// <para>
+        /// true  — если в проекте есть оформленные спецификации Revit для выбранных марок,
+        ///         строки берутся из них (позиции, обозначения, порядок и масса как в Revit);
+        /// false — спецификация всегда считается по параметрам деталей, как будто
+        ///         оформленных спецификаций в проекте нет.
+        /// </para>
+        /// </summary>
+        public bool UsePublishedSpecs { get; set; } = true;
+
         /// <summary>Брать только элементы с «• Учет в спецификации» = Да.</summary>
         public bool OnlyIncluded { get; set; } = true;
 
@@ -298,6 +309,7 @@ namespace Reinforcement
         {
             return new ArmSpecSettings
             {
+                UsePublishedSpecs = UsePublishedSpecs,
                 OnlyIncluded = OnlyIncluded,
                 UseConstructionCount = UseConstructionCount,
                 DesignationSuffix = DesignationSuffix,

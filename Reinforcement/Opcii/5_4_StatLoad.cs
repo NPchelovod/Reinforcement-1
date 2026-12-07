@@ -1,5 +1,7 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
+using System.Data;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -296,6 +298,570 @@ namespace Reinforcement
                 DatesUsers[dateTime] = hu;
             }
             hu.Add(userName);
+        }
+    }
+
+    // ============================================================================
+    //  ВЕРСИИ ПЛАГИНА ПО ПОЛЬЗОВАТЕЛЯМ («даты плагина»)
+    //
+    //  В каждом файле статистики (User_MACHINE.json) лежит строка VersionName:
+    //      «Плагин от: 4 дек 2026, 16:27, ПК_KVinogradov_KVINOGRADOV»
+    //  и точная дата PluginDate. По ним видно, кто работает на старой версии
+    //  плагина, а кто на самой свежей.
+    //
+    //  Работает и со старыми файлами: если PluginDate нет, дата разбирается
+    //  из строки VersionName.
+    // ============================================================================
+
+    /// <summary>Одна запись файла статистики (пользователь + ПК) с версией плагина.</summary>
+    public class PluginVersionRow
+    {
+        public string UserName { get; set; } = "";
+        public string Machine { get; set; } = "";
+        /// <summary>Строка версии ровно как в JSON: «Плагин от: 4 дек 2026, 16:27, ПК_…».</summary>
+        public string VersionText { get; set; } = "";
+
+        /// <summary>Дата сборки плагина. DateTime.MinValue — версия неизвестна.</summary>
+        public DateTime PluginDate { get; set; }
+
+        /// <summary>Последний день работы по этому файлу статистики.</summary>
+        public DateTime LastActivity { get; set; }
+
+        public int Clicks { get; set; }
+        public int Files { get; set; }
+        public int Days { get; set; }
+
+        public bool HasPluginDate
+        {
+            get { return PluginDate != DateTime.MinValue; }
+        }
+    }
+
+    /// <summary>Готовый отчёт о версиях плагина: строки + «эталонная» свежая версия.</summary>
+    public class PluginVersionsReport
+    {
+        public List<PluginVersionRow> Rows { get; } = new List<PluginVersionRow>();
+
+        /// <summary>Строка по исходному StatElement — чтобы подписать пользователей в других отчётах.</summary>
+        public Dictionary<StatElement, PluginVersionRow> RowsByStat { get; }
+            = new Dictionary<StatElement, PluginVersionRow>();
+
+        /// <summary>Самая свежая дата плагина среди загруженных файлов (и моей версии).</summary>
+        public DateTime Freshest { get; set; }
+
+        /// <summary>Дата плагина, которая запущена у меня сейчас.</summary>
+        public DateTime LocalPluginDate { get; set; }
+
+        public int Outdated { get; set; }
+        public int Unknown { get; set; }
+
+        public int Actual
+        {
+            get { return Rows.Count - Outdated - Unknown; }
+        }
+
+        /// <summary>У других пользователей есть версия новее моей — пора обновляться.</summary>
+        public bool HasNewerThanLocal
+        {
+            get
+            {
+                return Freshest != DateTime.MinValue &&
+                       LocalPluginDate != DateTime.MinValue &&
+                       PluginVersions.TrimToMinute(Freshest) > PluginVersions.TrimToMinute(LocalPluginDate);
+            }
+        }
+
+        public string FreshestText
+        {
+            get { return PluginVersions.FormatPluginDate(Freshest); }
+        }
+    }
+
+    public static class PluginVersions
+    {
+        /// <summary>Как начинается строка версии в JSON.</summary>
+        public const string VersionPrefix = "Плагин от:";
+
+        /// <summary>Разделитель перед именем ПК в строке версии.</summary>
+        public const string MachinePrefix = ", ПК_";
+
+        private static readonly CultureInfo Ru = CreateRuCulture();
+
+        private static CultureInfo CreateRuCulture()
+        {
+            try { return CultureInfo.GetCultureInfo("ru-RU"); }
+            catch { return CultureInfo.CurrentCulture; }
+        }
+
+        // ========================================================================
+        //  РАЗБОР СТРОКИ ВЕРСИИ
+        // ========================================================================
+
+        /// <summary>Имя ПК из строки версии: «…, ПК_KVinogradov_KVINOGRADOV» → «KVinogradov_KVINOGRADOV».</summary>
+        public static string ParseMachine(string versionText)
+        {
+            if (string.IsNullOrEmpty(versionText)) return "";
+            int i = versionText.LastIndexOf(MachinePrefix, StringComparison.OrdinalIgnoreCase);
+            if (i < 0)
+            {
+                i = versionText.LastIndexOf(", ", StringComparison.OrdinalIgnoreCase);
+                if (i < 0) return "";
+                return versionText.Substring(i + 2).Trim();
+            }
+            return versionText.Substring(i + MachinePrefix.Length).Trim();
+        }
+
+        /// <summary>Дата-часть строки версии: «4 дек 2026, 16:27».</summary>
+        public static string ParseVersionDateText(string versionText)
+        {
+            if (string.IsNullOrEmpty(versionText)) return "";
+
+            string s = versionText.Trim();
+            if (s.StartsWith(VersionPrefix, StringComparison.OrdinalIgnoreCase))
+                s = s.Substring(VersionPrefix.Length);
+
+            int i = s.IndexOf(MachinePrefix, StringComparison.OrdinalIgnoreCase);
+            if (i > 0) s = s.Substring(0, i);
+
+            return s.Trim().TrimEnd(',', ' ').Trim();
+        }
+
+        /// <summary>
+        /// Разбирает дату сборки плагина из строки версии.
+        /// Написание месяца зависит и от культуры машины («дек» / «Dec»), и от версии
+        /// .NET (в .NET Framework — «дек», в .NET Core/ICU — «дек.»), поэтому сначала
+        /// пробуем обычные форматы, а потом сопоставляем месяц по таблице названий.
+        /// </summary>
+        public static DateTime ParsePluginDate(string versionText)
+        {
+            string s = ParseVersionDateText(versionText);
+            if (string.IsNullOrEmpty(s)) return DateTime.MinValue;
+
+            string[] formats =
+            {
+                "d MMM yyyy, HH:mm", "dd MMM yyyy, HH:mm",
+                "d MMMM yyyy, HH:mm", "dd MMMM yyyy, HH:mm",
+                "d MMM yyyy HH:mm", "dd MMM yyyy HH:mm",
+                "dd.MM.yyyy HH:mm", "dd.MM.yyyy, HH:mm",
+                "yyyy-MM-dd HH:mm"
+            };
+
+            CultureInfo[] cultures =
+            {
+                Ru,
+                CultureInfo.CurrentCulture,
+                CultureInfo.InvariantCulture
+            };
+
+            foreach (CultureInfo culture in cultures)
+            {
+                foreach (string format in formats)
+                {
+                    DateTime parsed;
+                    if (DateTime.TryParseExact(s, format, culture, DateTimeStyles.None, out parsed))
+                        return parsed;
+                }
+            }
+
+            // Ручной разбор — не зависит от данных культуры конкретной версии .NET.
+            DateTime manual;
+            if (TryParseByMonthName(s, out manual)) return manual;
+
+            DateTime relaxed;
+            if (DateTime.TryParse(s, Ru, DateTimeStyles.None, out relaxed)) return relaxed;
+            if (DateTime.TryParse(s, CultureInfo.CurrentCulture, DateTimeStyles.None, out relaxed)) return relaxed;
+
+            return DateTime.MinValue;
+        }
+
+        /// <summary>Разбор строки вида «4 дек 2026, 16:27» по таблице названий месяцев.</summary>
+        private static bool TryParseByMonthName(string text, out DateTime result)
+        {
+            result = DateTime.MinValue;
+
+            string[] parts = text.Replace(',', ' ')
+                                 .Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 4) return false;
+
+            int day, year, month, hour, minute;
+            if (!int.TryParse(parts[0], out day)) return false;
+            if (!int.TryParse(parts[2], out year)) return false;
+            if (!MonthTokens.TryGetValue(NormalizeMonth(parts[1]), out month)) return false;
+
+            string[] time = parts[3].Split(':');
+            if (time.Length < 2) return false;
+            if (!int.TryParse(time[0], out hour)) return false;
+            if (!int.TryParse(time[1], out minute)) return false;
+
+            if (day < 1 || day > 31 || month < 1 || month > 12) return false;
+            if (year < 1900 || year > 2200 || hour < 0 || hour > 23 || minute < 0 || minute > 59) return false;
+
+            try
+            {
+                result = new DateTime(year, month, day, hour, minute, 0);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Названия месяцев (12→1) без точек и в нижнем регистре: «дек», «дек.» → «дек».</summary>
+        private static readonly Dictionary<string, int> MonthTokens = BuildMonthTokens();
+
+        private static Dictionary<string, int> BuildMonthTokens()
+        {
+            var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            var cultures = new List<CultureInfo> { Ru, CultureInfo.CurrentCulture, CultureInfo.InvariantCulture };
+            try { cultures.Add(CultureInfo.GetCultureInfo("en-US")); }
+            catch { }
+
+            foreach (CultureInfo culture in cultures)
+            {
+                if (culture == null) continue;
+                DateTimeFormatInfo format;
+                try { format = culture.DateTimeFormat; }
+                catch { continue; }
+                if (format == null) continue;
+
+                AddMonthNames(map, format.AbbreviatedMonthNames);
+                AddMonthNames(map, format.AbbreviatedMonthGenitiveNames);
+                AddMonthNames(map, format.MonthNames);
+                AddMonthNames(map, format.MonthGenitiveNames);
+            }
+
+            // Страховка: именно эти сокращения реально встречаются в строках VersionName.
+            string[] ruShort = { "янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек" };
+            for (int i = 0; i < ruShort.Length; i++) map[NormalizeMonth(ruShort[i])] = i + 1;
+
+            string[] enShort = { "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec" };
+            for (int i = 0; i < enShort.Length; i++) map[NormalizeMonth(enShort[i])] = i + 1;
+
+            return map;
+        }
+
+        private static void AddMonthNames(Dictionary<string, int> map, string[] names)
+        {
+            if (names == null) return;
+            for (int i = 0; i < names.Length && i < 12; i++)
+            {
+                string key = NormalizeMonth(names[i]);
+                if (key.Length == 0) continue;
+                if (!map.ContainsKey(key)) map[key] = i + 1;
+            }
+        }
+
+        private static string NormalizeMonth(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "";
+            var sb = new StringBuilder(name.Length);
+            foreach (char c in name.Trim())
+            {
+                if (c == '.' || char.IsWhiteSpace(c)) continue;
+                sb.Append(char.ToLowerInvariant(c));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Дата без секунд — чтобы «16:27» из старого файла совпадало с «16:27:43» нового.</summary>
+        public static DateTime TrimToMinute(DateTime date)
+        {
+            if (date == DateTime.MinValue) return DateTime.MinValue;
+            return new DateTime(date.Year, date.Month, date.Day, date.Hour, date.Minute, 0, date.Kind);
+        }
+
+        public static string FormatPluginDate(DateTime date)
+        {
+            if (date == DateTime.MinValue) return "неизвестна";
+            return date.ToString("d MMM yyyy, HH:mm", Ru);
+        }
+
+        // ========================================================================
+        //  СБОР ОТЧЁТА
+        // ========================================================================
+
+        public static PluginVersionsReport BuildReport(IEnumerable<StatElement> statElements)
+        {
+            var report = new PluginVersionsReport();
+            if (statElements == null) return report;
+
+            foreach (StatElement stat in statElements)
+            {
+                if (stat == null) continue;
+
+                var row = new PluginVersionRow();
+                row.UserName = string.IsNullOrEmpty(stat.UserName) ? "(без имени)" : stat.UserName.Trim();
+                row.VersionText = stat.VersionName ?? "";
+                row.Machine = ParseMachine(row.VersionText);
+
+                // Новые файлы: точная дата. Старые: разбираем строку версии.
+                row.PluginDate = stat.DatePluginDll != DateTime.MinValue
+                    ? stat.DatePluginDll
+                    : ParsePluginDate(row.VersionText);
+
+                FillActivity(row, stat);
+
+                report.Rows.Add(row);
+                report.RowsByStat[stat] = row;
+            }
+
+            // Старые версии — сверху, чтобы отстающие были сразу видны.
+            report.Rows.Sort(CompareRows);
+
+            DateTime fresh = DateTime.MinValue;
+            foreach (PluginVersionRow row in report.Rows)
+            {
+                if (row.HasPluginDate && row.PluginDate > fresh) fresh = row.PluginDate;
+            }
+
+            DateTime local = DateTime.MinValue;
+            try { local = App_Folders.DatePluginDll.ToLocalTime(); }
+            catch { }
+            report.LocalPluginDate = local;
+
+            // Эталон — самая свежая из известных версий (своя тоже участвует:
+            // иначе, если обновился только я, все остальные выглядели бы «актуальными»).
+            if (local > fresh) fresh = local;
+            report.Freshest = fresh;
+
+            int outdated = 0, unknown = 0;
+            foreach (PluginVersionRow row in report.Rows)
+            {
+                if (!row.HasPluginDate) unknown++;
+                else if (!IsActual(report, row)) outdated++;
+            }
+            report.Outdated = outdated;
+            report.Unknown = unknown;
+
+            return report;
+        }
+
+        private static void FillActivity(PluginVersionRow row, StatElement stat)
+        {
+            if (stat.DictDateDocStats == null || stat.DictDateDocStats.Count == 0) return;
+
+            row.Days = stat.DictDateDocStats.Count;
+
+            var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            DateTime last = DateTime.MinValue;
+            int clicks = 0;
+
+            foreach (var day in stat.DictDateDocStats)
+            {
+                if (day.Key > last) last = day.Key;
+                if (day.Value == null) continue;
+
+                foreach (var doc in day.Value)
+                {
+                    if (!string.IsNullOrEmpty(doc.Key)) files.Add(doc.Key);
+                    if (doc.Value != null) clicks += doc.Value.TotalOps;
+                }
+            }
+
+            row.LastActivity = last;
+            row.Files = files.Count;
+            row.Clicks = clicks;
+        }
+
+        private static int CompareRows(PluginVersionRow a, PluginVersionRow b)
+        {
+            if (a.HasPluginDate != b.HasPluginDate) return a.HasPluginDate ? 1 : -1;
+
+            int cmp = a.PluginDate.CompareTo(b.PluginDate);
+            if (cmp != 0) return cmp;
+
+            cmp = string.Compare(a.UserName, b.UserName, StringComparison.CurrentCultureIgnoreCase);
+            if (cmp != 0) return cmp;
+
+            return string.Compare(a.Machine, b.Machine, StringComparison.CurrentCultureIgnoreCase);
+        }
+
+        // ========================================================================
+        //  СРАВНЕНИЕ ВЕРСИЙ
+        // ========================================================================
+
+        public static bool IsActual(PluginVersionsReport report, PluginVersionRow row)
+        {
+            if (report == null || row == null || !row.HasPluginDate) return false;
+            if (report.Freshest == DateTime.MinValue) return false;
+
+            return TrimToMinute(row.PluginDate) >= TrimToMinute(report.Freshest);
+        }
+
+        /// <summary>На сколько дней версия отстала от самой свежей.</summary>
+        public static int LagDays(PluginVersionsReport report, PluginVersionRow row)
+        {
+            if (report == null || row == null || !row.HasPluginDate) return 0;
+            if (report.Freshest == DateTime.MinValue) return 0;
+
+            DateTime freshDay = TrimToMinute(report.Freshest).Date;
+            DateTime rowDay = TrimToMinute(row.PluginDate).Date;
+            int days = (freshDay - rowDay).Days;
+            return days > 0 ? days : 0;
+        }
+
+        public static string StatusText(PluginVersionsReport report, PluginVersionRow row)
+        {
+            if (row == null) return "";
+            if (!row.HasPluginDate) return "дата неизвестна";
+            if (report == null || report.Freshest == DateTime.MinValue) return "нет эталона";
+
+            if (IsActual(report, row)) return "актуальная";
+
+            int lag = LagDays(report, row);
+            return lag > 0 ? "устарела на " + lag + " дн." : "устарела (в тот же день)";
+        }
+
+        public static string LagText(PluginVersionsReport report, PluginVersionRow row)
+        {
+            if (row == null || !row.HasPluginDate) return "—";
+            if (report == null || report.Freshest == DateTime.MinValue) return "—";
+            if (IsActual(report, row)) return "0";
+
+            int lag = LagDays(report, row);
+            return lag > 0 ? lag + " дн." : "в тот же день";
+        }
+
+        /// <summary>Подпись версии одного StatElement — для отчёта «По пользователям».</summary>
+        public static string DescribeVersion(PluginVersionsReport report, StatElement stat)
+        {
+            PluginVersionRow row;
+            if (report == null || stat == null || !report.RowsByStat.TryGetValue(stat, out row))
+                return "неизвестна";
+
+            if (string.IsNullOrEmpty(row.VersionText))
+                return "неизвестна (файл старого формата)";
+
+            return row.VersionText + " (" + StatusText(report, row) + ")";
+        }
+
+        // ========================================================================
+        //  ВЫВОД: ТАБЛИЦА ДЛЯ StatisticsWindow
+        // ========================================================================
+
+        public static DataTable ToTable(PluginVersionsReport report)
+        {
+            var table = new DataTable();
+            table.Columns.Add("Пользователь", typeof(string));
+            table.Columns.Add("ПК", typeof(string));
+            table.Columns.Add("Дата плагина", typeof(DateTime));
+            table.Columns.Add("Время", typeof(string));
+            table.Columns.Add("Отставание", typeof(string));
+            table.Columns.Add("Статус", typeof(string));
+            table.Columns.Add("Последняя активность", typeof(DateTime));
+            table.Columns.Add("Дней", typeof(int));
+            table.Columns.Add("Файлов", typeof(int));
+            table.Columns.Add("Кликов", typeof(int));
+            table.Columns.Add("Версия (строка из файла)", typeof(string));
+
+            if (report == null) return table;
+
+            foreach (PluginVersionRow row in report.Rows)
+            {
+                DataRow r = table.NewRow();
+
+                r["Пользователь"] = row.UserName ?? "";
+                r["ПК"] = row.Machine ?? "";
+
+                if (row.HasPluginDate)
+                {
+                    r["Дата плагина"] = row.PluginDate.Date;
+                    r["Время"] = row.PluginDate.ToString("HH:mm", Ru);
+                }
+                else
+                {
+                    r["Дата плагина"] = DBNull.Value;
+                    r["Время"] = "";
+                }
+
+                r["Отставание"] = LagText(report, row);
+                r["Статус"] = StatusText(report, row);
+                r["Последняя активность"] = row.LastActivity == DateTime.MinValue
+                    ? (object)DBNull.Value
+                    : row.LastActivity;
+
+                r["Дней"] = row.Days;
+                r["Файлов"] = row.Files;
+                r["Кликов"] = row.Clicks;
+                r["Версия (строка из файла)"] = string.IsNullOrEmpty(row.VersionText) ? "—" : row.VersionText;
+
+                table.Rows.Add(r);
+            }
+
+            return table;
+        }
+
+        // ========================================================================
+        //  ВЫВОД: ТЕКСТ
+        // ========================================================================
+
+        public static string ToText(PluginVersionsReport report)
+        {
+            if (report == null || report.Rows.Count == 0)
+                return "Нет загруженных пользователей: версии плагина показывать не для кого.";
+
+            var sb = new StringBuilder();
+            sb.AppendLine("=== ДАТЫ ПЛАГИНА ПО ПОЛЬЗОВАТЕЛЯМ ===");
+            sb.AppendLine("Записей (пользователь × ПК): " + report.Rows.Count);
+            sb.AppendLine("Моя версия: " + CurrentVersionText());
+            sb.AppendLine("Самая свежая у пользователей: " + report.FreshestText);
+            sb.AppendLine("Актуальных: " + report.Actual + "; устарели: " + report.Outdated + "; без даты: " + report.Unknown);
+
+            if (report.HasNewerThanLocal)
+                sb.AppendLine("! У вас версия старше, чем у других: обновите плагин.");
+            if (report.Unknown > 0)
+                sb.AppendLine("Файлы без даты записаны старой версией плагина: в них ещё не было поля VersionName.");
+
+            sb.AppendLine();
+
+            const int wUser = 24, wPc = 24, wDate = 20, wLag = 16;
+            sb.AppendLine(Pad("Пользователь", wUser) + " | " + Pad("ПК", wPc) + " | " +
+                          Pad("Плагин от", wDate) + " | " + Pad("Отставание", wLag) + " | " +
+                          "Последняя активность");
+            sb.AppendLine(new string('-', wUser + wPc + wDate + wLag + 3 * 3 + 20));
+
+            foreach (PluginVersionRow row in report.Rows)
+            {
+                string plugin = row.HasPluginDate ? FormatPluginDate(row.PluginDate) : "неизвестна";
+                string activity = row.LastActivity == DateTime.MinValue
+                    ? "—"
+                    : row.LastActivity.ToString("dd.MM.yyyy HH:mm", Ru);
+
+                sb.AppendLine(Pad(row.UserName, wUser) + " | " + Pad(row.Machine, wPc) + " | " +
+                              Pad(plugin, wDate) + " | " + Pad(LagText(report, row), wLag) + " | " + activity);
+            }
+
+            var outdated = report.Rows
+                .Where(r => r.HasPluginDate && !IsActual(report, r))
+                .ToList();
+
+            if (outdated.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("--- ОТСТАЮТ ОТ САМОЙ СВЕЖЕЙ ВЕРСИИ ---");
+                foreach (PluginVersionRow row in outdated)
+                {
+                    sb.AppendLine(row.UserName + (string.IsNullOrEmpty(row.Machine) ? "" : " (ПК " + row.Machine + ")") +
+                                  ": " + FormatPluginDate(row.PluginDate) + " — " + StatusText(report, row));
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        private static string CurrentVersionText()
+        {
+            try { return SettingsWindow.GetDatePluginText; }
+            catch { return "неизвестна"; }
+        }
+
+        private static string Pad(string text, int width)
+        {
+            if (string.IsNullOrEmpty(text)) text = "";
+            if (text.Length > width) return text.Substring(0, Math.Max(0, width - 1)) + "…";
+            return text.PadRight(width);
         }
     }
 }

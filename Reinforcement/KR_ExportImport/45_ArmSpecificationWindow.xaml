@@ -74,7 +74,7 @@
                         <DataGridTextColumn Header="Класс" Binding="{Binding SteelClass}" Width="70"/>
                         <DataGridTextColumn Header="⌀, мм" Binding="{Binding DiameterText}" Width="60"/>
                         <DataGridTextColumn Header="Кол-во" Binding="{Binding Count, StringFormat=0.###}" Width="80"/>
-                        <DataGridTextColumn Header="Масса ед., кг" Binding="{Binding MassEdKg, StringFormat=0.###}" Width="100"/>
+                        <DataGridTextColumn Header="Масса ед., кг" Binding="{Binding MassEdKg, StringFormat=0.##}" Width="100"/>
                         <DataGridTextColumn Header="Масса, кг" Binding="{Binding MassAllKg, StringFormat=0.##}" Width="95"/>
                         <DataGridTextColumn Header="Столбец ВРС" Binding="{Binding ColumnName}" Width="150"/>
                     </DataGrid.Columns>
@@ -93,10 +93,10 @@
                         <TextBlock Text="Что попадает в спецификацию" FontWeight="SemiBold" Margin="0,0,0,6"/>
 
                         <CheckBox x:Name="UsePublishedCheckBox"
-                                  Content="Использовать оформленные спецификации Revit"
+                                  Content="Если есть спецификации, собирать со спецификации"
                                   Margin="0,4" IsChecked="True"
                                   Checked="Settings_Changed" Unchecked="Settings_Changed"
-                                  ToolTip="Учитывает фильтры, обозначения и порядок строк исходных спецификаций."/>
+                                  ToolTip="Да — строки берутся из оформленных спецификаций Revit (позиции, обозначения, порядок и масса как в Revit). Нет — спецификация считается по параметрам деталей, как будто оформленных спецификаций в проекте нет."/>
 
                         <CheckBox x:Name="OnlyIncludedCheckBox"
                                   Content="Только с «• Учет в спецификации» = Да"

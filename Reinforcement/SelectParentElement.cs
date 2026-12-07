@@ -1,1488 +1,1105 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
+using Microsoft.Win32;
+using static Reinforcement.SearchUtils;
 
 namespace Reinforcement
 {
-    /// <summary>
-    /// Универсальный отчёт по экземплярам:
-    ///  * Активна спецификация → спрашиваем № строки → находим её элементы →
-    ///    строим отчёт «Лист → Вид → Семейство [Тип] + Группы».
-    ///  * Иначе → ищем по имени семейства/типоразмера (диалог + авто из выделения).
-    /// Найденные экземпляры выделяются в модели.
-    /// </summary>
     [Transaction(TransactionMode.Manual)]
     public class SelectParentElement : IExternalCommand
     {
-        public Result Execute(
-            ExternalCommandData commandData,
-            ref string message,
-            ElementSet elements)
+        internal static readonly List<ElementSearchSession> Sessions = new List<ElementSearchSession>();
+
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             RevitAPI.Initialize(commandData);
             Document doc = RevitAPI.Document;
-            UIDocument uidoc = RevitAPI.UiDocument;
+            UIApplication uiApp = commandData.Application;
 
-            // ---------------------------------------------------------------
-            // Ветка A: активный вид — спецификация.
-            //тут ищем не все семейства а только виды специфицируемые
-            // ---------------------------------------------------------------
-            if (doc.ActiveView is ViewSchedule schedule)
+            Sessions.RemoveAll(s => s.Document == null || !s.Document.IsValidObject);
+
+            ElementSearchSession session = Sessions.FirstOrDefault(s => s.Document.Equals(doc));
+            if (session == null)
             {
+                session = new ElementSearchSession(doc, uiApp);
+                Sessions.Add(session);
+            }
 
-                //может в спецификации уже выделена строка и она подсвечивает элементы, 
-                //надо только их перечислить и оформить возврат
+            session.OpenWindow(uiApp.MainWindowHandle);
+            return Result.Succeeded;
+        }
+    }
 
-                // 1. Пробуем взять элементы из текущего выделения в модели.
-                //    При щелчке по строке спецификации Revit подсвечивает именно экземпляры,
-                //    и они попадают в Selection.GetElementIds().
-                ICollection<ElementId> selectedIds = uidoc.Selection.GetElementIds();
+    // ===================================================================
+    //  Сессия документа
+    // ===================================================================
+    internal sealed class ElementSearchSession
+    {
+        public Document Document { get; }
+        public UIApplication UiApp { get; }
+        public ExternalEvent ExternalEvent { get; private set; }
+        public SearchHandler Handler { get; private set; }
+        public SearchWindow Window { get; private set; }
+        public List<ElementId> LastFoundIds { get; } = new List<ElementId>();
 
-                if (selectedIds != null && selectedIds.Count > 0)
+        public ElementSearchSession(Document doc, UIApplication uiApp)
+        {
+            Document = doc;
+            UiApp = uiApp;
+        }
+
+        public void OpenWindow(IntPtr owner)
+        {
+            if (Window != null)
+            {
+                if (Window.WindowState == WindowState.Minimized)
+                    Window.WindowState = WindowState.Normal;
+                Window.Activate();
+                return;
+            }
+
+            Handler = new SearchHandler(this);
+            ExternalEvent = ExternalEvent.Create(Handler);
+
+            Window = new SearchWindow(this);
+            Window.Title += " — " + Document.Title;
+            new WindowInteropHelper(Window).Owner = owner;
+            Window.Closed += (s, e) => ReleaseWindow();
+            Window.Show();
+        }
+
+        private void ReleaseWindow()
+        {
+            Window = null;
+            ExternalEvent = null;
+            Handler = null;
+        }
+
+        public void RunSearch(SearchRequest request)
+        {
+            if (Handler == null || ExternalEvent == null) return;
+            Handler.PendingRequest = request;
+            ExternalEvent.Raise();
+        }
+    }
+
+    // ===================================================================
+    //  Запрос и результат поиска
+    // ===================================================================
+    internal sealed class SearchRequest
+    {
+        public string FamilyName;
+        public string TypeName;
+        public string ParameterName;
+        public string ParameterValue;
+        public bool CurrentViewOnly;
+        public bool CurrentSheetOnly;
+
+        /// <summary>Вернуть текущее выделение как результат (для строк спецификаций).</summary>
+        public bool FromSelectionOnly;
+
+        /// <summary>Прочитать семейство/тип из выделения и искать похожие в области.</summary>
+        public bool TakeParamsFromSelection;
+
+        public static SearchRequest FromSelection()
+            => new SearchRequest { FromSelectionOnly = true };
+    }
+
+    internal sealed class SearchResult
+    {
+        public List<ElementId> Ids = new List<ElementId>();
+        public string Report;
+        public string UsedFamilyName;
+        public string UsedTypeName;
+    }
+
+    // ===================================================================
+    //  ExternalEvent-обработчик
+    // ===================================================================
+    internal sealed class SearchHandler : IExternalEventHandler
+    {
+        private readonly ElementSearchSession _session;
+        public SearchRequest PendingRequest;
+
+        public SearchHandler(ElementSearchSession session) { _session = session; }
+
+        public void Execute(UIApplication app)
+        {
+            var request = PendingRequest;
+            PendingRequest = null;
+            if (request == null) return;
+
+            SearchResult result;
+            try
+            {
+                result = PerformSearch(_session.Document, _session.UiApp, request);
+            }
+            catch (Exception ex)
+            {
+                result = new SearchResult { Report = "Ошибка поиска: " + ex.Message };
+            }
+
+            _session.LastFoundIds.Clear();
+            _session.LastFoundIds.AddRange(result.Ids);
+
+            if (result.Ids.Count > 0)
+            {
+                try { _session.UiApp.ActiveUIDocument.Selection.SetElementIds(result.Ids); }
+                catch { }
+            }
+
+            _session.Window?.UpdateReport(
+                result.Report ?? "",
+                result.Ids.Count,
+                result.UsedFamilyName,
+                result.UsedTypeName);
+        }
+
+        public string GetName() => "Поиск элементов";
+
+        // ---------------------------------------------------------------
+        private static SearchResult PerformSearch(Document doc, UIApplication uiApp, SearchRequest req)
+        {
+            var result = new SearchResult();
+
+            // ----- 0) Вернуть выделение как результат -----
+            if (req.FromSelectionOnly)
+            {
+                var selected = uiApp.ActiveUIDocument.Selection.GetElementIds()
+                    .Where(id =>
+                    {
+                        var e = doc.GetElement(id);
+                        return e != null && !(e is ViewSchedule);
+                    })
+                    .ToList();
+
+                if (selected.Count == 0)
                 {
-                    // Опционально: отфильтровать служебные элементы спецификации,
-                    // если они вдруг попали в выделение (обычно их там нет).
-                    List<ElementId> preselected = new List<ElementId>();
-                    foreach (ElementId id in selectedIds)
-                    {
-                        Element el = doc.GetElement(id);
-                        if (el == null) continue;
-                        if (el is ViewSchedule) continue; // сама спецификация — не экземпляр
-                        preselected.Add(id);
-                    }
-
-                    if (preselected.Count > 0)
-                    {
-                        return ShowElementsViewReport(
-                            doc: doc,
-                            uidoc: uidoc,
-                            elementIds: preselected,
-                            headerLine: $"Источник: выделенная строка спецификации " +
-                                        $"(элементов: {preselected.Count})");
-                    }
+                    result.Report = "В модели ничего не выделено.";
+                    return result;
                 }
 
-                // 2. Если выделения нет — продолжаем по-старому: спрашиваем номер строки.
-                //часто не срабатывает, но бывает работает
+                result.Ids = selected;
+                result.Report = BuildReport(doc, selected,
+                    $"Источник: выделение в модели (экз.: {selected.Count})");
+                return result;
+            }
 
-                int? rowNumber = ScheduleRowInput.Show();
-                if (!rowNumber.HasValue)
-                    return Result.Cancelled;
-
-                List<ElementId> scheduleElementIds =
-                    ResolveScheduleRowToElements(
-                        doc: doc,
-                        schedule: schedule,
-                        userRowNumber: rowNumber.Value);
-
-                if (scheduleElementIds == null || scheduleElementIds.Count == 0)
+            // ----- 0.5) Прочитать семейство/тип из выделения -----
+            if (req.TakeParamsFromSelection)
+            {
+                if (!TryReadFamilyFromSelection(doc, uiApp,
+                        out string fam, out string typ, out int selCount))
                 {
-                    TaskDialog.Show(
-                        title: "Поиск по строке спецификации",
-                        mainInstruction:
-                            "Не удалось определить элементы выбранной строки.\n\n" +
-                            "Возможные причины:\n" +
-                            " • введён номер не из тела спецификации;\n" +
-                            " • строка — заголовок группы или итог;\n" +
-                            " • спецификация пуста или фильтрует все элементы.");
-                    return Result.Cancelled;
+                    result.Report =
+                        "Не удалось прочитать семейство/тип из выделения.\r\n" +
+                        "Выделите экземпляр семейства (например, строку спецификации).";
+                    return result;
                 }
 
-                return ShowElementsViewReport(
-                    doc: doc,
-                    uidoc: uidoc,
-                    elementIds: scheduleElementIds,
-                    headerLine: $"Источник: строка спецификации №{rowNumber.Value} " +
-                                $"(элементов: {scheduleElementIds.Count})");
+                req.FamilyName = fam;
+                req.TypeName = typ;
+                result.UsedFamilyName = fam;
+                result.UsedTypeName = typ;
             }
 
-            // ---------------------------------------------------------------
-            // Ветка B: поиск по имени семейства / типоразмера.
-            //а тут все
-            // ---------------------------------------------------------------
-            FamilySearchRequest familyInput = TryReadFamilyFromSelection(
-                uidoc: uidoc,
-                doc: doc,
-                selectionInfo: out string selectionInfo);
-
-            if (familyInput == null)
+            // ----- 0.6) Валидация: нельзя без семейства/типа -----
+            if (string.IsNullOrWhiteSpace(req.FamilyName) &&
+                string.IsNullOrWhiteSpace(req.TypeName))
             {
-                familyInput = FamilySearchInput2.Show();
-                if (familyInput == null)
-                    return Result.Cancelled;
+                result.Report =
+                    "Не задано ни семейство, ни типоразмер.\r\n" +
+                    "Заполните поля или используйте галочки работы с выделением.";
+                return result;
             }
 
-            string familyQuery = SafeTrim(familyInput.FamilyName);
-            string typeQuery = SafeTrim(familyInput.TypeName);
-            bool hasTypeFilter = !string.IsNullOrEmpty(typeQuery);
+            // ----- 1) Область действия -----
+            HashSet<ElementId> scopeViews = null;
+            string scopeLabel = "вся модель";
 
-            if (string.IsNullOrEmpty(familyQuery))
+            if (req.CurrentSheetOnly)
             {
-                TaskDialog.Show("Поиск семейства", "Не задано имя семейства.");
-                return Result.Cancelled;
+                scopeViews = GetViewsOnActiveSheet(doc, doc.ActiveView);
+                scopeLabel = scopeViews.Count > 0
+                    ? "лист: " + doc.ActiveView?.Name
+                    : "лист не определён";
+            }
+            else if (req.CurrentViewOnly)
+            {
+                scopeViews = new HashSet<ElementId>();
+                if (doc.ActiveView != null)
+                    scopeViews.Add(doc.ActiveView.Id);
+                scopeLabel = "вид: " + (doc.ActiveView?.Name ?? "?");
             }
 
-            HashSet<ElementId> targetSymbolIds = CollectTargetSymbolIds(
-                doc: doc,
-                familyQuery: familyQuery,
-                typeQuery: typeQuery,
-                hasTypeFilter: hasTypeFilter);
+            // ----- 2) Отбираем типоразмеры -----
+            HashSet<ElementId> targetSymbolIds = new HashSet<ElementId>();
+            string famQuery = SafeTrim(req.FamilyName);
+            string typeQuery = SafeTrim(req.TypeName);
+            bool checkType = !string.IsNullOrEmpty(typeQuery);
+
+            foreach (FamilySymbol sym in new FilteredElementCollector(doc)
+                         .OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>())
+            {
+                if (!string.IsNullOrEmpty(famQuery) &&
+                    !string.Equals(SafeTrim(sym.FamilyName), famQuery,
+                        StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (checkType &&
+                    !string.Equals(SafeTrim(sym.Name), typeQuery,
+                        StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                targetSymbolIds.Add(sym.Id);
+            }
 
             if (targetSymbolIds.Count == 0)
             {
-                TaskDialog.Show(
-                    title: "Поиск семейства",
-                    mainInstruction: hasTypeFilter
-                        ? $"Не найдено типоразмер «{typeQuery}» у семейства «{familyQuery}»."
-                        : $"Семейство «{familyQuery}» в проекте не найдено.");
-                return Result.Succeeded;
+                result.Report = "Типоразмеры по фильтру семейства/типа не найдены.";
+                return result;
             }
 
-            List<ElementId> matchedElementIds = CollectInstancesOfSymbols(
-                doc: doc, targetSymbolIds: targetSymbolIds);
+            // ----- 3) Собираем экземпляры -----
+            var all = new FilteredElementCollector(doc).WhereElementIsNotElementType();
+            var matched = new List<ElementId>();
+            string paramFilter = SafeTrim(req.ParameterName);
+            string paramValue = SafeTrim(req.ParameterValue);
+            bool useParamFilter = !string.IsNullOrEmpty(paramFilter) &&
+                                  !string.IsNullOrEmpty(paramValue);
 
-            if (matchedElementIds.Count == 0)
+            foreach (Element el in all)
             {
-                TaskDialog.Show("Поиск семейства", "Экземпляров не найдено.");
-                return Result.Succeeded;
-            }
-
-            string headerLine = string.IsNullOrEmpty(selectionInfo)
-                ? $"Семейство: «{familyQuery}»"
-                  + (hasTypeFilter ? $"  |  типоразмер: «{typeQuery}»" : "")
-                : selectionInfo;
-
-            return ShowElementsViewReport(
-                doc: doc,
-                uidoc: uidoc,
-                elementIds: matchedElementIds,
-                headerLine: headerLine);
-        }
-
-        // ===================================================================
-        //  Ветка A: из строки спецификации получаем ElementId'ы
-        // ===================================================================
-        private static List<ElementId> ResolveScheduleRowToElements(
-            Document doc,
-            ViewSchedule schedule,
-            int userRowNumber)
-        {
-            ScheduleDefinition definition = schedule.Definition;
-
-            // 1. Запоминаем, какие поля были скрыты — их нужно будет вернуть.
-            List<ScheduleFieldId> hiddenFieldIds = new List<ScheduleFieldId>();
-            foreach (ScheduleFieldId fieldId in definition.GetFieldOrder())
-            {
-                ScheduleField f = definition.GetField(fieldId);
-                if (f != null && f.IsHidden)
-                    hiddenFieldIds.Add(fieldId);
-            }
-
-            // 2. Временно показываем их, чтобы GetCellText видел все столбцы.
-            if (hiddenFieldIds.Count > 0)
-            {
-                using (Transaction t = new Transaction(doc, "Показать скрытые поля"))
-                {
-                    t.Start();
-                    foreach (ScheduleFieldId fieldId in hiddenFieldIds)
-                    {
-                        ScheduleField f = definition.GetField(fieldId);
-                        if (f != null) f.IsHidden = false;
-                    }
-                    t.Commit();
-                }
-            }
-
-            try
-            {
-                TableSectionData body = schedule.GetTableData()
-                    .GetSectionData(SectionType.Body);
-
-                int firstRow = body.FirstRowNumber;
-                int lastRow = body.LastRowNumber;
-                int targetRow = firstRow + userRowNumber - 1;
-                if (targetRow < firstRow || targetRow > lastRow)
-                    return null;
-
-                // 3. Собираем список полей и значения целевой строки.
-                List<ScheduleField> fields = new List<ScheduleField>();
-                foreach (ScheduleFieldId fieldId in definition.GetFieldOrder())
-                {
-                    ScheduleField f = definition.GetField(fieldId);
-                    if (f != null) fields.Add(f);
-                }
-
-                int numColumns = body.NumberOfColumns;
-                string[] expected = new string[numColumns];
-                for (int col = 0; col < numColumns && col < fields.Count; col++)
-                {
-                    string cell = body.GetCellText(targetRow, col);
-                    expected[col] = string.IsNullOrWhiteSpace(cell) ? null : cell.Trim();
-                }
-
-                // 4. Кандидаты — элементы, попадающие в спецификацию.
-                List<Element> candidates = new FilteredElementCollector(doc, schedule.Id)
-                    .WhereElementIsNotElementType()
-                    .ToList();
-
-                if (candidates.Count == 0)
-                {
-                    candidates = new FilteredElementCollector(doc)
-                        .WhereElementIsNotElementType()
-                        .ToList();
-                }
-                if (candidates.Count == 0)
-                    return null;
-
-                // 5. Сужаем список кандидатов последовательно по столбцам.
-                List<Element> filtered = FilterByRow(doc, candidates, fields, expected);
-
-                return filtered.Select(e => e.Id).ToList();
-            }
-            finally
-            {
-                // 6. Возвращаем скрытые поля в исходное состояние.
-                if (hiddenFieldIds.Count > 0)
-                {
-                    using (Transaction t = new Transaction(doc, "Вернуть скрытые поля"))
-                    {
-                        t.Start();
-                        foreach (ScheduleFieldId fieldId in hiddenFieldIds)
-                        {
-                            ScheduleField f = definition.GetField(fieldId);
-                            if (f != null) f.IsHidden = true;
-                        }
-                        t.Commit();
-                    }
-                }
-            }
-        }
-        /// <summary>
-        /// Последовательно сужает список кандидатов: для каждого столбца оставляет
-        /// только те элементы, у которых значение поля совпадает со значением строки.
-        /// Если по какому-то полю не совпал никто — поле игнорируется (скорее всего,
-        /// параметр нечитаем или формат другой), список сохраняется как есть.
-        /// </summary>
-        private static List<Element> FilterByRow(
-            Document doc,
-            List<Element> candidates,
-            List<ScheduleField> fields,
-            string[] expected)
-        {
-            List<Element> current = candidates;
-
-            for (int col = 0; col < expected.Length && col < fields.Count; col++)
-            {
-                if (current.Count == 0) break;
-
-                string exp = expected[col];
-                if (string.IsNullOrEmpty(exp)) continue;   // пустая ячейка
-                if (IsVariationsCell(exp)) continue;       // "<варианты>" и т.п.
-
-                ScheduleField field = fields[col];
-                if (field == null) continue;
-
-                // Вычисляемые поля — не сравнимы по элементу.
-                if (field.FieldType == ScheduleFieldType.Count
-                    || field.FieldType == ScheduleFieldType.Formula
-                    || field.FieldType == ScheduleFieldType.Percentage)
-                    continue;
-                
-                ElementId paramId = field.ParameterId;
-                if (paramId == null || paramId == ElementId.InvalidElementId)
+                if (targetSymbolIds.Count > 0 &&
+                    !targetSymbolIds.Contains(el.GetTypeId()))
                     continue;
 
-                List<Element> next = new List<Element>(current.Count);
-                
-                foreach (Element el in current)
-                {
-                    if (ElementMatchesField(doc, el, paramId, exp))
-                        next.Add(el);
-                }
-
-                // Если по этому столбцу не совпал никто — значит параметр у элементов
-                // не прочитался (нет у них, ReadOnly, другой формат). Не сужаем.
-                if (next.Count == 0)
+                if (scopeViews != null && !IsInScope(doc, el, scopeViews))
                     continue;
 
-                current = next;
+                if (useParamFilter)
+                {
+                    string actual = GetParameterValueByName(doc, el, paramFilter);
+                    if (actual == null ||
+                        actual.IndexOf(paramValue, StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
+                }
+
+                matched.Add(el.Id);
             }
-            return current;
+
+            if (matched.Count == 0)
+            {
+                result.Report = "Ничего не найдено по заданным фильтрам.";
+                return result;
+            }
+
+            // ----- 4) Отчёт -----
+            string header = $"Область: {scopeLabel}";
+            if (useParamFilter)
+                header += $" | параметр «{paramFilter}» содержит «{paramValue}»";
+            if (!string.IsNullOrEmpty(req.FamilyName))
+                header += $" | семейство «{req.FamilyName}»";
+            if (!string.IsNullOrEmpty(req.TypeName))
+                header += $" [{req.TypeName}]";
+
+            result.Ids = matched;
+            result.Report = BuildReport(doc, matched, header);
+            return result;
         }
 
-        /// <summary>
-        /// Проверяет совпадение одного элемента с одним полем строки спецификации.
-        /// </summary>
-        private static bool ElementMatchesField(
-    Document doc,
-    Element element,
-    ElementId paramId,
-    string expected)
+        // ---------------------------------------------------------------
+        private static bool TryReadFamilyFromSelection(
+            Document doc, UIApplication uiApp,
+            out string familyName, out string typeName, out int selectedCount)
         {
-            if (element == null) return false;
+            familyName = typeName = null;
+            selectedCount = 0;
 
-            Parameter p = FindParameter(doc, element, paramId);
-            if (p == null) return false;
+            var selected = uiApp.ActiveUIDocument.Selection.GetElementIds();
+            if (selected == null || selected.Count == 0) return false;
+            selectedCount = selected.Count;
 
-            string actual = ParameterToScheduleString(p);
-            if (actual == null) return false;
+            foreach (var id in selected)
+            {
+                var el = doc.GetElement(id);
+                if (el == null) continue;
 
-            if (string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                FamilySymbol sym = el as FamilySymbol;
+                if (sym == null)
+                {
+                    var tid = el.GetTypeId();
+                    if (tid != ElementId.InvalidElementId)
+                        sym = doc.GetElement(tid) as FamilySymbol;
+                }
+                if (sym == null) continue;
+
+                string fam = SafeTrim(sym.FamilyName);
+                if (string.IsNullOrEmpty(fam)) continue;
+
+                familyName = fam;
+                typeName = SafeTrim(sym.Name);
                 return true;
-
-            if (TryCompareAsNumbers(actual, expected))
-                return true;
-
+            }
             return false;
         }
 
-        /// <summary>
-        /// Ищет параметр у элемента (или у его типа) по ElementId. Если не находит —
-        /// пробует через BuiltInParameter: для встроенных параметров Id, возвращаемый
-        /// ScheduleField.ParameterId, иногда не совпадает с Parameter.Id.
-        /// </summary>
-        private static Parameter FindParameter(
-            Document doc, Element element, ElementId paramId)
+        // ---------------------------------------------------------------
+        private static bool IsInScope(Document doc, Element el, HashSet<ElementId> scopeViews)
         {
-            if (element == null || paramId == null
-                || paramId == ElementId.InvalidElementId)
-                return null;
+            if (scopeViews.Contains(el.OwnerViewId)) return true;
 
-            foreach (Parameter p in element.Parameters)
+            if (el.OwnerViewId == ElementId.InvalidElementId)
             {
-                if (p != null && p.Id == paramId)
-                    return p;
-            }
-
-            Element type = doc.GetElement(element.GetTypeId());
-            if (type != null)
-            {
-                foreach (Parameter p in type.Parameters)
+                foreach (var vid in scopeViews)
                 {
-                    if (p != null && p.Id == paramId)
-                        return p;
+                    if (!(doc.GetElement(vid) is View v)) continue;
+                    if (v.IsTemplate) continue;
+                    try
+                    {
+                        if (!el.IsHidden(v)) return true;
+                    }
+                    catch { }
                 }
             }
-
-            return FindBuiltInParameter(element, type, paramId);
+            return false;
         }
-        private static bool ElementMatchesScheduleRow(
-            Document doc,
-            Element element,
-            List<ScheduleField> fields,
-            string[] expected)
+
+        private static HashSet<ElementId> GetViewsOnActiveSheet(Document doc, View activeView)
         {
-            if (element == null) return false;
+            var result = new HashSet<ElementId>();
+            ViewSheet sheet = activeView as ViewSheet;
 
-            Dictionary<ElementId, Parameter> instIndex = BuildParamIndex(element);
-            Element type = doc.GetElement(element.GetTypeId());
-            Dictionary<ElementId, Parameter> typeIndex = BuildParamIndex(type);
-
-            for (int col = 0; col < expected.Length && col < fields.Count; col++)
+            if (sheet == null && activeView != null)
             {
-                string exp = expected[col];
-                if (string.IsNullOrEmpty(exp)) continue;    // пустая ячейка
-                if (IsVariationsCell(exp)) continue;        // "<варианты>"
-
-                ScheduleField field = fields[col];
-                if (field == null) continue;
-
-                // Вычисляемые поля — не сравнимы по элементу.
-                if (field.FieldType == ScheduleFieldType.Count
-                    || field.FieldType == ScheduleFieldType.Formula
-                    || field.FieldType == ScheduleFieldType.Percentage)
-                    continue;
-
-                ElementId paramId = field.ParameterId;
-                if (paramId == null || paramId == ElementId.InvalidElementId)
-                    continue;
-
-                // Сначала ищем по индексу.
-                Parameter p = null;
-                if (!instIndex.TryGetValue(paramId, out p) || p == null)
+                foreach (Viewport vp in new FilteredElementCollector(doc)
+                             .OfClass(typeof(Viewport)).Cast<Viewport>())
                 {
-                    if (!typeIndex.TryGetValue(paramId, out p) || p == null)
+                    if (vp.ViewId == activeView.Id)
                     {
-                        // Fallback: BuiltInParameter по отрицательному IntegerValue.
-                        p = FindBuiltInParameter(element, type, paramId);
+                        sheet = doc.GetElement(vp.SheetId) as ViewSheet;
+                        break;
                     }
                 }
-
-                // Параметр отсутствует у элемента, а в строке значение есть → не подходит.
-                if (p == null) return false;
-
-                string actual = ParameterToScheduleString(p);
-                if (actual == null) continue;   // не смогли получить — не фильтруем
-
-                if (string.Equals(actual, exp, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                // Числовое сравнение с учётом единиц измерения.
-                if (TryCompareAsNumbers(actual, exp))
-                    continue;
-
-                return false;
             }
-            return true;
-        }
 
-        /// <summary>
-        /// Для встроенных параметров field.ParameterId может не совпадать с Parameter.Id.
-        /// Тогда пробуем достучаться до параметра через BuiltInParameter.
-        /// Enum.IsDefined требует точного совпадения типа со underlying-type перечисления,
-        /// поэтому подбираем его динамически (Int32 или Int64 в зависимости от версии API).
-        /// </summary>
-        private static Parameter FindBuiltInParameter(
-            Element element, Element type, ElementId paramId)
-        {
-            int bipInt = paramId.IntegerValue;
-            if (bipInt >= 0) return null;
+            if (sheet == null) return result;
 
-            Type enumType = typeof(BuiltInParameter);
-            Type underlying = Enum.GetUnderlyingType(enumType);
-
-            object boxed = (underlying == typeof(long))
-                ? (object)(long)bipInt
-                : (object)bipInt;
-
-            if (!Enum.IsDefined(enumType, boxed))
-                return null;
-
-            BuiltInParameter bip = (BuiltInParameter)boxed;
-
-            Parameter p = element.get_Parameter(bip);
-            if (p == null && type != null)
-                p = type.get_Parameter(bip);
-            return p;
-        }
-
-        /// <summary>
-        /// Возвращает текстовое значение параметра так, как его показывает Revit
-        /// в спецификации: сначала AsValueString (единицы, формат), затем AsString,
-        /// затем — прямое значение по StorageType.
-        /// </summary>
-        private static string ParameterToScheduleString(Parameter p)
-        {
-            if (p == null) return null;
-
-            string s = p.AsValueString();
-            if (!string.IsNullOrEmpty(s)) return s.Trim();
-
-            s = p.AsString();
-            if (!string.IsNullOrEmpty(s)) return s.Trim();
-
-            switch (p.StorageType)
+            result.Add(sheet.Id);
+            foreach (Viewport vp in new FilteredElementCollector(doc)
+                         .OfClass(typeof(Viewport)).Cast<Viewport>())
             {
-                case StorageType.Integer:
-                    return p.AsInteger().ToString(CultureInfo.InvariantCulture);
+                if (vp.SheetId == sheet.Id)
+                    result.Add(vp.ViewId);
+            }
+            return result;
+        }
 
-                case StorageType.Double:
-                    return p.AsDouble().ToString(CultureInfo.InvariantCulture);
+        // ---------------------------------------------------------------
+        private static string GetParameterValueByName(Document doc, Element el, string paramName)
+        {
+            Parameter p = el.LookupParameter(paramName);
+            if (p != null) return ReadParameter(p);
 
-                case StorageType.String:
-                    return p.AsString()?.Trim();
+            Element typeEl = doc.GetElement(el.GetTypeId());
+            if (typeEl != null)
+            {
+                p = typeEl.LookupParameter(paramName);
+                if (p != null) return ReadParameter(p);
+            }
 
-                case StorageType.ElementId:
-                    {
-                        ElementId id = p.AsElementId();
-                        return (id == null || id == ElementId.InvalidElementId)
-                            ? null
-                            : id.IntegerValue.ToString(CultureInfo.InvariantCulture);
-                    }
+            BuiltInParameter bip = MapNameToBuiltIn(paramName);
+            if (bip != BuiltInParameter.INVALID)
+            {
+                p = el.get_Parameter(bip) ?? typeEl?.get_Parameter(bip);
+                if (p != null) return ReadParameter(p);
             }
             return null;
         }
 
-        private static Dictionary<ElementId, Parameter> BuildParamIndex(Element element)
+        private static BuiltInParameter MapNameToBuiltIn(string name)
         {
-            Dictionary<ElementId, Parameter> index =
-                new Dictionary<ElementId, Parameter>();
-
-            if (element == null) return index;
-
-            foreach (Parameter p in element.Parameters)
+            switch (name?.Trim().ToLowerInvariant())
             {
-                if (p == null) continue;
-                ElementId id = p.Id;
-                if (id == null || id == ElementId.InvalidElementId) continue;
-                if (!index.ContainsKey(id))
-                    index[id] = p;
+                case "марка":
+                case "марка элемента":
+                    return BuiltInParameter.ALL_MODEL_MARK;
+                case "марка типоразмера":
+                    return BuiltInParameter.ALL_MODEL_TYPE_MARK;
+                case "описание":
+                    return BuiltInParameter.ALL_MODEL_DESCRIPTION;
+                case "комментарии":
+                    return BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS;
+                default:
+                    return BuiltInParameter.INVALID;
             }
-            return index;
         }
 
-        private static bool IsVariationsCell(string text)
+        private static string ReadParameter(Parameter p)
         {
-            if (string.IsNullOrEmpty(text)) return false;
-            string t = text.Trim();
-            if (t.Equals("<варианты>", StringComparison.OrdinalIgnoreCase)) return true;
-            if (t.Equals("<varies>", StringComparison.OrdinalIgnoreCase)) return true;
-            if (t.Equals("<различные>", StringComparison.OrdinalIgnoreCase)) return true;
-            // На всякий случай — любые системные значения в угловых скобках.
-            if (t.StartsWith("<") && t.EndsWith(">")) return true;
-            return false;
+            if (p == null) return null;
+            string s = p.AsValueString();
+            if (!string.IsNullOrEmpty(s)) return s.Trim();
+            s = p.AsString();
+            if (!string.IsNullOrEmpty(s)) return s.Trim();
+            switch (p.StorageType)
+            {
+                case StorageType.Integer: return p.AsInteger().ToString(CultureInfo.InvariantCulture);
+                case StorageType.Double: return p.AsDouble().ToString(CultureInfo.InvariantCulture);
+                case StorageType.ElementId:
+                    var id = p.AsElementId();
+                    return (id == null || id == ElementId.InvalidElementId) ? null
+                        : id.IntegerValue.ToString(CultureInfo.InvariantCulture);
+            }
+            return null;
         }
 
-        // -------------------------------------------------------------------
-        //  Сравнение чисел с учётом единиц измерения
-        // -------------------------------------------------------------------
-        private static readonly Dictionary<string, (string BaseUnit, double Factor)>
-            UnitMap = new Dictionary<string, (string, double)>(
-                StringComparer.OrdinalIgnoreCase)
+        // ---------------------------------------------------------------
+        private static string BuildReport(Document doc, List<ElementId> elementIds, string header)
         {
-            // Длина (база — метр)
-            { "нм",  ("m", 1e-9) }, { "nm",  ("m", 1e-9) },
-            { "мкм", ("m", 1e-6) }, { "um",  ("m", 1e-6) }, { "µm", ("m", 1e-6) },
-            { "мм",  ("m", 1e-3) }, { "mm",  ("m", 1e-3) },
-            { "см",  ("m", 1e-2) }, { "cm",  ("m", 1e-2) },
-            { "дм",  ("m", 1e-1) }, { "dm",  ("m", 1e-1) },
-            { "м",   ("m", 1.0)  }, { "m",   ("m", 1.0)  },
-            { "км",  ("m", 1e3)  }, { "km",  ("m", 1e3)  },
+            var viewToSheet = BuildViewToSheetMap(doc);
+            var sheets = new Dictionary<string, SheetBucket>(StringComparer.OrdinalIgnoreCase);
+            var orphan = new Dictionary<string, ViewBucket>(StringComparer.OrdinalIgnoreCase);
+            int noView = 0;
 
-            // Площадь (база — м²)
-            { "мм2", ("m2", 1e-6) }, { "mm2", ("m2", 1e-6) },
-            { "см2", ("m2", 1e-4) }, { "cm2", ("m2", 1e-4) },
-            { "дм2", ("m2", 1e-2) }, { "dm2", ("m2", 1e-2) },
-            { "м2",  ("m2", 1.0)  }, { "m2",  ("m2", 1.0)  },
-            { "га",  ("m2", 1e4)  }, { "ha",  ("m2", 1e4)  },
-
-            // Объём (база — м³)
-            { "мм3", ("m3", 1e-9) }, { "mm3", ("m3", 1e-9) },
-            { "см3", ("m3", 1e-6) }, { "cm3", ("m3", 1e-6) },
-            { "мл",  ("m3", 1e-6) }, { "ml",  ("m3", 1e-6) },
-            { "л",   ("m3", 1e-3) }, { "l",   ("m3", 1e-3) },
-            { "дм3", ("m3", 1e-3) }, { "dm3", ("m3", 1e-3) },
-            { "м3",  ("m3", 1.0)  }, { "m3",  ("m3", 1.0)  },
-
-            // Масса (база — кг)
-            { "г",  ("kg", 1e-3) }, { "g",  ("kg", 1e-3) },
-            { "кг", ("kg", 1.0)  }, { "kg", ("kg", 1.0)  },
-            { "т",  ("kg", 1e3)  }, { "t",  ("kg", 1e3)  },
-        };
-
-        /// <summary>
-        /// Разбирает строку вида "200 мм", "0.2м", "1,5 м²" в числовое значение,
-        /// приведённое к базовой единице измерения (м, м², м³, кг).
-        /// Единица возвращается отдельно, чтобы можно было убедиться, что
-        /// сравниваемые величины одной размерности.
-        /// </summary>
-        private static bool TryParseValueWithUnit(
-            string text, out double value, out string baseUnit)
-        {
-            value = double.NaN;
-            baseUnit = null;
-            if (string.IsNullOrEmpty(text)) return false;
-
-            text = text.Trim().Replace('\u00A0', ' ');
-
-            int i = 0;
-            if (i < text.Length && (text[i] == '+' || text[i] == '-')) i++;
-            int digitStart = i;
-            while (i < text.Length && char.IsDigit(text[i])) i++;
-            if (i < text.Length && (text[i] == '.' || text[i] == ','))
+            foreach (var id in elementIds)
             {
-                i++;
-                while (i < text.Length && char.IsDigit(text[i])) i++;
-            }
-            if (i == digitStart) return false;
+                var el = doc.GetElement(id);
+                if (el == null) continue;
 
-            string numPart = text.Substring(0, i).Replace(',', '.');
-            if (!double.TryParse(numPart, NumberStyles.Any,
-                    CultureInfo.InvariantCulture, out value))
-                return false;
+                GetFamilyAndType(el, doc, out string fam, out string typ);
+                ResolveViewAndSheet(el, doc, viewToSheet,
+                    out string viewName, out string sheetName, out string sheetNum);
 
-            string unit = text.Substring(i).Trim();
-            if (unit.Length == 0)
-            {
-                baseUnit = "";
-                return true;
-            }
-
-            // Убираем пробелы внутри записи единицы: "м м", "кг / м3" не трогаем,
-            // а вот "мм ²" имеет смысл нормализовать.
-            string unitNorm = unit
-                .Replace("\u00B2", "2")   // ²
-                .Replace("\u00B3", "3")   // ³
-                .Replace(" ", "");
-            string unitNormDot = unitNorm.Replace('.', ',');
-
-            if (UnitMap.TryGetValue(unit, out var info) ||
-                UnitMap.TryGetValue(unitNorm, out info) ||
-                UnitMap.TryGetValue(unitNormDot, out info))
-            {
-                value *= info.Factor;
-                baseUnit = info.BaseUnit;
-                return true;
-            }
-
-            // Неизвестная единица — сравниваем её как есть, только со «своей же».
-            baseUnit = unit;
-            return true;
-        }
-
-        private static bool TryCompareAsNumbers(string a, string b)
-        {
-            if (!TryParseValueWithUnit(a, out double va, out string ua)) return false;
-            if (!TryParseValueWithUnit(b, out double vb, out string ub)) return false;
-
-            // Размерности должны совпадать (м ↔ м, м² ↔ м², а не м ↔ м²).
-            if (!string.Equals(ua ?? "", ub ?? "",
-                               StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            double diff = Math.Abs(va - vb);
-            double scale = Math.Max(Math.Abs(va), Math.Abs(vb));
-            return diff <= Math.Max(1e-9, scale * 1e-6);
-        }
-
-        // ===================================================================
-        //  Ветка B: семейство / тип
-        // ===================================================================
-        private static HashSet<ElementId> CollectTargetSymbolIds(
-            Document doc,
-            string familyQuery,
-            string typeQuery,
-            bool hasTypeFilter)
-        {
-            HashSet<ElementId> targetSymbolIds = new HashSet<ElementId>();
-
-            IEnumerable<FamilySymbol> symbols = new FilteredElementCollector(doc)
-                .OfClass(typeof(FamilySymbol))
-                .Cast<FamilySymbol>();
-
-            foreach (FamilySymbol symbol in symbols)
-            {
-                if (!string.Equals(
-                        SafeTrim(symbol.FamilyName), familyQuery,
-                        StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                if (hasTypeFilter &&
-                    !string.Equals(
-                        SafeTrim(symbol.Name), typeQuery,
-                        StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                targetSymbolIds.Add(symbol.Id);
-            }
-            return targetSymbolIds;
-        }
-
-        private static List<ElementId> CollectInstancesOfSymbols(
-            Document doc,
-            HashSet<ElementId> targetSymbolIds)
-        {
-            List<ElementId> ids = new List<ElementId>();
-
-            IEnumerable<Element> allInstances = new FilteredElementCollector(doc)
-                .WhereElementIsNotElementType();
-
-            foreach (Element element in allInstances)
-            {
-                ElementId typeId = element.GetTypeId();
-                if (typeId == ElementId.InvalidElementId)
-                    continue;
-                if (targetSymbolIds.Contains(typeId))
-                    ids.Add(element.Id);
-            }
-            return ids;
-        }
-
-        // ===================================================================
-        //  Общий отчёт «Лист → Вид → Семейство [Тип] + Группы»
-        // ===================================================================
-        private static Result ShowElementsViewReport(
-            Document doc,
-            UIDocument uidoc,
-            List<ElementId> elementIds,
-            string headerLine)
-        {
-            if (elementIds == null || elementIds.Count == 0)
-            {
-                TaskDialog.Show("Поиск", "Элементы не найдены.");
-                return Result.Succeeded;
-            }
-
-            Dictionary<ElementId, (string Name, string Number)> viewToSheet =
-                BuildViewToSheetMap(doc);
-
-            Dictionary<string, SheetBucket> sheetsWithModel =
-                new Dictionary<string, SheetBucket>(StringComparer.OrdinalIgnoreCase);
-            Dictionary<string, ViewBucket> viewsWithoutSheet =
-                new Dictionary<string, ViewBucket>(StringComparer.OrdinalIgnoreCase);
-
-            List<ElementId> selectedIds = new List<ElementId>();
-            int skippedNoView = 0;
-
-            foreach (ElementId id in elementIds)
-            {
-                Element element = doc.GetElement(id);
-                if (element == null) continue;
-
-                GetFamilyAndType(element, doc,
-                    out string familyName, out string typeName);
-
-                string viewName = null;
-                string sheetName = null;
-                string sheetNumber = null;
-
-                ResolveViewAndSheet(element, doc, viewToSheet,
-                    out viewName, out sheetName, out sheetNumber);
-
-                if (string.IsNullOrEmpty(viewName))
-                {
-                    skippedNoView++;
-                    viewName = "<вид не определён>";
-                }
+                if (string.IsNullOrEmpty(viewName)) { noView++; viewName = "<вид не определён>"; }
 
                 string groupName = null;
-                if (element.GroupId != ElementId.InvalidElementId)
-                    groupName = GetGroupName(doc, element);
+                if (el.GroupId != ElementId.InvalidElementId)
+                    groupName = GetGroupName(doc, el);
 
                 if (!string.IsNullOrEmpty(sheetName))
                 {
-                    string sheetKey = sheetNumber + "|" + sheetName;
-                    if (!sheetsWithModel.TryGetValue(sheetKey, out SheetBucket bucket))
-                    {
-                        bucket = new SheetBucket
-                        {
-                            Name = sheetName,
-                            Number = sheetNumber
-                        };
-                        sheetsWithModel[sheetKey] = bucket;
-                    }
-                    if (!bucket.Views.TryGetValue(viewName, out ViewBucket viewBucket))
-                        bucket.Views[viewName] = viewBucket = new ViewBucket();
-
-                    viewBucket.IncrementFamilyType(familyName, typeName);
-                    if (!string.IsNullOrEmpty(groupName))
-                        viewBucket.IncrementGroup(groupName);
-
-                    bucket.TotalInstances++;
+                    string key = sheetNum + "|" + sheetName;
+                    if (!sheets.TryGetValue(key, out var b))
+                        sheets[key] = b = new SheetBucket { Name = sheetName, Number = sheetNum };
+                    if (!b.Views.TryGetValue(viewName, out var vb))
+                        b.Views[viewName] = vb = new ViewBucket();
+                    vb.IncrementFamilyType(fam, typ);
+                    if (!string.IsNullOrEmpty(groupName)) vb.IncrementGroup(groupName);
+                    b.TotalInstances++;
                 }
                 else
                 {
-                    if (!viewsWithoutSheet.TryGetValue(viewName, out ViewBucket viewBucket))
-                        viewsWithoutSheet[viewName] = viewBucket = new ViewBucket();
-
-                    viewBucket.IncrementFamilyType(familyName, typeName);
-                    if (!string.IsNullOrEmpty(groupName))
-                        viewBucket.IncrementGroup(groupName);
+                    if (!orphan.TryGetValue(viewName, out var vb))
+                        orphan[viewName] = vb = new ViewBucket();
+                    vb.IncrementFamilyType(fam, typ);
+                    if (!string.IsNullOrEmpty(groupName)) vb.IncrementGroup(groupName);
                 }
-
-                selectedIds.Add(element.Id);
             }
 
-            string report = ComposeReport(
-                headerLine: headerLine,
-                totalInstances: selectedIds.Count,
-                sheets: sheetsWithModel,
-                viewsWithoutSheet: viewsWithoutSheet,
-                skippedNoView: skippedNoView);
-
-            if (selectedIds.Count > 0)
-                uidoc.Selection.SetElementIds(selectedIds);
-
-            TaskDialog dialog = new TaskDialog("Поиск семейства на видах")
-            {
-                MainInstruction = $"Найдено экземпляров: {selectedIds.Count}",
-                MainContent = report
-            };
-            dialog.Show();
-
-            return Result.Succeeded;
+            return ComposeReport(header, elementIds.Count, sheets, orphan, noView);
         }
 
-        private static Dictionary<ElementId, (string Name, string Number)>
-            BuildViewToSheetMap(Document doc)
+        private static Dictionary<ElementId, (string Name, string Number)> BuildViewToSheetMap(Document doc)
         {
-            Dictionary<ElementId, (string Name, string Number)> map =
-                new Dictionary<ElementId, (string Name, string Number)>();
-
-            IEnumerable<Viewport> viewports = new FilteredElementCollector(doc)
-                .OfClass(typeof(Viewport))
-                .Cast<Viewport>();
-
-            foreach (Viewport viewport in viewports)
+            var map = new Dictionary<ElementId, (string, string)>();
+            foreach (Viewport vp in new FilteredElementCollector(doc)
+                         .OfClass(typeof(Viewport)).Cast<Viewport>())
             {
-                ElementId sheetId = viewport.SheetId;
-                ElementId viewId = viewport.ViewId;
-
-                if (sheetId == ElementId.InvalidElementId) continue;
-                if (viewId == ElementId.InvalidElementId) continue;
+                var sheetId = vp.SheetId;
+                var viewId = vp.ViewId;
+                if (sheetId == ElementId.InvalidElementId || viewId == ElementId.InvalidElementId) continue;
                 if (!(doc.GetElement(sheetId) is ViewSheet sheet)) continue;
                 if (map.ContainsKey(viewId)) continue;
-
                 map[viewId] = (sheet.Name, sheet.SheetNumber);
             }
             return map;
         }
 
         private static void ResolveViewAndSheet(
-            Element element,
-            Document doc,
-            Dictionary<ElementId, (string Name, string Number)> viewToSheet,
-            out string viewName,
-            out string sheetName,
-            out string sheetNumber)
+            Element element, Document doc,
+            Dictionary<ElementId, (string Name, string Number)> map,
+            out string viewName, out string sheetName, out string sheetNumber)
         {
             viewName = sheetName = sheetNumber = null;
 
-            ElementId viewId = element.OwnerViewId;
-            if (viewId == ElementId.InvalidElementId
-                && element.GroupId != ElementId.InvalidElementId)
-            {
-                if (doc.GetElement(element.GroupId) is Group group)
-                    viewId = group.OwnerViewId;
-            }
+            var viewId = element.OwnerViewId;
+            if (viewId == ElementId.InvalidElementId &&
+                element.GroupId != ElementId.InvalidElementId &&
+                doc.GetElement(element.GroupId) is Group grp)
+                viewId = grp.OwnerViewId;
 
-            if (viewId == ElementId.InvalidElementId)
-                return;
+            if (viewId == ElementId.InvalidElementId) return;
 
-            Element viewElement = doc.GetElement(viewId);
-            if (viewElement is ViewSheet directSheet)
+            var viewEl = doc.GetElement(viewId);
+            if (viewEl is ViewSheet direct)
             {
-                sheetName = directSheet.Name;
-                sheetNumber = directSheet.SheetNumber;
+                sheetName = direct.Name;
+                sheetNumber = direct.SheetNumber;
                 viewName = "<на листе>";
             }
-            else if (viewElement is View view)
+            else if (viewEl is View v)
             {
-                viewName = view.Name;
-                if (viewToSheet.TryGetValue(
-                        viewId, out (string Name, string Number) sheetInfo))
+                viewName = v.Name;
+                if (map.TryGetValue(viewId, out var si))
                 {
-                    sheetName = sheetInfo.Name;
-                    sheetNumber = sheetInfo.Number;
+                    sheetName = si.Name;
+                    sheetNumber = si.Number;
                 }
             }
         }
 
-        private static void GetFamilyAndType(
-            Element element,
-            Document doc,
-            out string familyName,
-            out string typeName)
+        private static void GetFamilyAndType(Element el, Document doc,
+            out string familyName, out string typeName)
         {
-            if (doc.GetElement(element.GetTypeId()) is FamilySymbol symbol)
+            if (doc.GetElement(el.GetTypeId()) is FamilySymbol sym)
             {
-                familyName = SafeTrim(symbol.FamilyName);
-                typeName = SafeTrim(symbol.Name);
+                familyName = SafeTrim(sym.FamilyName);
+                typeName = SafeTrim(sym.Name);
                 return;
             }
-
             familyName = "<не семейство>";
-            Element typeElement = doc.GetElement(element.GetTypeId());
-            typeName = typeElement == null ? "<без типа>" : SafeTrim(typeElement.Name);
+            var te = doc.GetElement(el.GetTypeId());
+            typeName = te == null ? "<без типа>" : SafeTrim(te.Name);
         }
 
         private static string ComposeReport(
-            string headerLine,
-            int totalInstances,
+            string header, int total,
             Dictionary<string, SheetBucket> sheets,
-            Dictionary<string, ViewBucket> viewsWithoutSheet,
-            int skippedNoView)
+            Dictionary<string, ViewBucket> orphan,
+            int noView)
         {
-            StringBuilder sb = new StringBuilder();
-
-            if (!string.IsNullOrEmpty(headerLine))
-                sb.AppendLine(headerLine);
-
-            sb.AppendLine($"Найдено экземпляров: {totalInstances}");
+            var sb = new StringBuilder();
+            if (!string.IsNullOrEmpty(header)) sb.AppendLine(header);
+            sb.AppendLine($"Найдено экземпляров: {total}");
             sb.AppendLine($"Листов: {sheets.Count}");
-            sb.AppendLine($"Видов без листа: {viewsWithoutSheet.Count}");
+            sb.AppendLine($"Видов без листа: {orphan.Count}");
             sb.AppendLine();
 
-            foreach (SheetBucket bucket in sheets.Values
-                .OrderBy(s => s.Number, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
+            foreach (var b in sheets.Values
+                         .OrderBy(s => s.Number, StringComparer.OrdinalIgnoreCase)
+                         .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
             {
-                sb.AppendLine(
-                    $"=== Лист «{bucket.Name}» №{bucket.Number} " +
-                    $"(экз.: {bucket.TotalInstances}) ===");
-
-                foreach (KeyValuePair<string, ViewBucket> viewPair in bucket.Views
-                    .OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
-                {
-                    AppendViewLine(sb, viewPair.Key, viewPair.Value);
-                }
-
+                sb.AppendLine($"=== Лист «{b.Name}» №{b.Number} (экз.: {b.TotalInstances}) ===");
+                foreach (var vp in b.Views.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+                    AppendViewLine(sb, vp.Key, vp.Value);
                 sb.AppendLine();
             }
 
-            if (viewsWithoutSheet.Count > 0)
+            if (orphan.Count > 0)
             {
                 sb.AppendLine("=== Виды без листа ===");
-                foreach (KeyValuePair<string, ViewBucket> pair in viewsWithoutSheet
-                    .OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
-                {
-                    AppendViewLine(sb, pair.Key, pair.Value);
-                }
+                foreach (var p in orphan.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+                    AppendViewLine(sb, p.Key, p.Value);
             }
 
-            if (skippedNoView > 0)
+            if (noView > 0)
             {
                 sb.AppendLine();
-                sb.AppendLine($"Экземпляров без определённого вида: {skippedNoView}");
+                sb.AppendLine($"Экземпляров без определённого вида: {noView}");
             }
-
             return sb.ToString();
         }
 
-        private static void AppendViewLine(
-            StringBuilder sb, string viewName, ViewBucket bucket)
+        private static void AppendViewLine(StringBuilder sb, string viewName, ViewBucket b)
         {
-            List<string> familyParts = new List<string>();
-
-            foreach (KeyValuePair<string, Dictionary<string, int>> familyPair
-                in bucket.FamilyTypes
-                    .OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+            var parts = new List<string>();
+            foreach (var fp in b.FamilyTypes.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
             {
-                string family = familyPair.Key;
-                Dictionary<string, int> types = familyPair.Value;
-                int familyTotal = types.Values.Sum();
-
+                var fam = fp.Key;
+                var types = fp.Value;
                 if (types.Count == 1)
                 {
-                    KeyValuePair<string, int> only = types.First();
-                    familyParts.Add($"{family} [{only.Key}] ({only.Value})");
+                    var only = types.First();
+                    parts.Add($"{fam} [{only.Key}] ({only.Value})");
                 }
                 else
                 {
                     string typesText = string.Join(", ",
                         types.OrderBy(t => t.Key, StringComparer.OrdinalIgnoreCase)
                              .Select(t => $"{t.Key} ({t.Value})"));
-                    familyParts.Add($"{family} ({familyTotal}): {typesText}");
+                    parts.Add($"{fam} ({types.Values.Sum()}): {typesText}");
                 }
             }
-
-            StringBuilder line = new StringBuilder();
-            line.Append($"  Вид «{viewName}» — {string.Join("; ", familyParts)}");
-
-            if (bucket.Groups.Count > 0)
+            sb.Append($"  Вид «{viewName}» — {string.Join("; ", parts)}");
+            if (b.Groups.Count > 0)
             {
-                IEnumerable<string> groups = bucket.Groups
-                    .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                var groups = b.Groups.OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
                     .Select(g => g.Value > 1 ? $"{g.Key} ({g.Value})" : g.Key);
-                line.Append($" | Группы: {string.Join(", ", groups)}");
+                sb.Append($" | Группы: {string.Join(", ", groups)}");
             }
-
-            sb.AppendLine(line.ToString());
+            sb.AppendLine();
         }
 
-        // ===================================================================
-        //  Прочие утилиты
-        // ===================================================================
-        private static FamilySearchRequest TryReadFamilyFromSelection(
-            UIDocument uidoc,
-            Document doc,
-            out string selectionInfo)
-        {
-            selectionInfo = null;
-
-            ICollection<ElementId> selectedIds = uidoc.Selection.GetElementIds();
-            if (selectedIds == null || selectedIds.Count == 0)
-                return null;
-
-            foreach (ElementId id in selectedIds)
-            {
-                Element element = doc.GetElement(id);
-                if (element == null) continue;
-
-                FamilySymbol symbol = element as FamilySymbol;
-                if (symbol == null)
-                {
-                    ElementId typeId = element.GetTypeId();
-                    if (typeId != ElementId.InvalidElementId)
-                        symbol = doc.GetElement(typeId) as FamilySymbol;
-                }
-                if (symbol == null || symbol.Family == null) continue;
-
-                string familyName = SafeTrim(symbol.FamilyName);
-                if (string.IsNullOrEmpty(familyName)) continue;
-
-                string typeName = SafeTrim(symbol.Name);
-                selectionInfo = $"Из выделения: «{familyName}» [{typeName}]";
-
-                return new FamilySearchRequest
-                {
-                    FamilyName = familyName,
-                    TypeName = typeName
-                };
-            }
-            return null;
-        }
-
-        private sealed class ViewBucket
-        {
-            public Dictionary<string, Dictionary<string, int>> FamilyTypes =
-                new Dictionary<string, Dictionary<string, int>>(
-                    StringComparer.OrdinalIgnoreCase);
-
-            public Dictionary<string, int> Groups =
-                new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-            public void IncrementFamilyType(string family, string type)
-            {
-                if (!FamilyTypes.TryGetValue(
-                        family, out Dictionary<string, int> types))
-                {
-                    types = new Dictionary<string, int>(
-                        StringComparer.OrdinalIgnoreCase);
-                    FamilyTypes[family] = types;
-                }
-                types.TryGetValue(type, out int count);
-                types[type] = count + 1;
-            }
-
-            public void IncrementGroup(string groupName)
-            {
-                Groups.TryGetValue(groupName, out int count);
-                Groups[groupName] = count + 1;
-            }
-        }
-
-        private sealed class SheetBucket
-        {
-            public string Name;
-            public string Number;
-            public Dictionary<string, ViewBucket> Views =
-                new Dictionary<string, ViewBucket>(StringComparer.OrdinalIgnoreCase);
-            public int TotalInstances;
-        }
-
-        private static string GetGroupName(Document doc, Element element)
+        private static string GetGroupName(Document doc, Element el)
         {
             try
             {
-                ElementId groupId = element.GroupId;
-                if (groupId == null || groupId == ElementId.InvalidElementId)
-                    return null;
-
-                if (doc.GetElement(groupId) is Group group)
+                var gid = el.GroupId;
+                if (gid == null || gid == ElementId.InvalidElementId) return null;
+                if (doc.GetElement(gid) is Group g)
                 {
-                    if (!string.IsNullOrEmpty(group.Name))
-                        return group.Name;
-                    if (group.GroupType != null
-                        && !string.IsNullOrEmpty(group.GroupType.Name))
-                        return group.GroupType.Name;
+                    if (!string.IsNullOrEmpty(g.Name)) return g.Name;
+                    if (g.GroupType != null && !string.IsNullOrEmpty(g.GroupType.Name))
+                        return g.GroupType.Name;
                 }
-                return $"<группа Id {groupId.IntegerValue}>";
+                return $"<группа Id {gid.IntegerValue}>";
             }
             catch { return null; }
         }
+    }
 
+    // ===================================================================
+    //  Немодальное окно настроек и результатов
+    // ===================================================================
+    internal sealed class SearchWindow : Window
+    {
+        private readonly ElementSearchSession _session;
+
+        private System.Windows.Controls.TextBox _txtFamily;
+        private System.Windows.Controls.TextBox _txtType;
+        private CheckBox _chkCurrentView;
+        private CheckBox _chkCurrentSheet;
+        private RadioButton _rbNoParam;
+        private RadioButton _rbSection;
+        private RadioButton _rbElementMark;
+        private RadioButton _rbMark;
+        private System.Windows.Controls.TextBox _txtParamValue;
+        private CheckBox _chkTakeOnlySelection;
+        private CheckBox _chkTakeParamsFromSelection;
+        private System.Windows.Controls.TextBox _txtReport;
+        private TextBlock _txtStatus;
+        private Button _btnCsv;
+
+        public SearchWindow(ElementSearchSession session)
+        {
+            _session = session;
+            BuildUi();
+        }
+
+        // ---------------------------------------------------------------
+        private void BuildUi()
+        {
+            Title = "Поиск элементов";
+            Width = 720;
+            Height = 700;
+            MinWidth = 600;
+            MinHeight = 520;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            ShowInTaskbar = true;
+
+            var root = new System.Windows.Controls.Grid { Margin = new Thickness(12) };
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                     // family
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                     // scope
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                     // param
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                     // selection
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                     // buttons
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });// report
+
+            // --- Блок 1: семейство/тип ---
+            var familyPanel = new GroupBox { Header = "Семейство и типоразмер", Margin = new Thickness(0, 0, 0, 8) };
+            var fgrid = new System.Windows.Controls.Grid { Margin = new Thickness(8) };
+            fgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            fgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            fgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            fgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            fgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            fgrid.Children.Add(MakeLabel("Семейство:", 0, 0));
+            _txtFamily = new System.Windows.Controls.TextBox { Margin = new Thickness(4, 2, 12, 2) };
+            System.Windows.Controls.Grid.SetRow(_txtFamily, 0); System.Windows.Controls.Grid.SetColumn(_txtFamily, 1);
+            fgrid.Children.Add(_txtFamily);
+
+            fgrid.Children.Add(MakeLabel("Тип:", 0, 2));
+            _txtType = new System.Windows.Controls.TextBox { Margin = new Thickness(4, 2, 4, 2) };
+            System.Windows.Controls.Grid.SetRow(_txtType, 0); System.Windows.Controls.Grid.SetColumn(_txtType, 3);
+            fgrid.Children.Add(_txtType);
+
+            familyPanel.Content = fgrid;
+            System.Windows.Controls.Grid.SetRow(familyPanel, 0);
+            root.Children.Add(familyPanel);
+
+            // --- Блок 2: область поиска ---
+            var scopePanel = new GroupBox { Header = "Область поиска", Margin = new Thickness(0, 0, 0, 8) };
+            var sgrid = new System.Windows.Controls.Grid { Margin = new Thickness(8) };
+            sgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            sgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            _chkCurrentView = new CheckBox
+            {
+                Content = "Только на текущем виде",
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+            _chkCurrentSheet = new CheckBox
+            {
+                Content = "Только на текущем листе",
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+            _chkCurrentView.Checked += (s, e) => { if (_chkCurrentSheet.IsChecked == true) _chkCurrentSheet.IsChecked = false; };
+            _chkCurrentSheet.Checked += (s, e) => { if (_chkCurrentView.IsChecked == true) _chkCurrentView.IsChecked = false; };
+
+            System.Windows.Controls.Grid.SetRow(_chkCurrentView, 0);
+            System.Windows.Controls.Grid.SetRow(_chkCurrentSheet, 1);
+            sgrid.Children.Add(_chkCurrentView);
+            sgrid.Children.Add(_chkCurrentSheet);
+
+            scopePanel.Content = sgrid;
+            System.Windows.Controls.Grid.SetRow(scopePanel, 1);
+            root.Children.Add(scopePanel);
+
+            // --- Блок 3: фильтр по параметру ---
+            var paramPanel = new GroupBox { Header = "Фильтр по параметру", Margin = new Thickness(0, 0, 0, 8) };
+            var pgrid = new System.Windows.Controls.Grid { Margin = new Thickness(8) };
+            pgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
+            pgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            pgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            pgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            pgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            _rbNoParam = new RadioButton { Content = "Без фильтра", IsChecked = true, Margin = new Thickness(0, 2, 0, 2) };
+            _rbSection = new RadioButton { Content = "Раздел", Margin = new Thickness(0, 2, 0, 2) };
+            _rbElementMark = new RadioButton { Content = "Марка элемента", Margin = new Thickness(0, 2, 0, 2) };
+            _rbMark = new RadioButton { Content = "Марка", Margin = new Thickness(0, 2, 0, 2) };
+
+            System.Windows.Controls.Grid.SetRow(_rbNoParam, 0); System.Windows.Controls.Grid.SetColumn(_rbNoParam, 0);
+            System.Windows.Controls.Grid.SetRow(_rbSection, 1); System.Windows.Controls.Grid.SetColumn(_rbSection, 0);
+            System.Windows.Controls.Grid.SetRow(_rbElementMark, 2); System.Windows.Controls.Grid.SetColumn(_rbElementMark, 0);
+            System.Windows.Controls.Grid.SetRow(_rbMark, 3); System.Windows.Controls.Grid.SetColumn(_rbMark, 0);
+            pgrid.Children.Add(_rbNoParam);
+            pgrid.Children.Add(_rbSection);
+            pgrid.Children.Add(_rbElementMark);
+            pgrid.Children.Add(_rbMark);
+
+            var valueLabel = MakeLabel("Значение содержит:", 0, 1);
+            System.Windows.Controls.Grid.SetRow(valueLabel, 0);
+            pgrid.Children.Add(valueLabel);
+
+            _txtParamValue = new System.Windows.Controls.TextBox { Margin = new Thickness(4, 2, 4, 2), IsEnabled = false };
+            System.Windows.Controls.Grid.SetRow(_txtParamValue, 1); System.Windows.Controls.Grid.SetColumn(_txtParamValue, 1);
+            pgrid.Children.Add(_txtParamValue);
+
+            _rbNoParam.Checked += (s, e) => _txtParamValue.IsEnabled = false;
+            _rbSection.Checked += (s, e) => _txtParamValue.IsEnabled = true;
+            _rbElementMark.Checked += (s, e) => _txtParamValue.IsEnabled = true;
+            _rbMark.Checked += (s, e) => _txtParamValue.IsEnabled = true;
+
+            paramPanel.Content = pgrid;
+            System.Windows.Controls.Grid.SetRow(paramPanel, 2);
+            root.Children.Add(paramPanel);
+
+            // --- Блок 3.5: работа с выделением ---
+            var selectionPanel = new GroupBox { Header = "Работа с выделением", Margin = new Thickness(0, 0, 0, 8) };
+            var selGrid = new System.Windows.Controls.Grid { Margin = new Thickness(8) };
+            selGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            selGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            _chkTakeOnlySelection = new CheckBox
+            {
+                Content = "Взять только выделенное (для спецификаций)",
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+            _chkTakeParamsFromSelection = new CheckBox
+            {
+                Content = "Взять параметры для поиска из выделенного (только для спецификаций)",
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+
+            _chkTakeOnlySelection.Checked += (s, e) =>
+            {
+                _chkTakeParamsFromSelection.IsChecked = false;
+                _txtFamily.IsEnabled = false;
+                _txtType.IsEnabled = false;
+            };
+            _chkTakeOnlySelection.Unchecked += (s, e) =>
+            {
+                if (_chkTakeParamsFromSelection.IsChecked != true)
+                {
+                    _txtFamily.IsEnabled = true;
+                    _txtType.IsEnabled = true;
+                }
+            };
+
+            _chkTakeParamsFromSelection.Checked += (s, e) =>
+            {
+                _chkTakeOnlySelection.IsChecked = false;
+                _txtFamily.IsEnabled = false;
+                _txtType.IsEnabled = false;
+            };
+            _chkTakeParamsFromSelection.Unchecked += (s, e) =>
+            {
+                if (_chkTakeOnlySelection.IsChecked != true)
+                {
+                    _txtFamily.IsEnabled = true;
+                    _txtType.IsEnabled = true;
+                }
+            };
+
+            System.Windows.Controls.Grid.SetRow(_chkTakeOnlySelection, 0);
+            System.Windows.Controls.Grid.SetRow(_chkTakeParamsFromSelection, 1);
+            selGrid.Children.Add(_chkTakeOnlySelection);
+            selGrid.Children.Add(_chkTakeParamsFromSelection);
+
+            selectionPanel.Content = selGrid;
+            System.Windows.Controls.Grid.SetRow(selectionPanel, 3);
+            root.Children.Add(selectionPanel);
+
+            // --- Блок 4: кнопки ---
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var btnFind = new Button { Content = "Найти", Width = 110, Margin = new Thickness(0, 0, 8, 0), IsDefault = true };
+            _btnCsv = new Button { Content = "Выгрузить в CSV…", Width = 160, IsEnabled = false };
+
+            btnFind.Click += BtnFind_Click;
+            _btnCsv.Click += BtnCsv_Click;
+
+            buttons.Children.Add(btnFind);
+            buttons.Children.Add(_btnCsv);
+            System.Windows.Controls.Grid.SetRow(buttons, 4);
+            root.Children.Add(buttons);
+
+            // --- Блок 5: отчёт ---
+            var reportBox = new GroupBox { Header = "Результат" };
+            var rgrid = new System.Windows.Controls.Grid { Margin = new Thickness(6) };
+            rgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            rgrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            _txtStatus = new TextBlock
+            {
+                Text = "Готов к поиску.",
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            System.Windows.Controls.Grid.SetRow(_txtStatus, 0);
+            rgrid.Children.Add(_txtStatus);
+
+            _txtReport = new System.Windows.Controls.TextBox
+            {
+                IsReadOnly = true,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.NoWrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+                FontSize = 12
+            };
+            System.Windows.Controls.Grid.SetRow(_txtReport, 1);
+            rgrid.Children.Add(_txtReport);
+
+            reportBox.Content = rgrid;
+            System.Windows.Controls.Grid.SetRow(reportBox, 5);
+            root.Children.Add(reportBox);
+
+            Content = root;
+        }
+
+        private static TextBlock MakeLabel(string text, int row, int col)
+        {
+            var tb = new TextBlock
+            {
+                Text = text,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 2, 6, 2)
+            };
+            System.Windows.Controls.Grid.SetRow(tb, row);
+            System.Windows.Controls.Grid.SetColumn(tb, col);
+            return tb;
+        }
+
+        // ---------------------------------------------------------------
+        public void UpdateReport(string report, int count, string usedFamily, string usedType)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _txtReport.Text = report ?? "";
+                _txtStatus.Text = $"Найдено: {count}";
+
+                if (!string.IsNullOrEmpty(usedFamily) || !string.IsNullOrEmpty(usedType))
+                {
+                    _txtFamily.Text = usedFamily ?? "";
+                    _txtType.Text = usedType ?? "";
+                    _txtStatus.Text += $"   •   из выделения: «{usedFamily}» [{usedType}]";
+                }
+
+                _btnCsv.IsEnabled = count > 0;
+            }));
+        }
+
+        // ---------------------------------------------------------------
+        private void BtnFind_Click(object sender, RoutedEventArgs e)
+        {
+            bool takeOnly = _chkTakeOnlySelection.IsChecked == true;
+            bool takeParams = _chkTakeParamsFromSelection.IsChecked == true;
+
+            // Взять только выделенное
+            if (takeOnly)
+            {
+                _session.RunSearch(SearchRequest.FromSelection());
+                return;
+            }
+
+            string familyName = SafeTrim(_txtFamily.Text);
+            string typeName = SafeTrim(_txtType.Text);
+
+            // Если семейство/тип не заданы и не выбран режим "из выделения" → отказ
+            if (!takeParams &&
+                string.IsNullOrEmpty(familyName) &&
+                string.IsNullOrEmpty(typeName))
+            {
+                MessageBox.Show(
+                    "Не задано ни семейство, ни типоразмер.\r\n\r\n" +
+                    "Заполните хотя бы одно из полей либо включите одну из галочек " +
+                    "в блоке «Работа с выделением».",
+                    "Поиск элементов",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string paramName = null;
+            if (_rbSection.IsChecked == true) paramName = "Раздел";
+            else if (_rbElementMark.IsChecked == true) paramName = "Марка элемента";
+            else if (_rbMark.IsChecked == true) paramName = "Марка";
+
+            var req = new SearchRequest
+            {
+                FamilyName = familyName,
+                TypeName = typeName,
+                ParameterName = paramName,
+                ParameterValue = _txtParamValue.Text,
+                CurrentViewOnly = _chkCurrentView.IsChecked == true,
+                CurrentSheetOnly = _chkCurrentSheet.IsChecked == true,
+                TakeParamsFromSelection = takeParams
+            };
+            _session.RunSearch(req);
+        }
+
+        // ---------------------------------------------------------------
+        private void BtnCsv_Click(object sender, RoutedEventArgs e)
+        {
+            var ids = _session.LastFoundIds;
+            if (ids == null || ids.Count == 0)
+            {
+                MessageBox.Show("Нет найденных элементов.", "Экспорт CSV",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var dlg = new SaveFileDialog
+            {
+                Filter = "CSV (*.csv)|*.csv|Все файлы (*.*)|*.*",
+                FileName = "elements_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv",
+                Title = "Сохранить список элементов"
+            };
+            if (dlg.ShowDialog() != true) return;
+
+            try
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine("ElementId,UniqueId,Category,Family,Type,Mark,OwnerViewId");
+
+                var doc = _session.Document;
+                foreach (var id in ids)
+                {
+                    var el = doc.GetElement(id);
+                    if (el == null) continue;
+
+                    string fam = "", typ = "", mark = "";
+                    var te = doc.GetElement(el.GetTypeId());
+                    if (te is FamilySymbol sym) { fam = sym.FamilyName; typ = sym.Name; }
+                    else if (te != null) typ = te.Name;
+
+                    var markParam = el.get_Parameter(BuiltInParameter.ALL_MODEL_MARK);
+                    if (markParam != null) mark = markParam.AsString() ?? "";
+
+                    sb.Append(id.IntegerValue).Append(',')
+                      .Append(Csv(el.UniqueId)).Append(',')
+                      .Append(Csv(el.Category?.Name)).Append(',')
+                      .Append(Csv(fam)).Append(',')
+                      .Append(Csv(typ)).Append(',')
+                      .Append(Csv(mark)).Append(',')
+                      .Append(el.OwnerViewId.IntegerValue)
+                      .AppendLine();
+                }
+
+                File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
+                MessageBox.Show("Сохранено: " + dlg.FileName, "Экспорт CSV",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Ошибка записи: " + ex.Message, "Экспорт CSV",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private static string Csv(string s)
+            => "\"" + (s ?? "").Replace("\"", "\"\"") + "\"";
+    }
+
+    // ===================================================================
+    //  Бакеты отчёта
+    // ===================================================================
+    internal sealed class ViewBucket
+    {
+        public Dictionary<string, Dictionary<string, int>> FamilyTypes =
+            new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, int> Groups =
+            new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        public void IncrementFamilyType(string family, string type)
+        {
+            if (!FamilyTypes.TryGetValue(family, out var types))
+            {
+                types = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                FamilyTypes[family] = types;
+            }
+            types.TryGetValue(type, out int c);
+            types[type] = c + 1;
+        }
+
+        public void IncrementGroup(string name)
+        {
+            Groups.TryGetValue(name, out int c);
+            Groups[name] = c + 1;
+        }
+    }
+
+    internal sealed class SheetBucket
+    {
+        public string Name;
+        public string Number;
+        public Dictionary<string, ViewBucket> Views =
+            new Dictionary<string, ViewBucket>(StringComparer.OrdinalIgnoreCase);
+        public int TotalInstances;
+    }
+
+    // ===================================================================
+    //  Утилиты
+    // ===================================================================
+    internal static class SearchUtils
+    {
         private static readonly char[] TrimChars = new[]
         {
             ' ', '\t', '\r', '\n', '\f', '\v',
-            '\u00A0', '\uFEFF',
-            '\u200B', '\u200C', '\u200D', '\u2060'
+            '\u00A0', '\uFEFF', '\u200B', '\u200C', '\u200D', '\u2060'
         };
 
-        private static string SafeTrim(string s)
+        public static string SafeTrim(string s)
             => string.IsNullOrEmpty(s) ? (s ?? "") : s.Trim(TrimChars);
-    }
-
-    // ===================================================================
-    //  Диалоги
-    // ===================================================================
-    internal sealed class FamilySearchRequest
-    {
-        public string FamilyName;
-        public string TypeName;
-    }
-
-    internal static class ScheduleRowInput
-    {
-        public static int? Show()
-        {
-            int? result = null;
-
-            Window window = new Window
-            {
-                Title = "Номер строки спецификации",
-                Width = 380,
-                Height = 170,
-                WindowStartupLocation = WindowStartupLocation.CenterScreen,
-                ResizeMode = ResizeMode.NoResize
-            };
-
-            System.Windows.Controls.Grid grid =
-                new System.Windows.Controls.Grid { Margin = new Thickness(12) };
-            grid.ColumnDefinitions.Add(
-                new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            for (int i = 0; i < 3; i++)
-                grid.RowDefinitions.Add(
-                    new RowDefinition { Height = GridLength.Auto });
-
-            TextBlock label = new TextBlock
-            {
-                Text = "Номер строки:",
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 4, 8, 4)
-            };
-            System.Windows.Controls.TextBox input =
-                new System.Windows.Controls.TextBox { Margin = new Thickness(0, 4, 0, 4) };
-            System.Windows.Controls.Grid.SetRow(label, 0);
-            System.Windows.Controls.Grid.SetColumn(label, 0);
-            System.Windows.Controls.Grid.SetRow(input, 0);
-            System.Windows.Controls.Grid.SetColumn(input, 1);
-            grid.Children.Add(label);
-            grid.Children.Add(input);
-
-            //TextBlock hint = new TextBlock
-            //{
-            //    Text = "Нумерация строк начинается с 1 (как видно в теле спецификации).",
-            //    TextWrapping = TextWrapping.Wrap,
-            //    Opacity = 0.7,
-            //    Margin = new Thickness(0, 4, 0, 4)
-            //};
-            System.Windows.Controls.TextBox hint = new System.Windows.Controls.TextBox
-            {
-                Text = "Нумерация строк начинается с 1 (как видно в теле спецификации).",
-                TextWrapping = TextWrapping.Wrap,
-                IsReadOnly = true,
-                BorderThickness = new Thickness(0),
-                Background = System.Windows.Media.Brushes.Transparent,
-                Opacity = 0.7,
-                Margin = new Thickness(0, 4, 0, 4),
-                IsTabStop = false,
-                Cursor = System.Windows.Input.Cursors.IBeam
-            };
-            System.Windows.Controls.Grid.SetRow(hint, 1);
-            System.Windows.Controls.Grid.SetColumn(hint, 0);
-            System.Windows.Controls.Grid.SetColumnSpan(hint, 2);
-            grid.Children.Add(hint);
-
-            StackPanel buttons = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 8, 0, 0)
-            };
-            Button ok = new Button
-            {
-                Content = "Найти",
-                Width = 100,
-                Margin = new Thickness(4),
-                IsDefault = true
-            };
-            Button cancel = new Button
-            {
-                Content = "Отмена",
-                Width = 80,
-                Margin = new Thickness(4),
-                IsCancel = true
-            };
-
-            ok.Click += (s, e) =>
-            {
-                if (int.TryParse(input.Text.Trim(), out int value) && value > 0)
-                {
-                    result = value;
-                    window.DialogResult = true;
-                }
-                else
-                {
-                    MessageBox.Show("Введите положительное целое число.");
-                }
-            };
-            cancel.Click += (s, e) =>
-            {
-                window.DialogResult = false;
-            };
-
-            buttons.Children.Add(ok);
-            buttons.Children.Add(cancel);
-            System.Windows.Controls.Grid.SetRow(buttons, 2);
-            System.Windows.Controls.Grid.SetColumn(buttons, 0);
-            System.Windows.Controls.Grid.SetColumnSpan(buttons, 2);
-            grid.Children.Add(buttons);
-
-            window.Content = grid;
-            window.ShowDialog();
-            return result;
-        }
-    }
-
-    internal static class FamilySearchInput2
-    {
-        public static FamilySearchRequest Show()
-        {
-            FamilySearchRequest result = null;
-
-            Window window = new Window
-            {
-                Title = "Поиск семейства на видах",
-                Width = 520,
-                Height = 210,
-                WindowStartupLocation = WindowStartupLocation.CenterScreen,
-                ResizeMode = ResizeMode.NoResize
-            };
-
-            System.Windows.Controls.Grid grid =
-                new System.Windows.Controls.Grid { Margin = new Thickness(12) };
-            grid.ColumnDefinitions.Add(
-                new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            for (int i = 0; i < 4; i++)
-                grid.RowDefinitions.Add(
-                    new RowDefinition { Height = GridLength.Auto });
-
-            TextBlock familyLabel = new TextBlock
-            {
-                Text = "Семейство:",
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 4, 8, 4)
-            };
-            System.Windows.Controls.TextBox familyBox =
-                new System.Windows.Controls.TextBox { Margin = new Thickness(0, 4, 0, 4) };
-            System.Windows.Controls.Grid.SetRow(familyLabel, 0);
-            System.Windows.Controls.Grid.SetColumn(familyLabel, 0);
-            System.Windows.Controls.Grid.SetRow(familyBox, 0);
-            System.Windows.Controls.Grid.SetColumn(familyBox, 1);
-            grid.Children.Add(familyLabel);
-            grid.Children.Add(familyBox);
-
-            TextBlock typeLabel = new TextBlock
-            {
-                Text = "Типоразмер:",
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 4, 8, 4)
-            };
-            System.Windows.Controls.TextBox typeBox =
-                new System.Windows.Controls.TextBox { Margin = new Thickness(0, 4, 0, 4) };
-            System.Windows.Controls.Grid.SetRow(typeLabel, 1);
-            System.Windows.Controls.Grid.SetColumn(typeLabel, 0);
-            System.Windows.Controls.Grid.SetRow(typeBox, 1);
-            System.Windows.Controls.Grid.SetColumn(typeBox, 1);
-            grid.Children.Add(typeLabel);
-            grid.Children.Add(typeBox);
-
-            // ── Копируемая подсказка (TextBox вместо TextBlock) ──
-            System.Windows.Controls.TextBox hint = new System.Windows.Controls.TextBox
-            {
-                Text = "Типоразмер можно оставить пустым — будут показаны все типы семейства.",
-                TextWrapping = TextWrapping.Wrap,
-                IsReadOnly = true,
-                BorderThickness = new Thickness(0),
-                Background = System.Windows.Media.Brushes.Transparent,
-                Opacity = 0.7,
-                Margin = new Thickness(0, 4, 0, 4),
-                IsTabStop = false,
-                Cursor = System.Windows.Input.Cursors.IBeam
-            };
-            System.Windows.Controls.Grid.SetRow(hint, 2);
-            System.Windows.Controls.Grid.SetColumn(hint, 0);
-            System.Windows.Controls.Grid.SetColumnSpan(hint, 2);
-            grid.Children.Add(hint);
-
-            StackPanel buttons = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 8, 0, 0)
-            };
-            Button ok = new Button
-            {
-                Content = "Найти",
-                Width = 100,
-                Margin = new Thickness(4),
-                IsDefault = true
-            };
-            Button toTxt = new Button
-            {
-                Content = "Выдать в txt",
-                Width = 120,
-                Margin = new Thickness(4)
-            };
-            Button cancel = new Button
-            {
-                Content = "Отмена",
-                Width = 80,
-                Margin = new Thickness(4),
-                IsCancel = true
-            };
-
-            ok.Click += (s, e) =>
-            {
-                result = new FamilySearchRequest
-                {
-                    FamilyName = familyBox.Text,
-                    TypeName = typeBox.Text
-                };
-                window.DialogResult = true;
-            };
-
-            // ── Новая кнопка: пишет EC_BIM.txt на рабочий стол и открывает блокнотом ──
-            toTxt.Click += (s, e) =>
-            {
-                try
-                {
-                    string desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-                    string path = System.IO.Path.Combine(desktop, "EC_BIM.txt");
-
-                    string content =
-                        "Поиск семейства на видах" + Environment.NewLine +
-                        "Семейство: " + (familyBox.Text ?? string.Empty) + Environment.NewLine +
-                        "Типоразмер: " + (typeBox.Text ?? string.Empty) + Environment.NewLine +
-                        "Время: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + Environment.NewLine;
-
-                    System.IO.File.WriteAllText(path, content, System.Text.Encoding.UTF8);
-
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                    {
-                        FileName = path,
-                        UseShellExecute = true
-                    });
-                }
-                catch (Exception ex)
-                {
-                    System.Windows.MessageBox.Show(
-                        "Не удалось записать файл: " + ex.Message,
-                        "Ошибка",
-                        System.Windows.MessageBoxButton.OK,
-                        System.Windows.MessageBoxImage.Error);
-                }
-            };
-
-            cancel.Click += (s, e) =>
-            {
-                window.DialogResult = false;
-            };
-
-            buttons.Children.Add(ok);
-            buttons.Children.Add(toTxt);
-            buttons.Children.Add(cancel);
-            System.Windows.Controls.Grid.SetRow(buttons, 3);
-            System.Windows.Controls.Grid.SetColumn(buttons, 0);
-            System.Windows.Controls.Grid.SetColumnSpan(buttons, 2);
-            grid.Children.Add(buttons);
-
-            window.Content = grid;
-            window.ShowDialog();
-            return result;
-        }
-        //public static FamilySearchRequest Show()
-        //{
-        //    FamilySearchRequest result = null;
-
-        //    Window window = new Window
-        //    {
-        //        Title = "Поиск семейства на видах",
-        //        Width = 460,
-        //        Height = 210,
-        //        WindowStartupLocation = WindowStartupLocation.CenterScreen,
-        //        ResizeMode = ResizeMode.NoResize
-        //    };
-
-        //    System.Windows.Controls.Grid grid =
-        //        new System.Windows.Controls.Grid { Margin = new Thickness(12) };
-        //    grid.ColumnDefinitions.Add(
-        //        new ColumnDefinition { Width = GridLength.Auto });
-        //    grid.ColumnDefinitions.Add(
-        //        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        //    for (int i = 0; i < 4; i++)
-        //        grid.RowDefinitions.Add(
-        //            new RowDefinition { Height = GridLength.Auto });
-
-        //    TextBlock familyLabel = new TextBlock
-        //    {
-        //        Text = "Семейство:",
-        //        VerticalAlignment = VerticalAlignment.Center,
-        //        Margin = new Thickness(0, 4, 8, 4)
-        //    };
-        //    System.Windows.Controls.TextBox familyBox =
-        //        new System.Windows.Controls.TextBox { Margin = new Thickness(0, 4, 0, 4) };
-        //    System.Windows.Controls.Grid.SetRow(familyLabel, 0);
-        //    System.Windows.Controls.Grid.SetColumn(familyLabel, 0);
-        //    System.Windows.Controls.Grid.SetRow(familyBox, 0);
-        //    System.Windows.Controls.Grid.SetColumn(familyBox, 1);
-        //    grid.Children.Add(familyLabel);
-        //    grid.Children.Add(familyBox);
-
-        //    TextBlock typeLabel = new TextBlock
-        //    {
-        //        Text = "Типоразмер:",
-        //        VerticalAlignment = VerticalAlignment.Center,
-        //        Margin = new Thickness(0, 4, 8, 4)
-        //    };
-        //    System.Windows.Controls.TextBox typeBox =
-        //        new System.Windows.Controls.TextBox { Margin = new Thickness(0, 4, 0, 4) };
-        //    System.Windows.Controls.Grid.SetRow(typeLabel, 1);
-        //    System.Windows.Controls.Grid.SetColumn(typeLabel, 0);
-        //    System.Windows.Controls.Grid.SetRow(typeBox, 1);
-        //    System.Windows.Controls.Grid.SetColumn(typeBox, 1);
-        //    grid.Children.Add(typeLabel);
-        //    grid.Children.Add(typeBox);
-
-        //    TextBlock hint = new TextBlock
-        //    {
-        //        Text = "Типоразмер можно оставить пустым — будут показаны все типы семейства.",
-        //        TextWrapping = TextWrapping.Wrap,
-        //        Opacity = 0.7,
-        //        Margin = new Thickness(0, 4, 0, 4)
-        //    };
-        //    System.Windows.Controls.Grid.SetRow(hint, 2);
-        //    System.Windows.Controls.Grid.SetColumn(hint, 0);
-        //    System.Windows.Controls.Grid.SetColumnSpan(hint, 2);
-        //    grid.Children.Add(hint);
-
-        //    StackPanel buttons = new StackPanel
-        //    {
-        //        Orientation = Orientation.Horizontal,
-        //        HorizontalAlignment = HorizontalAlignment.Right,
-        //        Margin = new Thickness(0, 8, 0, 0)
-        //    };
-        //    Button ok = new Button
-        //    {
-        //        Content = "Найти",
-        //        Width = 100,
-        //        Margin = new Thickness(4),
-        //        IsDefault = true
-        //    };
-        //    Button cancel = new Button
-        //    {
-        //        Content = "Отмена",
-        //        Width = 80,
-        //        Margin = new Thickness(4),
-        //        IsCancel = true
-        //    };
-
-        //    ok.Click += (s, e) =>
-        //    {
-        //        result = new FamilySearchRequest
-        //        {
-        //            FamilyName = familyBox.Text,
-        //            TypeName = typeBox.Text
-        //        };
-        //        window.DialogResult = true;
-        //    };
-        //    cancel.Click += (s, e) =>
-        //    {
-        //        window.DialogResult = false;
-        //    };
-
-        //    buttons.Children.Add(ok);
-        //    buttons.Children.Add(cancel);
-        //    System.Windows.Controls.Grid.SetRow(buttons, 3);
-        //    System.Windows.Controls.Grid.SetColumn(buttons, 0);
-        //    System.Windows.Controls.Grid.SetColumnSpan(buttons, 2);
-        //    grid.Children.Add(buttons);
-
-        //    window.Content = grid;
-        //    window.ShowDialog();
-        //    return result;
-        //}
     }
 }

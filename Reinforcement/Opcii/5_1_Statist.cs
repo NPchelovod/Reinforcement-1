@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -25,7 +25,8 @@ namespace Reinforcement
         ByUsers,    // по пользователям
         ByFiles,    // по файлам
         ByDays,     // по дням
-        Nominations // номинации: создатель, копирователь, рассеянный, наблюдатель…
+        Nominations, // номинации: создатель, копирователь, рассеянный, наблюдатель…
+        PluginVersions // даты плагина: у кого какая версия и кто отстал
     }
     [Transaction(TransactionMode.Manual)]
     public class Statist : IExternalCommand

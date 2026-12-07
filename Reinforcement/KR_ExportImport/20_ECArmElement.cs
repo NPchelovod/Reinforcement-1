@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -296,6 +296,14 @@ namespace Reinforcement
         /// <summary>Масса единицы, кг.</summary>
         public double MassEdKg { get; set; }
 
+        /// <summary>
+        /// Готовая масса строки, кг (2 знака). Задаётся, когда масса приходит
+        /// из спецификации: тогда ВРС не пересчитывает «кол-во × масса ед.» заново,
+        /// а берёт то же число, что и в спецификации — итоги совпадают до копейки.
+        /// null — считать как обычно: <see cref="MassAllKg"/> = кол-во × масса ед.
+        /// </summary>
+        public double? MassOverrideKg { get; set; }
+
         /// <summary>Вид элемента (изделие / каркас / стержень / сетка).</summary>
         public EArmElementKind Kind { get; set; } = EArmElementKind.Izdelie;
 
@@ -322,7 +330,11 @@ namespace Reinforcement
         /// <summary>Масса всех элементов строки, кг = кол-во × масса ед.</summary>
         public double MassAllKg
         {
-            get { return Math.Round(Count * MassEdKg, 2); }
+            get
+            {
+                if (MassOverrideKg.HasValue) return Math.Round(MassOverrideKg.Value, 2);
+                return Math.Round(Count * MassEdKg, 2);
+            }
         }
 
         /// <summary>Суммарная длина, пог.м = кол-во × длина, м.</summary>

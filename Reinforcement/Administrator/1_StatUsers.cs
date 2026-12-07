@@ -22,6 +22,7 @@ namespace Reinforcement
         // ==== Данные ==== они идут в файл записи
         public string UserName = App_Folders.UserName;
         public string VersionName => SettingsWindow.GetDatePluginText;
+        public DateTime DatePluginDll => App_Folders.DatePluginDll;
         public DateTime DateDay { get; set; } = DateTime.Now;//дата текущего дня
         public Dictionary<DateTime, Dictionary<string, DocStats>> DictDateDocStats { get; set; }
             = new Dictionary<DateTime, Dictionary<string, DocStats>>();

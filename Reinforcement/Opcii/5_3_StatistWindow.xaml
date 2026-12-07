@@ -1,4 +1,4 @@
-﻿<Window x:Class="Reinforcement.StatistWindow"
+<Window x:Class="Reinforcement.StatistWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -27,6 +27,8 @@
             <!-- 5: разделитель -->
             <RowDefinition Height="Auto"/>
             <!-- 6: кнопки -->
+            <RowDefinition Height="Auto"/>
+            <!-- 7: кнопки (даты плагина + сохранение) -->
         </Grid.RowDefinitions>
 
         <!-- Заголовок -->
@@ -125,18 +127,37 @@
                 Width="120" Height="26" Margin="0,0,8,0"
                 Click="GetStatistics_Click"/>
 
-            <Button Content="Сохранить CSV Текст"
-                Width="125" Height="26" Margin="0,0,8,0"
-                Click="SaveButtonCSV_Click"/>
-            
-            <Button Content="Сохранить FB Json"
-            Width="125" Height="26" Margin="0,0,8,0"
-            Click="SaveButtonFB_Click"/>
-
             <Button Content="Отмена"
                 Width="80" Height="26"
                 IsCancel="True"
                 Click="CancelButton_Click"/>
         </StackPanel>
+
+        <!-- Даты плагина + сохранение -->
+        <Grid Grid.Row="7" Margin="0,8,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Button Grid.Column="0"
+                Content="Даты плагина"
+                Width="130" Height="26"
+                HorizontalAlignment="Left"
+                ToolTip="Показать версии плагина (даты сборки) по всем пользователям: у кого какая и кто отстал"
+                Click="PluginDates_Click"/>
+
+            <StackPanel Grid.Column="1"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right">
+                <Button Content="Сохранить CSV Текст"
+                    Width="125" Height="26" Margin="0,0,8,0"
+                    Click="SaveButtonCSV_Click"/>
+
+                <Button Content="Сохранить FB Json"
+                    Width="125" Height="26"
+                    Click="SaveButtonFB_Click"/>
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

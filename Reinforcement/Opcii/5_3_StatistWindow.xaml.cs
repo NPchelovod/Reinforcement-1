@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Data;
 using System.IO;
 using System.Collections.Generic;
@@ -211,13 +211,66 @@ namespace Reinforcement
         new KeyValuePair<TextReportKind, string>(TextReportKind.Summary, "Краткая сводка"),
         new KeyValuePair<TextReportKind, string>(TextReportKind.ByUsers, "По пользователям"),
         new KeyValuePair<TextReportKind, string>(TextReportKind.ByFiles, "По файлам"),
-        new KeyValuePair<TextReportKind, string>(TextReportKind.ByDays,  "По дням")
+        new KeyValuePair<TextReportKind, string>(TextReportKind.ByDays,  "По дням"),
+        new KeyValuePair<TextReportKind, string>(TextReportKind.PluginVersions, "Даты плагина (версии)")
     };
 
             TextReportKindCombo.ItemsSource = items;
             TextReportKindCombo.DisplayMemberPath = "Value";
             TextReportKindCombo.SelectedValuePath = "Key";
             TextReportKindCombo.SelectedIndex = 0;
+        }
+
+        // ==== Даты плагина по всем пользователям ====
+
+        /// <summary>
+        /// Показывает версии плагина (даты сборки) по всем загруженным пользователям:
+        /// текст в поле отчёта + таблица в отдельном окне, где видно, у кого старая версия.
+        /// </summary>
+        private void PluginDates_Click(object sender, RoutedEventArgs e)
+        {
+            if (StatLoad == null)
+            {
+                MessageBox.Show(this,
+                    "Сначала нажмите «Вгрузить статистику».",
+                    "Даты плагина",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            try
+            {
+                var report = PluginVersions.BuildReport(StatLoad.LookUsersList);
+                if (report.Rows.Count == 0)
+                {
+                    MessageBox.Show(this,
+                        "Нет загруженных пользователей: версии плагина показывать не для кого.",
+                        "Даты плагина",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                // текст — чтобы можно было сразу скопировать/сохранить
+                ReportTextBox.Text = PluginVersions.ToText(report);
+                ReportTextBox.ScrollToHome();
+
+                var table = PluginVersions.ToTable(report);
+                string title = $"Даты плагина: записей {report.Rows.Count}, " +
+                               $"устарели {report.Outdated}, без даты {report.Unknown}";
+                if (report.HasNewerThanLocal)
+                    title += " — у других версия новее вашей!";
+
+                var window = new StatisticsWindow(table, title);
+                new WindowInteropHelper(window).Owner = new WindowInteropHelper(this).Handle;
+                window.Show();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this,
+                    "Ошибка построения отчёта о версиях:\r\n" + ex,
+                    "Даты плагина",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
         private TextReportKind CurrentTextKind =>
@@ -270,6 +323,14 @@ namespace Reinforcement
                             int clicks = kv.Value.DatesProjectCountClick.Values.Sum();
                             sb.AppendLine($"{Trunc(kv.Value.FileName, 34),-34} | {users,13} | {clicks,6}");
                         }
+
+                        // версии плагина — коротко, подробности по кнопке «Даты плагина»
+                        var versions = PluginVersions.BuildReport(load.LookUsersList);
+                        sb.AppendLine();
+                        sb.AppendLine($"Версии плагина: актуальных {versions.Actual}, устарели {versions.Outdated}, " +
+                                      $"без даты {versions.Unknown}. Самая свежая: {versions.FreshestText}");
+                        if (versions.HasNewerThanLocal)
+                            sb.AppendLine("! У других пользователей есть версия новее вашей.");
                         break;
                     }
 
@@ -278,6 +339,9 @@ namespace Reinforcement
 
                         // 1. Сначала собираем все элементы в список
                         stringSortElements = new List<StringSortElement>();
+
+                        // версии плагина — чтобы в карточке пользователя было видно, какой у него плагин
+                        var versionReport = PluginVersions.BuildReport(load.LookUsersList);
 
                         foreach (var user in load.LookUsersList)
                         {
@@ -313,6 +377,7 @@ namespace Reinforcement
                                $"  Дней: {user.DictDateDocStats.Count}\n" +
                                $"  Файлов: {totalFiles}\n" +
                                $"  Кликов: {totalClicks}\n" +
+                               $"  Версия плагина: {PluginVersions.DescribeVersion(versionReport, user)}\n" +
                                "  Целевые объекты:\n"
                             };
 
@@ -391,6 +456,26 @@ namespace Reinforcement
 
                             sb.AppendLine($"{d:dd.MM.yyyy}: пользователей {users,3}, кликов {clicks,5}");
                         }
+                        break;
+                    }
+
+                case TextReportKind.PluginVersions:
+                    {
+                        var report = PluginVersions.BuildReport(load.LookUsersList);
+                        sb.Append(PluginVersions.ToText(report));
+
+                        // заполняем и набор для «Сохранить CSV Текст»: сначала самые отстающие
+                        stringSortElements = new List<StringSortElement>();
+                        foreach (var row in report.Rows)
+                        {
+                            stringSortElements.Add(new StringSortElement
+                            {
+                                ValSort1 = PluginVersions.LagDays(report, row),
+                                Text = $"{row.UserName} | ПК {row.Machine} | {row.VersionText} | " +
+                                       $"{PluginVersions.StatusText(report, row)}"
+                            });
+                        }
+                        stringSortElements.Sort((a, b) => b.ValSort1.CompareTo(a.ValSort1));
                         break;
                     }
             }

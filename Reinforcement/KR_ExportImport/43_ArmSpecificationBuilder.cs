@@ -115,7 +115,7 @@ namespace Reinforcement
             {
                 var candidates = frames[entry.Position].ToList();
                 var profiles = candidates.GroupBy(InnerSignature, StringComparer.Ordinal).ToList();
-                return new ArmSpecRow
+                var row = new ArmSpecRow
                 {
                     Group = group,
                     ConstructionMark = mark,
@@ -126,7 +126,6 @@ namespace Reinforcement
                     Count = entry.Count,
                     Unit = entry.IsPerMeter ? ArmSpecParameters.UnitMeter : ArmSpecParameters.UnitPiece,
                     MassEdKg = entry.MassEdKg,
-                    MassKg = entry.MassAllKg,
                     Source = new ArmSpecElement
                     {
                         DiameterMm = entry.DiameterMm,
@@ -138,6 +137,9 @@ namespace Reinforcement
                             : new List<ArmInnerMass>(),
                     },
                 };
+
+                NormalizeVisibleValues(row);
+                return row;
             }).ToList();
         }
 
@@ -285,6 +287,10 @@ namespace Reinforcement
                 row.Count *= element.ConstructionCount;
             }
 
+            // Приводим строку к тому виду, который видит пользователь, и считаем массу
+            // именно от этих чисел (см. NormalizeVisibleValues).
+            NormalizeVisibleValues(row);
+
             if (row.Count <= 0 && row.MassEdKg <= 0)
             {
                 AddWarning(warnings, string.Format(
@@ -298,8 +304,29 @@ namespace Reinforcement
                     "{0}: количество = 0 (тип «{1}»).", element.ElementMark, element.ElementType));
             }
 
-            row.MassKg = Math.Round(row.Count * row.MassEdKg, 2);
             return row;
+        }
+
+        /// <summary>
+        /// Приводит строку к «виду пользователя» — по этим числам считается масса:
+        /// <list type="bullet">
+        /// <item>масса единицы — 2 знака: если в спецификации видно 0,62, то и умножаем на 0,62
+        ///       (0,617 из параметра/таблицы превращается в 0,62);</item>
+        /// <item>погонные метры больше 999 — до целых метров (1500,5 п.м → 1501 п.м);</item>
+        /// <item>масса строки = кол-во × масса ед., тоже 2 знака.</item>
+        /// </list>
+        /// </summary>
+        private static void NormalizeVisibleValues(ArmSpecRow row)
+        {
+            if (row == null) return;
+
+            // именно AwayFromZero: так же округляет Excel/вид таблицы (0,615 → 0,62)
+            row.MassEdKg = Math.Round(row.MassEdKg, 2, MidpointRounding.AwayFromZero);
+
+            if (row.Unit == ArmSpecParameters.UnitMeter && row.Count > 999)
+                row.Count = Math.Round(row.Count, 0, MidpointRounding.AwayFromZero);
+
+            row.MassKg = Math.Round(row.Count * row.MassEdKg, 2, MidpointRounding.AwayFromZero);
         }
 
         /// <summary>Склеивает одинаковые строки (та же позиция, наименование и масса).</summary>
@@ -326,7 +353,9 @@ namespace Reinforcement
                 if (index.TryGetValue(key, out existing))
                 {
                     existing.Count += row.Count;
-                    existing.MassKg = Math.Round(existing.Count * existing.MassEdKg, 2);
+                    // после суммирования погонные метры могли перевалить за 999 —
+                    // снова округляем до целых и пересчитываем массу
+                    NormalizeVisibleValues(existing);
                     continue;
                 }
 

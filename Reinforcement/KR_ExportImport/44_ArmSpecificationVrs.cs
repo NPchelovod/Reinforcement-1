@@ -92,15 +92,52 @@ namespace Reinforcement
             List<ECArmElement> elements, ArmSpecRow row, string mark, string reportMark, List<string> warnings)
         {
             ArmSpecElement source = row.Source;
-            double innerTotal = 0;
 
-            foreach (var bars in source.InnerMasses.Where(x => x != null && x.MassKg > 0)
-                .GroupBy(x => x.ColumnName, StringComparer.Ordinal))
+            // Состав каркаса (параметры «ЕС_m…»), сгруппированный по столбцу ВРС.
+            var bars = source.InnerMasses
+                .Where(x => x != null && x.MassKg > 0)
+                .GroupBy(x => x.ColumnName, StringComparer.Ordinal)
+                .Select(group => new { Inner = group.First(), Mass = group.Sum(x => x.MassKg) })
+                .ToList();
+
+            double innerTotal = bars.Sum(x => x.Mass);
+
+            // Источник истины по массе — строка спецификации (уже 2 знака).
+            // По столбцам раскладываем именно её, а не «физическую» сумму ЕС_m:
+            // иначе итог ВРС расходится с итогом спецификации.
+            double rowMass = Math.Round(row.MassKg, 2);
+            bool useRowMass = rowMass > 0 && innerTotal > 0;
+
+            double remainingMass = rowMass;
+            double remainingWeight = innerTotal;
+
+            for (int i = 0; i < bars.Count; i++)
             {
-                ArmInnerMass inner = bars.First();
-                double mass = bars.Sum(x => x.MassKg);
-                bool first = innerTotal == 0;
-                innerTotal += mass;
+                var bar = bars[i];
+                bool first = i == 0;
+                double partMass;
+
+                if (useRowMass)
+                {
+                    if (i == bars.Count - 1)
+                    {
+                        // остаток забирает последний столбец — «потерянных» копеек нет
+                        partMass = Math.Round(remainingMass, 2);
+                    }
+                    else
+                    {
+                        double portion = remainingWeight > 0
+                            ? remainingMass * bar.Mass / remainingWeight
+                            : 0;
+                        partMass = Math.Round(portion, 2);
+                        remainingMass -= partMass;
+                        remainingWeight -= bar.Mass;
+                    }
+                }
+                else
+                {
+                    partMass = Math.Round(row.Count * bar.Mass, 2);
+                }
 
                 elements.Add(new ECArmElement
                 {
@@ -110,14 +147,15 @@ namespace Reinforcement
                     Position = row.Position,
                     Naimenovanie = string.Format(CultureInfo.InvariantCulture,
                         "{0}{1:0.##} {2} — {3}",
-                        EArmElementConstants.DiameterPrefix, inner.DiameterMm,
-                        string.IsNullOrEmpty(inner.SteelClass) ? "б/к" : inner.SteelClass,
+                        EArmElementConstants.DiameterPrefix, bar.Inner.DiameterMm,
+                        string.IsNullOrEmpty(bar.Inner.SteelClass) ? "б/к" : bar.Inner.SteelClass,
                         row.Name),
-                    SteelClass = inner.SteelClass,
-                    DiameterMm = inner.DiameterMm,
+                    SteelClass = bar.Inner.SteelClass,
+                    DiameterMm = bar.Inner.DiameterMm,
                     LengthMm = first ? ReportedLengthMm(row) : 0,
                     Count = row.Count,
-                    MassEdKg = mass,
+                    MassEdKg = bar.Mass,
+                    MassOverrideKg = partMass,
                     IncludeInQuantityTotals = first,
                     Kind = EArmElementKind.Karkas,
                     SplitByKind = true,
@@ -128,8 +166,16 @@ namespace Reinforcement
             if (warnings != null && Math.Abs((innerTotal - row.MassEdKg) * row.Count) >= 0.01)
             {
                 warnings.Add(string.Format(CultureInfo.CurrentCulture,
-                    "{0}, {1}: по составу {2:0.##} кг, по спецификации {3:0.##} кг.",
-                    mark, row.Position, innerTotal * row.Count, row.MassKg));
+                    "{0}, {1}: по составу {2:0.##} кг, по спецификации {3:0.##} кг. " +
+                    "В ВРС разложена масса из спецификации.",
+                    mark, row.Position, innerTotal * row.Count, rowMass));
+            }
+
+            if (warnings != null && !useRowMass && innerTotal > 0)
+            {
+                warnings.Add(string.Format(CultureInfo.CurrentCulture,
+                    "{0}, {1}: в спецификации масса не заполнена — в ВРС взята масса по составу {2}.",
+                    mark, row.Position, ArmSpecParameters.InnerMassPrefix + "…"));
             }
         }
 
@@ -158,6 +204,9 @@ namespace Reinforcement
                 IsPerMeter = row.Unit == ArmSpecParameters.UnitMeter,
                 Count = row.Count,
                 MassEdKg = row.MassEdKg,
+                // масса строки берётся из спецификации как есть (2 знака) —
+                // тогда «Всего, кг» в ВРС = итог спецификации
+                MassOverrideKg = row.MassKg > 0 ? (double?)Math.Round(row.MassKg, 2) : null,
                 Kind = kind,
                 SplitByKind = true,
                 // каркас без ⌀ и класса — отдельный столбец по наименованию
@@ -215,7 +264,8 @@ namespace Reinforcement
             foreach (var group in ArmSpecificationVrs.BuildElements(new[] { _row }, null, _split)
                 .GroupBy(element => element.ColumnName, StringComparer.Ordinal))
             {
-                data.Add(new ExportElement(group.Key, group.Sum(element => element.MassAllKg), data));
+                // 2 знака: столбцы ВРС должны совпадать с массой строки спецификации
+                data.Add(new ExportElement(group.Key, Math.Round(group.Sum(element => element.MassAllKg), 2), data));
             }
 
             _exportElements = data;

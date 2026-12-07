@@ -50,6 +50,9 @@ namespace Reinforcement
         private SteelConsumptionCalculator.CalcResult _vrsSplit;
         private SteelConsumptionCalculator.CalcResult _vrs;
 
+        /// <summary>Строки последнего расчёта взяты из оформленных спецификаций Revit.</summary>
+        private bool _usedPublishedSource;
+
         private bool _initializing;
         private bool _loading;
         private bool _reading;
@@ -411,6 +414,7 @@ namespace Reinforcement
         {
             return new ArmSpecSettings
             {
+                UsePublishedSpecs = UsePublishedCheckBox.IsChecked == true,
                 OnlyIncluded = OnlyIncludedCheckBox.IsChecked == true,
                 UseConstructionCount = ConstructionCountCheckBox.IsChecked == true,
                 DesignationSuffix = string.IsNullOrWhiteSpace(SuffixTextBox.Text)
@@ -418,6 +422,20 @@ namespace Reinforcement
                     : SuffixTextBox.Text.Trim(),
                 SplitKarkasOnVrs = SplitKarkasSettingsCheckBox.IsChecked == true,
             };
+        }
+
+        /// <summary>
+        /// Почему оформленные спецификации не используются, хотя галочка включена.
+        /// null — ограничений нет (значит, дело не в настройках).
+        /// </summary>
+        private static string PublishedFallbackReason(ArmSpecSettings settings, string section)
+        {
+            if (!string.IsNullOrEmpty(section)) return "выбран раздел «" + section + "»";
+            if (!settings.OnlyIncluded) return "снят фильтр «" + ArmSpecParameters.IncludeInSpec + "»";
+            if (settings.UseConstructionCount) return "включён множитель «" + ArmSpecParameters.ConstructionCount + "»";
+            if (settings.DesignationSuffix != ArmSpecParameters.DefaultDesignationSuffix)
+                return "изменён суффикс обозначения";
+            return null;
         }
 
         private void MarkFilterTextBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -552,10 +570,21 @@ namespace Reinforcement
                 }
 
                 string section = SelectedSection();
-                bool usePublished = UsePublishedCheckBox.IsChecked == true && section.Length == 0
+                bool usePublished = settings.UsePublishedSpecs && section.Length == 0
                     && settings.OnlyIncluded && !settings.UseConstructionCount
                     && settings.DesignationSuffix == ArmSpecParameters.DefaultDesignationSuffix;
                 FillPublishedSchedules(marks, usePublished);
+
+                // Галочка «Если есть спецификации, собирать со спецификации» включена,
+                // но режим не применим (раздел, снятый фильтр учёта, множитель, суффикс) —
+                // говорим об этом прямо, иначе непонятно, почему строки «свои».
+                bool hasPublishedForMarks = marks.Any(mark => _data.PublishedViews.ContainsKey(mark));
+                if (settings.UsePublishedSpecs && !usePublished && hasPublishedForMarks)
+                {
+                    string reason = PublishedFallbackReason(settings, section);
+                    if (reason != null)
+                        _warnings.Add("Спецификация собрана по параметрам деталей: " + reason + ".");
+                }
                 if (usePublished && _readPublished != null && _state.IsStale == false)
                 {
                     var missing = marks.Where(mark => _data.PublishedViews.ContainsKey(mark)
@@ -572,6 +601,11 @@ namespace Reinforcement
                 _warnings.AddRange(_data.Warnings);
                 _rows = ArmSpecificationBuilder.BuildSelection(_data, marks, section, settings, usePublished, _warnings,
                     _excludedSchedules);
+
+                // фактический источник строк: если в итоге ни одной строки из спецификации —
+                // значит, сработал расчёт по параметрам деталей
+                _usedPublishedSource = usePublished
+                    && _rows.Any(row => !string.IsNullOrEmpty(row.ScheduleName));
 
                 string fallbackMark = marks.Count == 1 ? marks[0] : "Конструкции";
 
@@ -595,6 +629,7 @@ namespace Reinforcement
             _vrs = null;
             _vrsPlain = null;
             _vrsSplit = null;
+            _usedPublishedSource = false;
 
             FillGrid(SpecGrid, null);
             FillGrid(VrsGrid, null);
@@ -646,6 +681,10 @@ namespace Reinforcement
             string section = SelectedSection();
             builder.AppendFormat("   ·   Раздел: {0}",
                 string.IsNullOrEmpty(section) ? "все" : section);
+
+            builder.AppendFormat("   ·   {0}", _usedPublishedSource
+                ? "источник: спецификации Revit"
+                : "источник: параметры деталей");
 
             builder.AppendFormat(CultureInfo.CurrentCulture,
                 "   ·   позиций {0}   ·   масса {1:N2} кг",
@@ -711,8 +750,13 @@ namespace Reinforcement
                 bool isNumber = column.DataType == typeof(double) || column.DataType == typeof(int);
 
                 var binding = new System.Windows.Data.Binding("Row[" + column.Ordinal.ToString(CultureInfo.InvariantCulture) + "]");
-                if (isNumber) binding.StringFormat = column.ColumnName == "Кол-во" || column.ColumnName == "Масса ед., кг"
-                    ? "0.###" : "0.##";
+                if (isNumber)
+                {
+                    // Масса — как в Excel-экспортёре (NumberFormat = "0.##"): 2 знака.
+                    binding.StringFormat = column.ColumnName.StartsWith("Масса", StringComparison.Ordinal)
+                        ? "0.##"
+                        : column.ColumnName == "Кол-во" ? "0.###" : "0.##";
+                }
 
                 var textColumn = new DataGridTextColumn
                 {
