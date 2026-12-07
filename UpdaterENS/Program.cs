@@ -9,18 +9,17 @@ using System.Runtime.InteropServices;
 using System.Globalization;
 using System.Windows.Forms;
 using System.Drawing;
+
 namespace UpdaterENS
 {
     class Program
     {
-        // Флаг, определяющий, нужно ли создавать резервные копии файлов.
         public static bool rezervCopy = false;
 
         private const int MaxLogLines = 50000;
         private const int LogRetentionDays = 15;
         const string mainDllName = "Reinforcement.dll";
 
-        // UI-хук: каждое сообщение Log дублируется в окно (если оно есть).
         public static Action<string> ProgressCallback = null;
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -29,9 +28,9 @@ namespace UpdaterENS
 
         public enum UpdateOutcome
         {
-            Success,      // файлы обновлены
-            NothingToDo,  // уже актуально
-            Failed        // надо повторить
+            Success,
+            NothingToDo,
+            Failed
         }
 
         [STAThread]
@@ -76,7 +75,6 @@ namespace UpdaterENS
                         return;
                     }
 
-                    // --- 1. Ждём завершения Revit БЕЗ показа окна ---
                     try
                     {
                         using (var p = Process.GetProcessById(pid))
@@ -86,17 +84,13 @@ namespace UpdaterENS
                     }
                     catch (ArgumentException)
                     {
-                        // Процесс уже завершён — идём дальше.
                     }
 
-                    // --- 2. Проверяем, есть ли что обновлять ---
                     if (!IsUpdateNeeded(args))
                     {
-                        // Если обновлять нечего — тихо выходим, окно НЕ показываем.
                         return;
                     }
 
-                    // --- 3. Обновление нужно — показываем окно ---
                     System.Windows.Forms.Application.EnableVisualStyles();
                     System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
 
@@ -123,6 +117,7 @@ namespace UpdaterENS
                 }
             }
         }
+
         public static bool IsUpdateNeeded(string[] args)
         {
             if (args.Length < 4) return false;
@@ -167,31 +162,14 @@ namespace UpdaterENS
 
             return true;
         }
-        /// <summary>
-        /// Выполняет полный цикл обновления. Возвращает исход.
-        /// Статусы пишутся в лог и в ProgressCallback (если задан).
-        /// </summary>
-        public static UpdateOutcome RunUpdate(string[] args)
+
+        public static UpdateOutcome RunUpdate(string[] args, CancellationToken token = default(CancellationToken))
         {
-            if (args.Length < 4)
-            {
-                Log(null, "Invalid arguments.");
-                return UpdateOutcome.Failed;
-            }
+            if (args.Length < 4) { Log(null, "Invalid arguments."); return UpdateOutcome.Failed; }
+            if (!int.TryParse(args[0], out int pid)) { Log(null, "Invalid PID."); return UpdateOutcome.Failed; }
 
-            if (!int.TryParse(args[0], out int pid))
-            {
-                Log(null, "Invalid PID.");
-                return UpdateOutcome.Failed;
-            }
-
-            string mainSourceDir;
-            string adminSourceDir;
-            string targetDir;
-            string backupDir;
-            string logFile;
-            bool isAuthor;
-            bool legacyFormat;
+            string mainSourceDir, adminSourceDir, targetDir, backupDir, logFile;
+            bool isAuthor, legacyFormat;
 
             if (args.Length >= 6)
             {
@@ -231,7 +209,7 @@ namespace UpdaterENS
             try
             {
                 WaitForProcessExit(pid, logFile);
-                Thread.Sleep(3000);
+                SleepInterruptible(3000, token);
 
                 if (PathsEqual(mainSourceDir, targetDir) ||
                     (!string.IsNullOrEmpty(adminSourceDir) && PathsEqual(adminSourceDir, targetDir)))
@@ -240,20 +218,19 @@ namespace UpdaterENS
                     return UpdateOutcome.Failed;
                 }
 
-                if (!WaitForOtherRevitProcesses(pid, logFile))
+                if (!WaitForOtherRevitProcesses(pid, logFile, token))
                 {
                     Log(logFile, "Обновление прервано: остались открытые окна Revit.");
                     return UpdateOutcome.Failed;
                 }
 
-                if (!WaitForTargetDllsFree(targetDir, logFile))
+                if (!WaitForTargetDllsFree(targetDir, logFile, token))
                 {
                     Log(logFile, "Target dlls remained locked after retries. Aborting.");
                     return UpdateOutcome.Failed;
                 }
 
                 string sourceDir = ChoosePluginSource(mainSourceDir, adminSourceDir, isAuthor);
-
                 if (sourceDir == null)
                 {
                     Log(logFile, "No valid plugin source directory. Nothing to update.");
@@ -262,10 +239,15 @@ namespace UpdaterENS
 
                 Log(logFile, $"Resolved plugin source: {sourceDir}");
 
-                int copied = CopyFilesAtomically(sourceDir, targetDir, backupDir, logFile);
+                int copied = CopyFilesAtomically(sourceDir, targetDir, backupDir, logFile, token);
                 Log(logFile, $"Update completed. Files updated: {copied}");
 
                 return copied == 0 ? UpdateOutcome.NothingToDo : UpdateOutcome.Success;
+            }
+            catch (OperationCanceledException)
+            {
+                Log(logFile, "Update cancelled by user.");
+                return UpdateOutcome.Failed;
             }
             catch (Exception ex)
             {
@@ -273,6 +255,7 @@ namespace UpdaterENS
                 return UpdateOutcome.Failed;
             }
         }
+
         static void Log(string logFile, string message)
         {
             Console.WriteLine(message);
@@ -289,26 +272,9 @@ namespace UpdaterENS
                 catch { }
             }
         }
-      
 
-        private static string ChoosePluginSource(string mainDir, string adminDir, bool isAuthor)
-        {
-            bool mainOk = !string.IsNullOrWhiteSpace(mainDir) && Directory.Exists(mainDir);
-            bool adminOk = isAuthor
-                           && !string.IsNullOrWhiteSpace(adminDir)
-                           && Directory.Exists(adminDir);
-
-            if (!mainOk && !adminOk) return null;
-            if (!adminOk) return mainDir;
-            if (!mainOk) return adminDir;
-
-            DateTime mainTime = GetMaxFileTimeUtc(mainDir);//GetDateTimeFolder
-            DateTime adminTime = GetMaxFileTimeUtc(adminDir);
-
-            return adminTime > mainTime ? adminDir : mainDir;
-        }
         // -------------------------------------------------------------------
-        // Ожидания
+        // Ожидания (с поддержкой отмены)
         // -------------------------------------------------------------------
 
         static void WaitForProcessExit(int pid, string logFile)
@@ -328,10 +294,10 @@ namespace UpdaterENS
         }
 
         /// <summary>
-        /// Ждёт закрытия чужих процессов Revit (максимум 15 попыток).
-        /// Если не дождались — возвращает false, чтобы UI показал кнопку "Повторить".
+        /// Ждёт закрытия чужих процессов Revit. Прерывается при отмене token.
         /// </summary>
-        static bool WaitForOtherRevitProcesses(int ownPid, string logFile)
+        static bool WaitForOtherRevitProcesses(int ownPid, string logFile,
+                                       CancellationToken token = default(CancellationToken))
         {
             const int maxAttempts = 15;
             int attempt = 0;
@@ -353,7 +319,6 @@ namespace UpdaterENS
                 }
 
                 int count = others.Length;
-
                 if (count == 0)
                 {
                     if (attempt > 1)
@@ -369,21 +334,28 @@ namespace UpdaterENS
 
                 foreach (var p in others) p.Dispose();
 
-                Thread.Sleep(delaySec * 1000);
+                try
+                {
+                    SleepInterruptible(delaySec * 1000, token);
+                }
+                catch (OperationCanceledException)
+                {
+                    Log(logFile, "Ожидание других процессов Revit отменено.");
+                    return false;
+                }
             }
 
             Log(logFile, "Другие процессы Revit так и не были закрыты (исчерпаны все попытки).");
             return false;
         }
+
         /// <summary>
         /// Проверяет, что все .dll в target-папке доступны для записи.
-        /// Если что-то залочено — ждёт с интервалами 3, 9, 15, 25, 50 секунд.
-        /// Возвращает true, если все dll освободились; false — если попытки исчерпаны.
+        /// Прерывается при отмене token.
         /// </summary>
-        static bool WaitForTargetDllsFree(string targetDir, string logFile)
+        static bool WaitForTargetDllsFree(string targetDir, string logFile,
+                                  CancellationToken token = default(CancellationToken))
         {
-            
-
             for (int attempt = 0; attempt <= delaysSec.Length; attempt++)
             {
                 List<string> locked;
@@ -397,7 +369,7 @@ namespace UpdaterENS
                 catch (Exception ex)
                 {
                     Log(logFile, $"WaitForTargetDllsFree scan error: {ex.Message}");
-                    return true; // не смогли проверить — не блокируем обновление
+                    return true;
                 }
 
                 if (locked.Count == 0)
@@ -415,15 +387,27 @@ namespace UpdaterENS
                 int delay = delaysSec[attempt];
                 Log(logFile, $"{locked.Count} target dll(s) still locked. " +
                              $"Retry in {delay} s... ({string.Join(", ", locked.Select(Path.GetFileName))})");
-                Thread.Sleep(delay * 1000);
+
+                try
+                {
+                    SleepInterruptible(delay * 1000, token);
+                }
+                catch (OperationCanceledException)
+                {
+                    Log(logFile, "Ожидание освобождения dll отменено.");
+                    return false;
+                }
             }
             return false;
         }
+
         // -------------------------------------------------------------------
         // Копирование
         // -------------------------------------------------------------------
 
-        static int CopyFilesAtomically(string sourceDir, string targetDir, string backupDir, string logFile = null)
+        static int CopyFilesAtomically(string sourceDir, string targetDir, string backupDir,
+                                       string logFile = null,
+                                       CancellationToken token = default(CancellationToken))
         {
             if (!Directory.Exists(sourceDir))
                 throw new DirectoryNotFoundException($"Source directory not found: {sourceDir}");
@@ -435,22 +419,11 @@ namespace UpdaterENS
             targetDir = Path.GetFullPath(targetDir);
             backupDir = Path.GetFullPath(backupDir);
 
-
             CleanupOldTempFolders(targetDir, logFile);
 
-
-            // 1. Гейт на уровне папки: обновляемся ТОЛЬКО если target-плагин СТАРЕЕ источника.
-            // 1.dll/exe; отбор файлов — по !=. Раньше было: Триггер обновления — только DLL.
-            //    Если хоть одна .dll в source новее (или её нет в target) — обновляем ВСЁ.
-            //    Если все .dll одинаковые/старые — не делаем ничего.
-           
-            // Требуем, чтобы source был новее НЕ ТОЛЬКО по максимуму,
-            // но и по "главной" dll плагина — это надёжнее от случайных touch'ей.
-           
             DateTime sourceMaxUtc = GetMaxFileTimeUtc(sourceDir);
             DateTime targetMaxUtc = GetMaxFileTimeUtc(targetDir);
 
-            // Гейт 1: плагин в source должен быть новее по максимуму.
             if (sourceMaxUtc <= targetMaxUtc)
             {
                 Log(logFile,
@@ -459,8 +432,6 @@ namespace UpdaterENS
                 return 0;
             }
 
-            // Гейт 2 (страховка от случайного touch): если главная dll есть в source —
-            // она тоже должна быть новее, иначе считаем, что это не реальное обновление.
             string srcMain = Path.Combine(sourceDir, mainDllName);
             string dstMain = Path.Combine(targetDir, mainDllName);
 
@@ -478,10 +449,7 @@ namespace UpdaterENS
                     return 0;
                 }
             }
-            // srcMain отсутствует → не блокируем, доверяем гейту по максимуму.
-            // Сразу после проверки shouldUpdate = true, до стейджинга.
-            // Снимаем зону с источника, если есть права. Не критично, если не получится —
-            // staging всё равно вычистится по ходу.
+
             try
             {
                 int srcCleaned = 0, srcFailed = 0;
@@ -497,11 +465,6 @@ namespace UpdaterENS
                 Log(logFile, $"Source zone cleanup skipped: {ex.Message}");
             }
 
-
-
-            // 2. Раз обновляемся — берём ВСЕ файлы, но в список замены попадут
-            //    только те, у которых дата модификации отличается от целевой
-            //    (в любую сторону — свежее или старее), либо которых нет в target.
             var filesToUpdate = new List<string>();
 
             foreach (var sourceFilePath in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
@@ -518,8 +481,7 @@ namespace UpdaterENS
                 DateTime srcTime = File.GetLastWriteTimeUtc(sourceFilePath);
                 DateTime dstTime = File.GetLastWriteTimeUtc(targetFilePath);
 
-                // Даты совпадают — считаем файл идентичным, пропускаем.
-                if (srcTime == dstTime)//if (srcTime > dstTime)
+                if (srcTime == dstTime)
                     continue;
 
                 filesToUpdate.Add(relative);
@@ -533,7 +495,6 @@ namespace UpdaterENS
 
             Log(logFile, $"Files to update: {filesToUpdate.Count}");
 
-            // 3. Staging внутри целевого диска — чтобы File.Replace был атомарным.
             string tempSubdir = Path.Combine(targetDir, $".update_tmp_{Guid.NewGuid():N}");
             Directory.CreateDirectory(tempSubdir);
 
@@ -543,16 +504,10 @@ namespace UpdaterENS
                 string tempFilePath = Path.Combine(tempSubdir, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(tempFilePath));
                 File.Copy(sourceFilePath, tempFilePath, overwrite: true);
-                // Ключевая точка: снимаем зону ЗДЕСЬ, а не после замены.
-                // После этого любые File.Replace/File.Move понесут в target
-                // уже «чистый» файл.
                 RemoveZoneIdentifierVerified(tempFilePath, logFile);
                 Log(logFile, $"Staged: {relative}");
             }
-            // 4. Замена. Сначала DLL — они критичны.
-            //    Если хоть одна DLL не заменилась, остальные файлы не трогаем:
-            //    лучше остаться на старой версии целиком, чем получить рассинхрон
-            //    "старая dll + новый xml/config".
+
             var dllFiles = new List<string>();
             var otherFiles = new List<string>();
 
@@ -564,45 +519,41 @@ namespace UpdaterENS
                     otherFiles.Add(relative);
             }
 
-            // Главная сборка плагина — первой. Остальные — по алфавиту,
-            // чтобы порядок замены был стабильным и предсказуемым.
-            
             dllFiles = dllFiles
-            .OrderBy(f => string.Equals(Path.GetFileName(f), mainDllName,
-                                        StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-            .ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+                .OrderBy(f => string.Equals(Path.GetFileName(f), mainDllName,
+                                            StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             otherFiles = otherFiles
-            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-            // 4. Замена.
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
             int updated = 0;
             int dllFailed = 0;
             string failedDll = null;
-            // 4a. DLL
+
             foreach (var relative in dllFiles)
             {
                 string tempFilePath = Path.Combine(tempSubdir, relative);
                 string targetFilePath = Path.Combine(targetDir, relative);
                 string backupFilePath = Path.Combine(backupDir, relative);
 
-                if (TrySwapFile(tempFilePath, targetFilePath, backupFilePath, relative, logFile))
+                if (TrySwapFile(tempFilePath, targetFilePath, backupFilePath, relative, logFile, token))
                 {
                     updated++;
                 }
                 else
                 {
-                    dllFailed++; //хотя бы не расширяем «полу-состояние» дальше.
+                    dllFailed++;
                     failedDll = relative;
                     Log(logFile,
                         $"Stopping dll replacement: '{relative}' failed. " +
                         $"Remaining {dllFiles.Count - updated - dllFailed} dll(s) will not be touched.");
-                    
                     break;
                 }
             }
-            // 4b. Остальные файлы — только если все DLL заменились успешно.
+
             if (dllFailed == 0)
             {
                 foreach (var relative in otherFiles)
@@ -611,24 +562,23 @@ namespace UpdaterENS
                     string targetFilePath = Path.Combine(targetDir, relative);
                     string backupFilePath = Path.Combine(backupDir, relative);
 
-                    if (TrySwapFile(tempFilePath, targetFilePath, backupFilePath, relative, logFile))
+                    if (TrySwapFile(tempFilePath, targetFilePath, backupFilePath, relative, logFile, token))
                         updated++;
                 }
             }
             else
             {
                 Log(logFile,
-               $"Skipped {otherFiles.Count} non-dll file(s): " +
-               $"dll '{failedDll}' could not be replaced. " +
-               "Plugin left on the previous version to avoid version mismatch.");
+                    $"Skipped {otherFiles.Count} non-dll file(s): " +
+                    $"dll '{failedDll}' could not be replaced. " +
+                    "Plugin left on the previous version to avoid version mismatch.");
             }
-            // 4c. Финальная страховка по всему target.
+
             int zoneFailed = 0;
             try
             {
                 foreach (var file in Directory.GetFiles(targetDir, "*", SearchOption.AllDirectories))
                 {
-                    // Не трогаем staging-подпапку — её сейчас удалим.
                     if (file.StartsWith(tempSubdir, StringComparison.OrdinalIgnoreCase))
                         continue;
 
@@ -644,7 +594,7 @@ namespace UpdaterENS
             {
                 Log(logFile, $"Zone.Identifier cleanup error: {ex.Message}");
             }
-            // 5. Уборка.
+
             try
             {
                 if (Directory.Exists(tempSubdir))
@@ -661,11 +611,13 @@ namespace UpdaterENS
 
             return updated;
         }
+
         const int maxAttempts = 12;
+
         static bool TrySwapFile(string tempFilePath, string targetFilePath,
-                                string backupFilePath, string relativePath, string logFile)
+                        string backupFilePath, string relativePath, string logFile,
+                        CancellationToken token = default(CancellationToken))
         {
-            
             int attempt = 0;
 
             while (attempt < maxAttempts)
@@ -678,14 +630,15 @@ namespace UpdaterENS
                     {
                         Directory.CreateDirectory(Path.GetDirectoryName(targetFilePath));
                         File.Move(tempFilePath, targetFilePath);
-                        RemoveZoneIdentifierVerified(targetFilePath, logFile); ;
+                        RemoveZoneIdentifierVerified(targetFilePath, logFile);
                         Log(logFile, $"Added: {relativePath}");
                         return true;
                     }
                     catch (Exception ex)
                     {
                         Log(logFile, $"[{relativePath}] move (new file) attempt {attempt}: {ex.Message}");
-                        SleepBackoff(attempt, logFile);
+                        try { SleepBackoff(attempt, logFile, token); }
+                        catch (OperationCanceledException) { Log(logFile, $"[{relativePath}] cancelled."); return false; }
                         continue;
                     }
                 }
@@ -693,7 +646,8 @@ namespace UpdaterENS
                 if (!IsFileWritable(targetFilePath))
                 {
                     Log(logFile, $"[{relativePath}] still locked by another process (attempt {attempt}).");
-                    SleepBackoff(attempt, logFile);
+                    try { SleepBackoff(attempt, logFile, token); }
+                    catch (OperationCanceledException) { Log(logFile, $"[{relativePath}] cancelled."); return false; }
                     continue;
                 }
 
@@ -703,15 +657,14 @@ namespace UpdaterENS
                     if (rezervCopy)
                     {
                         Directory.CreateDirectory(Path.GetDirectoryName(backupFilePath));
-                        if (File.Exists(backupFilePath))
-                            File.Delete(backupFilePath);
+                        if (File.Exists(backupFilePath)) File.Delete(backupFilePath);
                         backupForReplace = backupFilePath;
                     }
 
                     File.Replace(tempFilePath, targetFilePath,
                                  destinationBackupFileName: backupForReplace,
                                  ignoreMetadataErrors: true);
-                    RemoveZoneIdentifierVerified(targetFilePath, logFile); ;   // ← добавить
+                    RemoveZoneIdentifierVerified(targetFilePath, logFile);
                     Log(logFile, $"Replaced: {relativePath} (attempt {attempt})");
                     return true;
                 }
@@ -726,11 +679,9 @@ namespace UpdaterENS
                 {
                     File.Move(targetFilePath, sideBak);
                     originalRenamed = true;
-
                     File.Move(tempFilePath, targetFilePath);
-                    RemoveZoneIdentifierVerified(targetFilePath, logFile); ;   // ← добавить
+                    RemoveZoneIdentifierVerified(targetFilePath, logFile);
                     try { File.Delete(sideBak); } catch { }
-
                     Log(logFile, $"Renamed-swap: {relativePath} (attempt {attempt})");
                     return true;
                 }
@@ -755,7 +706,8 @@ namespace UpdaterENS
                         Log(logFile, $"[{relativePath}] !!! FAILED TO RESTORE: {exRestore.Message}");
                     }
 
-                    SleepBackoff(attempt, logFile);
+                    try { SleepBackoff(attempt, logFile, token); }
+                    catch (OperationCanceledException) { Log(logFile, $"[{relativePath}] cancelled."); return false; }
                 }
             }
 
@@ -763,12 +715,9 @@ namespace UpdaterENS
                          "Original file kept in place.");
             return false;
         }
+
         /// <summary>
         /// Удаляет альтернативный поток Zone.Identifier у файла.
-        /// В .NET Framework File.Delete НЕ поддерживает ADS-пути ("file:stream")
-        /// — он бросает NotSupportedException. Поэтому используем Win32 DeleteFile,
-        /// который с этим форматом работает.
-        /// Возвращает true, если поток отсутствует или успешно удалён.
         /// </summary>
         static bool RemoveZoneIdentifierVerified(string filePath, string logFile = null)
         {
@@ -777,18 +726,17 @@ namespace UpdaterENS
 
             string zonePath = filePath + ":Zone.Identifier";
 
-            // ERROR_FILE_NOT_FOUND = 2, ERROR_PATH_NOT_FOUND = 3 — потока нет, это норма.
             const int ERROR_FILE_NOT_FOUND = 2;
             const int ERROR_PATH_NOT_FOUND = 3;
 
             for (int attempt = 1; attempt <= 3; attempt++)
             {
                 if (DeleteFile(zonePath))
-                    return true; // поток был и удалён
+                    return true;
 
                 int err = Marshal.GetLastWin32Error();
                 if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
-                    return true; // потока не было — тоже успех
+                    return true;
 
                 if (attempt == 3)
                 {
@@ -810,6 +758,7 @@ namespace UpdaterENS
         {
             RemoveZoneIdentifierVerified(filePath, null);
         }
+
         static bool IsFileWritable(string path)
         {
             if (!File.Exists(path)) return true;
@@ -824,17 +773,36 @@ namespace UpdaterENS
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
         }
+
         // 3, 9, 15, 25, 50 с — и далее всегда 50 с.
         public static int[] delaysSec = { 3, 9, 15, 25, 50 };
-        static void SleepBackoff(int attempt, string logFile)
+
+        static void SleepBackoff(int attempt, string logFile, CancellationToken token = default(CancellationToken))
         {
-            
-            
             int idx = Math.Min(Math.Max(attempt - 1, 0), delaysSec.Length - 1);
             int delayMs = delaysSec[idx] * 1000;
 
             Log(logFile, $"Retrying in {delayMs / 1000} s...");
-            Thread.Sleep(delayMs);
+            SleepInterruptible(delayMs, token);
+        }
+
+        /// <summary>
+        /// Спит ms миллисекунд, но прерывается при отмене token.
+        /// Если отменено — бросает OperationCanceledException.
+        /// </summary>
+        static void SleepInterruptible(int ms, CancellationToken token = default(CancellationToken))
+        {
+            if (ms <= 0) return;
+
+            if (token.CanBeCanceled)
+            {
+                if (token.WaitHandle.WaitOne(ms))
+                    throw new OperationCanceledException(token);
+            }
+            else
+            {
+                Thread.Sleep(ms);
+            }
         }
 
         // -------------------------------------------------------------------
@@ -885,7 +853,23 @@ namespace UpdaterENS
             return string.Equals(f1, f2, StringComparison.OrdinalIgnoreCase);
         }
 
-       
+        private static string ChoosePluginSource(string mainDir, string adminDir, bool isAuthor)
+        {
+            bool mainOk = !string.IsNullOrWhiteSpace(mainDir) && Directory.Exists(mainDir);
+            bool adminOk = isAuthor
+                           && !string.IsNullOrWhiteSpace(adminDir)
+                           && Directory.Exists(adminDir);
+
+            if (!mainOk && !adminOk) return null;
+            if (!adminOk) return mainDir;
+            if (!mainOk) return adminDir;
+
+            DateTime mainTime = GetMaxFileTimeUtc(mainDir);
+            DateTime adminTime = GetMaxFileTimeUtc(adminDir);
+
+            return adminTime > mainTime ? adminDir : mainDir;
+        }
+
         static void TrimLogIfNeeded(string logFile)
         {
             if (string.IsNullOrEmpty(logFile) || !File.Exists(logFile))
@@ -899,7 +883,7 @@ namespace UpdaterENS
 
                 DateTime cutoff = DateTime.Now.AddDays(-LogRetentionDays);
                 var kept = new List<string>(lines.Length);
-                bool previousKept = true; // строки в файле: новые сверху → старые снизу
+                bool previousKept = true;
 
                 foreach (var line in lines)
                 {
@@ -913,14 +897,11 @@ namespace UpdaterENS
                     }
                     else
                     {
-                        // Продолжение записи (например, вывод certutil) —
-                        // тянем за предыдущей строкой.
                         if (previousKept)
                             kept.Add(line);
                     }
                 }
 
-                // Страховочный лимит по количеству строк.
                 if (kept.Count > MaxLogLines)
                     kept = kept.Take(MaxLogLines).ToList();
 
@@ -933,9 +914,9 @@ namespace UpdaterENS
             }
             catch
             {
-                // Лог не критичен — не роняем обновление из-за ошибки обрезки.
             }
         }
+
         private static bool TryParseLogTimestamp(string line, out DateTime timestamp)
         {
             timestamp = DateTime.MinValue;
@@ -943,8 +924,6 @@ namespace UpdaterENS
             if (string.IsNullOrEmpty(line))
                 return false;
 
-            // Формат строки: "01.12.2026 12:10:09: Сообщение"
-            // Ищем ": " после времени, а не первое двоеточие в самой дате/времени.
             int idx = line.IndexOf(": ", StringComparison.Ordinal);
             if (idx <= 0)
                 return false;
@@ -953,9 +932,9 @@ namespace UpdaterENS
 
             string[] formats =
             {
-            "dd.MM.yyyy H:mm:ss",
-            "dd.MM.yyyy HH:mm:ss"
-          };
+                "dd.MM.yyyy H:mm:ss",
+                "dd.MM.yyyy HH:mm:ss"
+            };
 
             return DateTime.TryParseExact(
                        prefix,
@@ -975,7 +954,6 @@ namespace UpdaterENS
                        DateTimeStyles.AssumeLocal,
                        out timestamp);
         }
-     
 
         // -------------------------------------------------------------------
         // Сертификат
@@ -1126,7 +1104,6 @@ namespace UpdaterENS
                 Log(logFile, "Certificate installation could not be verified.");
         }
 
-       
         private static DateTime GetMaxFileTimeUtc(string dir)
         {
             if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
@@ -1138,17 +1115,24 @@ namespace UpdaterENS
                 .DefaultIfEmpty(DateTime.MinValue)
                 .Max();
         }
-
-
     }
+
+    // ===================================================================
+    //  Форма обновления
+    // ===================================================================
     public class UpdateForm : Form
     {
         private readonly string[] args;
         private Label statusLabel;
         private Button retryButton;
         private Button closeButton;
+
         private volatile bool updateInProgress = false;
         private bool allowClose = false;
+
+        private int _updateGeneration = 0;
+        private CancellationTokenSource _currentCts;
+        private bool _firstStart = true;
 
         public UpdateForm(string[] args)
         {
@@ -1159,13 +1143,16 @@ namespace UpdaterENS
         private void BuildUi()
         {
             Text = "ENS BIM Updater";
-            Size = new Size(560, 320);
-            MinimumSize = new Size(520, 260);
+            Size = new Size(560, 340);
+            MinimumSize = new Size(520, 300);
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
+
+            // Сворачивание и крестик (закрытие блокируется OnFormClosing)
+            ControlBox = true;
+            MinimizeBox = true;
             MaximizeBox = false;
-            MinimizeBox = false;
-            ControlBox = false;          // пока идёт обновление — нельзя закрыть
+
             TopMost = true;
             ShowInTaskbar = true;
             BackColor = Color.White;
@@ -1176,21 +1163,23 @@ namespace UpdaterENS
                 Left = 15,
                 Top = 15,
                 Width = 510,
-                Height = 200,
+                Height = 210,
                 Text = "Начато обновление ENS BIM...",
                 AutoSize = false,
                 Font = new Font("Segoe UI", 10f),
             };
             Controls.Add(statusLabel);
 
+            // «Повторить» — доступна всегда (показывается в StartUpdate)
             retryButton = new Button
             {
                 Text = "Повторить попытку",
                 Left = 15,
-                Top = 230,
+                Top = 240,
                 Width = 245,
-                Height = 38,
+                Height = 40,
                 Visible = false,
+                Enabled = true,
             };
             retryButton.Click += (s, e) => StartUpdate();
             Controls.Add(retryButton);
@@ -1199,9 +1188,9 @@ namespace UpdaterENS
             {
                 Text = "Закрыть",
                 Left = 280,
-                Top = 230,
+                Top = 240,
                 Width = 245,
-                Height = 38,
+                Height = 40,
                 Visible = false,
             };
             closeButton.Click += (s, e) =>
@@ -1222,7 +1211,6 @@ namespace UpdaterENS
         {
             if (updateInProgress && !allowClose)
             {
-                // Не даём случайно прервать обновление.
                 e.Cancel = true;
                 return;
             }
@@ -1231,13 +1219,30 @@ namespace UpdaterENS
 
         private void StartUpdate()
         {
+            // ---- 1. Отменяем предыдущую операцию ----
+            var previousCts = _currentCts;
+            _currentCts = new CancellationTokenSource();
+            var myCts = _currentCts;
+            var token = myCts.Token;
+
+            int myGeneration = Interlocked.Increment(ref _updateGeneration);
+
+            try { previousCts?.Cancel(); } catch { }
+
+            // ---- 2. Состояние формы ----
             updateInProgress = true;
             allowClose = false;
-            retryButton.Visible = false;
-            closeButton.Visible = false;
-            ControlBox = false;
-            statusLabel.Text = "Начато обновление ENS BIM...\r\n\r\nПодготовка...";
 
+            retryButton.Visible = true;
+            retryButton.Enabled = true;
+            closeButton.Visible = false;
+
+            statusLabel.Text = _firstStart
+                ? "Начато обновление ENS BIM...\r\n\r\nПодготовка..."
+                : "Перезапуск проверки обновления...\r\n\r\nПодготовка...";
+            _firstStart = false;
+
+            // ---- 3. Callback для лога ----
             Program.ProgressCallback = msg =>
             {
                 if (IsDisposed || !IsHandleCreated) return;
@@ -1249,12 +1254,20 @@ namespace UpdaterENS
                 SetStatus(msg);
             };
 
+            // ---- 4. Рабочий поток ----
             var thread = new Thread(() =>
             {
                 Program.UpdateOutcome outcome;
+                bool cancelled = false;
+
                 try
                 {
-                    outcome = Program.RunUpdate(args);
+                    outcome = Program.RunUpdate(args, token);
+                }
+                catch (OperationCanceledException)
+                {
+                    outcome = Program.UpdateOutcome.Failed;
+                    cancelled = true;
                 }
                 catch (Exception ex)
                 {
@@ -1262,11 +1275,19 @@ namespace UpdaterENS
                     outcome = Program.UpdateOutcome.Failed;
                 }
 
+                if (cancelled || myGeneration != Volatile.Read(ref _updateGeneration))
+                    return;
+
                 try
                 {
-                    BeginInvoke(new Action(() => OnUpdateCompleted(outcome)));
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (myGeneration != Volatile.Read(ref _updateGeneration))
+                            return;
+                        OnUpdateCompleted(outcome);
+                    }));
                 }
-                catch { /* форма уже закрыта */ }
+                catch { }
             })
             {
                 IsBackground = true,
@@ -1277,7 +1298,6 @@ namespace UpdaterENS
 
         private void SetStatus(string msg)
         {
-            // Обрезаем слишком длинные строки — статусное поле небольшое.
             if (msg.Length > 400) msg = msg.Substring(0, 400) + "…";
             statusLabel.Text = "Обновление ENS BIM...\r\n\r\n" + msg;
         }
@@ -1290,6 +1310,9 @@ namespace UpdaterENS
             if (outcome == Program.UpdateOutcome.Success ||
                 outcome == Program.UpdateOutcome.NothingToDo)
             {
+                retryButton.Visible = false;
+                closeButton.Visible = false;
+
                 statusLabel.Text = outcome == Program.UpdateOutcome.Success
                     ? "Обновление ENS BIM успешно завершено.\r\n\r\nОкно закроется автоматически..."
                     : "Обновление не требуется — установлена актуальная версия.\r\n\r\nОкно закроется автоматически...";
@@ -1306,17 +1329,17 @@ namespace UpdaterENS
             }
             else
             {
+                retryButton.Visible = true;
+                retryButton.Enabled = true;
+                closeButton.Visible = true;
+
                 statusLabel.Text =
                     "Не удалось загрузить обновление ENS BIM.\r\n\r\n" +
                     "Чтобы повторить:\r\n" +
                     "  1. Закройте все остальные окна Revit.\r\n" +
-                    "  2. Нажмите «Повторить попытку».\r\n\r\n" +
+                    "  2. Нажмите «Повторить попытку» (можно сразу — ждать не нужно).\r\n\r\n" +
                     "Подробности — в лог-файле.\r\n" +
                     "Пока окно открыто, обновление можно запустить заново.";
-
-                retryButton.Visible = true;
-                closeButton.Visible = true;
-                ControlBox = true;
             }
         }
     }

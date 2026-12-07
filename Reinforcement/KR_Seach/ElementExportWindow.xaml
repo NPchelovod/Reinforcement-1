@@ -1,0 +1,101 @@
+<Window x:Class="Reinforcement.ElementExportWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Выгрузка в Excel"
+        Width="660" Height="640"
+        MinWidth="560" MinHeight="520"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        ResizeMode="CanResize"
+        FontFamily="Segoe UI">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- что нашли -->
+        <Border Grid.Row="0" Background="#F2F5F9" BorderBrush="#CBD5E1"
+                BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0,0,0,8">
+            <TextBlock x:Name="SummaryTextBlock"
+                       TextWrapping="Wrap" FontSize="12" FontWeight="SemiBold"/>
+        </Border>
+
+        <!-- листы книги -->
+        <GroupBox Grid.Row="1" Header="Листы книги" Margin="0,0,0,8">
+            <StackPanel Margin="8">
+                <CheckBox x:Name="ElementsSheetCheck" IsChecked="True" Margin="0,3"
+                          Content="«Элементы» — по строке на экземпляр: ElementId, семейство, тип, марка, вид, лист…"/>
+                <CheckBox x:Name="AllParametersSheetCheck" IsChecked="True" Margin="0,3"
+                          Content="«Все параметры» — один элемент = одна строка, все параметры в колонках"/>
+                <CheckBox x:Name="ParametersSheetCheck" IsChecked="False" Margin="0,3"
+                          Content="«Параметры» — построчный список параметров (для поиска по значениям)"/>
+                <CheckBox x:Name="SummarySheetCheck" IsChecked="True" Margin="0,3"
+                          Content="«Сводка» — листы → виды → семейства и типы с количеством"/>
+            </StackPanel>
+        </GroupBox>
+
+        <!-- колонки листа «Элементы» -->
+        <GroupBox Grid.Row="2" Header="Колонки листа «Элементы»" Margin="0,0,0,8">
+            <Grid Margin="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <ListBox x:Name="ColumnsListBox" Grid.Row="0"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <CheckBox Content="{Binding Name}"
+                                      IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                                      Margin="2"/>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,0">
+                    <Button Content="Все" Width="90" Height="24" Margin="0,0,8,0"
+                            Click="SelectAllColumns_Click"/>
+                    <Button Content="Ничего" Width="90" Height="24"
+                            Click="ClearAllColumns_Click"/>
+                </StackPanel>
+            </Grid>
+        </GroupBox>
+
+        <!-- настройки листа «Параметры» -->
+        <GroupBox Grid.Row="3" Header="Лист «Параметры»" Margin="0,0,0,8">
+            <Grid Margin="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Фильтр имён:"
+                           VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBox x:Name="ParameterFilterBox" Grid.Row="0" Grid.Column="1" Margin="0,2"
+                         ToolTip="Пусто — все параметры. Например: «Раздел» или «ЕС_m»."/>
+
+                <CheckBox x:Name="OnlyFilledCheck" Grid.Row="1" Grid.Column="1"
+                          IsChecked="True" Margin="0,4,0,0"
+                          Content="Только заполненные значения"/>
+            </Grid>
+        </GroupBox>
+
+        <!-- кнопки -->
+        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Выгрузить в Excel…" Width="170" Height="28" Margin="0,0,8,0"
+                    IsDefault="True" Click="Export_Click"/>
+            <Button Content="Отмена" Width="90" Height="28"
+                    IsCancel="True" Click="Cancel_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

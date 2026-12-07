@@ -345,6 +345,9 @@
     <Compile Include="KR_SAPR\SeachWayCut.cs" />
     <Compile Include="KR_SAPR\SeachWayCut2.cs" />
     <Compile Include="KR_SAPR\SetPilesByWPF.cs" />
+    <Compile Include="KR_Seach\ElementExportWindow.xaml.cs">
+      <DependentUpon>ElementExportWindow.xaml</DependentUpon>
+    </Compile>
     <Compile Include="KR_vstavka\Lestnica\GeneratorLestnicaMK.cs" />
     <Compile Include="KR_vstavka\Lestnica\StairCreator.cs" />
     <Compile Include="KR_vstavka\Lestnica\StairCreator2.cs" />
@@ -531,7 +534,7 @@
     <Compile Include="MainViewWall.xaml.cs">
       <DependentUpon>MainViewWall.xaml</DependentUpon>
     </Compile>
-    <Compile Include="SelectParentElement.cs" />
+    <Compile Include="KR_Seach\SelectParentElement.cs" />
     <Compile Include="LinearCopy\LinearCopyElement.cs" />
     <Compile Include="App_00_RevitAPI.cs" />
     <Compile Include="SPDS&amp;PS\DrBreakLineCommand.cs" />
@@ -714,6 +717,10 @@
       <SubType>Designer</SubType>
     </Page>
     <Page Include="KR_SAPR\NumPilesWind.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="KR_Seach\ElementExportWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>

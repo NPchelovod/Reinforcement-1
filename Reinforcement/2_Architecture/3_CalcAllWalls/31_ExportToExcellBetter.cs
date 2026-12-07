@@ -402,6 +402,9 @@ namespace Reinforcement
 
         private void WriteTotalsRow(int firstDataRow, int lastDataRow)
         {
+            // Нечего суммировать — «Итого» только мешает (например, лист из одних текстов).
+            if (_sumCols.Count == 0) return;
+
             _sheet.Range[_nextRow, 1].Text = "Итого";
             _sheet.Range[_nextRow, 1].Style.Font.IsBold = true;
 

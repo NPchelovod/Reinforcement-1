@@ -33,6 +33,12 @@ namespace Reinforcement
 
         /// <summary>Тип элемента не распознан — показываем отдельной группой, чтобы не терять.</summary>
         Other = 7,
+
+        /// <summary>8. Колонны («Тип элемента» = Колонна).</summary>
+        Column = 8,
+
+        /// <summary>9. Диафрагмы жёсткости («Тип элемента» = Диафрагма, марки «Дж…»).</summary>
+        Diaphragm = 9,
     }
 
     public static class ArmSpecGroupNames
@@ -49,6 +55,8 @@ namespace Reinforcement
                 case EArmSpecGroup.BackgroundBar: return "5. Стержни (фоновая арматура)";
                 case EArmSpecGroup.StraightBar: return "6. Стержни (прямые)";
                 case EArmSpecGroup.Other: return "7. Прочее";
+                case EArmSpecGroup.Column: return "8. Колонны";
+                case EArmSpecGroup.Diaphragm: return "9. Диафрагмы жёсткости";
                 default: return "—";
             }
         }
@@ -58,7 +66,9 @@ namespace Reinforcement
         {
             return group == EArmSpecGroup.Supporting
                 || group == EArmSpecGroup.Punching
-                || group == EArmSpecGroup.Balcony;
+                || group == EArmSpecGroup.Balcony
+                || group == EArmSpecGroup.Column
+                || group == EArmSpecGroup.Diaphragm;
         }
 
         /// <summary>Группа по значению параметра «Тип элемента».</summary>
@@ -71,11 +81,35 @@ namespace Reinforcement
             if (text.IndexOf("поддерж", StringComparison.Ordinal) >= 0) return EArmSpecGroup.Supporting;
             if (text.IndexOf("продавл", StringComparison.Ordinal) >= 0) return EArmSpecGroup.Punching;
             if (text.IndexOf("балкон", StringComparison.Ordinal) >= 0) return EArmSpecGroup.Balcony;
+            if (text.IndexOf("диафрагм", StringComparison.Ordinal) >= 0) return EArmSpecGroup.Diaphragm;
+            if (text.IndexOf("колонн", StringComparison.Ordinal) >= 0) return EArmSpecGroup.Column;
             if (text.IndexOf("гнут", StringComparison.Ordinal) >= 0) return EArmSpecGroup.BentDetail;
             if (text.IndexOf("фонов", StringComparison.Ordinal) >= 0) return EArmSpecGroup.BackgroundBar;
             if (text.IndexOf("прям", StringComparison.Ordinal) >= 0) return EArmSpecGroup.StraightBar;
 
+            // «Каркас пространственный», «Каркас плоский» — тоже каркас.
+            if (text.IndexOf("каркас", StringComparison.Ordinal) >= 0) return EArmSpecGroup.Supporting;
+
             return EArmSpecGroup.None;
+        }
+
+        /// <summary>
+        /// Группа элемента: сохранённая при чтении или вычисленная по «Тип элемента».
+        /// <para>
+        /// Для диафрагм жёсткости «Дж» параметр «Тип элемента» может быть пуст —
+        /// такие элементы определяются как каркасы по наличию состава «ЕС_m…».
+        /// </para>
+        /// </summary>
+        public static EArmSpecGroup ForElement(ArmSpecElement element)
+        {
+            if (element == null) return EArmSpecGroup.None;
+            if (element.Group != EArmSpecGroup.None) return element.Group;
+
+            EArmSpecGroup group = FromElementType(element.ElementType);
+            if (group == EArmSpecGroup.None && element.HasInnerMasses)
+                group = EArmSpecGroup.Supporting;
+
+            return group;
         }
     }
 
@@ -148,8 +182,18 @@ namespace Reinforcement
         /// <summary>«Марка элемента» — КР1, 10-Ск1, 10-п.м.</summary>
         public string ElementMark { get; set; } = string.Empty;
 
-        /// <summary>«Тип элемента» — Поддерживающий, Продавливание, 10-Гнутый стержень…</summary>
+        /// <summary>
+        /// «Тип элемента» — Поддерживающий, Продавливание, 10-Гнутый стержень…
+        /// </summary>
         public string ElementType { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Группа спецификации, определённая при чтении модели.
+        /// Заполняется в <see cref="ArmModelReader"/>: если «Тип элемента» пуст
+        /// (например, диафрагмы жёсткости «Дж»), каркас распознаётся по составу
+        /// «ЕС_m…» — такие параметры есть только у каркасов.
+        /// </summary>
+        public EArmSpecGroup Group { get; set; } = EArmSpecGroup.None;
 
         /// <summary>«Учет в спецификации» (если параметр есть).</summary>
         public bool Included { get; set; } = true;

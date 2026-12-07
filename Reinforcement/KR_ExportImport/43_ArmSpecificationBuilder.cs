@@ -108,7 +108,10 @@ namespace Reinforcement
         internal static List<ArmSpecRow> FromSchedule(
             string mark, EArmSpecGroup group, IEnumerable<ECArmElement> entries, IEnumerable<ArmSpecElement> modelFrames)
         {
-            var frames = modelFrames.Where(x => ArmSpecGroupNames.FromElementType(x.ElementType) == group)
+            // Каркасы ищем по всем «каркасным» группам: у диафрагм «Дж» тип элемента
+            // может не совпадать с группой из имени спецификации, а позиция (КП1) — та же.
+            var frames = modelFrames
+                .Where(x => ArmSpecGroupNames.IsKarkas(ArmSpecGroupNames.ForElement(x)))
                 .ToLookup(x => x.ElementMark, StringComparer.OrdinalIgnoreCase);
 
             return entries.Select(entry =>
@@ -167,7 +170,7 @@ namespace Reinforcement
                     continue;
                 }
 
-                EArmSpecGroup group = ArmSpecGroupNames.FromElementType(element.ElementType);
+                EArmSpecGroup group = ArmSpecGroupNames.ForElement(element);
                 if (group == EArmSpecGroup.None)
                 {
                     group = EArmSpecGroup.Other;
@@ -216,6 +219,27 @@ namespace Reinforcement
                         + ", " + ArmSpecParameters.PerMeterSuffix;
                     row.Count = element.Quantity;
                     row.Unit = ArmSpecParameters.UnitMeter;
+                    row.MassEdKg = element.MassKg;
+                    break;
+
+                // 8. Колонны: обозначение с номером проекта, наименование по марке сборки
+                case EArmSpecGroup.Column:
+                    row.Position = element.ElementMark;
+                    row.Designation = Concat(element.ProjectNumber, element.Section,
+                        suffix, element.AssemblyMark);
+                    row.Name = Join(element.Name, element.AssemblyMark);
+                    row.Count = element.Quantity;
+                    row.Unit = ArmSpecParameters.UnitPiece;
+                    row.MassEdKg = element.MassKg;
+                    break;
+
+                // 9. Диафрагмы жёсткости («Дж»): как колонны, но без номера проекта
+                case EArmSpecGroup.Diaphragm:
+                    row.Position = element.ElementMark;
+                    row.Designation = Concat(element.Section, suffix, element.AssemblyMark);
+                    row.Name = Join(element.Name, element.AssemblyMark);
+                    row.Count = element.Quantity;
+                    row.Unit = ArmSpecParameters.UnitPiece;
                     row.MassEdKg = element.MassKg;
                     break;
 

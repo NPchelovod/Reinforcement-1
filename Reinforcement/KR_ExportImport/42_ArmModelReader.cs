@@ -26,10 +26,6 @@ namespace Reinforcement
             @"^\s*[ЕE][СC]_m\s*(?<diam>\d{1,3}(?:[.,]\d+)?)\s*(?<cls>.*)$",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        private static readonly Regex PublishedScheduleName = new Regex(
-            @"^\d+_(?<mark>.+)_(?:(?<group>[1-6])\.\s*\S.*|(?<kind>Гнутые|Фоновая|Прямые))$",
-            RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
         private static readonly Regex ScheduleCopySuffix = new Regex(
             @"\s+(?:копия|copy)(?:\s+\d+)?$",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -230,18 +226,33 @@ namespace Reinforcement
             result.Manufacturer = ArmParamReader.ReadString(element, type, ArmSpecParameters.Manufacturer);
 
             EArmSpecGroup group = ArmSpecGroupNames.FromElementType(result.ElementType);
+
+            // «Тип элемента» может быть пустым или нестандартным (диафрагмы жёсткости «Дж»):
+            // каркас распознаём по составу «ЕС_m…» — такие параметры есть только у каркасов.
+            if (group == EArmSpecGroup.None || ArmSpecGroupNames.IsKarkas(group))
+            {
+                result.InnerMasses = ReadInnerMasses(element, type);
+                if (group == EArmSpecGroup.None && result.HasInnerMasses)
+                    group = EArmSpecGroup.Supporting;
+            }
+            result.Group = group;
+
             if (ArmSpecGroupNames.IsKarkas(group))
             {
                 result.ProjectNumber = ArmParamReader.ReadString(element, type, ArmSpecParameters.ProjectNumber);
                 if (result.ProjectNumber.Length == 0) result.ProjectNumber = doc.ProjectInformation.Number;
 
                 result.Number = ArmParamReader.ReadNumber(element, type, ArmSpecParameters.Number, 1);
-                result.InnerMasses = ReadInnerMasses(element, type);
                 if (group == EArmSpecGroup.Supporting)
                     result.Quantity = ArmParamReader.ReadNumber(element, null, "◦ Количество", result.Quantity);
             }
 
-            Parameter mass = group == EArmSpecGroup.Supporting || group == EArmSpecGroup.Punching
+            // Для каркасов, колонн и диафрагм масса берётся с экземпляра «◦ Масса»;
+            // у балконных и остальных — по общему правилу «• Масса».
+            Parameter mass = group == EArmSpecGroup.Supporting
+                             || group == EArmSpecGroup.Punching
+                             || group == EArmSpecGroup.Column
+                             || group == EArmSpecGroup.Diaphragm
                 ? ArmParamReader.Find(element, type, "◦ Масса")
                 : ArmParamReader.Find(element, type, ArmSpecParameters.Mass);
             result.MassKg = ArmParamReader.ReadInUnits(mass, UnitTypeId.Kilograms);
@@ -255,35 +266,130 @@ namespace Reinforcement
                 .Where(instance => !instance.IsTitleblockRevisionSchedule)
                 .Select(instance => instance.ScheduleId.Value));
 
-            var schedulesByMark = new FilteredElementCollector(doc)
-                .OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
-                .Where(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule)
-                .Select(view => new { View = view, Match = PublishedScheduleName.Match(view.Name) })
-                .Where(item => item.Match.Success
-                    && item.View.Definition.CategoryId.Value == (long)BuiltInCategory.OST_DetailComponents)
-                .GroupBy(item => item.Match.Groups["mark"].Value, StringComparer.OrdinalIgnoreCase);
+            var marks = data.Elements
+                .Select(x => (x.ConstructionMark ?? string.Empty).Trim())
+                .Where(x => x.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var schedulesByMark = new Dictionary<string, List<(EArmSpecGroup Group, long ViewId, string Name)>>(
+                StringComparer.OrdinalIgnoreCase);
+
+            // Группа по модели: для марок «Дж»/колонн спецификация может называться просто «Каркасы»,
+            // поэтому уточняем группу по типу элементов («Диафрагма», «Колонна»).
+            var markGroups = new Dictionary<string, EArmSpecGroup>(StringComparer.OrdinalIgnoreCase);
+            foreach (ArmSpecElement element in data.Elements)
+            {
+                if (element == null) continue;
+                string elementMark = (element.ConstructionMark ?? string.Empty).Trim();
+                if (elementMark.Length == 0) continue;
+
+                EArmSpecGroup elementGroup = ArmSpecGroupNames.ForElement(element);
+                if (!ArmSpecGroupNames.IsKarkas(elementGroup)) continue;
+                if (!markGroups.ContainsKey(elementMark)) markGroups[elementMark] = elementGroup;
+            }
+
+            foreach (ViewSchedule view in new FilteredElementCollector(doc)
+                         .OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                         .Where(v => !v.IsTemplate && !v.IsTitleblockRevisionSchedule)
+                         .Where(v => v.Definition.CategoryId.Value == (long)BuiltInCategory.OST_DetailComponents))
+            {
+                string name;
+                try { name = view.Name ?? string.Empty; }
+                catch { continue; }
+                if (name.Length == 0) continue;
+
+                // Наши спецификации называются с номера: «21_АРМ_Дж1_Каркасы», «21_Пм1_4. Гнутые».
+                if (!char.IsDigit(name[0])) continue;
+
+                // Марку сначала ищем в теле (Revit пишет её в шапке группы: «Дж1», «Дж4*»),
+                // потом в имени — так «Дж4» и «Дж4*» не путаются.
+                string mark = MatchMarkFromBody(view, marks)
+                              ?? ArmScheduleNames.MatchMarkByName(name, marks)
+                              ?? ArmScheduleNames.MarkFromLegacyName(name);
+                if (string.IsNullOrEmpty(mark)) continue;
+
+                EArmSpecGroup group = ArmScheduleNames.GroupFromScheduleName(name);
+
+                // Не спецификация арматуры (нет ни номера группы, ни вида арматуры) — пропускаем.
+                if (group == EArmSpecGroup.None) continue;
+
+                // Уточняем «каркасную» группу по модели: диафрагма это или колонна.
+                if (group == EArmSpecGroup.Supporting
+                    && markGroups.TryGetValue(mark, out EArmSpecGroup modelGroup))
+                {
+                    group = modelGroup;
+                }
+
+                if (!schedulesByMark.TryGetValue(mark, out var list))
+                    schedulesByMark[mark] = list = new List<(EArmSpecGroup, long, string)>();
+                list.Add((group, view.Id.Value, name));
+            }
 
             foreach (var mark in schedulesByMark)
             {
-                var candidates = mark.Where(item => placed.Contains(item.View.Id.Value)).ToList();
+                var candidates = mark.Value.Where(item => placed.Contains(item.ViewId)).ToList();
                 if (candidates.Count == 0)
-                    candidates = mark.Where(item => !ScheduleCopySuffix.IsMatch(item.View.Name)).ToList();
-
+                    candidates = mark.Value.Where(item => !ScheduleCopySuffix.IsMatch(item.Name)).ToList();
                 if (candidates.Count == 0) continue;
-                data.PublishedViews.Add(mark.Key, candidates.Select(item => (
-                    Group: item.Match.Groups["group"].Success
-                        ? (EArmSpecGroup)int.Parse(item.Match.Groups["group"].Value, CultureInfo.InvariantCulture)
-                        : ArmSpecGroupNames.FromElementType(item.Match.Groups["kind"].Value),
-                    ViewId: item.View.Id.Value,
-                    Name: item.View.Name))
+
+                data.PublishedViews[mark.Key] = candidates
                     .GroupBy(item => item.Group)
                     .SelectMany(group =>
                     {
                         var originals = group.Where(item => !ScheduleCopySuffix.IsMatch(item.Name)).ToList();
-                        return originals.Count > 0 ? (IEnumerable<(EArmSpecGroup Group, long ViewId, string Name)>)originals : group;
+                        return originals.Count > 0
+                            ? (IEnumerable<(EArmSpecGroup Group, long ViewId, string Name)>)originals
+                            : group;
                     })
-                    .OrderBy(item => item.Group).ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToList());
+                    .OrderBy(item => item.Group)
+                    .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
             }
+        }
+
+        /// <summary>
+        /// Марка из тела спецификации: в шапке группы Revit пишет «Дж1» / «Дж4*».
+        /// Надёжнее имени «21_АРМ_Дж4__Каркасы», где марок может быть несколько.
+        /// </summary>
+        private static string MatchMarkFromBody(ViewSchedule view, IEnumerable<string> marks)
+        {
+            var known = new HashSet<string>(marks, StringComparer.OrdinalIgnoreCase);
+            if (known.Count == 0) return null;
+
+            TableSectionData body;
+            try
+            {
+                body = view.GetTableData().GetSectionData(SectionType.Body);
+            }
+            catch
+            {
+                return null;
+            }
+            if (body == null) return null;
+
+            int rows = Math.Min(body.NumberOfRows, 12);
+            int columns = body.NumberOfColumns;
+
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    string text;
+                    try
+                    {
+                        text = view.GetCellText(SectionType.Body,
+                            body.FirstRowNumber + r, body.FirstColumnNumber + c);
+                    }
+                    catch { continue; }
+
+                    if (text == null) continue;
+                    text = text.Trim();
+                    if (text.Length == 0) continue;
+                    if (known.Contains(text)) return text;
+                }
+            }
+            return null;
         }
 
         internal static void LoadPublishedRows(Document doc, ArmSpecificationData data, IEnumerable<string> marks)
@@ -297,7 +403,7 @@ namespace Reinforcement
 
                 var frames = data.Elements.Where(x => x.Included
                     && string.Equals(mark, x.ConstructionMark, StringComparison.OrdinalIgnoreCase)
-                    && ArmSpecGroupNames.IsKarkas(ArmSpecGroupNames.FromElementType(x.ElementType))).ToList();
+                    && ArmSpecGroupNames.IsKarkas(ArmSpecGroupNames.ForElement(x))).ToList();
                 try
                 {
                     foreach (var item in views)
@@ -373,6 +479,70 @@ namespace Reinforcement
             }
 
             return result;
+        }
+    }
+
+    /// <summary>
+    /// Разбор имени спецификации арматуры: «21_АРМ_Дж1_Каркасы», «21_Пм1_4. Гнутые».
+    /// Без Revit API — можно проверять отдельно от модели.
+    /// </summary>
+    internal static class ArmScheduleNames
+    {
+        private static readonly Regex LegacyName = new Regex(
+            @"^\d+_(?<mark>.+)_(?:(?<group>[1-6])\.\s*\S.*|(?<kind>Гнутые|Фоновая|Прямые))$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        /// <summary>Марка по вхождению в имя («21_АРМ_Дж1_Каркасы» содержит «Дж1»).</summary>
+        public static string MatchMarkByName(string scheduleName, IEnumerable<string> marks)
+        {
+            if (string.IsNullOrEmpty(scheduleName) || marks == null) return null;
+
+            string best = null;
+            foreach (string mark in marks)
+            {
+                if (string.IsNullOrWhiteSpace(mark)) continue;
+                if (scheduleName.IndexOf(mark, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (best == null || mark.Length > best.Length) best = mark;
+            }
+            return best;
+        }
+
+        /// <summary>Старое правило: «21_Пм1_4. Гнутые» → «Пм1» (для марок без элементов).</summary>
+        public static string MarkFromLegacyName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            Match match = LegacyName.Match(name);
+            return match.Success ? match.Groups["mark"].Value : null;
+        }
+
+        /// <summary>Группа по имени спецификации: «4. Гнутые», «Каркасы», «Продавливания»…</summary>
+        public static EArmSpecGroup GroupFromScheduleName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return EArmSpecGroup.None;
+
+            Match match = Regex.Match(name, @"(?:^|_)(?<group>[1-6])\.\s*\S");
+            if (match.Success)
+            {
+                int value;
+                if (int.TryParse(match.Groups["group"].Value, NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out value)
+                    && value >= 1 && value <= 6)
+                {
+                    return (EArmSpecGroup)value;
+                }
+            }
+
+            string lower = name.ToLowerInvariant();
+            if (lower.IndexOf("продавл", StringComparison.Ordinal) >= 0) return EArmSpecGroup.Punching;
+            if (lower.IndexOf("балкон", StringComparison.Ordinal) >= 0) return EArmSpecGroup.Balcony;
+            if (lower.IndexOf("поддерж", StringComparison.Ordinal) >= 0) return EArmSpecGroup.Supporting;
+            if (lower.IndexOf("диафрагм", StringComparison.Ordinal) >= 0) return EArmSpecGroup.Diaphragm;
+            if (lower.IndexOf("колонн", StringComparison.Ordinal) >= 0) return EArmSpecGroup.Column;
+            if (lower.IndexOf("каркас", StringComparison.Ordinal) >= 0) return EArmSpecGroup.Supporting;
+            if (lower.IndexOf("гнут", StringComparison.Ordinal) >= 0) return EArmSpecGroup.BentDetail;
+            if (lower.IndexOf("фонов", StringComparison.Ordinal) >= 0) return EArmSpecGroup.BackgroundBar;
+            if (lower.IndexOf("прям", StringComparison.Ordinal) >= 0) return EArmSpecGroup.StraightBar;
+            return EArmSpecGroup.None;
         }
     }
 }
