@@ -136,7 +136,9 @@ namespace Reinforcement
         private static DocumentInfo _pastDocInfo=null;
         private static void ProcessSnapshot(DateTime dateTime, SnapShotElements snapshot, Document doc)
         {
-            
+            //чистка кэша
+            PeriodicHandler.ResetParameterCache();
+
             var docInfo = RevitAPIDoc.GetDocumentInfo(doc);
             // сменили документ — сбрасываем кэш
             if (_pastDocInfo != docInfo)

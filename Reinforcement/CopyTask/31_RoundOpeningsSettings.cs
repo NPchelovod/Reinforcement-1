@@ -9,9 +9,16 @@ namespace Reinforcement
     public static class RoundOpeningsSettings
     {
         // ===== Округление координат =====
-        /// <summary>Округлять координаты X/Y/Z. Если false — кубик только доворачивается.</summary>
-        public static bool RoundCoordinates = true;
+        /// <summary>Округлять координаты X/Y/Z. По умолчанию выключено.</summary>
+        public static bool RoundCoordinates = false;
         public static double CoordinateStepMm = 5.0;
+
+        // ===== Поворот кубиков =====
+        /// <summary>
+        /// Доворачивать кубики: длина — вверх по плану (Y), ширина — по X (ось K).
+        /// При повороте на 90° длина и ширина меняются местами, чтобы габариты по X/Y не менялись.
+        /// </summary>
+        public static bool RotateCubes = true;
 
         // ===== Округление ширины/длины кубика (как в CreateCubesAtIntersections) =====
         public static bool RoundCubeSizes = false;

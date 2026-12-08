@@ -58,7 +58,18 @@
                         <TextBox x:Name="CoordStepTextBox" VerticalAlignment="Center"
                                  IsEnabled="{Binding IsChecked, ElementName=RoundCoordinatesCheckBox}"/>
                     </DockPanel>
-                    <TextBlock Text="Если снято — координаты не меняются: кубик только доворачивается (длина вверх по плану, ширина по X), при необходимости длина и ширина меняются местами, размеры по X/Y остаются прежними."
+                    <TextBlock Text="Если снято — координаты не меняются, кубик остаётся на месте."
+                               FontSize="10" FontStyle="Italic"
+                               Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- ===== Поворот кубиков ===== -->
+            <GroupBox Header="Поворот кубиков" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+                    <CheckBox x:Name="RotateCubesCheckBox"
+                              Content="Поворачивать кубики: длина — вверх по плану (Y), ширина — по X (ось K)"/>
+                    <TextBlock Text="При повороте на 90° длина и ширина меняются местами, чтобы габариты по X/Y остались прежними."
                                FontSize="10" FontStyle="Italic"
                                Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
                 </StackPanel>

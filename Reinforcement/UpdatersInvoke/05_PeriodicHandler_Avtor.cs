@@ -1,99 +1,130 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using Autodesk.Revit.DB;
-using static System.Windows.Forms.VisualStyles.VisualStyleElement.Rebar;
-using static System.Windows.Forms.VisualStyles.VisualStyleElement.StartPanel;
 
 namespace Reinforcement
 {
+    // ===== Тип параметра автора =====
+    public enum AuthorParamType
+    {
+        Author,     // ЕС_Автор
+        CoAuthor    // ЕС_Посл Автор
+    }
     public partial class PeriodicHandler
     {
-
-        public static bool RegWriterAvtor=true;
+        public static bool RegWriterAvtor = true;
         public const string NameAvtor = "ЕС_Автор";
         public const string NameSoAvtor = "ЕС_Посл Автор";
-        public const int MaxCoAuthorsLength = 180;     // лимит строки соавторов
-        public static bool longAvtors = true;           // хранить нескольких авторов через запятую
+        public const int MaxCoAuthorsLength = 180;
+        public static bool longAvtors = true;
 
-        
-        private static void AuthorWriter(DateTime dateTime, Document doc,bool istNewElement, Element element, ETypeChangeEl eTypeChangeEl)
+        // ===== Типы изменения (бывшие "нов"/"гео"/"мод") =====
+        public const string ChangeTypeNew = "нов";
+        public const string ChangeTypeGeom = "гео";
+        public const string ChangeTypeMod = "мод";
+
+        // ===== Кэш определений параметров по типу =====
+        // Definition один на документ, поэтому его можно переиспользовать
+        // между элементами через element.get_Parameter(def) — это быстрее LookupParameter.
+        private static readonly Dictionary<AuthorParamType, Definition> _paramDefCache
+            = new Dictionary<AuthorParamType, Definition>();
+
+        /// <summary>Сбросить кэш перед проходом по элементам.</summary>
+        public static void ResetParameterCache()
         {
-            // 1. Параметр для автора (или запасной)
-            Parameter authorParam = element.LookupParameter(NameAvtor);
-            if (authorParam == null || authorParam.IsReadOnly) return; // нет нужного параметра – пропускаем
+            _paramDefCache.Clear();
+        }
 
-            Parameter coAuthorParam = element.LookupParameter(NameSoAvtor);
+        private static string GetParamName(AuthorParamType type)
+        {
+            switch (type)
+            {
+                case AuthorParamType.Author: return NameAvtor;
+                case AuthorParamType.CoAuthor: return NameSoAvtor;
+                default: throw new ArgumentOutOfRangeException(nameof(type));
+            }
+        }
+        /// <summary>
+        /// Универсальный доступ к параметру автора/соавтора.
+        /// Первый элемент (или элемент, у которого параметр отсутствует) —
+        /// через LookupParameter, остальные — через закэшированный Definition.
+        /// </summary>
+        private static Parameter GetAuthorParameter(Element element, AuthorParamType type)
+        {
+            if (element == null) return null;
+
+            Definition cachedDef;
+            if (_paramDefCache.TryGetValue(type, out cachedDef) && cachedDef != null)
+            {
+                Parameter byDef = element.get_Parameter(cachedDef);
+                if (byDef != null) return byDef;
+                // Параметр не привязан к категории этого элемента —
+                // не кэшируем дальше, попробуем имя (вдруг у элемента особый случай).
+            }
+
+            Parameter p = element.LookupParameter(GetParamName(type));
+            if (p != null)
+                _paramDefCache[type] = p.Definition;
+
+            return p;
+        }
+
+
+        private static void AuthorWriter(DateTime dateTime, Document doc, bool istNewElement, Element element, ETypeChangeEl eTypeChangeEl)
+        {
+            // 1. Автор — через универсальный метод
+            Parameter authorParam = GetAuthorParameter(element, AuthorParamType.Author);
+            if (authorParam == null || authorParam.IsReadOnly) return;
+
+            // 2. Соавтор — тем же методом
+            Parameter coAuthorParam = GetAuthorParameter(element, AuthorParamType.CoAuthor);
 
             string authorValue = authorParam.AsString();
 
-            string commandName = null;
+            string commandName;
             if (eTypeChangeEl == ETypeChangeEl.AddedElements || istNewElement)
-            {
-                commandName = "нов";//то что новые элемент смотри если не istNewElement, то можнт быть ложно новый, будет в соавторах
-            }
-            else if (ETypeChangeEl.GeomModifiedElements == eTypeChangeEl)
-            {
-                commandName = "гео";//изменилась геометрия
-            }
+                commandName = ChangeTypeNew;
+            else if (eTypeChangeEl == ETypeChangeEl.GeomModifiedElements)
+                commandName = ChangeTypeGeom;
             else
-            {
-                commandName = "мод";//изменился скорее всего параметр
-            }
-            bool setSoavt=false;
-            // Для нового элемента записываем автора, если поле пустое
+                commandName = ChangeTypeMod;
+
+            bool setSoavt = false;
             bool emptyAvtor = string.IsNullOrEmpty(authorValue);
 
-            if (emptyAvtor || istNewElement)// || eTypeChangeEl == ETypeChangeEl.AddedElements)//isNewElement
+            if (emptyAvtor || istNewElement)
             {
-               //добавочный ли автор
-                // Автор — это "кто создал", тип смены тут не нужен
                 string newAuthorValue = new AuthorEntry(_userName, _nowDate, commandName).ToString();
                 SetParam(authorParam, newAuthorValue);
-
-                //if (eTypeChangeEl == ETypeChangeEl.AddedElements && coAuthorParam != null)//eTypeChangeEl == ETypeChangeEl.AddedElements
-                //{ // проблема что ETypeChangeEl.AddedElements это часто фальшивка и сбрасывает все при работе с хранилищем!!!
                 SetParam(coAuthorParam, newAuthorValue);
                 setSoavt = true;
-                //}
             }
 
             if (!setSoavt && coAuthorParam != null)
             {
-                // Если параметр соавтора существует, обновляем его
                 string pastCoAuthors = coAuthorParam.AsString();
                 string newCoAuthors = BuildNewCoAuthors(pastCoAuthors, commandName);
                 SetParam(coAuthorParam, newCoAuthors);
             }
-
         }
-        /// <summary>
-        /// Безопасная установка значения параметра (только если оно изменилось).
-        /// </summary>
+
         public static bool SetParam(Parameter param, string value)
         {
-            
+            if (param == null) return false;
             string pastValue = param.AsString();
-
-            if (!string.IsNullOrEmpty(pastValue) && pastValue == value) { return false; }
-            
+            if (!string.IsNullOrEmpty(pastValue) && pastValue == value) return false;
             param.Set(value);
-            
             return true;
         }
-        /// <summary>
-        /// Формирует новую строку соавторов на основе предыдущей.
-        /// </summary>
+
         private static string BuildNewCoAuthors(string pastValue, string comand)
         {
             var newEntry = new AuthorEntry(_userName, _nowDate, comand);
 
-            if (!longAvtors)
-                return newEntry.ToString();
+            if (!longAvtors) return newEntry.ToString();
 
-            // 1) Разбираем существующую строку
+            // 1) Разбор существующей строки
             var entries = new List<AuthorEntry>();
             if (!string.IsNullOrEmpty(pastValue))
             {
@@ -103,38 +134,29 @@ namespace Reinforcement
                         entries.Add(e);
                 }
             }
-            // 2) ГЛАВНАЯ ЗАЩИТА ОТ РЕКУРСИИ:
-            // Если в списке уже есть запись этого пользователя с точно такой же датой (вплоть до часа),
-            // мы возвращаем строку без изменений. Команда (нов/мод/гео) при этом игнорируется.
-            // Так как строка не меняется, SetParam вернет false и не вызовет param.Set().
+
+            // 2) Защита от рекурсии: уже есть ровно этот автор в этот же час
             if (entries.Any(e => e.Name == newEntry.Name && e.Date == newEntry.Date))
-            {
                 return pastValue;
-            }
 
-            // 2) Убираем дубликат "имя+дата" (правка в тот же час)
-            //entries.RemoveAll(e => e.Name == newEntry.Name && e.Date == newEntry.Date);
-
-            //в тот же день дубли убираем
+            // 3) Дедуп в пределах того же дня
             entries.RemoveAll(e => e.Name == newEntry.Name && e.IsSameDayAs(newEntry));
 
-            // 3) Точная дедупликация
+            // 4) Точная дедупликация по строке
             var seen = new HashSet<string>();
             entries = entries.Where(e => seen.Add(e.ToString())).ToList();
 
-            // 4) Свежая запись — в начало
+            // 5) Свежая — в начало
             entries.Insert(0, newEntry);
 
-            // 5) Помещается — выходим сразу
             string result = SerializeEntries(entries);
-            if (result.Length <= MaxCoAuthorsLength)
-                return result;
+            if (result.Length <= MaxCoAuthorsLength) return result;
 
-            // 6) Слишком длинно — сначала схлопываем последовательных авторов
+            // 6) Длинно — схлопываем подряд идущих авторов
             entries = CollapseConsecutiveSameAuthor(entries);
             result = SerializeEntries(entries);
 
-            // 7) Всё ещё длинно — удаляем с конца (самые старые)
+            // 7) Всё равно длинно — режем хвост (самые старые)
             while (result.Length > MaxCoAuthorsLength && entries.Count > 1)
             {
                 entries.RemoveAt(entries.Count - 1);
@@ -143,10 +165,13 @@ namespace Reinforcement
 
             return result;
         }
+
         /// <summary>
-        /// Схлопывает подряд идущие записи одного автора (по порядку в строке = от новых к старым).
-        /// Оставляет более новую запись. Если у оставляемой тип не задан, а у отбрасываемой — был,
-        /// тип наследуется, чтобы не потерять информацию о характере правки.
+        /// Схлопывает подряд идущие записи одного автора.
+        /// При слиянии сохраняется наиболее значимый тип изменения:
+        ///     нов(2) &gt; гео(1) &gt; мод(0) &gt; пусто(-1).
+        /// То есть «мод» выбрасывается в первую очередь, «гео» — во вторую,
+        /// «нов» — только в последнюю.
         /// </summary>
         private static List<AuthorEntry> CollapseConsecutiveSameAuthor(List<AuthorEntry> entries)
         {
@@ -157,20 +182,46 @@ namespace Reinforcement
             {
                 var prev = result[result.Count - 1];
                 var cur = entries[i];
+
                 if (cur.Name == prev.Name)
                 {
-                    // Тот же автор подряд — старая запись отбрасывается.
-                    if (string.IsNullOrEmpty(prev.ChangeType) && !string.IsNullOrEmpty(cur.ChangeType))
-                        prev.ChangeType = cur.ChangeType;
+                    // Один автор подряд — сливаем в одну запись.
+                    // Дата берётся у более новой (prev), тип — самый значимый из двух.
+                    string mergedType = PickStrongerChangeType(prev.ChangeType, cur.ChangeType);
+                    result[result.Count - 1] = new AuthorEntry(prev.Name, prev.Date, mergedType);
                     continue;
                 }
                 result.Add(cur);
             }
             return result;
         }
+
+        private static string PickStrongerChangeType(string a, string b)
+        {
+            int ra = GetChangeTypeRank(a);
+            int rb = GetChangeTypeRank(b);
+
+            if (ra >= rb) return string.IsNullOrEmpty(a) ? null : a;
+            return string.IsNullOrEmpty(b) ? null : b;
+        }
+
+        /// <summary>Вес типа изменения: нов=2, гео=1, мод=0, пусто=-1.</summary>
+        private static int GetChangeTypeRank(string changeType)
+        {
+            if (string.IsNullOrEmpty(changeType)) return -1;
+            switch (changeType)
+            {
+                case ChangeTypeNew: return 2;
+                case ChangeTypeGeom: return 1;
+                case ChangeTypeMod: return 0;
+                default: return -1;
+            }
+        }
+
         private static string SerializeEntries(List<AuthorEntry> entries)
-        => string.Join(", ", entries.Select(e => e.ToString()));
+            => string.Join(", ", entries.Select(e => e.ToString()));
     }
+
     /// <summary>
     /// Одна запись в поле «соавтор»:
     ///   Name_dd.MM.yy.HH          — без типа
@@ -178,8 +229,6 @@ namespace Reinforcement
     /// </summary>
     public class AuthorEntry
     {
-        // Максимальная длина команды (например, 10 символов)
-        //public const int MaxChangeTypeLength = 10;
         public string Name { get; set; }
         public string Date { get; set; }   // dd.MM.yy.HH
         public string ChangeType { get; set; }   // может быть null/пусто
@@ -212,14 +261,12 @@ namespace Reinforcement
             int dateIdx;
             string changeType = null;
 
-            // сначала считаем, что типа нет — тогда последняя часть должна быть датой
             if (DateRegex.IsMatch(parts[parts.Length - 1]))
             {
                 dateIdx = parts.Length - 1;
             }
             else if (parts.Length >= 3 && DateRegex.IsMatch(parts[parts.Length - 2]))
             {
-                // иначе — второй с конца должен быть датой, а последний кусок это тип
                 dateIdx = parts.Length - 2;
                 changeType = parts[parts.Length - 1];
             }
@@ -235,18 +282,11 @@ namespace Reinforcement
             return true;
         }
 
-        /// <summary>
-        /// Совпадает ли дата с другой записью в пределах одного календарного дня.
-        /// Формат Date — "dd.MM.yy.HH", поэтому день — первые 8 символов.
-        /// </summary>
         public bool IsSameDayAs(AuthorEntry other)
         {
             if (other == null) return false;
             if (string.IsNullOrEmpty(Date) || string.IsNullOrEmpty(other.Date)) return false;
-
-            // dd.MM.yy.HH → dd.MM.yy = первые 8 символов
             if (Date.Length < 8 || other.Date.Length < 8) return false;
-
             return string.CompareOrdinal(Date, 0, other.Date, 0, 8) == 0;
         }
     }

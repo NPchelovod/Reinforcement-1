@@ -11,6 +11,12 @@ namespace Reinforcement
         /// <summary>Признак того, что пользователь нажал «Продолжить» (а не «Отмена»/крестик).</summary>
         public bool ContinueExecution { get; private set; } = false;
 
+        /// <summary>
+        /// Срабатывает после сохранения настроек по кнопке «Продолжить».
+        /// Окно немодальное, поэтому обработку запускает подписчик (ExternalEvent).
+        /// </summary>
+        public event Action ContinueRequested;
+
         public RoundOpeningsSettingsWindow()
         {
             InitializeComponent();
@@ -21,6 +27,7 @@ namespace Reinforcement
         {
             RoundCoordinatesCheckBox.IsChecked = RoundOpeningsSettings.RoundCoordinates;
             CoordStepTextBox.Text = RoundOpeningsSettings.CoordinateStepMm.ToString(CultureInfo.InvariantCulture);
+            RotateCubesCheckBox.IsChecked = RoundOpeningsSettings.RotateCubes;
             RoundCubeSizesCheckBox.IsChecked = RoundOpeningsSettings.RoundCubeSizes;
             CubeSizeStepTextBox.Text = RoundOpeningsSettings.CubeSizeStepMm.ToString(CultureInfo.InvariantCulture);
             MinWidthTextBox.Text = RoundOpeningsSettings.MinWidthMm.ToString(CultureInfo.InvariantCulture);
@@ -64,6 +71,7 @@ namespace Reinforcement
                 if (RoundOpeningsSettings.RoundCoordinates)
                     RoundOpeningsSettings.CoordinateStepMm = ParsePositive(CoordStepTextBox.Text, "Шаг округления координат");
 
+                RoundOpeningsSettings.RotateCubes = RotateCubesCheckBox.IsChecked == true;
                 RoundOpeningsSettings.RoundCubeSizes = RoundCubeSizesCheckBox.IsChecked == true;
                 RoundOpeningsSettings.CubeSizeStepMm = ParsePositive(CubeSizeStepTextBox.Text, "Шаг округления размеров");
                 RoundOpeningsSettings.MinWidthMm = ParsePositive(MinWidthTextBox.Text, "Мин. ширина");
@@ -76,8 +84,12 @@ namespace Reinforcement
                 RoundOpeningsSettings.AllowedLengthsMm = ParseList(AllowedLengthsTextBox.Text);
 
                 ContinueExecution = true;
-                DialogResult = true;
+
+                // Окно немодальное: DialogResult не выставляем, а сообщаем подписчику.
+                var handler = ContinueRequested;
+                ContinueRequested = null;
                 Close();
+                if (handler != null) handler();
             }
             catch (FormatException ex)
             {
@@ -88,7 +100,6 @@ namespace Reinforcement
         private void CancelButton_Click(object sender, RoutedEventArgs e)
         {
             ContinueExecution = false;
-            DialogResult = false;
             Close();
         }
 
