@@ -1,4 +1,4 @@
-using System;
+п»їusing System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -8,7 +8,7 @@ namespace RevitApprovalAudit
     // Keep an on-disk copy on each workstation. A disconnected share must never wait on Revit's event thread.
     internal sealed class LogPublisher : IDisposable
     {
-        // Период автопубликации локальных журналов в общую папку (секунды).
+        // РџРµСЂРёРѕРґ Р°РІС‚РѕРїСѓР±Р»РёРєР°С†РёРё Р»РѕРєР°Р»СЊРЅС‹С… Р¶СѓСЂРЅР°Р»РѕРІ РІ РѕР±С‰СѓСЋ РїР°РїРєСѓ (СЃРµРєСѓРЅРґС‹).
         private const int PublishIntervalSeconds = 30;
 
         private readonly string localFolder;
@@ -21,7 +21,7 @@ namespace RevitApprovalAudit
         {
             this.localFolder = localFolder;
             this.sharedFolder = sharedFolder;
-            // Первый тик — сразу (TimeSpan.Zero), далее — каждые 30 секунд.
+            // РџРµСЂРІС‹Р№ С‚РёРє вЂ” СЃСЂР°Р·Сѓ (TimeSpan.Zero), РґР°Р»РµРµ вЂ” РєР°Р¶РґС‹Рµ 30 СЃРµРєСѓРЅРґ.
             timer = new Timer(Publish, null, TimeSpan.Zero, TimeSpan.FromSeconds(PublishIntervalSeconds));
         }
 
@@ -32,8 +32,8 @@ namespace RevitApprovalAudit
         }
 
         /// <summary>
-        /// Немедленная публикация (для команды «Выгрузить статистику»).
-        /// Если таймер уже публикует — просто пропускаем, следующий тик догонит.
+        /// РќРµРјРµРґР»РµРЅРЅР°СЏ РїСѓР±Р»РёРєР°С†РёСЏ (РґР»СЏ РєРѕРјР°РЅРґС‹ В«Р’С‹РіСЂСѓР·РёС‚СЊ СЃС‚Р°С‚РёСЃС‚РёРєСѓВ»).
+        /// Р•СЃР»Рё С‚Р°Р№РјРµСЂ СѓР¶Рµ РїСѓР±Р»РёРєСѓРµС‚ вЂ” РїСЂРѕСЃС‚Рѕ РїСЂРѕРїСѓСЃРєР°РµРј, СЃР»РµРґСѓСЋС‰РёР№ С‚РёРє РґРѕРіРѕРЅРёС‚.
         /// </summary>
         public void PublishNow()
         {
@@ -45,22 +45,23 @@ namespace RevitApprovalAudit
             if (Interlocked.Exchange(ref busy, 1) != 0) return;
             try
             {
-                bool destinationReady = false;
-                foreach (string source in Directory.EnumerateFiles(localFolder))
+                foreach (string source in Directory.EnumerateFiles(localFolder, "*", SearchOption.AllDirectories))
                 {
                     if (!source.EndsWith(".tsv", StringComparison.OrdinalIgnoreCase) &&
                         !source.EndsWith(".journal.txt", StringComparison.OrdinalIgnoreCase)) continue;
+
                     var info = new FileInfo(source);
                     long published;
                     if (publishedLengths.TryGetValue(source, out published) && published == info.Length) continue;
-                    if (!destinationReady)
-                    {
-                        Directory.CreateDirectory(sharedFolder);
-                        destinationReady = true;
-                    }
+
+                    // РЎРѕС…СЂР°РЅСЏРµРј СЃС‚СЂСѓРєС‚СѓСЂСѓ РїР°РїРѕРє: Р»РѕРєР°Р»СЊРЅРѕ <СЃРµР°РЅСЃ>\<С„Р°Р№Р»> вЂ” Рё РІ РѕР±С‰РµР№ РїР°РїРєРµ С‚Р°Рє Р¶Рµ.
+                    string relative = source.Substring(localFolder.Length).TrimStart('\\', '/');
+                    string destination = Path.Combine(sharedFolder, relative);
+
                     try
                     {
-                        publishedLengths[source] = Append(source, Path.Combine(sharedFolder, info.Name));
+                        Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                        publishedLengths[source] = Append(source, destination);
                     }
                     catch (IOException) { /* The next timer tick retries from the length already published. */ }
                     catch (UnauthorizedAccessException) { /* The local file remains available. */ }

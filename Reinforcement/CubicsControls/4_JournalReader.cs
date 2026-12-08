@@ -120,6 +120,72 @@ namespace RevitApprovalAudit
             return null;
         }
 
+        private static readonly string[] CompactKeys = {
+            "PartialEdit", "Jrn.Command", "Jrn.RibbonEvent", "Jrn.Data",
+            "acquired element", "Transaction Successful", "Transaction Failed",
+            "Jrn.PropertiesPalette", "raiseDocumentChangedEvent"
+        };
+
+        /// <summary>Оставить только значимые строки контекста (для компактного JSON).</summary>
+        internal static List<string> Compact(List<string> lines, int maxLines = 40)
+        {
+            var result = new List<string>();
+            if (lines == null) return result;
+
+            foreach (string line in lines)
+            {
+                bool keep = false;
+                foreach (string key in CompactKeys)
+                {
+                    if (line.IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        keep = true;
+                        break;
+                    }
+                }
+                if (!keep) continue;
+
+                result.Add(line);
+                if (result.Count >= maxLines) break;
+            }
+
+            return result.Count > 0 ? result : new List<string>(lines);
+        }
+
+        /// <summary>Последние строки журнала — если маркер ещё не найден.</summary>
+        internal static List<string> ReadTailLines(string path, int maxLines)
+        {
+            var result = new List<string>();
+            if (string.IsNullOrEmpty(path)) return result;
+
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    int prefix;
+                    Encoding encoding = ReadEncoding(stream, out prefix);
+                    long start = Math.Max(prefix, stream.Length - ContextLookBehindBytes);
+                    if (encoding is UnicodeEncoding) start -= (start - prefix) % 2;
+                    stream.Position = start;
+
+                    using (var reader = new StreamReader(stream, encoding, false))
+                    {
+                        if (start > prefix) reader.ReadLine();
+                        string line;
+                        while ((line = reader.ReadLine()) != null)
+                        {
+                            if (result.Count == maxLines) result.RemoveAt(0);
+                            result.Add(line);
+                        }
+                    }
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+
+            return result;
+        }
+
         private static Encoding ReadEncoding(Stream stream, out int prefix)
         {
             var signature = new byte[3];

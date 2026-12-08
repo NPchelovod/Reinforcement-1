@@ -211,6 +211,18 @@
       <DependentUpon>CubeCreationSettingsWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="4_LiraSapr\20_PodlogkaExport.cs" />
+    <Compile Include="4_LiraSapr\Commands\SaprCreateDwgCommand.cs" />
+    <Compile Include="4_LiraSapr\Commands\SaprSelfTestCommand.cs" />
+    <Compile Include="4_LiraSapr\Core\AccoreConsoleRunner.cs" />
+    <Compile Include="4_LiraSapr\Core\RevitModelReader.cs" />
+    <Compile Include="4_LiraSapr\Core\SaprDemoModel.cs" />
+    <Compile Include="4_LiraSapr\Core\SaprExporter.cs" />
+    <Compile Include="4_LiraSapr\Core\SaprLayers.cs" />
+    <Compile Include="4_LiraSapr\Core\SaprLispWriter.cs" />
+    <Compile Include="4_LiraSapr\Core\SaprModel.cs" />
+    <Compile Include="4_LiraSapr\Core\SaprPrimitives.cs" />
+    <Compile Include="4_LiraSapr\Core\SaprSettings.cs" />
+    <Compile Include="4_LiraSapr\Core\SaprStoreyBuilder.cs" />
     <Compile Include="Administrator\1_StatUsers.cs" />
     <Compile Include="Administrator\0_WriteAndRead.cs" />
     <Compile Include="Administrator\8_SyncError.cs" />

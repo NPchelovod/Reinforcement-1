@@ -13,14 +13,13 @@ namespace RevitApprovalAudit
     internal sealed class ApprovalAudit : IDisposable
     {
         /// <summary>
-        /// Текущий экземпляр мониторинга — чтобы команда «Выгрузить статистику»
-        /// могла обратиться к нему из IExternalCommand.
+        /// РўРµРєСѓС‰РёР№ СЌРєР·РµРјРїР»СЏСЂ РјРѕРЅРёС‚РѕСЂРёРЅРіР° вЂ” С‡С‚РѕР±С‹ РєРѕРјР°РЅРґР° В«Р’С‹РіСЂСѓР·РёС‚СЊ СЃС‚Р°С‚РёСЃС‚РёРєСѓВ»
+        /// РјРѕРіР»Р° РѕР±СЂР°С‚РёС‚СЊСЃСЏ Рє РЅРµРјСѓ РёР· IExternalCommand.
         /// </summary>
         internal static ApprovalAudit Current { get; private set; }
 
         private readonly UIControlledApplication ui;
         private readonly AuditLog log;
-        private readonly JournalContextCapture journalContext;
         private readonly string startupDetail;
         private readonly Dictionary<int, ModelSession> models = new Dictionary<int, ModelSession>();
         private readonly Dictionary<int, int> closing = new Dictionary<int, int>();
@@ -54,7 +53,6 @@ namespace RevitApprovalAudit
                 ? (string.IsNullOrEmpty(sharedFolder) ? "local only" : "shared_folder=" + sharedFolder)
                 : "local only; configuration: " + configError;
             log = new AuditLog(sharedFolder);
-            journalContext = new JournalContextCapture();
             Current = this;
             try
             {
@@ -77,10 +75,10 @@ namespace RevitApprovalAudit
         }
 
         /// <summary>
-        /// Папка публикации по умолчанию. Используется, если рядом с DLL нет
-        /// ApprovalAuditFolder.txt (или он пустой). Локальная копия пишется всегда.
-        /// Кириллица задана \u-escape, чтобы путь не зависел от кодировки .cs-файла.
-        /// Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\_statistics\_cubics
+        /// РџР°РїРєР° РїСѓР±Р»РёРєР°С†РёРё РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ. РСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ, РµСЃР»Рё СЂСЏРґРѕРј СЃ DLL РЅРµС‚
+        /// ApprovalAuditFolder.txt (РёР»Рё РѕРЅ РїСѓСЃС‚РѕР№). Р›РѕРєР°Р»СЊРЅР°СЏ РєРѕРїРёСЏ РїРёС€РµС‚СЃСЏ РІСЃРµРіРґР°.
+        /// РљРёСЂРёР»Р»РёС†Р° Р·Р°РґР°РЅР° \u-escape, С‡С‚РѕР±С‹ РїСѓС‚СЊ РЅРµ Р·Р°РІРёСЃРµР» РѕС‚ РєРѕРґРёСЂРѕРІРєРё .cs-С„Р°Р№Р»Р°.
+        /// Y:\Revit\_Р•РЎ BIM_РџР»Р°РіРёРЅ\0_Р Р°Р·СЂР°Р±РѕС‚С‡РёРєСѓ\_statistics\_cubics
         /// </summary>
         private const string DefaultSharedFolder =
             "Y:\\Revit\\_\u0415\u0421 BIM_\u041f\u043b\u0430\u0433\u0438\u043d\\0_\u0420\u0430\u0437\u0440\u0430\u0431\u043e\u0442\u0447\u0438\u043a\u0443\\_statistics\\_cubics";
@@ -91,8 +89,8 @@ namespace RevitApprovalAudit
             string dllFolder = Path.GetDirectoryName(assembly.Location);
             string configFile = Path.Combine(dllFolder, "ApprovalAuditFolder.txt");
 
-            // Явный файл рядом с DLL имеет приоритет; если его нет или он пустой —
-            // публикуем в папку по умолчанию (без встроенного ресурса).
+            // РЇРІРЅС‹Р№ С„Р°Р№Р» СЂСЏРґРѕРј СЃ DLL РёРјРµРµС‚ РїСЂРёРѕСЂРёС‚РµС‚; РµСЃР»Рё РµРіРѕ РЅРµС‚ РёР»Рё РѕРЅ РїСѓСЃС‚РѕР№ вЂ”
+            // РїСѓР±Р»РёРєСѓРµРј РІ РїР°РїРєСѓ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ (Р±РµР· РІСЃС‚СЂРѕРµРЅРЅРѕРіРѕ СЂРµСЃСѓСЂСЃР°).
             if (File.Exists(configFile))
             {
                 string configured = Environment.ExpandEnvironmentVariables(File.ReadAllText(configFile).Trim());
@@ -122,14 +120,13 @@ namespace RevitApprovalAudit
             application.DocumentReloadingLatest -= OnReloading;
             application.DocumentReloadedLatest -= OnReloaded;
             ui.Idling -= OnIdling;
-            try { journalContext.Dispose(); }
-            finally { log.Dispose(); }
+            log.Dispose();
         }
 
         /// <summary>
-        /// Выгрузка статистики по команде: перечитывает кубики, пишет срез
-        /// (EXPORT + SNAPSHOT по каждому кубику), сбрасывает локальный TSV на диск
-        /// и сразу публикует его в общую папку — не дожидаясь таймера/выхода из Revit.
+        /// Р’С‹РіСЂСѓР·РєР° СЃС‚Р°С‚РёСЃС‚РёРєРё РїРѕ РєРѕРјР°РЅРґРµ: РїРµСЂРµС‡РёС‚С‹РІР°РµС‚ РєСѓР±РёРєРё, РїРёС€РµС‚ СЃСЂРµР·
+        /// (EXPORT + SNAPSHOT РїРѕ РєР°Р¶РґРѕРјСѓ РєСѓР±РёРєСѓ), СЃР±СЂР°СЃС‹РІР°РµС‚ Р»РѕРєР°Р»СЊРЅС‹Р№ TSV РЅР° РґРёСЃРє
+        /// Рё СЃСЂР°Р·Сѓ РїСѓР±Р»РёРєСѓРµС‚ РµРіРѕ РІ РѕР±С‰СѓСЋ РїР°РїРєСѓ вЂ” РЅРµ РґРѕР¶РёРґР°СЏСЃСЊ С‚Р°Р№РјРµСЂР°/РІС‹С…РѕРґР° РёР· Revit.
         /// </summary>
         public string ExportSnapshot(UIApplication app, Document document)
         {
@@ -154,7 +151,7 @@ namespace RevitApprovalAudit
                 ModelSession state = GetModel(doc);
                 if (state == null) continue;
 
-                // Перечитываем модель: снимок должен быть актуальным на момент команды.
+                // РџРµСЂРµС‡РёС‚С‹РІР°РµРј РјРѕРґРµР»СЊ: СЃРЅРёРјРѕРє РґРѕР»Р¶РµРЅ Р±С‹С‚СЊ Р°РєС‚СѓР°Р»СЊРЅС‹Рј РЅР° РјРѕРјРµРЅС‚ РєРѕРјР°РЅРґС‹.
                 Dictionary<long, CubeState> cubes = CubeReader.ReadModel(doc);
                 state.Cubes = cubes;
 
@@ -175,10 +172,10 @@ namespace RevitApprovalAudit
             log.PublishNow();
 
             var text = new System.Text.StringBuilder();
-            text.AppendLine("Выгружено кубиков: " + cubesWritten.ToString(CultureInfo.InvariantCulture));
-            text.AppendLine("Локальный файл: " + log.LocalFile);
-            if (!string.IsNullOrEmpty(log.SharedFolder))
-                text.AppendLine("Общая папка: " + log.SharedFolder);
+            text.AppendLine("Р’С‹РіСЂСѓР¶РµРЅРѕ РєСѓР±РёРєРѕРІ: " + cubesWritten.ToString(CultureInfo.InvariantCulture));
+            text.AppendLine("Р›РѕРєР°Р»СЊРЅС‹Р№ С„Р°Р№Р»: " + log.LocalFile);
+            if (!string.IsNullOrEmpty(log.SharedFile))
+                text.AppendLine("РћР±С‰Р°СЏ РїР°РїРєР°: " + log.SharedFile);
 
             return text.ToString();
         }
@@ -376,26 +373,41 @@ namespace RevitApprovalAudit
                     context.Origin = "RELOAD_LATEST_HINT";
             }
             var replacements = state.Replacements.Observe(changes, context.Time, context.Batch);
-            QueueJournalContext(document, context);
+            CaptureJournal(document, context);
             foreach (var change in changes.Concat(replacements))
                 log.Write(context, change.Kind, change.Before, change.After, change.Detail);
             state.FutureBim = monitor;
+            log.Flush();
         }
 
-        private void QueueJournalContext(Document document, AuditContext context)
+        /// <summary>
+        /// РџРёС€РµС‚ РІ Р¶СѓСЂРЅР°Р» Revit РјР°СЂРєРµСЂ Рё СЃСЂР°Р·Сѓ СЃРѕС…СЂР°РЅСЏРµС‚ РєРѕРЅС‚РµРєСЃС‚ РІ JSON:
+        /// СЃС‚СЂРѕРєР° changes Р±СѓРґРµС‚ СЃСЃС‹Р»Р°С‚СЊСЃСЏ РЅР° Р¶СѓСЂРЅР°Р» РїРѕ batch.
+        /// </summary>
+        private void CaptureJournal(Document document, AuditContext context)
         {
+            List<string> lines = null;
             long position = JournalReader.GetPosition(context.JournalPath);
-            if (position < 0) return;
 
-            try
+            if (position >= 0)
             {
                 string marker = "ApprovalAudit batch=" + context.Batch;
-                string destination = log.ContextPath(context.Batch);
-                document.Application.WriteJournalComment(marker, true);
-                journalContext.Queue(context.JournalPath, position, marker, destination);
-                context.JournalContextFile = Path.GetFileName(destination);
+                try
+                {
+                    document.Application.WriteJournalComment(marker, true);
+
+                    JournalWindow window = JournalReader.ReadWindow(context.JournalPath, position, marker);
+                    lines = window == null
+                        ? JournalReader.ReadTailLines(context.JournalPath, 40)
+                        : JournalReader.Compact(window.Lines);
+                }
+                catch (Exception)
+                {
+                    // Р–СѓСЂРЅР°Р» РјРѕР¶РµС‚ Р±С‹С‚СЊ РЅРµРґРѕСЃС‚СѓРїРµРЅ вЂ” РёР·РјРµРЅРµРЅРёРµ РІСЃС‘ СЂР°РІРЅРѕ РїРѕРїР°РґС‘С‚ РІ JSON.
+                }
             }
-            catch (Exception ex) { log.Write(context, "JOURNAL_MARKER_ERROR", detail: ex.Message); }
+
+            log.AddJournal(context.Batch, lines ?? new List<string>());
         }
 
         private AuditContext Context(Document document, ModelSession state, string origin, string operation,
