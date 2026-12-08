@@ -20,10 +20,13 @@ namespace RevitApprovalAudit
 
         private readonly UIControlledApplication ui;
         private readonly AuditLog log;
+        private readonly JournalContextCapture journalContext;
+        private readonly string startupDetail;
         private readonly Dictionary<int, ModelSession> models = new Dictionary<int, ModelSession>();
         private readonly Dictionary<int, int> closing = new Dictionary<int, int>();
         private DateTimeOffset nextIdleRead;
         private int nextModel;
+        private bool startWritten;
 
         private sealed class ModelSession
         {
@@ -47,14 +50,14 @@ namespace RevitApprovalAudit
             catch (UnauthorizedAccessException ex) { configError = ex.Message; }
             catch (ArgumentException ex) { configError = ex.Message; }
             catch (NotSupportedException ex) { configError = ex.Message; }
+            startupDetail = configError == null
+                ? (string.IsNullOrEmpty(sharedFolder) ? "local only" : "shared_folder=" + sharedFolder)
+                : "local only; configuration: " + configError;
             log = new AuditLog(sharedFolder);
+            journalContext = new JournalContextCapture();
             Current = this;
             try
             {
-                log.Write(new AuditContext { Batch = log.NextBatch() }, "START", detail: configError == null
-                    ? (string.IsNullOrEmpty(sharedFolder) ? "local only" : "shared_folder=" + sharedFolder)
-                    : "local only; configuration: " + configError);
-
                 var application = ui.ControlledApplication;
                 application.DocumentOpened += OnOpened;
                 application.DocumentClosing += OnClosing;
@@ -119,7 +122,8 @@ namespace RevitApprovalAudit
             application.DocumentReloadingLatest -= OnReloading;
             application.DocumentReloadedLatest -= OnReloaded;
             ui.Idling -= OnIdling;
-            log.Dispose();
+            try { journalContext.Dispose(); }
+            finally { log.Dispose(); }
         }
 
         /// <summary>
@@ -129,6 +133,7 @@ namespace RevitApprovalAudit
         /// </summary>
         public string ExportSnapshot(UIApplication app, Document document)
         {
+            if (app != null) WriteStart(app.Application.Username);
             var documents = new List<Document>();
             if (document != null)
             {
@@ -209,6 +214,7 @@ namespace RevitApprovalAudit
 
             Safely("Idling", () =>
             {
+                WriteStart(app.Application.Username);
                 foreach (Document document in app.Application.Documents)
                 {
                     Safely("Idle document", () =>
@@ -370,11 +376,25 @@ namespace RevitApprovalAudit
                     context.Origin = "RELOAD_LATEST_HINT";
             }
             var replacements = state.Replacements.Observe(changes, context.Time, context.Batch);
+            QueueJournalContext(document, context);
             foreach (var change in changes.Concat(replacements))
                 log.Write(context, change.Kind, change.Before, change.After, change.Detail);
             state.FutureBim = monitor;
+        }
 
-            try { document.Application.WriteJournalComment("ApprovalAudit batch=" + context.Batch, true); }
+        private void QueueJournalContext(Document document, AuditContext context)
+        {
+            long position = JournalReader.GetPosition(context.JournalPath);
+            if (position < 0) return;
+
+            try
+            {
+                string marker = "ApprovalAudit batch=" + context.Batch;
+                string destination = log.ContextPath(context.Batch);
+                document.Application.WriteJournalComment(marker, true);
+                journalContext.Queue(context.JournalPath, position, marker, destination);
+                context.JournalContextFile = Path.GetFileName(destination);
+            }
             catch (Exception ex) { log.Write(context, "JOURNAL_MARKER_ERROR", detail: ex.Message); }
         }
 
@@ -392,13 +412,15 @@ namespace RevitApprovalAudit
                 catch (Exception) { }
             }
             var app = document.Application;
+            string user = app.Username;
+            WriteStart(user);
             return new AuditContext
             {
-                Batch = log.NextBatch(),
+                Batch = log.NextBatch(user),
                 ModelSession = state.Id,
                 Model = string.IsNullOrEmpty(document.PathName) ? document.Title : document.PathName,
                 CentralModel = central,
-                RevitUser = app.Username,
+                RevitUser = user,
                 Origin = origin,
                 Operation = operation,
                 Transactions = transactions,
@@ -407,6 +429,13 @@ namespace RevitApprovalAudit
                 FutureBim = monitor.State,
                 FutureBimUpdater = monitor.Updater
             };
+        }
+
+        private void WriteStart(string user)
+        {
+            if (startWritten) return;
+            log.Write(new AuditContext { Batch = log.NextBatch(user), RevitUser = user }, "START", detail: startupDetail);
+            startWritten = true;
         }
 
         private void Safely(string operation, Action action)

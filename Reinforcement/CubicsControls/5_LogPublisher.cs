@@ -8,7 +8,7 @@ namespace RevitApprovalAudit
     // Keep an on-disk copy on each workstation. A disconnected share must never wait on Revit's event thread.
     internal sealed class LogPublisher : IDisposable
     {
-        // Период автопубликации локального TSV в общую папку (секунды).
+        // Период автопубликации локальных журналов в общую папку (секунды).
         private const int PublishIntervalSeconds = 30;
 
         private readonly string localFolder;
@@ -46,8 +46,10 @@ namespace RevitApprovalAudit
             try
             {
                 bool destinationReady = false;
-                foreach (string source in Directory.EnumerateFiles(localFolder, "*.tsv"))
+                foreach (string source in Directory.EnumerateFiles(localFolder))
                 {
+                    if (!source.EndsWith(".tsv", StringComparison.OrdinalIgnoreCase) &&
+                        !source.EndsWith(".journal.txt", StringComparison.OrdinalIgnoreCase)) continue;
                     var info = new FileInfo(source);
                     long published;
                     if (publishedLengths.TryGetValue(source, out published) && published == info.Length) continue;
