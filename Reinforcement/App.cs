@@ -22,6 +22,7 @@ using System.Windows.Forms;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AW = Autodesk.Windows;
+using RevitApprovalAudit;
 //using Autodesk.Windows;
 
 //using System.Windows.Controls;
@@ -406,8 +407,19 @@ namespace Reinforcement
         }
 
         public static bool ExistPodpiskaOnChanged=false;// активна ли подписка
+
+        private ApprovalAudit ApprovalAudit;
         public void Podpiska(UIControlledApplication app)
         {
+            try
+            {
+                ApprovalAudit =new ApprovalAudit(app);
+            }
+            catch (Exception ex)
+            {
+                ErrorException(ex, "PodpiskaRegisterCubics");
+                AppErrors.LogError(ex);
+            }
             try
             {
                 RegisterAutoFillUpdater.addInId = app.ActiveAddInId;

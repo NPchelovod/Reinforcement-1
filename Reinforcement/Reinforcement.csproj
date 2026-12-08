@@ -234,6 +234,13 @@
       <DependentUpon>RoundOpeningsSettingsWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="CreateReinfTag.cs" />
+    <Compile Include="CubicsControls\1_ApprovalAudit.cs" />
+    <Compile Include="CubicsControls\2_AuditLog.cs" />
+    <Compile Include="CubicsControls\3_CubeChanges.cs" />
+    <Compile Include="CubicsControls\4_JournalReader.cs" />
+    <Compile Include="CubicsControls\5_LogPublisher.cs" />
+    <Compile Include="CubicsControls\6_RevitReaders.cs" />
+    <Compile Include="CubicsControls\7_ExportApprovalAuditCommand.cs" />
     <Compile Include="FilteredsColors\0_ViewFilterColorizer.cs" />
     <Compile Include="FilteredsColors\2_ReinforcementColors.cs" />
     <Compile Include="General\2_2_Memory3D.cs" />

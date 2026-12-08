@@ -132,49 +132,55 @@ namespace Reinforcement
                 return false;
             }
         }
+        
         private static bool existShow = false;
         private static void ShowUpdateDialog(CheckResult r)
         {
-            string textNewVersion=App_History.GetUpdate(r.NewestSourceDateLocal);
+            string textNewVersion = App_History.GetUpdate(r.NewestSourceDateLocal);
             //existShow= true;
             var td = new TaskDialog("Обновление плагина");
             td.MainInstruction = "Доступно свежее обновление плагина";
             td.MainContent =
                 $"Есть свежее обновление от {r.NewestSourceDateLocal:yyyy-MM-dd HH:mm},\n" +
                 $"в то время как ваш плагин от {r.CurrentDateLocal:yyyy-MM-dd HH:mm}.\n\n" +
-                textNewVersion+ "\n\n"+
+                textNewVersion + "\n\n" +
                 "Закройте Revit для автоматического обновления. (на 30 сек.)";
-            td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,
-                "Закрыть Revit сейчас",
-                "При следующем запуске плагин обновится автоматически");
+
+            // ===== Кнопка автозакрытия Revit временно отключена =====
+            //td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,
+            //    "Закрыть Revit сейчас",
+            //    "При следующем запуске плагин обновится автоматически");
+
+            // Единственная кнопка — теперь "Ок"
             td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,
-                "Позже",
-                "Напомнить при следующей проверке");
+                "Ок",
+                "Закрыть окно");
             td.CommonButtons = TaskDialogCommonButtons.None;
             td.DefaultButton = TaskDialogResult.CommandLink2;
 
             var res = td.Show();
 
-            if (res == TaskDialogResult.CommandLink1)
-            {
-                try
-                {
-                    if (!UpdaterPlagina.UpdaterIsStart)
-                        UpdaterPlagina.StartUpdateENS();
-                }
-                catch (Exception ex) { AppErrors.LogError(ex); }
-
-                try
-                {
-                    var uiApp = RevitAPI.UiDocument?.Application;
-                    if (uiApp != null)
-                    {
-                        var cmdId = RevitCommandId.LookupPostableCommandId(PostableCommand.ExitRevit);
-                        if (cmdId != null) uiApp.PostCommand(cmdId);
-                    }
-                }
-                catch (Exception ex) { AppErrors.LogError(ex); }
-            }
+            // ===== Логика закрытия Revit временно отключена =====
+            //if (res == TaskDialogResult.CommandLink1)
+            //{
+            //    try
+            //    {
+            //        if (!UpdaterPlagina.UpdaterIsStart)
+            //            UpdaterPlagina.StartUpdateENS();
+            //    }
+            //    catch (Exception ex) { AppErrors.LogError(ex); }
+            //
+            //    try
+            //    {
+            //        var uiApp = RevitAPI.UiDocument?.Application;
+            //        if (uiApp != null)
+            //        {
+            //            var cmdId = RevitCommandId.LookupPostableCommandId(PostableCommand.ExitRevit);
+            //            if (cmdId != null) uiApp.PostCommand(cmdId);
+            //        }
+            //    }
+            //    catch (Exception ex) { AppErrors.LogError(ex); }
+            //}
         }
     }
 }
