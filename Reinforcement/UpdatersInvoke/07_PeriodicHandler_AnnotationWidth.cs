@@ -1,4 +1,4 @@
-﻿using Autodesk.Revit.ApplicationServices;
+using Autodesk.Revit.ApplicationServices;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using System;
@@ -34,15 +34,7 @@ namespace Reinforcement
 
             var paramTop = element.LookupParameter("Текст верх");
             if (paramTop == null) return;
-            // --- НОВАЯ ЛОГИКА: Проверяем наличие стрелки ---
-            //bool hasArrow = HasLeaderArrowhead(element);
-            double? arrowAngle = null;//уго наклона стрелки
-            //if (hasArrow)
-            //{
-            //    arrowAngle = GetLeaderLineAngleDegrees(element);// угол наклона стрелки, но слишком уж жирно так делать кажется
-            //}
-            // ---------------------------------------------
-            lookWidth(doc, element, name, paramTop, arrowAngle);
+            lookWidth(doc, element, name, paramTop);
 
         }
         /// <summary>
@@ -158,7 +150,7 @@ namespace Reinforcement
         }
         private readonly static List<string> nameWidths = new List<string> { "ЕС_Ширина полки", "Ширина полки" };
         private static int _fontWarningShown;   // 0 = не показывали
-        private static bool lookWidth(Document doc, Element element, string name, Parameter paramTop, double? arrowAngle)
+        private static bool lookWidth(Document doc, Element element, string name, Parameter paramTop)
         {
             try
             {
@@ -189,8 +181,8 @@ namespace Reinforcement
                 //double width1 = RevitAPI.ToFoot(GetCharacterWidth(doc, firstText, H_size));
                 //double width2 = RevitAPI.ToFoot(GetCharacterWidth(doc, secondText, H_size));
 
-                double width1 = RevitAPI.ToFoot(GetCharacterWidthPrecise(firstText, H_size, arrowAngle));
-                double width2 = RevitAPI.ToFoot(GetCharacterWidthPrecise(secondText, H_size, arrowAngle));
+                double width1 = RevitAPI.ToFoot(GetCharacterWidthPrecise(firstText, H_size));
+                double width2 = RevitAPI.ToFoot(GetCharacterWidthPrecise(secondText, H_size));
                 double width = Math.Max(width1, width2); //может быть нулевым, ну вроде не опасно
                 if(width <=0)
                 { 
@@ -323,7 +315,7 @@ namespace Reinforcement
         // для шрифта ISOCPEUR. Значение по умолчанию — FontDiagnostics.IsoCpeurWidthCorrection,
         // текущее — из настроек плагина (вкладка «Заполнения»).
         private static double IsoCpeurWidthCorrection => PluginSettings.IsoCpeurWidthCorrection;
-        private static double GetCharacterWidthPrecise(string text, float heightMm, double? arrowAngle)
+        private static double GetCharacterWidthPrecise(string text, float heightMm)
         {
             if (string.IsNullOrEmpty(text)) return 0;
 
@@ -341,11 +333,10 @@ namespace Reinforcement
                 // PointF-overload — без ограничения ширины и без переносов.
                 SizeF size = _measureG.MeasureString(text, font, new PointF(0, 0), _measureFormat);
 
-                double add = 0;
-                if (arrowAngle.HasValue && Math.Abs(arrowAngle.Value - 90.0) < 10) // угол ~90° у выноски тогда делаем чуть шире
-                {
-                    add = AddHvostic(heightMm); ; // например, добавляем 2 мм к ширине полки
-                }
+                // Добавка «чтобы полки торчали по бокам» прибавляется ВСЕГДА.
+                // Раньше она была завёрнута в условие по углу наклона выноски (~90°),
+                // но угол всегда приходил null — добавка из настроек не применялась вовсе.
+                double add = AddHvostic(heightMm);
                 
                 return add+size.Width * IsoCpeurWidthCorrection;   // ваша эмпирическая поправка, мм
             }

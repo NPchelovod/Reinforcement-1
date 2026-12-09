@@ -53,6 +53,9 @@ namespace Reinforcement
         public static double SecondSaveModel = 0;//секунд сохранялась модель
         public static double SecondSinhronModel = 0;//секунд сохранялась модель
 
+        public static bool ProcessSaving=false;
+        public static bool ProcessSynchronizing=false;
+
         private static Dictionary<DocumentInfo, ChangeDocElement> DocAndChange = new Dictionary<DocumentInfo, ChangeDocElement>();
 
         private static Dictionary<EDocStatsOptions, ChangeDocElement> EDocStatAndChange = new Dictionary<EDocStatsOptions, ChangeDocElement>();
@@ -106,9 +109,16 @@ namespace Reinforcement
             {
                 case EDocStatsOptions.None:
                     return;
+                    case EDocStatsOptions.OnDocumentSaving:
+                    ProcessSaving =true;
+                    break;
+                case EDocStatsOptions.OnDocumentSynchronizing:
+                    ProcessSynchronizing = true;
+                    break;
                 case EDocStatsOptions.OnDocumentSaved:
 
-                    if(EDocStatAndChange.TryGetValue(EDocStatsOptions.OnDocumentSaving, out var infoPast) && docInfo== infoPast.DocumentInfo)
+                    ProcessSaving=false;
+                    if (EDocStatAndChange.TryGetValue(EDocStatsOptions.OnDocumentSaving, out var infoPast) && docInfo== infoPast.DocumentInfo)
                     {
                         SecondSaveModel=(dateTime- infoPast.DateTime).TotalSeconds;
                     }
@@ -118,6 +128,9 @@ namespace Reinforcement
                     }
                     break;
                 case EDocStatsOptions.OnDocumentSynchronized:
+
+                    ProcessSynchronizing=false;
+
                     if (EDocStatAndChange.TryGetValue(EDocStatsOptions.OnDocumentSynchronizing, out var infoPast2) && docInfo == infoPast2.DocumentInfo)
                     {
                         SecondSinhronModel = (dateTime - infoPast2.DateTime).TotalSeconds;
@@ -130,15 +143,21 @@ namespace Reinforcement
             }
 
         }
-        public static bool ChangeFromSyncronization(DateTime now, double TimeOutMilliseconds = 200)
+        public static bool ChangeFromSyncronization(DateTime now, double TimeOutMilliseconds = 400)
         {
             lock (_lock)
             {
-                if (EDocStatAndChange.TryGetValue(EDocStatsOptions.OnDocumentSynchronized, out var info) && (now - info.DateTime).TotalMilliseconds < TimeOutMilliseconds)
+                //сейчас мы в процессе синхронизации
+                if (EDocStatAndChange.TryGetValue(EDocStatsOptions.OnDocumentSynchronized, out var info))
                 {
-                    return true;
+                    if (ProcessSynchronizing || (now - info.DateTime).TotalMilliseconds < TimeOutMilliseconds)
+                    {
+                        return true;
+                    }
                 }
-                if (EDocStatAndChange.TryGetValue(EDocStatsOptions.OnDocumentSynchronizing, out var info2) && (now - info2.DateTime).TotalMilliseconds < TimeOutMilliseconds)
+
+                //если только вышли из процесса синхрона
+                if (EDocStatAndChange.TryGetValue(EDocStatsOptions.OnDocumentSynchronizing, out var info2) && Math.Abs((now - info2.DateTime).TotalMilliseconds) < TimeOutMilliseconds)
                 {
                     return true;
                 }

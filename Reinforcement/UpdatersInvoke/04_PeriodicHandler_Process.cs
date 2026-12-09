@@ -160,7 +160,7 @@ namespace Reinforcement
             //попали ли в промежуток синхронизации - вероятно изменения от внешнего пользователя!!!
             //возможно пригодится в будущем для игнорирования
             bool sinhronizationTime = InvokersHistory.ChangeFromSyncronization(dateTime);
-
+            if (sinhronizationTime && PluginSettings.SkipDuringSynchronization) return;
 
             // Вся разветвлённая логика здесь.
             // snapshot.AddedIds / GeomModificationIds / ModifiedIdsProp уже разделены.

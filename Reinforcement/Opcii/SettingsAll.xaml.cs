@@ -49,6 +49,7 @@ namespace Reinforcement
 
             logErrorsShow.IsChecked = AppErrors.LookErrorsAdmin;
             chkUpdater.IsChecked = AnyChangeClass.AllUpdater;
+            chkSkipDuringSync.IsChecked = PluginSettings.SkipDuringSynchronization;
 
             // ===== Заполнения =====
             chkFillAuthor.IsChecked = PluginSettings.FillAuthor;
@@ -141,6 +142,7 @@ namespace Reinforcement
             // ===== Общие (в пределах сессии, как и раньше) =====
             AnyChangeClass.CorrectGroop = chk_GroupPass.IsChecked != true;
             AnyChangeClass.AllUpdater = chkUpdater.IsChecked == true;
+            PluginSettings.SkipDuringSynchronization = chkSkipDuringSync.IsChecked == true;
             AppErrors.LookErrorsAdmin = logErrorsShow.IsChecked == true;
 
             if (AnyChangeClass.AllUpdater && rePodpiska.IsChecked == true)
@@ -312,7 +314,7 @@ namespace Reinforcement
                                   $"+ {extra:0.##} = полка {shelf:0.00} мм");
                 }
 
-                sb.Append("  («+ добавка» применяется при наклоне выноски около 90°)");
+                sb.Append("  («+ добавка» прибавляется к каждой выноске)");
                 txtShelfPreview.Text = sb.ToString();
             }
             catch

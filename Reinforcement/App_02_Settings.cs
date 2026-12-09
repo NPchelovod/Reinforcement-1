@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text.Json;
 
@@ -31,6 +31,8 @@ namespace Reinforcement
         public const bool DefaultFillAuthor = true;
         public const bool DefaultFillCubicApproval = false;
         public const bool DefaultFillShelfWidth = true;
+        /// <summary>Не обрабатывать изменения, пришедшие во время синхронизации с центральной моделью.</summary>
+        public const bool DefaultSkipDuringSynchronization = false;
 
         /// <summary>Поправка между GDI+ и отрисовкой Revit (та же, что в FontDiagnostics).</summary>
         public const double DefaultIsoCpeurWidthCorrection = FontDiagnostics.IsoCpeurWidthCorrection;
@@ -61,6 +63,13 @@ namespace Reinforcement
         /// Не сохраняется в файл: при запуске Revit всегда включено.
         /// </summary>
         public static bool FillShelfWidth { get; set; } = DefaultFillShelfWidth;
+
+        /// <summary>
+        /// Не апдейтить элементы, изменения которых пришли во время синхронизации
+        /// с центральной моделью (вкладка «Общие», под «Все апдейтеры включены»).
+        /// Не сохраняется в файл: при запуске Revit всегда выключено.
+        /// </summary>
+        public static bool SkipDuringSynchronization { get; set; } = DefaultSkipDuringSynchronization;
 
         // Числовые настройки подбора — сохраняются в файл.
 
@@ -179,6 +188,7 @@ namespace Reinforcement
             FillAuthor = DefaultFillAuthor;
             FillCubicApproval = DefaultFillCubicApproval;
             FillShelfWidth = DefaultFillShelfWidth;
+            SkipDuringSynchronization = DefaultSkipDuringSynchronization;
             IsoCpeurWidthCorrection = DefaultIsoCpeurWidthCorrection;
             ShelfExtra25mm = DefaultShelfExtra25mm;
             ShelfExtra35mm = DefaultShelfExtra35mm;
