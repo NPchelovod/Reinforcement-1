@@ -114,9 +114,10 @@
         <StackPanel Grid.Row="6"
                 Orientation="Horizontal"
                 HorizontalAlignment="Right">
-            <Button Content="Вгрузить статистику"
-                Width="120" Height="26" Margin="0,0,8,0"
+            <Button Content="Загрузить статистику"
+                Width="140" Height="26" Margin="0,0,8,0"
                 IsDefault="True"
+                ToolTip="Прочитать файлы статистики всех пользователей: даты, файлы, клики, версии плагина"
                 Click="LoadStat_Click"/>
 
             <Button Content="Показать текст"
@@ -124,7 +125,8 @@
                 Click="ShowTextStat_Click"/>
 
             <Button Content="Показать статистику"
-                Width="120" Height="26" Margin="0,0,8,0"
+                Width="130" Height="26" Margin="0,0,8,0"
+                ToolTip="Показать выбранный вид статистики таблицей (с фильтром и выгрузкой)"
                 Click="GetStatistics_Click"/>
 
             <Button Content="Отмена"
@@ -137,21 +139,31 @@
         <Grid Grid.Row="7" Margin="0,8,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
             <Button Grid.Column="0"
                 Content="Даты плагина"
-                Width="130" Height="26"
+                Width="120" Height="26"
                 HorizontalAlignment="Left"
                 ToolTip="Показать версии плагина (даты сборки) по всем пользователям: у кого какая и кто отстал"
                 Click="PluginDates_Click"/>
 
-            <StackPanel Grid.Column="1"
+            <Button Grid.Column="1"
+                Content="Выгрузить даты плагина"
+                Width="160" Height="26"
+                Margin="8,0,0,0"
+                HorizontalAlignment="Left"
+                ToolTip="Сразу сохранить в CSV таблицу «Пользователь — ПК — дата плагина — статус» (для Excel)"
+                Click="ExportPluginDates_Click"/>
+
+            <StackPanel Grid.Column="2"
                     Orientation="Horizontal"
                     HorizontalAlignment="Right">
                 <Button Content="Сохранить CSV Текст"
                     Width="125" Height="26" Margin="0,0,8,0"
+                    ToolTip="Сохранить текстовый отчёт (а для «По пользователям» и «Даты плагина» — таблицу с версиями)"
                     Click="SaveButtonCSV_Click"/>
 
                 <Button Content="Сохранить FB Json"

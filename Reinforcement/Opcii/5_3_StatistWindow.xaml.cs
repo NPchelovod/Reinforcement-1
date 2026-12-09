@@ -38,20 +38,32 @@ namespace Reinforcement
             InitTextReportKinds();      // ← добавлено
             ReportTextBox.Text = "Нажмите «Показать текст» после загрузки статистики.";
         }
-        // Экземпляр-поставщик. Создаётся по кнопке "Вгрузить статистику".
+        // Экземпляр-поставщик. Создаётся по кнопке «Загрузить статистику».
         public static StatLoad StatLoad { get; private set; } = null;
         
 
 
         private void SaveButtonCSV_Click(object sender, RoutedEventArgs e)
         {
-            if (stringSortElements == null || stringSortElements.Count == 0)
+            bool hasRows = stringSortElements != null && stringSortElements.Count > 0;
+            string textReport = ReportTextBox == null ? null : ReportTextBox.Text;
+            bool hasText = !string.IsNullOrWhiteSpace(textReport);
+
+            if (!hasRows && !hasText)
+            {
+                MessageBox.Show(this,
+                    "Нечего сохранять: сначала нажмите «Показать текст» или «Даты плагина».",
+                    "Экспорт",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
+            }
 
             var dlg = new SaveFileDialog
             {
-                Filter = "CSV|*.csv",
-                FileName = $"stats_{DateTime.Now:yyyyMMdd_HHmm}.csv"
+                Filter = "CSV для Excel (*.csv)|*.csv|Текст (*.txt)|*.txt",
+                FileName = hasRows
+                    ? $"stats_users_{DateTime.Now:yyyyMMdd_HHmm}.csv"
+                    : $"stats_{DateTime.Now:yyyyMMdd_HHmm}.txt"
             };
 
             if (dlg.ShowDialog() != true)
@@ -59,36 +71,37 @@ namespace Reinforcement
 
             try
             {
+                if (!hasRows)
+                {
+                    // «Показать текст» не заполняет таблицу — сохраняем сам текст отчёта.
+                    File.WriteAllText(dlg.FileName, textReport, new UTF8Encoding(true));
+                    MessageBox.Show(this, "Готово.", "Экспорт",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
                 var sb = new StringBuilder();
 
                 // Заголовок — берём имена полей из первого элемента
                 // (если имена одинаковые для всех, этого достаточно)
                 var first = stringSortElements[0];
                 sb.AppendLine(string.Join(";",
-                    first.NameValSort1,
-                    first.NameValSort2,
-                    first.NameValSort3,
-                    "Text"));
+                    StatCsv.Escape(first.NameValSort1),
+                    StatCsv.Escape(first.NameValSort2),
+                    StatCsv.Escape(first.NameValSort3),
+                    "Текст"));
 
                 foreach (var el in stringSortElements)
                 {
-                    // Text оборачиваем в кавычки, экранируем внутренние кавычки и заменяем ; на ,
-                    string safeText = el.Text
-                        .Replace("\"", "\"\"")    // экранируем кавычки по стандарту CSV
-                        .Replace(";", ",");       // меняем ; на , чтобы не ломать разделители
-
-                    // Если есть переносы строк — оборачиваем в кавычки
-                    if (safeText.Contains("\n"))
-                        safeText = $"\"{safeText}\"";
-
+                    string safeText = el.Text.Replace(';', ',');
                     sb.AppendLine(string.Join(";",
                         el.ValSort1.ToString(CultureInfo.InvariantCulture),
                         el.ValSort2.ToString(CultureInfo.InvariantCulture),
                         el.ValSort3.ToString(CultureInfo.InvariantCulture),
-                        safeText));
+                        StatCsv.Escape(safeText)));
                 }
 
-                File.WriteAllText(dlg.FileName, sb.ToString(), Encoding.UTF8);
+                File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
                 MessageBox.Show(this, "Готово.", "Экспорт",
                     MessageBoxButton.OK, MessageBoxImage.Information);
             }
@@ -121,6 +134,7 @@ namespace Reinforcement
         {
             var items = new List<KeyValuePair<ReportKind, string>>
                 {
+                    new KeyValuePair<ReportKind, string>(ReportKind.UsersPluginVersion, "Пользователь × Дата плагина (версии)"),
                     new KeyValuePair<ReportKind, string>(ReportKind.UsersPerFilePerDay,  "Пользователи × Файлы × Дни"),
                     new KeyValuePair<ReportKind, string>(ReportKind.ClicksPerFilePerDay, "Клики × Файлы × Дни"),
                     new KeyValuePair<ReportKind, string>(ReportKind.UsersPerDay,         "Пользователи × Дни"),
@@ -130,7 +144,9 @@ namespace Reinforcement
             ReportKindCombo.ItemsSource = items;
             ReportKindCombo.DisplayMemberPath = "Value";
             ReportKindCombo.SelectedValuePath = "Key";
-            ReportKindCombo.SelectedIndex = 0;
+
+            // По умолчанию — главный вопрос: у кого какая версия плагина стоит.
+            ReportKindCombo.SelectedValue = ReportKind.UsersPluginVersion;
         }
         private ReportKind CurrentKind =>
             ReportKindCombo.SelectedValue is ReportKind k
@@ -157,8 +173,18 @@ namespace Reinforcement
             // Если GetFilesProgress заполняет DictFileDataLook — вызываем его.
             // GetFilesProgress(serverModel: ServerOnlyCheck.IsChecked == true);
 
-            // Создаём StatLoad и кладём в него данные
-            StatLoad = new StatLoad(ServerOnlyCheck.IsChecked == true,DaysBack, DaysFreshBack);        // ← добавлено);
+            try
+            {
+                StatLoad = new StatLoad(ServerOnlyCheck.IsChecked == true, DaysBack, DaysFreshBack);        // ← добавлено);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this,
+                    "Не удалось прочитать статистику:\r\n" + ex.Message,
+                    "Статистика",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
             //StatLoad = new StatLoad
             //{
             //    // FileDataDict = DictFileDataLook,   // ← ваши поля
@@ -167,8 +193,33 @@ namespace Reinforcement
             //    ServerOnly = ServerOnlyCheck.IsChecked == true
             //};
 
-            StatusText.Text = $"Данные загружены. Файлов: {StatLoad.DictFileDataLook.Count}";
+            var report = PluginVersions.BuildReport(StatLoad.LookUsersList);
+
+            StatusText.Text = $"Данные загружены. Файлов: {StatLoad.DictFileDataLook.Count}; " +
+                              $"записей статистики: {StatLoad.LookUsersList.Count}; " +
+                              $"версий плагина: {report.Rows.Count} (устарели {report.Outdated}, без даты {report.Unknown})";
             StatusText.Foreground = System.Windows.Media.Brushes.Green;
+        }
+
+        /// <summary>
+        /// Подпись под заголовком таблицы: откуда данные и за какой период.
+        /// Без неё непонятно, на чём построен отчёт.
+        /// </summary>
+        private string BuildSubtitle()
+        {
+            if (StatLoad == null) return null;
+
+            var parts = new List<string>();
+            if (!string.IsNullOrEmpty(StatLoad.FolderPathStatistics))
+                parts.Add("Данные: " + StatLoad.FolderPathStatistics);
+            parts.Add($"за {DaysBack} дн.");
+            if (DaysFreshBack > 0)
+                parts.Add($"свежие {DaysFreshBack} дн. исключены");
+            parts.Add(StatLoad.ServerOnly ? "только серверные модели" : "все модели");
+            parts.Add($"файлов: {StatLoad.DictFileDataLook.Count}");
+            parts.Add($"пользователей: {StatLoad.LookUsersList.Count}");
+
+            return string.Join("; ", parts);
         }
 
         private void GetStatistics_Click(object sender, RoutedEventArgs e)
@@ -176,7 +227,7 @@ namespace Reinforcement
             if (StatLoad == null)
             {
                 MessageBox.Show(this,
-                    "Сначала нажмите «Вгрузить статистику».",
+                    "Сначала нажмите «Загрузить статистику».",
                     "Статистика",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
@@ -186,7 +237,17 @@ namespace Reinforcement
             StatLoad.Kind = CurrentKind;
             StatLoad.ServerOnly = ServerOnlyCheck.IsChecked == true;
 
-            var table = StatLoad.GetDataTable(); // сюда точку останова чтобы отладить таблицу
+            DataTable table;
+            try
+            {
+                table = StatLoad.GetDataTable();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Ошибка построения таблицы:\r\n" + ex.Message, "Статистика",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
 
             if (table == null || table.Columns.Count == 0 || table.Rows.Count == 0)
             {
@@ -197,7 +258,7 @@ namespace Reinforcement
                 return;
             }
 
-            var window = new StatisticsWindow(table, $"Статистика: {ReportKindCombo.Text}");
+            var window = new StatisticsWindow(table, $"Статистика: {ReportKindCombo.Text}", BuildSubtitle());
 
             // Привязываем как дочернее к текущему окну — корректно через Handle
             new WindowInteropHelper(window).Owner = new WindowInteropHelper(this).Handle;
@@ -212,7 +273,8 @@ namespace Reinforcement
         new KeyValuePair<TextReportKind, string>(TextReportKind.ByUsers, "По пользователям"),
         new KeyValuePair<TextReportKind, string>(TextReportKind.ByFiles, "По файлам"),
         new KeyValuePair<TextReportKind, string>(TextReportKind.ByDays,  "По дням"),
-        new KeyValuePair<TextReportKind, string>(TextReportKind.PluginVersions, "Даты плагина (версии)")
+        new KeyValuePair<TextReportKind, string>(TextReportKind.PluginVersions, "Даты плагина (версии)"),
+        new KeyValuePair<TextReportKind, string>(TextReportKind.Nominations, "Номинации")
     };
 
             TextReportKindCombo.ItemsSource = items;
@@ -232,7 +294,7 @@ namespace Reinforcement
             if (StatLoad == null)
             {
                 MessageBox.Show(this,
-                    "Сначала нажмите «Вгрузить статистику».",
+                    "Сначала нажмите «Загрузить статистику».",
                     "Даты плагина",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
@@ -253,6 +315,7 @@ namespace Reinforcement
                 // текст — чтобы можно было сразу скопировать/сохранить
                 ReportTextBox.Text = PluginVersions.ToText(report);
                 ReportTextBox.ScrollToHome();
+                stringSortElements = new List<StringSortElement>();
 
                 var table = PluginVersions.ToTable(report);
                 string title = $"Даты плагина: записей {report.Rows.Count}, " +
@@ -260,7 +323,10 @@ namespace Reinforcement
                 if (report.HasNewerThanLocal)
                     title += " — у других версия новее вашей!";
 
-                var window = new StatisticsWindow(table, title);
+                string subtitle = $"Моя версия: {PluginVersions.FormatPluginDate(report.LocalPluginDate)}; " +
+                                  $"самая свежая у пользователей: {report.FreshestText}";
+
+                var window = new StatisticsWindow(table, title, subtitle);
                 new WindowInteropHelper(window).Owner = new WindowInteropHelper(this).Handle;
                 window.Show();
             }
@@ -269,6 +335,57 @@ namespace Reinforcement
                 MessageBox.Show(this,
                     "Ошибка построения отчёта о версиях:\r\n" + ex,
                     "Даты плагина",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        /// <summary>
+        /// Сразу сохраняет таблицу «Пользователь — ПК — дата плагина — статус» в CSV.
+        /// Нужно, чтобы отправить руководителю список тех, кто не обновился.
+        /// </summary>
+        private void ExportPluginDates_Click(object sender, RoutedEventArgs e)
+        {
+            if (StatLoad == null)
+            {
+                MessageBox.Show(this,
+                    "Сначала нажмите «Загрузить статистику».",
+                    "Даты плагина",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            try
+            {
+                var report = PluginVersions.BuildReport(StatLoad.LookUsersList);
+                if (report.Rows.Count == 0)
+                {
+                    MessageBox.Show(this,
+                        "Нет загруженных пользователей: выгружать нечего.",
+                        "Даты плагина",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                var dlg = new SaveFileDialog
+                {
+                    Filter = "CSV для Excel (*.csv)|*.csv|Все файлы (*.*)|*.*",
+                    FileName = $"plugin_dates_{DateTime.Now:yyyyMMdd_HHmm}.csv"
+                };
+
+                if (dlg.ShowDialog() != true)
+                    return;
+
+                int rows = StatCsv.Save(PluginVersions.ToTable(report), dlg.FileName);
+
+                MessageBox.Show(this,
+                    $"Сохранено строк: {rows}.\r\n{dlg.FileName}\r\n\r\n" +
+                    $"Актуальных: {report.Actual}; устарели: {report.Outdated}; без даты: {report.Unknown}.",
+                    "Даты плагина",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Ошибка выгрузки",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
@@ -282,7 +399,7 @@ namespace Reinforcement
             if (StatLoad == null)
             {
                 MessageBox.Show(this,
-                    "Сначала нажмите «Вгрузить статистику».",
+                    "Сначала нажмите «Загрузить статистику».",
                     "Текстовая статистика",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
@@ -305,6 +422,9 @@ namespace Reinforcement
 
             if (load.DictFileDataLook == null || load.DictFileDataLook.Count == 0)
                 return "Нет загруженных данных.";
+
+            // Набор строк для «Сохранить CSV» всегда относится к последнему построенному отчёту
+            stringSortElements = new List<StringSortElement>();
 
             switch (kind)
             {
@@ -331,6 +451,17 @@ namespace Reinforcement
                                       $"без даты {versions.Unknown}. Самая свежая: {versions.FreshestText}");
                         if (versions.HasNewerThanLocal)
                             sb.AppendLine("! У других пользователей есть версия новее вашей.");
+
+                        // сколько человек на каждой версии — самое важное в сводке
+                        if (versions.Groups.Count > 0)
+                        {
+                            sb.AppendLine();
+                            sb.AppendLine("Кто на какой версии (свежие сверху):");
+                            foreach (var group in versions.Groups)
+                            {
+                                sb.AppendLine($"  {group.DateText,-22} — {group.Count,3} чел.");
+                            }
+                        }
                         break;
                     }
 
@@ -470,12 +601,24 @@ namespace Reinforcement
                         {
                             stringSortElements.Add(new StringSortElement
                             {
-                                ValSort1 = PluginVersions.LagDays(report, row),
+                                ValSort1 = row.LagDays,
                                 Text = $"{row.UserName} | ПК {row.Machine} | {row.VersionText} | " +
                                        $"{PluginVersions.StatusText(report, row)}"
                             });
                         }
                         stringSortElements.Sort((a, b) => b.ValSort1.CompareTo(a.ValSort1));
+                        break;
+                    }
+
+                case TextReportKind.Nominations:
+                    {
+                        // «Кто больше всех создаёт / копирует / наблюдает» — уже посчитано в StatLoad.
+                        if (load.Nominations == null || load.Nominations.Count == 0)
+                        {
+                            load.BuildAnalytics();
+                        }
+                        sb.Append(load.GetNominationsReport());
+                        stringSortElements = new List<StringSortElement>();
                         break;
                     }
             }
@@ -518,16 +661,21 @@ namespace Reinforcement
         private void DaysBackBox_LostFocus(object sender, RoutedEventArgs e)
         {
             if (!int.TryParse(DaysBackBox.Text, out int n) || n < 1)
-                DaysBackBox.Text = "30";
+                DaysBackBox.Text = "100";
             else if (n > 3650)
                 DaysBackBox.Text = "3650";
         }
+
+        /// <summary>
+        /// Проверка поля «Исключить свежих N дней». Раньше метод читал DaysBackBox,
+        /// поэтому проверялось не то поле и в DaysBackBox попадало «3650».
+        /// </summary>
         private void DaysOutBackBox_LostFocus(object sender, RoutedEventArgs e)
         {
-            if (!int.TryParse(DaysBackBox.Text, out int n) || n < 1)
-                DaysFreshBackBox.Text = "0";// DaysBackBox.Text = "0";
+            if (!int.TryParse(DaysFreshBackBox.Text, out int n) || n < 0)
+                DaysFreshBackBox.Text = "0";
             else if (n > 3650)
-                DaysBackBox.Text = "3650";
+                DaysFreshBackBox.Text = "3650";
         }
     }
 }

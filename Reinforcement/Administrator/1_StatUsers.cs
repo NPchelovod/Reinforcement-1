@@ -1,4 +1,4 @@
-﻿using Autodesk.Revit.DB;
+using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using System;
 using System.Collections.Generic;
@@ -20,9 +20,31 @@ namespace Reinforcement
     public class StatElement : IJsonStorable<StatElement>
     {
         // ==== Данные ==== они идут в файл записи
-        public string UserName = App_Folders.UserName;
-        public string VersionName => SettingsWindow.GetDatePluginText;
-        public DateTime DatePluginDll => App_Folders.DatePluginDll;
+        /// <summary>
+        /// Имя пользователя. Изначально пустое: раньше здесь стояло
+        /// `= App_Folders.UserName`, и старые файлы статистики (без поля UserName)
+        /// после чтения показывались как файлы ТОГО, КТО СМОТРИТ СТАТИСТИКУ.
+        /// Имя проставляет StatUsers при создании записи, а StatLoad — по имени файла.
+        /// </summary>
+        public string UserName { get; set; } = "";
+
+        /// <summary>
+        /// Строка версии плагина на момент записи файла:
+        /// «Плагин от: 4 дек 2026, 16:27, ПК_KVinogradov_KVINOGRADOV».
+        /// </summary>
+        /// <remarks>
+        /// ВАЖНО: это ДОЛЖНО быть обычное (записываемое) свойство. Раньше здесь было
+        /// `public string VersionName => SettingsWindow.GetDatePluginText;` — только для чтения.
+        /// System.Text.Json при десериализации такие свойства пропускает, поэтому у всех
+        /// прочитанных файлов статистики возвращалась версия ТЕКУЩЕГО плагина, и отчёт
+        /// «у кого какая дата плагина» показывал у всех свою же дату.
+        /// Значение проставляется при записи файла — см. <see cref="ApplyCurrentVersion"/>.
+        /// </remarks>
+        public string VersionName { get; set; } = "";
+
+        /// <summary>Точная дата сборки плагина, которым записан файл (DateTime.MinValue — неизвестна).</summary>
+        public DateTime DatePluginDll { get; set; } = DateTime.MinValue;
+
         public DateTime DateDay { get; set; } = DateTime.Now;//дата текущего дня
         public Dictionary<DateTime, Dictionary<string, DocStats>> DictDateDocStats { get; set; }
             = new Dictionary<DateTime, Dictionary<string, DocStats>>();
@@ -40,6 +62,13 @@ namespace Reinforcement
         public void Merge(StatElement other)
         {
             if (other == null) return;
+
+            // Версию плагина переносим из «другого» файла: он записан текущей сборкой.
+            ApplyVersionFrom(other);
+
+            // Старые файлы могли быть без UserName — подставляем имя, чтобы оно попало в JSON.
+            if (string.IsNullOrEmpty(UserName) && !string.IsNullOrEmpty(other.UserName))
+                UserName = other.UserName;
 
             //прошлый словарь данных
             var pastDict = other.DictDateDocStats;// этот словарь маленький в сравнении с текущим тут только 2.5 часа памяти
@@ -73,6 +102,50 @@ namespace Reinforcement
             // при слиянии past с текущим — после основного merge
             if (other.WriteStats != null)
                 WriteStats.Merge(other.WriteStats);
+        }
+
+        /// <summary>
+        /// Проставляет версию плагина, которая СЕЙЧАС запущена. Вызывается перед записью
+        /// файла статистики, поэтому в каждом файле лежит дата сборки плагина того
+        /// пользователя и ПК, которые записали его последними.
+        /// </summary>
+        public void ApplyCurrentVersion()
+        {
+            try
+            {
+                // Если дату сборки плагина определить не удалось — не пишем «01.01.0001»,
+                // лучше оставить то, что уже есть в файле.
+                if (App_Folders.DatePluginDll == DateTime.MinValue) return;
+
+                VersionName = SettingsWindow.GetDatePluginText;
+                DatePluginDll = App_Folders.DatePluginDll;
+            }
+            catch
+            {
+                // не смогли определить версию — файл не должен из-за этого не записаться
+            }
+        }
+
+        /// <summary>
+        /// Переносит версию плагина из другого файла статистики.
+        /// Правило простое: файл, который писался последним, и отражает текущую
+        /// версию плагина у пользователя (даже если он откатился на старую сборку).
+        /// Старые файлы вообще не содержат <see cref="DatePluginDll"/> — в них
+        /// версия берётся из строки <see cref="VersionName"/>.
+        /// </summary>
+        private void ApplyVersionFrom(StatElement other)
+        {
+            if (other == null) return;
+
+            if (other.DatePluginDll != DateTime.MinValue)
+            {
+                DatePluginDll = other.DatePluginDll;
+                if (!string.IsNullOrEmpty(other.VersionName)) VersionName = other.VersionName;
+                return;
+            }
+
+            if (string.IsNullOrEmpty(VersionName) && !string.IsNullOrEmpty(other.VersionName))
+                VersionName = other.VersionName;
         }
 
         public DateTime DateStart()
@@ -128,9 +201,18 @@ namespace Reinforcement
     /// </summary>
     public static class StatUsers
     {
-        public static StatElement _statElement = new StatElement();
+        public static StatElement _statElement = NewStatElement();
         private static WriteAndRead<StatElement> writeAndRead = null;
         public static bool SborStat = true;
+
+        /// <summary>Новая запись статистики: имя пользователя задаём явно.</summary>
+        private static StatElement NewStatElement()
+        {
+            var element = new StatElement();
+            try { element.UserName = App_Folders.UserName; }
+            catch { }
+            return element;
+        }
 
         // ================== настройки измерения ==================
         /// <summary>Пауза, после которой начинается новый сеанс работы (и не идёт в рабочее время).</summary>
@@ -553,16 +635,16 @@ namespace Reinforcement
             {
                 switch (commandType)
                 {
-                    case (EDocStatsOptions.Save):
+                    case (EDocStatsOptions.OnDocumentSaved):
                         docStat.SaveCount++;
-                        docStat.LastSaveSeconds = App.secondSaveModel;
+                        docStat.LastSaveSeconds = InvokersHistory.SecondSaveModel;
                         docStat.LastSave = DateTime.Now;
                         break;
-                    case (EDocStatsOptions.Sync):
+                    case (EDocStatsOptions.OnDocumentSynchronized):
                         docStat.SyncCount++;
-                        docStat.LastSaveSeconds = App.secondSaveModel;
+                        docStat.LastSaveSeconds = InvokersHistory.SecondSinhronModel;
                         docStat.LastSync = DateTime.Now;
-                        docStat.MaxSyncSeconds = Math.Max(docStat.MaxSyncSeconds, App.secondSaveModel);
+                        docStat.MaxSyncSeconds = Math.Max(docStat.MaxSyncSeconds, InvokersHistory.SecondSinhronModel);
                         break;
                     case (EDocStatsOptions.CloseRevit):
                         docStat.CloseRevit = true;
@@ -865,7 +947,9 @@ namespace Reinforcement
                     if (_statElement.Count() == 0) return;
 
                     snapshot = _statElement;
-                    _statElement = new StatElement();
+                    // в файл пишем дату сборки плагина, которым работаем СЕЙЧАС
+                    snapshot.ApplyCurrentVersion();
+                    _statElement = NewStatElement();
 
                     _pastDocStat = null;
                     _pastViewStat = null;

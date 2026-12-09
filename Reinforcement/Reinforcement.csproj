@@ -228,6 +228,7 @@
     <Compile Include="Administrator\8_SyncError.cs" />
     <Compile Include="App_00_History.cs" />
     <Compile Include="App_01_Folders.cs" />
+    <Compile Include="App_02_Settings.cs" />
     <Compile Include="App_11_Invokers.cs" />
     <Compile Include="App_12_InvokersDocChanged.cs" />
     <Compile Include="App_23_UpdaterPlaginaNewExist.cs" />
@@ -577,6 +578,7 @@
     <Compile Include="UpdatersInvoke\04_PeriodicHandler_Process.cs" />
     <Compile Include="UpdatersInvoke\05_PeriodicHandler_Avtor.cs" />
     <Compile Include="UpdatersInvoke\06_PeriodicHandler_Cubic.cs" />
+    <Compile Include="UpdatersInvoke\07_1_FontDiagnostics.cs" />
     <Compile Include="UpdatersInvoke\07_PeriodicHandler_AnnotationWidth.cs" />
     <Compile Include="UpdatersInvoke\08_PeriodicHandler_Deleter.cs" />
     <Compile Include="UpdatersInvoke\4_AvtorElement.cs" />

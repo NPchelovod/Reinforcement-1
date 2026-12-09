@@ -4,15 +4,7 @@ using System.Linq;
 
 namespace Reinforcement
 {
-    /// <summary>Что именно произошло в документе — по данным DocumentChangedEventArgs.</summary>
-    public enum EDocStatsOptions
-    {
-        None = 0,
-        Invoker = 1, // от событий апдейтера (DocumentChanged)
-        Save = 2,
-        Sync = 3,
-        CloseRevit = 4,
-    }
+    
 
     /// <summary>
     /// Изменения модели, пришедшие из DocumentChanged. Передаётся в StatUsers.Update,

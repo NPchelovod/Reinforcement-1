@@ -77,6 +77,9 @@ namespace Reinforcement
 
                 Document doc = e.GetDocument();
                 if (doc == null) return;
+
+                InvokersHistory.Add(doc, EDocStatsOptions.OnDocumentChanged);
+
                 //0. - записываем в апдейтер нашу команду для статистики
                 StatUsers.Update(comand, EDocStatsOptions.Invoker);
 

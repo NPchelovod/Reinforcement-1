@@ -1,46 +1,71 @@
-﻿using System;
+using System;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Windows;
-using System.Windows.Markup;
+using System.Windows.Input;
 
 namespace Reinforcement
 {
+    /// <summary>
+    /// Окно настроек плагина. Немодальное: можно работать в Revit, не закрывая его.
+    ///
+    /// Вкладки:
+    ///  • «Общие» — версия, обновление, служебные переключатели, текстовые данные;
+    ///  • «Заполнения» — что заполнять автоматически (автор, согласование кубиков,
+    ///    ширина полки выноски) и параметры расчёта ширины полки.
+    ///
+    /// Настройки вкладки «Заполнения» сохраняются в файл (см. <see cref="PluginSettings"/>)
+    /// и живут между запусками Revit. «Сохранить» применяет их и НЕ закрывает окно —
+    /// так удобно подбирать коэффициент, глядя на выноску в модели.
+    /// </summary>
     public partial class SettingsWindow : Window
     {
         public SettingsWindow()
         {
             InitializeComponent();
-
-            this.Loaded += SettingsWindow_Loaded;
-            //Initial();
-            // Загружаем текущие настройки в элементы управления
-            //chkFillAuthor.IsChecked = AddinSettings.FillAuthor;
+            Loaded += SettingsWindow_Loaded;
         }
+
         public static string GetDatePluginText => $"Плагин от: {GetStringFromDate(App_Folders.DatePluginDll)}, ПК_{App_Folders.UserName_MachineName}";
 
         public static string GetStringFromDate(DateTime date)
         {
             return $"{date.ToLocalTime():d MMM yyyy, HH:mm}";
         }
+
         private void SettingsWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            chkFillAuthor.IsChecked = PeriodicHandler.RegWriterAvtor;
-            //chkFillAuthorADSK.IsChecked = AutoFillNoteUpdater.regWriterAvtorPrim;
+            // настройки могли поправить руками в файле — перечитываем
+            PluginSettings.Reload();
+
+            // ===== Общие =====
             chk_GroupPass.IsChecked = !AnyChangeClass.CorrectGroop;
-            
-           
+
             var buildDate = App_Folders.DatePluginDll.ToLocalTime(); //локальное время
             var version = App_Folders.VersionString;
             string status = !App_Folders.UserIsAvtor ? "Рядовой" : "Командир";
-            txtPluginVersion.Text = GetDatePluginText+$", Пользователь: {status}";
+            txtPluginVersion.Text = GetDatePluginText + $", Пользователь: {status}";
 
             logErrorsShow.IsChecked = AppErrors.LookErrorsAdmin;
             chkUpdater.IsChecked = AnyChangeClass.AllUpdater;
 
+            // ===== Заполнения =====
+            chkFillAuthor.IsChecked = PluginSettings.FillAuthor;
+            chkFillCubic.IsChecked = PluginSettings.FillCubicApproval;
+            chkFillShelf.IsChecked = PluginSettings.FillShelfWidth;
+
+            txtCorrection.Text = FormatNumber(PluginSettings.IsoCpeurWidthCorrection);
+            txtExtra25.Text = FormatNumber(PluginSettings.ShelfExtra25mm);
+            txtExtra35.Text = FormatNumber(PluginSettings.ShelfExtra35mm);
+
+            txtSettingsPath.Text = "Файл настроек: " + (PluginSettings.FilePath ?? "недоступен");
+
             ControlVersion();
             OtherProp();
             sborStatAndErrors.IsChecked = StatUsers.SborStat;
+
+            UpdateShelfPreview();
         }
 
         private void ControlVersion()
@@ -76,6 +101,7 @@ namespace Reinforcement
                 txtNewVersion.Visibility = Visibility.Visible;
             }
         }
+
         private void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
         {
             // ваша существующая логика проверки, например:
@@ -88,7 +114,7 @@ namespace Reinforcement
         private void OtherProp()
         {
             //другие характеристика например доступность диска share
-            if(App_Folders.IsTempFolders)
+            if (App_Folders.IsTempFolders)
             {
                 txtShareDostup.Text = "Диск Share не доступен";
                 txtShareDostup.Foreground = System.Windows.Media.Brushes.Red;
@@ -97,68 +123,208 @@ namespace Reinforcement
 
             string answer =
             $"{GetDatePluginText}\r\n" +
-            $"Путь хранения текущего плагина: {App_Folders.TargetPluginDir}\r\n"+
+            $"Путь хранения текущего плагина: {App_Folders.TargetPluginDir}\r\n" +
             $"Путь резервного хранения: {App_Folders.TempFolder}\r\n";
             txtData.Text = answer;
         }
+
+        // ====================================================================
+        //  СОХРАНЕНИЕ
+        // ====================================================================
+
         private void SaveButton_Click(object sender, RoutedEventArgs e)
         {
-            // Сохраняем значения
-            // AddinSettings.FillAuthor = chkFillAuthor.IsChecked == true;
+            // 1) числовые поля — проверяем до применения, чтобы не записать мусор
+            if (!TryReadNumbers(out double correction, out double extra25, out double extra35))
+                return;
 
-            // При необходимости можно вызвать сохранение в файл/реестр
-            //AddinSettings.Save();
-
-            PeriodicHandler.RegWriterAvtor = chkFillAuthor.IsChecked == true;
-
-            //AutoFillNoteUpdater.regWriterAvtorPrim = chkFillAuthorADSK.IsChecked == true;
-
+            // ===== Общие (в пределах сессии, как и раньше) =====
             AnyChangeClass.CorrectGroop = chk_GroupPass.IsChecked != true;
-
-
-            AnyChangeClass.AllUpdater=chkUpdater.IsChecked == true;
-
-
-            AppErrors.LookErrorsAdmin= logErrorsShow.IsChecked == true;
-
-
+            AnyChangeClass.AllUpdater = chkUpdater.IsChecked == true;
+            AppErrors.LookErrorsAdmin = logErrorsShow.IsChecked == true;
 
             if (AnyChangeClass.AllUpdater && rePodpiska.IsChecked == true)
             {
-                App.InitializedInvoker(RevitAPI.UiApplication);//переподписываеся
+                App.InitializedInvoker(RevitAPI.UiApplication);   //переподписываемся
             }
             StatUsers.SborStat = sborStatAndErrors.IsChecked == true;
-            
-            DialogResult = true;
-            Close();
+
+            // ===== Заполнения (сохраняются в файл) =====
+            PluginSettings.FillAuthor = chkFillAuthor.IsChecked == true;
+            PluginSettings.FillCubicApproval = chkFillCubic.IsChecked == true;
+            PluginSettings.FillShelfWidth = chkFillShelf.IsChecked == true;
+            PluginSettings.IsoCpeurWidthCorrection = correction;
+            PluginSettings.ShelfExtra25mm = extra25;
+            PluginSettings.ShelfExtra35mm = extra35;
+            PluginSettings.Save();
+
+            // показываем нормализованные значения (например, если ввели 1,5 вместо 1,092)
+            txtCorrection.Text = FormatNumber(PluginSettings.IsoCpeurWidthCorrection);
+            txtExtra25.Text = FormatNumber(PluginSettings.ShelfExtra25mm);
+            txtExtra35.Text = FormatNumber(PluginSettings.ShelfExtra35mm);
+
+            UpdateShelfPreview();
+
+            txtStatus.Foreground = System.Windows.Media.Brushes.Green;
+            txtStatus.Text = $"Сохранено в {DateTime.Now:HH:mm:ss}. Окно можно оставить открытым.";
+        }
+
+        private void ResetFills_Click(object sender, RoutedEventArgs e)
+        {
+            PluginSettings.ResetToDefaults();
+
+            chkFillAuthor.IsChecked = PluginSettings.FillAuthor;
+            chkFillCubic.IsChecked = PluginSettings.FillCubicApproval;
+            chkFillShelf.IsChecked = PluginSettings.FillShelfWidth;
+
+            txtCorrection.Text = FormatNumber(PluginSettings.IsoCpeurWidthCorrection);
+            txtExtra25.Text = FormatNumber(PluginSettings.ShelfExtra25mm);
+            txtExtra35.Text = FormatNumber(PluginSettings.ShelfExtra35mm);
+
+            UpdateShelfPreview();
+
+            txtStatus.Foreground = System.Windows.Media.Brushes.DimGray;
+            txtStatus.Text = "Значения сброшены. Нажмите «Сохранить», чтобы записать их в файл.";
         }
 
         private void CancelButton_Click(object sender, RoutedEventArgs e)
         {
-            DialogResult = false;
+            // окно немодальное: DialogResult не используется, просто закрываем
             Close();
         }
 
-        //private void HistoryButton_Click(object sender, RoutedEventArgs e)
-        //{
-        //    var alVersions = App_History.UpdateAllVersion;
-        //    if (alVersions == null) { return; }
-        //    var listVersion =alVersions.UpdateStructVersion;
-        //    if(listVersion == null || listVersion.Count==0) { return; };
+        // ====================================================================
+        //  ЧИСЛОВЫЕ ПОЛЯ
+        // ====================================================================
 
-        //    var sb = new System.Text.StringBuilder();
-        //    sb.AppendLine("История версий плагина:");
-        //    sb.AppendLine();
+        private void NumberBox_PreviewTextInput(object sender, TextCompositionEventArgs e)
+        {
+            // цифры и один разделитель дробной части
+            e.Handled = !e.Text.All(c => char.IsDigit(c) || c == '.' || c == ',');
+        }
 
-        //    foreach (var v in listVersion)
-        //    {
-        //        sb.AppendLine(v.GetMessegeVersion());
-        //    }
+        private void NumberBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            var box = sender as System.Windows.Controls.TextBox;
+            if (box == null) return;
 
-        //    MessageBox.Show(sb.ToString(),
-        //                    "История версий",
-        //                    MessageBoxButton.OK, MessageBoxImage.Information);
-        //}
+            if (TryParseNumber(box.Text, out double value))
+                box.Text = FormatNumber(value);
+        }
+
+        private void NumberBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+        {
+            UpdateShelfPreview();
+        }
+
+        private static string FormatNumber(double value)
+        {
+            return value.ToString("0.######", CultureInfo.CurrentCulture);
+        }
+
+        private static bool TryParseNumber(string text, out double value)
+        {
+            value = 0;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+
+            // принимаем и «1,09» и «1.09» независимо от текущей культуры
+            string normalized = text.Trim().Replace(',', '.');
+            return double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        }
+
+        private bool TryReadNumbers(out double correction, out double extra25, out double extra35)
+        {
+            correction = PluginSettings.IsoCpeurWidthCorrection;
+            extra25 = PluginSettings.ShelfExtra25mm;
+            extra35 = PluginSettings.ShelfExtra35mm;
+
+            if (!TryParseNumber(txtCorrection.Text, out double c) || c < 0.5 || c > 2.0)
+            {
+                MessageBox.Show(this,
+                    "Коэффициент поправки должен быть числом от 0,5 до 2,0.\r\n" +
+                    "Эталон: 1,092557.",
+                    "Настройки", MessageBoxButton.OK, MessageBoxImage.Warning);
+                txtCorrection.Focus();
+                txtCorrection.SelectAll();
+                return false;
+            }
+
+            if (!TryParseNumber(txtExtra25.Text, out double e25) || e25 < 0 || e25 > 20)
+            {
+                MessageBox.Show(this,
+                    "Добавка для шрифта 2,5 мм должна быть числом от 0 до 20 мм.",
+                    "Настройки", MessageBoxButton.OK, MessageBoxImage.Warning);
+                txtExtra25.Focus();
+                txtExtra25.SelectAll();
+                return false;
+            }
+
+            if (!TryParseNumber(txtExtra35.Text, out double e35) || e35 < 0 || e35 > 20)
+            {
+                MessageBox.Show(this,
+                    "Добавка для шрифта 3,5 мм должна быть числом от 0 до 20 мм.",
+                    "Настройки", MessageBoxButton.OK, MessageBoxImage.Warning);
+                txtExtra35.Focus();
+                txtExtra35.SelectAll();
+                return false;
+            }
+
+            correction = c;
+            extra25 = e25;
+            extra35 = e35;
+            return true;
+        }
+
+        /// <summary>
+        /// Контрольный расчёт: сколько получится ширина полки при текущих значениях полей.
+        /// Цифры те же, что увидит апдейтер (FontDiagnostics меряет тем же способом).
+        /// </summary>
+        private void UpdateShelfPreview()
+        {
+            if (txtShelfPreview == null) return;
+
+            try
+            {
+                double correction, extra25, extra35;
+                if (!TryParseNumber(txtCorrection.Text, out correction))
+                    correction = PluginSettings.IsoCpeurWidthCorrection;
+                if (!TryParseNumber(txtExtra25.Text, out extra25))
+                    extra25 = PluginSettings.ShelfExtra25mm;
+                if (!TryParseNumber(txtExtra35.Text, out extra35))
+                    extra35 = PluginSettings.ShelfExtra35mm;
+
+                var sb = new StringBuilder();
+                sb.AppendLine($"Контроль «{FontDiagnostics.ControlText}»:");
+
+                foreach (float height in new[] { 3.5f, 2.5f })
+                {
+                    double textMm = FontDiagnostics.MeasureTextMm(FontDiagnostics.ControlText, height);
+                    if (textMm <= 0)
+                    {
+                        sb.AppendLine($"  {height:0.0} мм: шрифт недоступен, ширина не считается");
+                        continue;
+                    }
+
+                    double extra = height > 3.0f ? extra35 : extra25;
+                    double shelf = textMm * correction + extra;
+
+                    sb.AppendLine($"  {height:0.0} мм: текст {textMm:0.00} мм × {correction:0.######} " +
+                                  $"+ {extra:0.##} = полка {shelf:0.00} мм");
+                }
+
+                sb.Append("  («+ добавка» применяется при наклоне выноски около 90°)");
+                txtShelfPreview.Text = sb.ToString();
+            }
+            catch
+            {
+                txtShelfPreview.Text = "Контрольный расчёт недоступен.";
+            }
+        }
+
+        // ====================================================================
+        //  ПРОЧЕЕ
+        // ====================================================================
+
         private void HistoryButton_Click(object sender, RoutedEventArgs e)
         {
             var alVersions = App_History.UpdateAllVersion;
@@ -184,6 +350,7 @@ namespace Reinforcement
             win.Owner = this;
             win.ShowDialog();
         }
+
         private void CopyTextDataButton_Click(object sender, RoutedEventArgs e)
         {
             try
@@ -204,5 +371,4 @@ namespace Reinforcement
             }
         }
     }
-
 }

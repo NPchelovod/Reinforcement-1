@@ -1,4 +1,4 @@
-﻿<Window x:Class="Reinforcement.CubeCreationSettingsWindow"
+<Window x:Class="Reinforcement.CubeCreationSettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Настройки создания кубиков перекрытий"
@@ -13,7 +13,7 @@
                        FontSize="16" FontWeight="Bold"
                        HorizontalAlignment="Center" Margin="0,0,0,15"/>
             <!-- Подсказка про предварительное выделение -->
-            <TextBlock Text="До открытия этого окна желательно открыть 3D вид, 1) выделить все вентшахты 2) или связанную модель. 3) Если ничего не выделено — плагин найдёт все ВШ на виде с заданным префиксом на активном виде автоматически."
+            <TextBlock Text="Связи можно выбрать кнопками ниже. Если связь не выбрана — данные берутся из текущего проекта: 1) при наличии выделения берутся только выделенные ВШ; 2) если ничего не выделено — плагин найдёт все ВШ с заданным префиксом на активном виде."
            FontSize="10"
            FontStyle="Italic"
            Foreground="Gray"
@@ -97,17 +97,46 @@
                 </StackPanel>
             </GroupBox>
 
-            <!-- Источник -->
-            <GroupBox Header="Источник вентшахт" Margin="0,0,0,10">
+            <!-- Источники данных: связи -->
+            <GroupBox Header="Источники данных (связи)" Margin="0,0,0,10">
                 <StackPanel Margin="5">
-                    <!-- 9) Из связанной модели -->
-                    <CheckBox x:Name="UseLinkedModelCheckBox">
-                        <TextBlock TextWrapping="Wrap"
-               Text="Брать вентшахты из выделенной связанной модели (найти все ВШ в ней)"/>
-                    </CheckBox>
-                    <TextBlock Text="При включении нужно выделить связанную модель (RevitLinkInstance)."
+                    <!-- Вентшахты -->
+                    <TextBlock Text="Вентшахты" FontWeight="SemiBold" Margin="0,2,0,2"/>
+                    <DockPanel Margin="0,0,0,2">
+                        <Button x:Name="PickShaftLinkButton" DockPanel.Dock="Left"
+                                Content="Выбрать связь с ВШ…" Width="190" Height="26"
+                                Margin="0,0,8,0" Click="PickShaftLink_Click"/>
+                        <Button x:Name="ClearShaftLinkButton" DockPanel.Dock="Right"
+                                Content="Сброс" Width="60" Height="26"
+                                Margin="8,0,0,0" Click="ClearShaftLink_Click"/>
+                        <TextBlock x:Name="ShaftLinkTextBlock" VerticalAlignment="Center"
+                                   FontSize="11" Foreground="Gray" TextWrapping="Wrap"
+                                   Text="не выбрана (текущий проект)"/>
+                    </DockPanel>
+
+                    <!-- Перекрытия -->
+                    <TextBlock Text="Перекрытия" FontWeight="SemiBold" Margin="0,8,0,2"/>
+                    <DockPanel Margin="0,0,0,2">
+                        <Button x:Name="PickFloorLinkButton" DockPanel.Dock="Left"
+                                Content="Выбрать связь Перекрытий…" Width="190" Height="26"
+                                Margin="0,0,8,0" Click="PickFloorLink_Click"/>
+                        <Button x:Name="ClearFloorLinkButton" DockPanel.Dock="Right"
+                                Content="Сброс" Width="60" Height="26"
+                                Margin="8,0,0,0" Click="ClearFloorLink_Click"/>
+                        <TextBlock x:Name="FloorLinkTextBlock" VerticalAlignment="Center"
+                                   FontSize="11" Foreground="Gray" TextWrapping="Wrap"
+                                   Text="не выбрана (текущий проект)"/>
+                    </DockPanel>
+
+                    <!-- Временное копирование ВШ в проект -->
+                    <Button x:Name="CopyShaftsButton"
+                            Content="Временно скопировать ВШ в проект"
+                            Height="26" Width="245" HorizontalAlignment="Left"
+                            Margin="0,10,0,0" IsEnabled="False"
+                            Click="CopyShafts_Click"/>
+                    <TextBlock Text="Доступно, если выбрана связь с ВШ. Копирует все ВШ из связи в текущий проект — например, чтобы их можно было отредактировать. Скопированные элементы автоматически не удаляются. Если затем сбросить связь с ВШ, кубики будут строиться по копиям в проекте."
                                FontSize="10" FontStyle="Italic"
-                               Foreground="Gray" Margin="0,4,0,0"/>
+                               Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
                 </StackPanel>
             </GroupBox>
             <!-- Разрешённые размеры -->

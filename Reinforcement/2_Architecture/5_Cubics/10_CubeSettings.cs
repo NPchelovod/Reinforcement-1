@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using Autodesk.Revit.DB;
 
 namespace Reinforcement
@@ -21,8 +21,14 @@ namespace Reinforcement
         // 7–8
         public static bool DeleteOldOverlappingCubes { get; set; } = false;
         public static bool SkipNewOverlappingCubes { get; set; } = false;
-        // 9
-        public static bool UseLinkedModel { get; set; } = false;
+        // 9 — источники данных (связи). Пустая строка = связь не выбрана,
+        // тогда данные берутся из текущего документа.
+        // Храним UniqueId, а не ElementId: он стабилен и не путается между документами.
+        public static string ShaftLinkUniqueId { get; set; } = string.Empty;
+        public static string FloorLinkUniqueId { get; set; } = string.Empty;
+        // Имена выбранных связей — только для отображения в окне
+        public static string ShaftLinkName { get; set; } = string.Empty;
+        public static string FloorLinkName { get; set; } = string.Empty;
 
 
         // Разрешённые ширины / длины

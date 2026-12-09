@@ -16,7 +16,9 @@ namespace Reinforcement
         //"При перемещении элемента семейства, содержащего 'Закладная', сбрасывает параметр 'Согласовано'.";
         private static void CubicWriter(DateTime dateTime, BuiltInCategory bic, Document doc, Element element, ETypeChangeEl eTypeChangeEl)
         {
-            return;
+            // «Заполнять согласование кубиков» из окна настроек (по умолчанию выключено)
+            if (!PluginSettings.FillCubicApproval) { return; }
+
             if (bic != _builtInCategoryCubic) { return; }
 
             //if (eTypeChangeEl != ETypeChangeEl.GeomModifiedElements && eTypeChangeEl != ETypeChangeEl.AddedElements) { return; }

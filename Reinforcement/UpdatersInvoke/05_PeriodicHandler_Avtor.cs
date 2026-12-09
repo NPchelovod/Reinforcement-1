@@ -13,7 +13,18 @@ namespace Reinforcement
     }
     public partial class PeriodicHandler
     {
-        public static bool RegWriterAvtor = true;
+        /// <summary>
+        /// Заполнять автора (ЕС_Автор / ЕС_Посл Автор).
+        /// Значение хранится в настройках плагина (вкладка «Заполнения»), поэтому
+        /// настройка сохраняется между запусками Revit.
+        /// </summary>
+        public static bool RegWriterAvtor
+        {
+            get { return PluginSettings.FillAuthor; }
+            set { PluginSettings.FillAuthor = value; }
+        }
+
+        
         public const string NameAvtor = "ЕС_Автор";
         public const string NameSoAvtor = "ЕС_Посл Автор";
         public const int MaxCoAuthorsLength = 180;
@@ -73,6 +84,9 @@ namespace Reinforcement
 
         private static void AuthorWriter(DateTime dateTime, Document doc, bool istNewElement, Element element, ETypeChangeEl eTypeChangeEl)
         {
+            // настройка «Заполнять автора» из окна настроек (вкладка «Заполнения»)
+            if (!RegWriterAvtor) return;
+
             // 1. Автор — через универсальный метод
             Parameter authorParam = GetAuthorParameter(element, AuthorParamType.Author);
             if (authorParam == null || authorParam.IsReadOnly) return;

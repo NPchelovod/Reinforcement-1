@@ -116,6 +116,34 @@ namespace Reinforcement
             }
         }
 
+        /// <summary>
+        /// Пишет информационную строку в тот же файл, что и ошибки
+        /// (<c>{Пользователь}_{ПК}.errors.log</c> в сетевой папке статистики).
+        /// Нужно для диагностики, которая должна быть видна на всех машинах сразу:
+        /// например, каким шрифтом считается ширина полки выноски.
+        /// Не бросает исключений и не троттлится.
+        /// </summary>
+        public static void LogInfo(string message)
+        {
+            if (string.IsNullOrEmpty(message)) return;
+
+            try
+            {
+                string line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} | INFO | {message}";
+
+                lock (_errorsLock)
+                {
+                    Errors.Add(line);
+                    if (Errors.Count > MaxErrors)
+                        Errors.RemoveRange(0, Errors.Count - MaxErrors);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"LogInfo failed: {ex}");
+            }
+        }
+
         // ================== Извлечение места ошибки ==================
         // Раньше был сплит ex.StackTrace по '\n' + StartsWith("at "/"в ") + IndexOf.
         // Теперь — TargetSite (O(1)) и, если не наш — StackTrace.Frames без сериализации в строку.
@@ -279,9 +307,8 @@ namespace Reinforcement
 
         // ================== Запись на диск ==================
 
-        public static string NameFile  =>
+        public static string NameFile =>
             $"{App_Folders.UserName_MachineName}.errors.log";
-
         public static string errorLogPath
         {
             get

@@ -133,48 +133,58 @@ namespace Reinforcement
         private static string _nowDate; // dd.MM.yy.HH
         //необходим для анализа истинно нами созданных = созданные и в будущем геом измененные то верно наши
         private static HashSet<ElementId> elementIdsPastAdd = new HashSet<ElementId>();
+        private static HashSet<ElementId> elementIdsPastGeom=new HashSet<ElementId> { };
         private static DocumentInfo _pastDocInfo=null;
         private static void ProcessSnapshot(DateTime dateTime, SnapShotElements snapshot, Document doc)
         {
             //чистка кэша
-            PeriodicHandler.ResetParameterCache();
+            ResetParameterCache();
 
             var docInfo = RevitAPIDoc.GetDocumentInfo(doc);
             // сменили документ — сбрасываем кэш
             if (_pastDocInfo != docInfo)
             {
                 elementIdsPastAdd = new HashSet<ElementId>();
+                elementIdsPastGeom = new HashSet<ElementId>();
             }
             
 
             //прежде записи для автора нужно записать дату
             _nowDate = dateTime.ToString("dd.MM.yy.HH");
+
+            //захват в рабочие наборы - отключен
             ProcessNabor(dateTime, snapshot, doc);
             //наверно надо ограничение на количество элементов, представь у тебя 10000 будет элементов
+
+
+            //попали ли в промежуток синхронизации - вероятно изменения от внешнего пользователя!!!
+            //возможно пригодится в будущем для игнорирования
+            bool sinhronizationTime = InvokersHistory.ChangeFromSyncronization(dateTime);
+
 
             // Вся разветвлённая логика здесь.
             // snapshot.AddedIds / GeomModificationIds / ModifiedIdsProp уже разделены.
             foreach (var addIds in snapshot.AddedIds)//тут добавленные элементы, включают изм геометрию и изм параметры
             {
                 Element element = doc.GetElement(addIds);
-                ProcessElement(dateTime, doc, addIds, element, ETypeChangeEl.AddedElements);
+                ProcessElement(dateTime, doc, addIds, element, ETypeChangeEl.AddedElements, sinhronizationTime);
             }
             foreach (var geomIds in snapshot.GeomModificationIds)//тут измененная геометрия, но не добавленные элементы
             {
                 Element element = doc.GetElement(geomIds);
-                ProcessElement(dateTime, doc, geomIds, element, ETypeChangeEl.GeomModifiedElements);
+                ProcessElement(dateTime, doc, geomIds, element, ETypeChangeEl.GeomModifiedElements, sinhronizationTime);
             }
             foreach (var propIds in snapshot.ModifiedIdsProp) // теоретически тут с измененным параметром, но не добавленные элементы
             {
                 Element element = doc.GetElement(propIds);
-                ProcessElement(dateTime, doc, propIds, element, ETypeChangeEl.ModifiedElements);
+                ProcessElement(dateTime, doc, propIds, element, ETypeChangeEl.ModifiedElements, sinhronizationTime);
             }
 
             //возможно стоит чистить elementIdsPastAdd не каждый раз иначе возможно что мы скопировали, затем чтото другое подвинули
             elementIdsPastAdd = snapshot.AddedIds;//присваиваем чтобы если затем будем менять геометрию поменялось
                                                   // копия, а не ссылка
-
-            _pastDocInfo = docInfo;
+            elementIdsPastGeom = snapshot.GeomModificationIds;
+           _pastDocInfo = docInfo;
         }
         private static void ProcessNabor(DateTime dateTime, SnapShotElements snapshot, Document doc)
         {
@@ -182,7 +192,7 @@ namespace Reinforcement
         }
 
       
-        private static void ProcessElement(DateTime dateTime, Document doc, ElementId elementId, Element element, ETypeChangeEl eTypeChangeEl)
+        private static void ProcessElement(DateTime dateTime, Document doc, ElementId elementId, Element element, ETypeChangeEl eTypeChangeEl, bool isSinhronization)
         {
             if (element == null || !element.IsValidObject || !element.IsModifiable) return;
 
@@ -232,6 +242,15 @@ namespace Reinforcement
                 //если мы геометрию меняем у элемента которого мы до этого создали то вероятнее реально мы создали а не ошибка синъронизации
                 istNewElement = true;
             }
+
+            //второй раз перетаскиваем/меняем геометрию кубика, признак ручного 
+            bool twoGeomChange = false;
+            if (eTypeChangeEl == ETypeChangeEl.GeomModifiedElements && elementIdsPastGeom.Contains(elementId))
+            {
+                twoGeomChange = true;
+            }
+
+           
 
             //записываем автора
             try

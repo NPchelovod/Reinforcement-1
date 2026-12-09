@@ -21,7 +21,8 @@ namespace Reinforcement
         static readonly BuiltInCategory _builtInCategoryvinoska = BuiltInCategory.OST_GenericAnnotation;
         private static void AnnotationWriter(DateTime dateTime, BuiltInCategory bic, Document doc, Element element, ETypeChangeEl eTypeChangeEl)
         {
-
+            // настройка «Заполнять ширину полки выноски» (вкладка «Заполнения»)
+            if (!PluginSettings.FillShelfWidth) { return; }
             if (bic != _builtInCategoryvinoska) { return; }
 
             var param = element.LookupParameter("Семейство и типоразмер");
@@ -193,7 +194,8 @@ namespace Reinforcement
                 double width = Math.Max(width1, width2); //может быть нулевым, ну вроде не опасно
                 if(width <=0)
                 { 
-                    width = RevitAPI.ToFoot(1); 
+                    width = RevitAPI.ToFoot(1);
+                    //return false;
                 }
 
                 foreach (var wid in nameWidths)// возможные имена
@@ -317,9 +319,10 @@ namespace Reinforcement
             f.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
             return f;
         }
-        // Эмпирическая поправка между MeasureString (GDI+) и рендерингом Revit
-        // для шрифта ISOCPEUR. Откалибрована сравнением с TextNote.Width.
-        private const double IsoCpeurWidthCorrection = 1.092557;
+        // Коэффициент поправки между MeasureString (GDI+) и рендерингом Revit
+        // для шрифта ISOCPEUR. Значение по умолчанию — FontDiagnostics.IsoCpeurWidthCorrection,
+        // текущее — из настроек плагина (вкладка «Заполнения»).
+        private static double IsoCpeurWidthCorrection => PluginSettings.IsoCpeurWidthCorrection;
         private static double GetCharacterWidthPrecise(string text, float heightMm, double? arrowAngle)
         {
             if (string.IsNullOrEmpty(text)) return 0;
@@ -351,17 +354,20 @@ namespace Reinforcement
                 return 0;
             }
         }
+        /// <summary>
+        /// Добавка «чтобы полки торчали по бокам», мм. Значения задаются в настройках
+        /// плагина (вкладка «Заполнения»): отдельно для шрифта 2,5 мм и 3,5 мм.
+        /// </summary>
         private static double AddHvostic(float heightMm)
         {
-            //добавка чтобы полки торчали по бокам
-            if(Math.Abs(heightMm -3.5)<Math.Abs(heightMm - 2.5))
+            // какой из двух кеглей ближе — тот и используем
+            if (Math.Abs(heightMm - 3.5f) < Math.Abs(heightMm - 2.5f))
             {
-                //значит шрифт 2.5
-                return 1.5;
+                return PluginSettings.ShelfExtra35mm;   // шрифт 3,5 мм
             }
             else
             {
-                return 2.5;
+                return PluginSettings.ShelfExtra25mm;   // шрифт 2,5 мм
             }
         }
 

@@ -519,7 +519,7 @@ namespace Reinforcement
                 controlledApp.DocumentChanged -= FamilyCacheEvents.DocumentChanged;
                 controlledApp.DocumentClosing -= FamilyCacheEvents.DocumentClosing;
                 HelperSeach.ClearCache();
-                _syncStartTimes.Clear();
+                InvokersHistory.Clear();
                 
                 controlledApp.DocumentSaving -= OnDocumentSaving;
                 controlledApp.DocumentSaved -= OnDocumentSaved;
@@ -589,8 +589,8 @@ namespace Reinforcement
         public static volatile bool AppActive = false;//активно ли
         public static volatile bool IsShuttingDown = false;
         // Словарь: документ -> время начала синхронизации
-        private static readonly ConcurrentDictionary<Document, DateTime> _syncStartTimes = new ConcurrentDictionary<Document, DateTime>();
-        public static double secondSaveModel = 0;
+        //private static readonly ConcurrentDictionary<DocumentInfo, DateTime> _syncStartTimes = new ConcurrentDictionary<DocumentInfo, DateTime>();
+        
 
 
       

@@ -281,7 +281,37 @@ namespace Reinforcement
         public FileDataLook(string folderProject)
         {
             FolderProject = folderProject;
-            FileName = Path.GetFileNameWithoutExtension(FolderProject);//Path.GetFileName(FolderProject);
+            FileName = GetDisplayFileName(folderProject);
+        }
+
+        /// <summary>Ключ записей, у которых нет документа (например, работа до сохранения).</summary>
+        public const string NoDocumentKey = "<no-document>";
+        public const string NoDocumentName = "(без документа)";
+
+        /// <summary>
+        /// Читаемое имя файла проекта. Через Path.GetFileName делать нельзя:
+        /// в статистике встречаются ключи «&lt;no-document&gt;», а на них
+        /// Path.GetFileName падает с ArgumentException («недопустимые знаки»),
+        /// и окно статистики вообще не открывалось.
+        /// </summary>
+        public static string GetDisplayFileName(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return NoDocumentName;
+            if (string.Equals(key, NoDocumentKey, StringComparison.OrdinalIgnoreCase)) return NoDocumentName;
+
+            try
+            {
+                return Path.GetFileNameWithoutExtension(key);
+            }
+            catch
+            {
+                // Ручной разбор: не зависит от проверок Path на недопустимые знаки.
+                int i = key.LastIndexOfAny(new[] { '/', '\\' });
+                string name = i >= 0 ? key.Substring(i + 1) : key;
+                int dot = name.LastIndexOf('.');
+                if (dot > 0) name = name.Substring(0, dot);
+                return string.IsNullOrEmpty(name) ? NoDocumentName : name;
+            }
         }
 
         public void AddData(string userName, DateTime dateTime, int useInt)
@@ -331,9 +361,60 @@ namespace Reinforcement
         public int Files { get; set; }
         public int Days { get; set; }
 
+        /// <summary>Версия отстала от самой свежей (заполняется при сборке отчёта).</summary>
+        public bool Outdated { get; set; }
+
+        /// <summary>На сколько дней версия отстала от самой свежей (0 — актуальна).</summary>
+        public int LagDays { get; set; }
+
         public bool HasPluginDate
         {
             get { return PluginDate != DateTime.MinValue; }
+        }
+
+        /// <summary>Сколько дней прошло с последней активности (0 — работал сегодня).</summary>
+        public int DaysSinceActivity
+        {
+            get
+            {
+                if (LastActivity == DateTime.MinValue) return -1;
+                int days = (DateTime.Now.Date - LastActivity.Date).Days;
+                return days < 0 ? 0 : days;
+            }
+        }
+    }
+
+    /// <summary>Одна дата сборки плагина и все, у кого она стоит.</summary>
+    public class PluginVersionGroup
+    {
+        /// <summary>Дата сборки; DateTime.MinValue — «дата неизвестна».</summary>
+        public DateTime Date { get; set; }
+
+        public List<PluginVersionRow> Rows { get; } = new List<PluginVersionRow>();
+
+        public int Count { get { return Rows.Count; } }
+
+        /// <summary>«8 дек 2026, 16:27» или «дата неизвестна».</summary>
+        public string DateText
+        {
+            get { return Date == DateTime.MinValue ? "дата неизвестна" : PluginVersions.FormatPluginDate(Date); }
+        }
+
+        /// <summary>Список «Пользователь (ПК)» через запятую.</summary>
+        public string UsersText
+        {
+            get
+            {
+                var parts = new List<string>();
+                foreach (PluginVersionRow row in Rows)
+                {
+                    string name = string.IsNullOrEmpty(row.Machine)
+                        ? row.UserName
+                        : row.UserName + " (" + row.Machine + ")";
+                    parts.Add(name);
+                }
+                return string.Join(", ", parts);
+            }
         }
     }
 
@@ -341,6 +422,9 @@ namespace Reinforcement
     public class PluginVersionsReport
     {
         public List<PluginVersionRow> Rows { get; } = new List<PluginVersionRow>();
+
+        /// <summary>Записи, сгруппированные по дате сборки плагина (свежие — сверху).</summary>
+        public List<PluginVersionGroup> Groups { get; } = new List<PluginVersionGroup>();
 
         /// <summary>Строка по исходному StatElement — чтобы подписать пользователей в других отчётах.</summary>
         public Dictionary<StatElement, PluginVersionRow> RowsByStat { get; }
@@ -401,14 +485,17 @@ namespace Reinforcement
         public static string ParseMachine(string versionText)
         {
             if (string.IsNullOrEmpty(versionText)) return "";
+
             int i = versionText.LastIndexOf(MachinePrefix, StringComparison.OrdinalIgnoreCase);
-            if (i < 0)
-            {
-                i = versionText.LastIndexOf(", ", StringComparison.OrdinalIgnoreCase);
-                if (i < 0) return "";
-                return versionText.Substring(i + 2).Trim();
-            }
-            return versionText.Substring(i + MachinePrefix.Length).Trim();
+            if (i >= 0) return versionText.Substring(i + MachinePrefix.Length).Trim();
+
+            // Файлы, записанные до появления имени ПК в строке версии, выглядят так:
+            // «Плагин от: 13 ноя 2026, 16:44». Раньше здесь брался последний «, » и
+            // в колонку «ПК» попадало время «16:44».
+            int pk = versionText.IndexOf("ПК_", StringComparison.OrdinalIgnoreCase);
+            if (pk >= 0) return versionText.Substring(pk + 3).Trim();
+
+            return "";
         }
 
         /// <summary>Дата-часть строки версии: «4 дек 2026, 16:27».</summary>
@@ -629,13 +716,56 @@ namespace Reinforcement
             int outdated = 0, unknown = 0;
             foreach (PluginVersionRow row in report.Rows)
             {
+                // флаги считаем сразу — их же используют таблица и подсветка в окне
+                row.Outdated = row.HasPluginDate && !IsActual(report, row);
+                row.LagDays = LagDays(report, row);
+
                 if (!row.HasPluginDate) unknown++;
-                else if (!IsActual(report, row)) outdated++;
+                else if (row.Outdated) outdated++;
             }
             report.Outdated = outdated;
             report.Unknown = unknown;
 
+            report.Groups.AddRange(BuildGroups(report.Rows));
+
             return report;
+        }
+
+        /// <summary>
+        /// Группирует записи по дате сборки плагина: «8 дек 2026, 16:27 — 2 чел.».
+        /// По этому списку сразу видно, сколько людей сидит на каждой версии.
+        /// </summary>
+        private static List<PluginVersionGroup> BuildGroups(List<PluginVersionRow> rows)
+        {
+            var groups = new List<PluginVersionGroup>();
+            var map = new Dictionary<DateTime, PluginVersionGroup>();
+
+            foreach (PluginVersionRow row in rows)
+            {
+                DateTime key = row.HasPluginDate
+                    ? TrimToMinute(row.PluginDate)
+                    : DateTime.MinValue;
+
+                PluginVersionGroup group;
+                if (!map.TryGetValue(key, out group))
+                {
+                    group = new PluginVersionGroup { Date = key };
+                    map[key] = group;
+                    groups.Add(group);
+                }
+                group.Rows.Add(row);
+            }
+
+            // свежие версии сверху, «дата неизвестна» — в самом конце
+            groups.Sort((a, b) =>
+            {
+                if (a.Date == DateTime.MinValue && b.Date == DateTime.MinValue) return 0;
+                if (a.Date == DateTime.MinValue) return 1;
+                if (b.Date == DateTime.MinValue) return -1;
+                return b.Date.CompareTo(a.Date);
+            });
+
+            return groups;
         }
 
         private static void FillActivity(PluginVersionRow row, StatElement stat)
@@ -741,20 +871,27 @@ namespace Reinforcement
         //  ВЫВОД: ТАБЛИЦА ДЛЯ StatisticsWindow
         // ========================================================================
 
+        /// <summary>
+        /// Таблица «Пользователь — дата плагина» для окна статистики и выгрузки.
+        /// Первые три колонки отвечают на главный вопрос: у кого какая версия стоит.
+        /// </summary>
         public static DataTable ToTable(PluginVersionsReport report)
         {
             var table = new DataTable();
             table.Columns.Add("Пользователь", typeof(string));
             table.Columns.Add("ПК", typeof(string));
-            table.Columns.Add("Дата плагина", typeof(DateTime));
-            table.Columns.Add("Время", typeof(string));
-            table.Columns.Add("Отставание", typeof(string));
+            table.Columns.Add("Плагин от", typeof(DateTime));
             table.Columns.Add("Статус", typeof(string));
+            // в имени нет запятой: DataView.Sort (сортировка по клику на заголовок)
+            // не принимает запятую в имени столбца и бросает исключение
+            table.Columns.Add("Отставание дн.", typeof(int));
             table.Columns.Add("Последняя активность", typeof(DateTime));
+            table.Columns.Add("Дней без активности", typeof(int));
             table.Columns.Add("Дней", typeof(int));
             table.Columns.Add("Файлов", typeof(int));
             table.Columns.Add("Кликов", typeof(int));
-            table.Columns.Add("Версия (строка из файла)", typeof(string));
+            table.Columns.Add("Устарела", typeof(bool));
+            table.Columns.Add("Версия (как в файле)", typeof(string));
 
             if (report == null) return table;
 
@@ -764,28 +901,22 @@ namespace Reinforcement
 
                 r["Пользователь"] = row.UserName ?? "";
                 r["ПК"] = row.Machine ?? "";
-
-                if (row.HasPluginDate)
-                {
-                    r["Дата плагина"] = row.PluginDate.Date;
-                    r["Время"] = row.PluginDate.ToString("HH:mm", Ru);
-                }
-                else
-                {
-                    r["Дата плагина"] = DBNull.Value;
-                    r["Время"] = "";
-                }
-
-                r["Отставание"] = LagText(report, row);
+                r["Плагин от"] = row.HasPluginDate ? (object)row.PluginDate : DBNull.Value;
                 r["Статус"] = StatusText(report, row);
+                r["Отставание дн."] = row.HasPluginDate ? (object)row.LagDays : DBNull.Value;
+
                 r["Последняя активность"] = row.LastActivity == DateTime.MinValue
                     ? (object)DBNull.Value
                     : row.LastActivity;
+                r["Дней без активности"] = row.DaysSinceActivity < 0
+                    ? (object)DBNull.Value
+                    : row.DaysSinceActivity;
 
                 r["Дней"] = row.Days;
                 r["Файлов"] = row.Files;
                 r["Кликов"] = row.Clicks;
-                r["Версия (строка из файла)"] = string.IsNullOrEmpty(row.VersionText) ? "—" : row.VersionText;
+                r["Устарела"] = row.Outdated;
+                r["Версия (как в файле)"] = string.IsNullOrEmpty(row.VersionText) ? "—" : row.VersionText;
 
                 table.Rows.Add(r);
             }
@@ -814,9 +945,20 @@ namespace Reinforcement
             if (report.Unknown > 0)
                 sb.AppendLine("Файлы без даты записаны старой версией плагина: в них ещё не было поля VersionName.");
 
-            sb.AppendLine();
+            // ---- сколько человек на каждой версии ----
+            if (report.Groups.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("--- СКОЛЬКО ЧЕЛОВЕК НА КАЖДОЙ ВЕРСИИ ---");
+                foreach (PluginVersionGroup group in report.Groups)
+                {
+                    sb.AppendLine(Pad(group.DateText, 22) + " — " + group.Count + " чел.: " + group.UsersText);
+                }
+            }
 
-            const int wUser = 24, wPc = 24, wDate = 20, wLag = 16;
+            // ---- подробная таблица ----
+            sb.AppendLine();
+            const int wUser = 24, wPc = 24, wDate = 22, wLag = 16;
             sb.AppendLine(Pad("Пользователь", wUser) + " | " + Pad("ПК", wPc) + " | " +
                           Pad("Плагин от", wDate) + " | " + Pad("Отставание", wLag) + " | " +
                           "Последняя активность");
@@ -848,8 +990,32 @@ namespace Reinforcement
                 }
             }
 
+            // ---- сомнительные данные: давно не писали, версия могла смениться ----
+            var stale = report.Rows
+                .Where(r => r.DaysSinceActivity > StaleActivityDays)
+                .OrderByDescending(r => r.DaysSinceActivity)
+                .ToList();
+
+            if (stale.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("--- ДАВНО НЕ ПИСАЛИ В СТАТИСТИКУ (версия могла измениться) ---");
+                foreach (PluginVersionRow row in stale)
+                {
+                    string activity = row.LastActivity == DateTime.MinValue
+                        ? "активности нет"
+                        : row.LastActivity.ToString("dd.MM.yyyy", Ru) + " (" + row.DaysSinceActivity + " дн. назад)";
+                    sb.AppendLine(row.UserName + (string.IsNullOrEmpty(row.Machine) ? "" : " (ПК " + row.Machine + ")") +
+                                  ": " + activity + "; плагин " +
+                                  (row.HasPluginDate ? FormatPluginDate(row.PluginDate) : "неизвестен"));
+                }
+            }
+
             return sb.ToString();
         }
+
+        /// <summary>После скольких дней без активности версия в файле считается «возможно устаревшей».</summary>
+        public const int StaleActivityDays = 14;
 
         private static string CurrentVersionText()
         {
