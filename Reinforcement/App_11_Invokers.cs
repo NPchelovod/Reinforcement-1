@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 
 using Autodesk.Revit.DB.Events;
@@ -51,14 +52,15 @@ namespace Reinforcement
     public static class InvokersHistory
     {
         public static double SecondSaveModel = 0;//секунд сохранялась модель
-        public static double SecondSinhronModel = 0;//секунд сохранялась модель
+        public static double SecondSinhronModel = 0;//секунд синхронизировалась модель
 
-        public static bool ProcessSaving=false;
-        public static bool ProcessSynchronizing=false;
-
+        public static bool ProcessSaving = false;
         private static Dictionary<DocumentInfo, ChangeDocElement> DocAndChange = new Dictionary<DocumentInfo, ChangeDocElement>();
 
         private static Dictionary<EDocStatsOptions, ChangeDocElement> EDocStatAndChange = new Dictionary<EDocStatsOptions, ChangeDocElement>();
+        private static readonly Dictionary<Document, long> SynchronizationStarts = new Dictionary<Document, long>();
+        // Загрузка последних изменений может завершиться до окончания синхронизации.
+        private static readonly HashSet<Document> ReloadingDocuments = new HashSet<Document>();
         private static readonly object _lock = new object();
 
         /// <summary>
@@ -81,7 +83,7 @@ namespace Reinforcement
 
                     CalculationOther(docInfo, eDocStatsOptions, now);
                 }
-                
+
             }
             catch (Exception ex)
             {
@@ -93,12 +95,12 @@ namespace Reinforcement
         public static DocumentInfo Add(Document doc, EDocStatsOptions eDocStatsOptions)
         {
             var docInfo = RevitAPIDoc.GetDocumentInfo(doc);
-            Add(docInfo, eDocStatsOptions );
+            Add(docInfo, eDocStatsOptions);
             return docInfo;
         }
 
         /// <summary>
-        /// Расчет времени сохранения модели и синхронизации
+        /// Расчет времени сохранения модели
         /// </summary>
         /// <param name="docInfo"></param>
         /// <param name="eDocStatsOptions"></param>
@@ -109,61 +111,70 @@ namespace Reinforcement
             {
                 case EDocStatsOptions.None:
                     return;
-                    case EDocStatsOptions.OnDocumentSaving:
-                    ProcessSaving =true;
-                    break;
-                case EDocStatsOptions.OnDocumentSynchronizing:
-                    ProcessSynchronizing = true;
+                case EDocStatsOptions.OnDocumentSaving:
+                    ProcessSaving = true;
                     break;
                 case EDocStatsOptions.OnDocumentSaved:
 
-                    ProcessSaving=false;
-                    if (EDocStatAndChange.TryGetValue(EDocStatsOptions.OnDocumentSaving, out var infoPast) && docInfo== infoPast.DocumentInfo)
+                    ProcessSaving = false;
+                    if (EDocStatAndChange.TryGetValue(EDocStatsOptions.OnDocumentSaving, out var infoPast) && docInfo == infoPast.DocumentInfo)
                     {
-                        SecondSaveModel=(dateTime- infoPast.DateTime).TotalSeconds;
+                        SecondSaveModel = (dateTime - infoPast.DateTime).TotalSeconds;
                     }
                     else
                     {
                         SecondSaveModel = 0;
                     }
                     break;
-                case EDocStatsOptions.OnDocumentSynchronized:
-
-                    ProcessSynchronizing=false;
-
-                    if (EDocStatAndChange.TryGetValue(EDocStatsOptions.OnDocumentSynchronizing, out var infoPast2) && docInfo == infoPast2.DocumentInfo)
-                    {
-                        SecondSinhronModel = (dateTime - infoPast2.DateTime).TotalSeconds;
-                    }
-                    else
-                    {
-                        SecondSinhronModel = 0;
-                    }
-                    break;
             }
 
         }
-        public static bool ChangeFromSyncronization(DateTime now, double TimeOutMilliseconds = 400)
+
+        internal static void StartSynchronization(Document doc)
         {
             lock (_lock)
             {
-                //сейчас мы в процессе синхронизации
-                if (EDocStatAndChange.TryGetValue(EDocStatsOptions.OnDocumentSynchronized, out var info))
-                {
-                    if (ProcessSynchronizing || (now - info.DateTime).TotalMilliseconds < TimeOutMilliseconds)
-                    {
-                        return true;
-                    }
-                }
-
-                //если только вышли из процесса синхрона
-                if (EDocStatAndChange.TryGetValue(EDocStatsOptions.OnDocumentSynchronizing, out var info2) && Math.Abs((now - info2.DateTime).TotalMilliseconds) < TimeOutMilliseconds)
-                {
-                    return true;
-                }
-               
+                SynchronizationStarts[doc] = Stopwatch.GetTimestamp();
             }
-            return false;
+        }
+
+        internal static void FinishSynchronization(Document doc)
+        {
+            lock (_lock)
+            {
+                SecondSinhronModel = SynchronizationStarts.TryGetValue(doc, out long start)
+                    ? (Stopwatch.GetTimestamp() - start) / (double)Stopwatch.Frequency
+                    : 0;
+                SynchronizationStarts.Remove(doc);
+            }
+        }
+
+        internal static void SetReloadingLatest(Document doc, bool isReloading)
+        {
+            lock (_lock)
+            {
+                if (isReloading)
+                    ReloadingDocuments.Add(doc);
+                else
+                    ReloadingDocuments.Remove(doc);
+            }
+        }
+
+        internal static bool IsCentralUpdateInProgress(Document doc)
+        {
+            lock (_lock)
+            {
+                return SynchronizationStarts.ContainsKey(doc) || ReloadingDocuments.Contains(doc);
+            }
+        }
+
+        internal static void RemoveCentralUpdateState(Document doc)
+        {
+            lock (_lock)
+            {
+                SynchronizationStarts.Remove(doc);
+                ReloadingDocuments.Remove(doc);
+            }
         }
         /// <summary>
         /// чистка истории
@@ -174,11 +185,13 @@ namespace Reinforcement
             {
                 EDocStatAndChange.Clear();
                 DocAndChange.Clear();
+                SynchronizationStarts.Clear();
+                ReloadingDocuments.Clear();
                 SecondSaveModel = 0;
                 SecondSinhronModel = 0;
             }
         }
-        
+
 
     }
 
@@ -186,7 +199,7 @@ namespace Reinforcement
     public partial class App
     {
 
-        
+
 
 
         public static volatile bool IsOnApplicationInitialized = false;
@@ -198,9 +211,9 @@ namespace Reinforcement
             // Получаем UIApplication
             UIApplication uiApp = new UIApplication(app);
             if (uiApp == null) { return; }
-            IsOnApplicationInitialized=true;
+            IsOnApplicationInitialized = true;
             InitializedInvoker(uiApp);
-            
+
         }
 
 
@@ -275,7 +288,7 @@ namespace Reinforcement
         }
         private void OnRevitClosing(object sender, ApplicationClosingEventArgs e)
         {
-            
+
             //статистику записываем при закрытии 
             // Здесь сохраняем статистику
             //закрытие приложения
@@ -291,43 +304,42 @@ namespace Reinforcement
             // Срабатывает, когда Revit собирается сохранить существующий документ
             Document doc = args.Document;
             if (doc == null) return;
-            
+
             // Запоминаем время начала синхронизации
-            DocumentInfo docInfo=InvokersHistory.Add(doc, EDocStatsOptions.OnDocumentSaving);
-            
-            
-            
+            DocumentInfo docInfo = InvokersHistory.Add(doc, EDocStatsOptions.OnDocumentSaving);
+
+
+
         }
 
         private void OnDocumentSynchronizing(object sender, DocumentSynchronizingWithCentralEventArgs args)
         {
-            // Срабатывает, когда Revit собирается синхронизировать документ с центральной моделью
             Document doc = args.Document;
             if (doc == null) return;
+            InvokersHistory.StartSynchronization(doc);
             InvokersHistory.Add(doc, EDocStatsOptions.OnDocumentSynchronizing);
-            string docPath = doc.PathName;
-            // Запоминаем время начала синхронизации
-            
-            //if (args.Status != RevitAPIEventStatus.Succeeded)
-            //{
-            //    // Фиксируем ошибку. Деталей нет, но есть факт сбоя и документ.
-            //    // Сюда можно добавить запись в ваш FailureBuffer или отдельный лог.
-            //    // Например:
-            //    FailureBuffer.Add(new FailureRecord
-            //    {
-            //        Time = DateTime.Now,
-            //        DocPath = e.Document?.PathName,
-            //        Description = $"Синхронизация с центральным файлом завершилась со статусом: {e.Status}",
-            //        Severity = "SyncError"
-            //    });
-            //}
         }
+
+        private void OnDocumentReloadingLatest(object sender, DocumentReloadingLatestEventArgs e)
+        {
+            Document doc = e.Document;
+            if (doc == null) return;
+            InvokersHistory.SetReloadingLatest(doc, true);
+        }
+
+        private void OnDocumentReloadedLatest(object sender, DocumentReloadedLatestEventArgs e)
+        {
+            Document doc = e.Document;
+            if (doc == null) return;
+            InvokersHistory.SetReloadingLatest(doc, false);
+        }
+
         private void OnDocumentSaved(object sender, DocumentSavedEventArgs e)
         {
             Document doc = e.Document;
             if (doc == null) return;
             // Этот код выполнится после сохранения.
-            
+
             InvokersHistory.Add(doc, EDocStatsOptions.OnDocumentSaved);
             StatUsers.Update("OnDocumentSaved", EDocStatsOptions.OnDocumentSaved);
         }
@@ -336,9 +348,10 @@ namespace Reinforcement
             // Этот код выполнится после синхронизации.
             Document doc = e.Document;
             if (doc == null) return;
+            InvokersHistory.FinishSynchronization(doc);
             InvokersHistory.Add(doc, EDocStatsOptions.OnDocumentSynchronized);
             // Пытаемся получить время старта
-           
+
             if (e.Status != RevitAPIEventStatus.Succeeded)
             {
                 // Фиксируем ошибку. Деталей нет, но есть факт сбоя и документ.
@@ -391,7 +404,10 @@ namespace Reinforcement
             {
 
                 // Document ещё жив
-               RevitAPIDoc.Remove(e.Document);
+                Document doc = e.Document;
+                if (doc == null) return;
+                InvokersHistory.RemoveCentralUpdateState(doc);
+                RevitAPIDoc.Remove(doc);
 
                 // сброс состояния IUpdater (если есть метод)
                 // AnyChangeClass.ResetDocumentState();
@@ -447,7 +463,7 @@ namespace Reinforcement
             }
             catch { /* не критично */ }
 
-            
+
             string user = App_Folders.UserName;
             DateTime now = DateTime.Now;
 
@@ -482,10 +498,10 @@ namespace Reinforcement
 
             e.SetProcessingResult(FailureProcessingResult.Continue);
         }
-       
-        
+
+
     }
 
-    
+
 
 }

@@ -5,6 +5,8 @@ using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Events;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Events;
+using LiraSapr.Core;
+using RevitApprovalAudit;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -22,7 +24,6 @@ using System.Windows.Forms;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AW = Autodesk.Windows;
-using RevitApprovalAudit;
 //using Autodesk.Windows;
 
 //using System.Windows.Controls;
@@ -33,17 +34,17 @@ namespace Reinforcement
 {
     public enum EUserOtdel //все отделы для определения типа пользователя
     {
-        None=0,
-        KR=1,
-        AR=2,
-        Engineer=3, //ОВ, ВК, ЭЛ - все инженеры
+        None = 0,
+        KR = 1,
+        AR = 2,
+        Engineer = 3, //ОВ, ВК, ЭЛ - все инженеры
     }
-    
+
     public enum EPanelSelf //все конфигурации в порядке инициализации
     {
-        KR=0,
-        KR2=1,
-        AR=2,
+        KR = 0,
+        KR2 = 1,
+        AR = 2,
         OV,
         VK,
         EL,
@@ -55,7 +56,7 @@ namespace Reinforcement
     }
     public enum EPanels //все панели внутри которых кнопки, в порядке инициализации
     {
-        Конфигурация=0,
+        Конфигурация = 0,
         СПДС,
         СхематичноеАрмирование,
         ДетальноеАрмирование,
@@ -141,10 +142,10 @@ namespace Reinforcement
         public static EPanelSelf MainEPanel { get; set; } = EPanelSelf.KR;//главная панель при запуске
 
         public static EPanelSelf CurrentEPanel { get; set; } = EPanelSelf.KR;//текущая панель у пользователя
-        public static UIControlledApplication Application { get; private set; }=null;
-       
+        public static UIControlledApplication Application { get; private set; } = null;
+
         public Result OnStartup(UIControlledApplication app)
-    {
+        {
             // Апдейтер запускаем ДО основной инициализации — он только стартует
             // внешний процесс UpdaterENS.exe и сразу возвращается.
             // Лечим уже заражённую папку плагина до того, как Revit попытается
@@ -186,7 +187,7 @@ namespace Reinforcement
             try
             {
                 // ... твоя инициализация  - Запуск самого плагина...
-                result= Startup(app);
+                result = Startup(app);
             }
             catch (Exception ex)
             {
@@ -215,7 +216,7 @@ namespace Reinforcement
                 try { AppErrors.LogError(ex); } catch { }
             }
 
-           //Запись текущей версии
+            //Запись текущей версии
             try { App_History.WriteOurVersion(); }
             catch (Exception ex)
             {
@@ -232,11 +233,11 @@ namespace Reinforcement
         /// </summary>
         private static void TryStartUpdate(UIControlledApplication app)
         {
-           
+
             //2. Запускаем сам апдейтер
             try
             {
-                
+
                 UpdaterPlagina.StartUpdateENS();
             }
             catch (Exception ex)
@@ -260,23 +261,23 @@ namespace Reinforcement
                 string logPath = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "RevitAddinsLogs", nameFile);
-            Directory.CreateDirectory(Path.GetDirectoryName(logPath));
-            File.AppendAllText(logPath,
-                $"\n=== {DateTime.Now} update-start failed ===\n{ex}\n");
+                Directory.CreateDirectory(Path.GetDirectoryName(logPath));
+                File.AppendAllText(logPath,
+                    $"\n=== {DateTime.Now} update-start failed ===\n{ex}\n");
             }
             catch { try { AppErrors.LogError(ex); } catch { } }
         }
         public Result Startup(UIControlledApplication app)
         {
-            
+
 
             HelperSeach.ClearCache();
             //app.ControlledApplication.DocumentChanged += FamilyCacheEvents.DocumentChanged;
             //app.ControlledApplication.DocumentClosing += FamilyCacheEvents.DocumentClosing;
-            
-            
+
+
             //Create tab
-            
+
             app.CreateRibbonTab(TabName);
             // Подписываемся на событие инициализации
 
@@ -306,7 +307,7 @@ namespace Reinforcement
                         case EPanels.ДетальноеАрмирование:
                             App_Panel_1_4_KR_DetailReinf.KR_DetailReinf(panel, TabName);
                             break;
-                       
+
                         case EPanels.Оформление:
                             App_Panel_1_5_KR_Drawing.KR_Drawing(panel, TabName);
                             break;
@@ -378,19 +379,19 @@ namespace Reinforcement
 
             //определяем пользователя
             string usName = Environment.UserName.ToLower();
-            if(usName.StartsWith("k"))
+            if (usName.StartsWith("k"))
             {
                 EUserOtdel = EUserOtdel.KR;
             }
-            else if(usName.StartsWith("a"))
+            else if (usName.StartsWith("a"))
             {
                 EUserOtdel = EUserOtdel.AR;
             }
-            else if(usName.StartsWith("i"))
+            else if (usName.StartsWith("i"))
             {
                 EUserOtdel = EUserOtdel.Engineer;
             }
-            
+
 
 
             //создаем начальную панель
@@ -402,18 +403,18 @@ namespace Reinforcement
 
             //произошел запуск
 
-            AppActive=true;
+            AppActive = true;
             return Result.Succeeded;
         }
 
-        public static bool ExistPodpiskaOnChanged=false;// активна ли подписка
+        public static bool ExistPodpiskaOnChanged = false;// активна ли подписка
 
         private ApprovalAudit ApprovalAudit;
         public void Podpiska(UIControlledApplication app)
         {
             try
             {
-                ApprovalAudit =new ApprovalAudit(app);
+                ApprovalAudit = new ApprovalAudit(app);
             }
             catch (Exception ex)
             {
@@ -425,7 +426,7 @@ namespace Reinforcement
                 RegisterAutoFillUpdater.addInId = app.ActiveAddInId;
                 RegisterAutoFillUpdater.Register();
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
                 ErrorException(ex, "PodpiskaRegister");
                 AppErrors.LogError(ex);
@@ -444,10 +445,10 @@ namespace Reinforcement
             try
             {
                 // подписка на все изменения элементов, возможно ненужна
-               // PodpiskaAll(app);// подписка на все
-                                 // AutoFillNoteUpdater.RegisterUpdater();
+                // PodpiskaAll(app);// подписка на все
+                // AutoFillNoteUpdater.RegisterUpdater();
 
-               
+
 
                 //любое изменение внутри документа
                 app.ControlledApplication.DocumentChanged += OnDocumentChanged;
@@ -464,6 +465,8 @@ namespace Reinforcement
 
                 controlledApp.DocumentSaved += OnDocumentSaved;
                 controlledApp.DocumentSynchronizedWithCentral += OnDocumentSynchronized;//конец синхронизации
+                controlledApp.DocumentReloadingLatest += OnDocumentReloadingLatest;
+                controlledApp.DocumentReloadedLatest += OnDocumentReloadedLatest;
 
                 // === ЧИСТКА КЭША: используем DocumentClosing, а не DocumentClosed ===
                 controlledApp.DocumentClosing += OnDocumentClosing;
@@ -473,7 +476,7 @@ namespace Reinforcement
                 app.ControlledApplication.FailuresProcessing +=
                     new EventHandler<FailuresProcessingEventArgs>(OnFailuresProcessing);
 
-                
+
 
                 ExistPodpiskaOnChanged = true;
 
@@ -481,15 +484,15 @@ namespace Reinforcement
             catch (Exception ex)
             {
                 AppErrors.LogError(ex);
-                ExistPodpiskaOnChanged= false;
+                ExistPodpiskaOnChanged = false;
                 ErrorException(ex, "Podpiska");
             }
         }
-        
+
         //public static void PodpiskaAll(UIControlledApplication app)
         //{
         //    //var app = App.Application;//RevitAPI.UiApplication;
-            
+
         //    //RegisterUpdater.addInId = app.ActiveAddInId;
         //    //RegisterUpdater.Register();
 
@@ -502,7 +505,7 @@ namespace Reinforcement
 
 
 
-            
+
         //}
 
 
@@ -515,22 +518,25 @@ namespace Reinforcement
                 controlledApp.ApplicationInitialized -= OnApplicationInitialized;
                 application.ApplicationClosing -= OnRevitClosing;
 
-                
+
                 controlledApp.DocumentChanged -= FamilyCacheEvents.DocumentChanged;
                 controlledApp.DocumentClosing -= FamilyCacheEvents.DocumentClosing;
                 HelperSeach.ClearCache();
                 InvokersHistory.Clear();
-                
+
                 controlledApp.DocumentSaving -= OnDocumentSaving;
                 controlledApp.DocumentSaved -= OnDocumentSaved;
                 controlledApp.DocumentSynchronizingWithCentral -= OnDocumentSynchronizing;
                 controlledApp.DocumentSynchronizedWithCentral -= OnDocumentSynchronized;
+                controlledApp.DocumentReloadingLatest -= OnDocumentReloadingLatest;
+                controlledApp.DocumentReloadedLatest -= OnDocumentReloadedLatest;
+                controlledApp.DocumentClosing -= OnDocumentClosing;
                 // Отписываемся (хорошая практика)
                 application.ControlledApplication.FailuresProcessing -= OnFailuresProcessing;
                 application.ControlledApplication.DocumentChanged -= OnDocumentChanged;
 
                 application.ViewActivated -= OnViewActivated;
-                
+
                 //Но есть и практический смысл. OnShutdown вызывается, когда Revit закрывается штатно. Это последний момент, когда ваш код ещё может что-то сделать
                 //UpdaterSubscriber.Shutdown();
             }
@@ -544,9 +550,9 @@ namespace Reinforcement
             IsShuttingDown = true;//закрылся
             return Result.Succeeded;
         }
-        
 
-        public static void ExportStat(bool closeR=false)
+
+        public static void ExportStat(bool closeR = false)
         {
             try
             {
@@ -590,10 +596,10 @@ namespace Reinforcement
         public static volatile bool IsShuttingDown = false;
         // Словарь: документ -> время начала синхронизации
         //private static readonly ConcurrentDictionary<DocumentInfo, DateTime> _syncStartTimes = new ConcurrentDictionary<DocumentInfo, DateTime>();
-        
 
 
-      
+
+
 
     }
 }

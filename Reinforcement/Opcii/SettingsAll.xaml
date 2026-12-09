@@ -57,7 +57,7 @@
 
                         <CheckBox x:Name="chkSkipDuringSync"
                                   Content="Не апдейтить во время синхронизации"
-                                  ToolTip="Пропускать обработку элементов, изменения которых пришли во время синхронизации с центральной моделью"
+                                  ToolTip="Пропускать обработку элементов во время синхронизации с центральной моделью и загрузки последних изменений"
                                   IsChecked="False"
                                   Margin="0,0,0,5"/>
 
@@ -121,7 +121,7 @@
             </TabItem>
 
             <!-- ========================== ЗАПОЛНЕНИЯ ========================== -->
-            <TabItem Header="Заполнения">
+            <TabItem Header="Заполнения" Height="22" Margin="-2,-2,-2,0" VerticalAlignment="Top">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="15,10,15,15">
                         <TextBlock Text="Что заполнять автоматически" FontWeight="Bold" FontSize="14" Margin="0,0,0,8"/>

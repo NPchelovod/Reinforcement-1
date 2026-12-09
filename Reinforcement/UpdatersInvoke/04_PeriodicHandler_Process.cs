@@ -157,27 +157,22 @@ namespace Reinforcement
             //наверно надо ограничение на количество элементов, представь у тебя 10000 будет элементов
 
 
-            //попали ли в промежуток синхронизации - вероятно изменения от внешнего пользователя!!!
-            //возможно пригодится в будущем для игнорирования
-            bool sinhronizationTime = InvokersHistory.ChangeFromSyncronization(dateTime);
-            if (sinhronizationTime && PluginSettings.SkipDuringSynchronization) return;
-
             // Вся разветвлённая логика здесь.
             // snapshot.AddedIds / GeomModificationIds / ModifiedIdsProp уже разделены.
             foreach (var addIds in snapshot.AddedIds)//тут добавленные элементы, включают изм геометрию и изм параметры
             {
                 Element element = doc.GetElement(addIds);
-                ProcessElement(dateTime, doc, addIds, element, ETypeChangeEl.AddedElements, sinhronizationTime);
+                ProcessElement(dateTime, doc, addIds, element, ETypeChangeEl.AddedElements);
             }
             foreach (var geomIds in snapshot.GeomModificationIds)//тут измененная геометрия, но не добавленные элементы
             {
                 Element element = doc.GetElement(geomIds);
-                ProcessElement(dateTime, doc, geomIds, element, ETypeChangeEl.GeomModifiedElements, sinhronizationTime);
+                ProcessElement(dateTime, doc, geomIds, element, ETypeChangeEl.GeomModifiedElements);
             }
             foreach (var propIds in snapshot.ModifiedIdsProp) // теоретически тут с измененным параметром, но не добавленные элементы
             {
                 Element element = doc.GetElement(propIds);
-                ProcessElement(dateTime, doc, propIds, element, ETypeChangeEl.ModifiedElements, sinhronizationTime);
+                ProcessElement(dateTime, doc, propIds, element, ETypeChangeEl.ModifiedElements);
             }
 
             //возможно стоит чистить elementIdsPastAdd не каждый раз иначе возможно что мы скопировали, затем чтото другое подвинули
@@ -192,7 +187,7 @@ namespace Reinforcement
         }
 
       
-        private static void ProcessElement(DateTime dateTime, Document doc, ElementId elementId, Element element, ETypeChangeEl eTypeChangeEl, bool isSinhronization)
+        private static void ProcessElement(DateTime dateTime, Document doc, ElementId elementId, Element element, ETypeChangeEl eTypeChangeEl)
         {
             if (element == null || !element.IsValidObject || !element.IsModifiable) return;
 
