@@ -13,7 +13,7 @@ namespace Reinforcement
         /// <summary>
         /// Тут пиши конкретно текущего релиза отличия версии
         /// </summary>
-        private static string CurrentVersion = "Ускорилась запись ЕС_Автор, окно настроек стало лучше, больше настроек - ширина выносок и др";
+        private static string CurrentVersion = "Добавилась цифровая подпись не только к плагину, но и к обновлятору, возможно решит проблему что у некоторых не обновляется";
 
         private static string DifferentZeor = "Отличия новой версии от вашей неизвестны";
         private static string DifferentEquelPast = "Отличия версии те же, что у прошлой, или не заполнены";

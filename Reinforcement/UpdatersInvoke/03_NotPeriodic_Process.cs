@@ -34,7 +34,6 @@ namespace Reinforcement
             finally
             {
                 IsProcessingOwnChange = false;
-                
             }
             return true;
         }

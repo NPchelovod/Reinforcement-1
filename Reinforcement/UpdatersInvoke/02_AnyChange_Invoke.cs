@@ -70,9 +70,15 @@ namespace Reinforcement
                 Document doc = data.GetDocument();
                 if (doc == null) { return; }
 
+                //проверка что находимся в моменте синхронизации
+                bool isCentralUpdateInProgress = InvokersHistory.IsCentralUpdateInProgress(doc);
                 bool shouldProcessChanges = !PluginSettings.SkipDuringSynchronization
-                    || !InvokersHistory.IsCentralUpdateInProgress(doc);
-                if (!shouldProcessChanges) return;
+                    || !isCentralUpdateInProgress;
+                
+                if (!shouldProcessChanges)
+                {
+                    return;
+                }
 
                 var added = data.GetAddedElementIds();
                 var modified = data.GetModifiedElementIds();
