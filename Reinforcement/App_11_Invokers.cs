@@ -421,9 +421,7 @@ namespace Reinforcement
         {
             try
             {
-                // e.DocumentId — int, единственное, что осталось от документа
-                // Например, лог: "документ с внутренним id {e.DocumentId} закрыт"
-                // Никаких обращений к Document здесь быть не может
+                SelectParentElement.CloseInvalidSessions();
             }
             catch (Exception ex)
             {

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -7,10 +7,10 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
-using Autodesk.Revit.UI.Events;
 using Microsoft.Win32;
 using static Reinforcement.SearchUtils;
 
@@ -27,7 +27,7 @@ namespace Reinforcement
             Document doc = RevitAPI.Document;
             UIApplication uiApp = commandData.Application;
 
-            Sessions.RemoveAll(s => s.Document == null || !s.Document.IsValidObject);
+            CloseInvalidSessions();
 
             ElementSearchSession session = Sessions.FirstOrDefault(s => s.Document.Equals(doc));
             if (session == null)
@@ -40,6 +40,12 @@ namespace Reinforcement
             // «Взять параметры для поиска из выделенного».
             session.OpenWindow(uiApp.MainWindowHandle, HasSelection(uiApp));
             return Result.Succeeded;
+        }
+
+        internal static void CloseInvalidSessions()
+        {
+            foreach (var closed in Sessions.Where(s => s.Document == null || !s.Document.IsValidObject).ToList())
+                closed.CloseWindow();
         }
 
         /// <summary>Есть ли в модели хотя бы один выделенный элемент.</summary>
@@ -78,70 +84,14 @@ namespace Reinforcement
             UiApp = uiApp;
         }
 
-        private bool _needsNextBatch;
-        private bool _idlingHooked;
-
-        /// <summary>
-        /// Поиск обработал одну порцию и просит следующую. Пробуем поднять сразу,
-        /// а Idling страхует: если Revit в этот момент занят и Raise не приняли —
-        /// повтор на ближайшем Idling. Возврат управления между порциями всё равно
-        /// происходит: следующий Execute Revit вызовет уже из своего цикла сообщений,
-        /// поэтому окно успевает обработать нажатие «Отменить».
-        /// </summary>
-        public void RequestNextBatch()
+        /// <summary>Поднять следующее событие после обработки ввода в окне.</summary>
+        public void RequestNextBatch(SearchHandler handler)
         {
-            _needsNextBatch = true;
-            RaiseOnce();
-        }
-
-        private bool RaiseOnce()
-        {
-            ExternalEvent externalEvent = ExternalEvent;
-            if (externalEvent == null) return false;
-
-            try
+            Window?.Dispatcher.BeginInvoke(new Action(() =>
             {
-                ExternalEventRequest status = externalEvent.Raise();
-                return status == ExternalEventRequest.Accepted || status == ExternalEventRequest.Pending;
-            }
-            catch (Exception ex)
-            {
-                AppErrors.LogError(ex);
-                return false;
-            }
-        }
-
-        private void HookIdling()
-        {
-            if (_idlingHooked || UiApp == null) return;
-
-            try
-            {
-                UiApp.Idling += OnIdling;
-                _idlingHooked = true;
-            }
-            catch (Exception ex)
-            {
-                AppErrors.LogError(ex);
-            }
-        }
-
-        private void UnhookIdling()
-        {
-            if (!_idlingHooked || UiApp == null) return;
-
-            try { UiApp.Idling -= OnIdling; } catch { }
-            _idlingHooked = false;
-            _needsNextBatch = false;
-        }
-
-        private void OnIdling(object sender, IdlingEventArgs args)
-        {
-            // Страховка: если Raise из RequestNextBatch не приняли, досылаем здесь.
-            if (!_needsNextBatch) return;
-
-            _needsNextBatch = false;
-            RaiseOnce();
+                if (Handler != handler || !handler.IsRunning) return;
+                if (!TryRaise()) handler.CannotContinue();
+            }), DispatcherPriority.Background);
         }
 
         public void OpenWindow(IntPtr owner, bool takeParamsFromSelection = false)
@@ -156,30 +106,47 @@ namespace Reinforcement
                 return;
             }
 
-            Handler = new SearchHandler(this);
-            ExternalEvent = ExternalEvent.Create(Handler);
-            HookIdling();
+            try
+            {
+                Handler = new SearchHandler(this);
+                ExternalEvent = ExternalEvent.Create(Handler);
 
-            Window = new SearchWindow(this);
-            Window.Title += " — " + Document.Title;
-            new WindowInteropHelper(Window).Owner = owner;
-            Window.Closed += (s, e) => ReleaseWindow();
-            Window.PresetFromSelection(takeParamsFromSelection);
-            Window.Show();
+                Window = new SearchWindow(this);
+                Window.Title += " — " + Document.Title;
+                new WindowInteropHelper(Window).Owner = owner;
+                Window.Closed += (s, e) => ReleaseWindow();
+                Window.PresetFromSelection(takeParamsFromSelection);
+                Window.Show();
+            }
+            catch
+            {
+                ReleaseWindow();
+                throw;
+            }
         }
 
         private void ReleaseWindow()
         {
-            UnhookIdling();
+            var externalEvent = ExternalEvent;
             Window = null;
             ExternalEvent = null;
             Handler = null;
+            SelectParentElement.Sessions.Remove(this);
+            if (externalEvent == null) return;
+            try { externalEvent.Dispose(); }
+            catch (Exception ex) { AppErrors.LogError(ex); }
+        }
+
+        public void CloseWindow()
+        {
+            if (Window == null) ReleaseWindow();
+            else Window.Close();
         }
 
         public bool RunSearch(SearchRequest request)
         {
             if (Handler == null || Handler.HasPendingAction) return false;
-            Handler.ResetCancel();                       // ← добавить
+            Handler.ResetCancel();
             Handler.PendingRequest = request;
             if (TryRaise()) return true;
             Handler.PendingRequest = null;
@@ -367,8 +334,7 @@ namespace Reinforcement
         public ElementExportRequest PendingExport;
         public bool PendingShow;
         public bool PendingReadSelection;
-        public bool HasPendingAction => PendingRequest != null || PendingExport != null || PendingShow || PendingReadSelection;
-        // === NEW: флаг отмены. volatile — читается из другого потока ===
+        public bool HasPendingAction => IsRunning || PendingRequest != null || PendingExport != null || PendingShow || PendingReadSelection;
         private volatile bool _cancelRequested;
         public void RequestCancel() => _cancelRequested = true;
         public void ResetCancel() => _cancelRequested = false;
@@ -379,6 +345,12 @@ namespace Reinforcement
         {
             if (_session.Handler != this) return;
 
+            if (IsRunning)
+            {
+                ContinueRun();
+                return;
+            }
+
             var request = PendingRequest;
             var export = PendingExport;
             bool show = PendingShow;
@@ -387,15 +359,6 @@ namespace Reinforcement
             PendingExport = null;
             PendingShow = false;
             PendingReadSelection = false;
-
-            // Идёт порционный поиск — продолжаем его. Новые заявки на это время
-            // не берём: окно занято, его кнопки заблокированы.
-            if (_run != null)
-            {
-                if (request != null) return;
-                ContinueRun();
-                return;
-            }
 
             if (readSelection)
             {
@@ -409,15 +372,31 @@ namespace Reinforcement
             }
             if (show)
             {
-                ShowFoundElements();
+                ShowFoundElements(app.ActiveUIDocument);
                 return;
             }
             if (request == null) return;
 
+            if (!_session.Document.Equals(app.ActiveUIDocument?.Document))
+            {
+                _session.Window?.ShowStatus("Активируйте модель, для которой открыто это окно поиска.");
+                return;
+            }
+
             // «Взять только выделенное» — один быстрый шаг, порции не нужны
+            if (_cancelRequested)
+            {
+                _session.Window?.ShowStatus("Поиск отменён.");
+                return;
+            }
             if (request.FromSelectionOnly)
             {
-                ApplyResult(SearchFromSelection(_session.Document, app.ActiveUIDocument));
+                try { ApplyResult(SearchFromSelection(_session.Document, app.ActiveUIDocument)); }
+                catch (Exception ex)
+                {
+                    AppErrors.LogError(ex);
+                    _session.Window?.ShowStatus("Ошибка чтения выделения: " + ex.Message);
+                }
                 return;
             }
 
@@ -426,9 +405,7 @@ namespace Reinforcement
         }
 
         /// <summary>
-        /// Выполнить очередную порцию поиска. Если работа не закончена — попросить
-        /// следующую: её разбудит Idling, а до того момента поток Revit свободен,
-        /// поэтому окно успевает обработать нажатие «Отменить».
+        /// Выполнить очередную порцию и вернуть управление окну.
         /// </summary>
         private void ContinueRun()
         {
@@ -464,12 +441,15 @@ namespace Reinforcement
                 else
                     _session.Window?.UpdateProgress(_run.CandidateIndex, _run.Candidates.Count, false);
 
-                _session.RequestNextBatch();
+                _session.RequestNextBatch(this);
                 return;
             }
 
             FinishRun(cancelled: false);
         }
+
+        public void CannotContinue()
+            => FinishRun(cancelled: _cancelRequested, error: "Revit не принял следующую порцию поиска. Повторите поиск.");
 
         /// <summary>Закончить поиск: отмена, ошибка или готовый результат.</summary>
         private void FinishRun(bool cancelled, string error = null)
@@ -481,15 +461,13 @@ namespace Reinforcement
 
             if (cancelled)
             {
-                // Ранее найденное не трогаем: пусть человек сам решает, что делать дальше.
-                _session.Window?.UpdateReport("Поиск отменён пользователем.",
-                    _session.LastFoundIds.Count, true);
+                _session.Window?.ShowStatus("Поиск отменён.");
                 return;
             }
 
             if (!string.IsNullOrEmpty(error))
             {
-                _session.Window?.UpdateReport(error, 0, false);
+                _session.Window?.ShowStatus(error);
                 return;
             }
 
@@ -505,29 +483,30 @@ namespace Reinforcement
             _session.LastFoundIds.AddRange(result.Ids);
             _session.LastBuckets = result.Buckets;
 
-            if (result.Ids.Count > 0)
+            UIDocument uidoc = _session.UiApp?.ActiveUIDocument;
+            bool canSelect = _session.Document.Equals(uidoc?.Document);
+            if (canSelect && result.Ids.Count > 0)
             {
-                try { _session.UiApp?.ActiveUIDocument?.Selection.SetElementIds(result.Ids); }
-                catch { }
+                try { uidoc.Selection.SetElementIds(result.Ids); }
+                catch (Exception ex) { AppErrors.LogError(ex); }
             }
 
-            _session.Window?.UpdateReport(result.Report, result.Ids.Count, false);
+            _session.Window?.UpdateReport(result.Report, result.Ids.Count, canSelect ? null :
+                "Активируйте модель, чтобы выделить результат.");
         }
 
         /// <summary>
         /// Выделить ранее найденные элементы по Id и показать их на виде.
         /// Если элементы уже удалены — они тихо выпадают из списка.
         /// </summary>
-        private void ShowFoundElements()
+        private void ShowFoundElements(UIDocument uidoc)
         {
             try
             {
                 Document doc = _session.Document;
-                UIDocument uidoc = _session.UiApp?.ActiveUIDocument;
-
-                if (doc == null || uidoc == null)
+                if (doc == null || !doc.Equals(uidoc?.Document))
                 {
-                    _session.Window?.ShowDone(0, 0, null);
+                    _session.Window?.ShowStatus("Активируйте модель, для которой открыто это окно поиска.");
                     return;
                 }
 
@@ -552,16 +531,11 @@ namespace Reinforcement
                 // 1) Если на текущем виде что-то из найденного есть — не уводим
                 //    пользователя с вида: выделяем и приближаем здесь же.
                 View activeView = uidoc.ActiveView;
-                var inView = new List<ElementId>();
-                foreach (ElementId id in ids)
-                {
-                    if (IsVisibleInView(doc, activeView, id)) inView.Add(id);
-                }
+                var inView = GetResultIdsOnView(doc, activeView, ids);
 
                 if (inView.Count > 0)
                 {
-                    try { uidoc.Selection.SetElementIds(inView); }
-                    catch (Exception ex) { AppErrors.LogError(ex); }
+                    uidoc.Selection.SetElementIds(inView);
 
                     try { uidoc.ShowElements(inView); }
                     catch (Exception ex) { AppErrors.LogError(ex); }
@@ -583,45 +557,22 @@ namespace Reinforcement
                 }
 
                 View newView = uidoc.ActiveView;
-                var inNewView = new List<ElementId>();
-                foreach (ElementId id in ids)
-                {
-                    if (IsVisibleInView(doc, newView, id)) inNewView.Add(id);
-                }
-
-                var toSelect = inNewView.Count > 0 ? inNewView : ids;
-                try { uidoc.Selection.SetElementIds(toSelect); }
-                catch (Exception ex) { AppErrors.LogError(ex); }
-
-                _session.Window?.ShowDone(toSelect.Count, ids.Count, newView?.Name);
+                var inNewView = GetResultIdsOnView(doc, newView, ids);
+                if (inNewView.Count > 0) uidoc.Selection.SetElementIds(inNewView);
+                _session.Window?.ShowDone(inNewView.Count, ids.Count, newView?.Name);
             }
             catch (Exception ex)
             {
                 AppErrors.LogError(ex);
-                _session.Window?.ShowDone(0, 0, null);
+                _session.Window?.ShowStatus("Не удалось показать найденные элементы.");
             }
         }
 
-        /// <summary>Есть ли элемент на этом виде (по владельцу вида или по видимости).</summary>
-        private static bool IsVisibleInView(Document doc, View view, ElementId id)
+        private static ICollection<ElementId> GetResultIdsOnView(Document doc, View view, ICollection<ElementId> ids)
         {
-            if (view == null) return true;
-
-            Element el = doc.GetElement(id);
-            if (el == null) return false;
-
-            try
-            {
-                if (el.OwnerViewId == view.Id) return true;
-                if (el.OwnerViewId != ElementId.InvalidElementId) return false;
-
-                // элемент без владельца вида (например, модель) — показываем, если не скрыт
-                return !el.IsHidden(view);
-            }
-            catch
-            {
-                return true;
-            }
+            if (view == null) return Array.Empty<ElementId>();
+            using (var collector = CollectOnView(doc, view.Id))
+                return collector.WherePasses(new ElementIdSetFilter(ids)).ToElementIds();
         }
 
         /// <summary>Сбор подробных данных для Excel — в контексте Revit.</summary>
@@ -635,6 +586,12 @@ namespace Reinforcement
                 // выгрузкой модель могли править — начинаем с чистого кэша.
                 ParameterCache.For(_session.Document)?.Clear();
 
+                if (request.IsCsv)
+                {
+                    _session.Window?.CsvReady(BuildCsv(_session.Document, request.Ids), request.FileName);
+                    return;
+                }
+
                 List<ExportElementOnSheetExcell> sheets =
                     ElementExcelExport.BuildSheets(_session.Document, request.Ids, request.Options);
 
@@ -643,9 +600,34 @@ namespace Reinforcement
             catch (Exception ex)
             {
                 AppErrors.LogError(ex);
-                _session.Window?.ExportFailed("Не удалось собрать данные для Excel:\r\n" + ex.Message);
+                _session.Window?.ExportFailed("Не удалось собрать данные:\r\n" + ex.Message, request.IsCsv ? "CSV" : "Excel");
             }
         }
+
+        private static string BuildCsv(Document doc, IEnumerable<ElementId> ids)
+        {
+            var csv = new StringBuilder();
+            csv.AppendLine("ElementId,UniqueId,Category,Family,Type,Mark,OwnerViewId");
+
+            foreach (ElementId id in ids)
+            {
+                Element element = doc.GetElement(id);
+                if (element == null) continue;
+
+                GetFamilyAndType(element, doc, out string family, out string type);
+                csv.Append(id.Value).Append(',')
+                    .Append(CsvCell(element.UniqueId)).Append(',')
+                    .Append(CsvCell(GetCategoryName(element))).Append(',')
+                    .Append(CsvCell(family)).Append(',')
+                    .Append(CsvCell(type)).Append(',')
+                    .Append(CsvCell(GetMark(doc, element))).Append(',')
+                    .Append(element.OwnerViewId.Value).AppendLine();
+            }
+
+            return csv.ToString();
+        }
+
+        private static string CsvCell(string value) => "\"" + (value ?? "").Replace("\"", "\"\"") + "\"";
 
         public string GetName() => "Поиск элементов";
 
@@ -712,7 +694,6 @@ namespace Reinforcement
             public bool UseParamFilter;
             public bool UseParamFilter2;
 
-            public HashSet<ElementId> ScopeViews;
         }
 
         private SearchRun _run;
@@ -879,32 +860,31 @@ namespace Reinforcement
             }
 
             // ----- 2) Область действия -----
-            _run.ScopeViews = null;
+            HashSet<ElementId> scopeViews = null;
             string scopeLabel = "вся модель";
 
             if (req.CurrentSheetOnly)
             {
                 View active = doc.ActiveView;
-                _run.ScopeViews = GetViewsOnActiveSheet(doc, active);
-                if (_run.ScopeViews.Count == 0)
+                ViewSheet sheet = GetActiveSheet(doc, active);
+                if (sheet == null)
                 {
                     _run.FatalReport = active == null
                         ? "Нет активного вида."
                         : $"Активный вид «{active.Name}» не размещён на листе — область поиска не определена.";
                     return false;
                 }
-                scopeLabel = "лист: " + active.Name;
+                scopeViews = new HashSet<ElementId>(sheet.GetAllPlacedViews()) { sheet.Id };
+                scopeLabel = $"лист: {sheet.SheetNumber} {sheet.Name}";
             }
             else if (req.CurrentViewOnly)
             {
-                _run.ScopeViews = new HashSet<ElementId>();
-                if (doc.ActiveView != null)
-                    _run.ScopeViews.Add(doc.ActiveView.Id);
-                else
+                if (doc.ActiveView == null)
                 {
                     _run.FatalReport = "Нет активного вида.";
                     return false;
                 }
+                scopeViews = new HashSet<ElementId> { doc.ActiveView.Id };
                 scopeLabel = "вид: " + doc.ActiveView.Name;
             }
 
@@ -951,31 +931,24 @@ namespace Reinforcement
             // уровней, сеток и опорных плоскостей. Если категория известна
             // (параметры взяты из выделения) — сразу ограничиваем ею сборщик,
             // это отсекает почти всё лишнее на стороне Revit.
-            FilteredElementCollector collector = new FilteredElementCollector(doc);
-
-            if (req.Category != BuiltInCategory.INVALID)
-                collector = collector.OfCategory(req.Category);
-
-            collector = collector.WhereElementIsNotElementType();
-
-            var candidates = new List<ElementId>();
-            int eCounter = 0;
-
-            foreach (Element el in collector)
+            var seen = scopeViews == null ? null : new HashSet<ElementId>();
+            IEnumerable<ElementId> views = scopeViews ?? (IEnumerable<ElementId>)new ElementId[] { null };
+            foreach (ElementId viewId in views)
             {
-                if ((eCounter++ & 0x3F) == 0 && _cancelRequested)
-                    throw new OperationCanceledException();
+                using (var collector = viewId == null ? new FilteredElementCollector(doc) : CollectOnView(doc, viewId))
+                {
+                    if (req.Category != BuiltInCategory.INVALID) collector.OfCategory(req.Category);
+                    collector.WhereElementIsNotElementType();
 
-                if (targetSymbolIds != null && !targetSymbolIds.Contains(el.GetTypeId()))
-                    continue;
-
-                if (!IsSearchableElement(el))
-                    continue;
-
-                candidates.Add(el.Id);
+                    foreach (Element el in collector)
+                    {
+                        if (_cancelRequested) throw new OperationCanceledException();
+                        if (targetSymbolIds != null && !targetSymbolIds.Contains(el.GetTypeId())) continue;
+                        if (!IsSearchableElement(el)) continue;
+                        if (seen == null || seen.Add(el.Id)) _run.Candidates.Add(el.Id);
+                    }
+                }
             }
-
-            _run.Candidates = candidates;
 
             // ----- 5) Шапка отчёта -----
             string header = $"Область: {scopeLabel}";
@@ -1031,8 +1004,6 @@ namespace Reinforcement
                 Element el = doc.GetElement(run.Candidates[run.CandidateIndex]);
                 if (el == null) continue;
 
-                // сначала дешёвые условия по параметрам, проверку видимости на виде —
-                // в конце: она самая дорогая
                 if (!MatchesNamedFilters(doc, el, run.Request, run.SectionFilter, run.ElementMarkFilter,
                         run.MarkFilter, run.ConstructionMarkFilter, run.LastAuthorFilter,
                         run.AdskNoteFilter, run.CommentsFilter))
@@ -1051,9 +1022,6 @@ namespace Reinforcement
                     if (actual == null) continue;
                     if (actual.IndexOf(run.ParamValue2, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 }
-
-                if (run.ScopeViews != null && !IsInScope(doc, el, run.ScopeViews))
-                    continue;
 
                 run.Matched.Add(el.Id);
             }
@@ -1192,6 +1160,7 @@ namespace Reinforcement
                 }
 
                 var selected = uidoc.Selection.GetElementIds();
+                ParameterCache.For(doc)?.Clear();
                 foreach (ElementId id in selected)
                 {
                     Element el = doc.GetElement(id);
@@ -1247,54 +1216,24 @@ namespace Reinforcement
             }
         }
 
-        private static bool IsInScope(Document doc, Element el, HashSet<ElementId> scopeViews)
+        private static FilteredElementCollector CollectOnView(Document doc, ElementId viewId)
         {
-            if (scopeViews.Contains(el.OwnerViewId)) return true;
-
-            if (el.OwnerViewId == ElementId.InvalidElementId)
-            {
-                foreach (var vid in scopeViews)
-                {
-                    if (!(doc.GetElement(vid) is View v)) continue;
-                    if (v.IsTemplate) continue;
-                    try
-                    {
-                        if (!el.IsHidden(v)) return true;
-                    }
-                    catch { }
-                }
-            }
-            return false;
+            return FilteredElementCollector.IsViewValidForElementIteration(doc, viewId)
+                ? new FilteredElementCollector(doc, viewId)
+                : new FilteredElementCollector(doc).WherePasses(new ElementOwnerViewFilter(viewId));
         }
 
-        private static HashSet<ElementId> GetViewsOnActiveSheet(Document doc, View activeView)
+        private static ViewSheet GetActiveSheet(Document doc, View activeView)
         {
-            var result = new HashSet<ElementId>();
-            ViewSheet sheet = activeView as ViewSheet;
+            if (activeView is ViewSheet sheet) return sheet;
+            if (activeView == null) return null;
 
-            if (sheet == null && activeView != null)
+            using (var collector = new FilteredElementCollector(doc))
             {
-                foreach (Viewport vp in new FilteredElementCollector(doc)
-                             .OfClass(typeof(Viewport)).Cast<Viewport>())
-                {
-                    if (vp.ViewId == activeView.Id)
-                    {
-                        sheet = doc.GetElement(vp.SheetId) as ViewSheet;
-                        break;
-                    }
-                }
+                Viewport viewport = collector.OfClass(typeof(Viewport)).Cast<Viewport>()
+                    .FirstOrDefault(item => item.ViewId == activeView.Id);
+                return viewport == null ? null : doc.GetElement(viewport.SheetId) as ViewSheet;
             }
-
-            if (sheet == null) return result;
-
-            result.Add(sheet.Id);
-            foreach (Viewport vp in new FilteredElementCollector(doc)
-                         .OfClass(typeof(Viewport)).Cast<Viewport>())
-            {
-                if (vp.SheetId == sheet.Id)
-                    result.Add(vp.ViewId);
-            }
-            return result;
         }
 
         // ---------------------------------------------------------------
@@ -1803,9 +1742,7 @@ namespace Reinforcement
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (!_busy) return;
-
-                if (_btnCancel != null) _btnCancel.IsEnabled = true;
+                if (!_busy || _btnCancel?.IsEnabled != true) return;
 
                 _txtStatus.Text = grouping
                     ? $"Группирую найденное… {processed} из {total}"
@@ -1815,17 +1752,26 @@ namespace Reinforcement
             }));
         }
 
-        public void UpdateReport(string report, int count, bool cancelled = false)
+        public void UpdateReport(string report, int count, string hint = null)
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (_btnCancel != null) _btnCancel.IsEnabled = false;
                 _txtReport.Text = report ?? "";
-                _txtStatus.Text = cancelled
-                    ? "Поиск отменён."
+                _txtStatus.Text = count == 0 && !string.IsNullOrWhiteSpace(report)
+                    ? report.Split('\n')[0].TrimEnd('\r')
                     : $"Найдено: {count}";
+                if (!string.IsNullOrEmpty(hint)) _txtStatus.Text += $". {hint}";
 
                 SetBusy(false);
+            }));
+        }
+
+        public void ShowStatus(string status)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                SetBusy(false);
+                _txtStatus.Text = status;
             }));
         }
 
@@ -1925,7 +1871,7 @@ namespace Reinforcement
             _btnShow.IsEnabled = !busy && hasResults;
             _btnExcel.IsEnabled = !busy && hasResults;
             _btnCsv.IsEnabled = !busy && hasResults;
-            if (_btnCancel != null) _btnCancel.IsEnabled = false;   // ← добавить
+            if (_btnCancel != null) _btnCancel.IsEnabled = false;
         }
 
         // ---------------------------------------------------------------
@@ -2057,11 +2003,10 @@ namespace Reinforcement
         private void StartSearch(SearchRequest request)
         {
             SetBusy(true);
-            _btnCancel.IsEnabled = true;                 // ← добавить
-            _txtStatus.Text = "Ищу элементы… (можно отменить)"; // ← поменять текст
+            _btnCancel.IsEnabled = true;
+            _txtStatus.Text = "Ищу элементы… (можно отменить)";
             if (_session.RunSearch(request)) return;
 
-            _btnCancel.IsEnabled = false;                // ← на случай неудачи Raise
             SetBusy(false);
             _txtStatus.Text = "Revit занят. Повторите поиск.";
         }
@@ -2177,13 +2122,13 @@ namespace Reinforcement
             }));
         }
 
-        public void ExportFailed(string message)
+        public void ExportFailed(string message, string format)
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 SetBusy(false);
                 _txtStatus.Text = "Ошибка сбора данных.";
-                MessageBox.Show(message, "Выгрузка в Excel",
+                MessageBox.Show(message, "Выгрузка в " + format,
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }));
         }
@@ -2191,8 +2136,9 @@ namespace Reinforcement
         // ---------------------------------------------------------------
         private void BtnCsv_Click(object sender, RoutedEventArgs e)
         {
-            var ids = _session.LastFoundIds;
-            if (ids == null || ids.Count == 0)
+            if (_busy) return;
+            var ids = _session.LastFoundIds.ToList();
+            if (ids.Count == 0)
             {
                 MessageBox.Show("Нет найденных элементов.", "Экспорт CSV",
                     MessageBoxButton.OK, MessageBoxImage.Information);
@@ -2205,44 +2151,34 @@ namespace Reinforcement
                 FileName = "elements_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv",
                 Title = "Сохранить список элементов"
             };
-            if (dlg.ShowDialog() != true) return;
+            if (dlg.ShowDialog(this) != true) return;
 
-            try
-            {
-                var sb = new StringBuilder();
-                sb.AppendLine("ElementId,UniqueId,Category,Family,Type,Mark,OwnerViewId");
+            SetBusy(true);
+            _txtStatus.Text = "Собираю данные для CSV…";
+            if (_session.RunExport(new ElementExportRequest { Ids = ids, FileName = dlg.FileName, IsCsv = true })) return;
 
-                Document doc = _session.Document;
-                foreach (ElementId id in ids)
-                {
-                    Element el = doc.GetElement(id);
-                    if (el == null) continue;
-
-                    GetFamilyAndType(el, doc, out string fam, out string typ);
-
-                    sb.Append(id.Value).Append(',')
-                      .Append(Csv(el.UniqueId)).Append(',')
-                      .Append(Csv(GetCategoryName(el))).Append(',')
-                      .Append(Csv(fam)).Append(',')
-                      .Append(Csv(typ)).Append(',')
-                      .Append(Csv(GetMark(doc, el))).Append(',')
-                      .Append(el.OwnerViewId.Value)
-                      .AppendLine();
-                }
-
-                File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
-                MessageBox.Show("Сохранено: " + dlg.FileName, "Экспорт CSV",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Ошибка записи: " + ex.Message, "Экспорт CSV",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            SetBusy(false);
+            _txtStatus.Text = "Revit занят. Повторите выгрузку CSV.";
         }
 
-        private static string Csv(string s)
-            => "\"" + (s ?? "").Replace("\"", "\"\"") + "\"";
+        public void CsvReady(string csv, string filePath)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                SetBusy(false);
+                try
+                {
+                    File.WriteAllText(filePath, csv, new UTF8Encoding(true));
+                    _txtStatus.Text = "Сохранено: " + filePath;
+                }
+                catch (Exception ex)
+                {
+                    _txtStatus.Text = "Ошибка записи CSV.";
+                    MessageBox.Show("Ошибка записи: " + ex.Message, "Экспорт CSV",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }));
+        }
     }
 
     // ===================================================================
@@ -2351,6 +2287,7 @@ namespace Reinforcement
         public List<ElementId> Ids = new List<ElementId>();
         public ElementExportOptions Options;
         public string FileName;
+        public bool IsCsv;
     }
 
     /// <summary>Строка выгрузки: набор ячеек «имя столбца → значение».</summary>
@@ -2962,40 +2899,7 @@ namespace Reinforcement
 
         /// <summary>Значение параметра как строка; null — параметра нет или он пуст.</summary>
         public static string ReadParameterOrNull(Parameter p)
-        {
-            if (p == null || !p.HasValue) return null;
-
-            try
-            {
-                StorageType storage = p.StorageType;
-                if (storage == StorageType.String)
-                {
-                    string text = SafeTrim(p.AsString());
-                    return text.Length == 0 ? null : text;
-                }
-
-                if (storage == StorageType.Integer || storage == StorageType.Double)
-                {
-                    string formatted = SafeTrim(p.AsValueString());
-                    if (formatted.Length > 0) return formatted;
-                }
-
-                switch (storage)
-                {
-                    case StorageType.Integer:
-                        return p.AsInteger().ToString(CultureInfo.InvariantCulture);
-                    case StorageType.Double:
-                        return p.AsDouble().ToString(CultureInfo.InvariantCulture);
-                    case StorageType.ElementId:
-                        ElementId id = p.AsElementId();
-                        return id == null || id == ElementId.InvalidElementId
-                            ? null
-                            : id.Value.ToString(CultureInfo.InvariantCulture);
-                }
-            }
-            catch { }
-            return null;
-        }
+            => ParameterCache.ReadValueOrNull(p);
 
         /// <summary>
         /// Параметр по GUID из ФОП или по имени на экземпляре и типе.
@@ -3074,11 +2978,11 @@ namespace Reinforcement
             typeName = null;
             if (el == null) { familyName = null; return; }
 
-            Element typeEl = GetCachedTypeElement(el, doc);
-            if (typeEl is FamilySymbol sym)
+            Element typeEl = el as ElementType ?? GetCachedTypeElement(el, doc);
+            if (typeEl is ElementType elementType)
             {
-                familyName = SafeTrim(sym.FamilyName);
-                typeName = SafeTrim(sym.Name);
+                familyName = SafeTrim(elementType.FamilyName);
+                typeName = SafeTrim(elementType.Name);
                 return;
             }
 

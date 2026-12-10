@@ -32,22 +32,68 @@ namespace Reinforcement
 
         public static string TargetPluginDir;// текущая папка плагина)
 
-        public static string UpdaterSourceDir = @"Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\UpdaterENS";
-        public static string UpdaterSourceDirAvtor = @"Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\UpdaterENS_Admin";
+        internal const string CorporateUpdateRoot = @"Y:\Revit\_ЕС BIM_Плагин\0_Разработчику";
+        internal static string AlternativeUpdateRoot { get; private set; } = string.Empty;
+        public static string UpdateRoot { get; private set; } = CorporateUpdateRoot;
+        public static string UpdaterSourceDir => Path.Combine(UpdateRoot, "UpdaterENS");
+        public static string UpdaterSourceDirAvtor => Path.Combine(UpdateRoot, "UpdaterENS_Admin");
 
-        public static string SourcePluginDir = @"Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\ES_BIM_Плагин";
-        public static string SourcePluginDirAvtor = @"Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\ES_BIM_Плагин_Admin";
+        public static string SourcePluginDir => GetPluginSourceDirectory(UpdateRoot, isAdmin: false);
+        public static string SourcePluginDirAvtor => GetPluginSourceDirectory(UpdateRoot, isAdmin: true);
 
-        public static string BackupDir = @"Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\RezervCopy";
+        public static string BackupDir => Path.Combine(UpdateRoot, "RezervCopy");
         public static string LogUpdaterFile;
         public static string UpdaterNameProcess = "UpdaterENS";
 
-        //Для статистики
-        public static string FolderMain = @"Y:\Revit\_ЕС BIM_Плагин\0_Разработчику";
+        private static string GetAlternativeUpdateRoot()
+        {
+            string savedRoot = PluginSettings.AlternativeUpdateRoot;
+            if (!string.IsNullOrEmpty(savedRoot)) return savedRoot;
 
-        public static string FolderStatistics = Path.Combine(FolderMain, "_statistics");
+            string configured = Environment.GetEnvironmentVariable("ENS_UPDATE_ROOT");
+            return PluginSettings.TryNormalizeFolderPath(configured, out string envRoot) ? envRoot : string.Empty;
+        }
+
+        internal static string ResolveUpdateRoot(string corporateRoot, string alternativeRoot, bool isAuthor)
+        {
+            if (string.IsNullOrEmpty(alternativeRoot) ||
+                GetPluginDllTimeUtc(GetPluginSourceDirectory(corporateRoot, isAdmin: false)) != DateTime.MinValue ||
+                (isAuthor && GetPluginDllTimeUtc(GetPluginSourceDirectory(corporateRoot, isAdmin: true)) != DateTime.MinValue))
+                return corporateRoot;
+
+            return alternativeRoot;
+        }
+
+        internal static string GetPluginSourceDirectory(string root, bool isAdmin)
+            => string.IsNullOrEmpty(root) ? string.Empty : Path.Combine(root, isAdmin ? "ES_BIM_Плагин_Admin" : "ES_BIM_Плагин");
+
+        internal static DateTime GetPluginDllTimeUtc(string directory)
+        {
+            if (string.IsNullOrEmpty(directory)) return DateTime.MinValue;
+
+            var file = new FileInfo(Path.Combine(directory, "Reinforcement.dll"));
+            return file.Exists ? file.LastWriteTimeUtc : DateTime.MinValue;
+        }
+
+        // Общая рабочая папка и её подкаталоги.
+        internal const string DefaultMainFolder = CorporateUpdateRoot;
+        public static string FolderMain { get; private set; } = DefaultMainFolder;
+
+        public static string FolderStatistics => Path.Combine(FolderMain, "_statistics");
         public static string FolderTemp = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         public static string FolderStatisticsTemp = Path.Combine(FolderTemp, "_statistics");
+
+        internal static (string Folder, bool Available) ResolveMainFolder(string primary, string alternative)
+        {
+            if (Directory.Exists(primary)) return (primary, true);
+
+            if (!string.IsNullOrEmpty(alternative) &&
+                !string.Equals(primary.TrimEnd('\\', '/'), alternative.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase) &&
+                Directory.Exists(alternative))
+                return (alternative, true);
+
+            return (primary, false);
+        }
 
 
         //статистика удаленных элеметов
@@ -96,7 +142,19 @@ namespace Reinforcement
             if(isInitialize) { return; }
             InitialTimeCurrentSessia = DateTime.Now;
 
-            // 1. Дата плагина (может упасть на EnumerateFiles)
+            // PluginSettings читает файл через FolderTemp. Выбираем папку после статической
+            // инициализации, до запуска обновлятора и служб, которые сохраняют данные.
+            var mainFolder = ResolveMainFolder(DefaultMainFolder, PluginSettings.AlternativeMainFolder);
+            FolderMain = mainFolder.Folder;
+            IsTempFolders = !mainFolder.Available;
+            if (mainFolder.Available && !string.Equals(FolderMain, DefaultMainFolder, StringComparison.OrdinalIgnoreCase))
+            {
+                try { Directory.CreateDirectory(FolderStatistics); }
+                catch (IOException ex) { AppErrors.LogError(ex); }
+                catch (UnauthorizedAccessException ex) { AppErrors.LogError(ex); }
+            }
+
+            // 1. Дата установленной Reinforcement.dll
             try
             {
                 if (string.IsNullOrEmpty(TargetPluginDir))
@@ -105,7 +163,8 @@ namespace Reinforcement
                     if (!string.IsNullOrEmpty(loc))
                         TargetPluginDir = Path.GetDirectoryName(loc);
                 }
-                DatePluginDll = GetLatestFileTime(TargetPluginDir);
+                DateTime dllTime = GetPluginDllTimeUtc(TargetPluginDir);
+                DatePluginDll = dllTime == DateTime.MinValue ? dllTime : dllTime.ToLocalTime();
             }
             catch (Exception ex)
             {
@@ -131,6 +190,8 @@ namespace Reinforcement
             // 2. Пути temp / updater
             try
             {
+                AlternativeUpdateRoot = GetAlternativeUpdateRoot();
+                UpdateRoot = ResolveUpdateRoot(CorporateUpdateRoot, AlternativeUpdateRoot, UserIsAvtor);
                 TempFolder = Path.GetTempPath();
                 TempUpdaterDir = Path.Combine(TempFolder, "ENS_Updater");
                 TempUpdaterExe = Path.Combine(TempUpdaterDir, "UpdaterENS.exe");
@@ -138,16 +199,6 @@ namespace Reinforcement
                     $"{Environment.UserName}_{Environment.MachineName}_log.txt");
             }
             catch (Exception ex) { AppErrors.LogError(ex); }
-
-            // 3. Проверка доступности Y:
-            try
-            {
-                if (!FastDirectoryChecker.DirectoryExistsFast(FolderMain))
-                {
-                    IsTempFolders = true;
-                }
-            }
-            catch (Exception ex) { AppErrors.LogError(ex); IsTempFolders = true; }
 
             // 4. Версия (безопасно, но пусть будет)
             try

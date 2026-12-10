@@ -9,13 +9,13 @@ namespace Reinforcement
     {
         //Кэшированный результат для доступа
         public static CheckResult NewVersionData = new CheckResult();
-        public static void GetResult(bool forceShow = false)
+        public static void GetResult(bool forceShow = false, CheckResult? checkedUpdate = null)
         {
             if (existShow) return;//уже быд
             if (!UpdaterPlagina.UpdaterIsStart) return;
             if (App.OnGroupCurrent.InGroop) return;
             
-            CheckAndNotify(forceShow);
+            CheckAndNotify(checkedUpdate, forceShow);
         }
 
         // Cooldown — не показывать диалог чаще, чем раз в 2 часа
@@ -24,14 +24,15 @@ namespace Reinforcement
 
         public struct CheckResult
         {
-            public DateTime CurrentDateLocal;
-            public DateTime NewestSourceDateLocal;
+            public DateTime CurrentDateUtc;
+            public DateTime NewestSourceDateUtc;
+            public DateTime CurrentDateLocal => CurrentDateUtc == DateTime.MinValue ? DateTime.MinValue : CurrentDateUtc.ToLocalTime();
+            public DateTime NewestSourceDateLocal => NewestSourceDateUtc == DateTime.MinValue ? DateTime.MinValue : NewestSourceDateUtc.ToLocalTime();
+            public string SourceRoot;
             public string NewestSourcePath;
             public bool FromAdminFolder;// обновление из папки админа??
             public bool HasUpdate =>
-                CurrentDateLocal != DateTime.MinValue &&
-                NewestSourceDateLocal != DateTime.MinValue &&
-                NewestSourceDateLocal > CurrentDateLocal;
+                CurrentDateUtc != DateTime.MinValue && NewestSourceDateUtc > CurrentDateUtc;
         }
 
         /// <summary>Только сравнение дат. Без UI.</summary>
@@ -40,25 +41,21 @@ namespace Reinforcement
             if (!App_Folders.isInitialize)
                 App_Folders.Initializator();
 
+            string root = App_Folders.ResolveUpdateRoot(App_Folders.CorporateUpdateRoot,
+                App_Folders.AlternativeUpdateRoot, App_Folders.UserIsAvtor);
             var r = new CheckResult
             {
-                CurrentDateLocal = App_Folders.DatePluginDll,
-                NewestSourceDateLocal = DateTime.MinValue,
+                SourceRoot = root,
+                CurrentDateUtc = App_Folders.GetPluginDllTimeUtc(App_Folders.TargetPluginDir),
                 FromAdminFolder=false,
                 NewestSourcePath = null
             };
 
-            if (r.CurrentDateLocal == DateTime.MinValue)
-            {
-                try { r.CurrentDateLocal = App_Folders.GetLatestFileTime(App_Folders.TargetPluginDir); }
-                catch (Exception ex) { AppErrors.LogError(ex); }
-            }
-
-            TryEvaluateSource(App_Folders.SourcePluginDir, ref r, false);
+            TryEvaluateSource(App_Folders.GetPluginSourceDirectory(root, isAdmin: false), ref r, false);
 
             if (App_Folders.UserIsAvtor)
             {
-                TryEvaluateSource(App_Folders.SourcePluginDirAvtor, ref r,true);
+                TryEvaluateSource(App_Folders.GetPluginSourceDirectory(root, isAdmin: true), ref r, true);
 
             }
 
@@ -71,13 +68,11 @@ namespace Reinforcement
         {
             try
             {
-                if (string.IsNullOrWhiteSpace(sourceDir)) return;
-                if (!FastDirectoryChecker.DirectoryExistsFast(sourceDir)) return;
-
-                var d = GetNewestDllExeLocal(sourceDir);
-                if (d > r.NewestSourceDateLocal)
+                DateTime d = App_Folders.GetPluginDllTimeUtc(sourceDir);
+                if (d == DateTime.MinValue) return;
+                if (d > r.NewestSourceDateUtc || (fromAdminFolder && d == r.NewestSourceDateUtc))
                 {
-                    r.NewestSourceDateLocal = d;
+                    r.NewestSourceDateUtc = d;
                     r.NewestSourcePath = sourceDir;
                     r.FromAdminFolder = fromAdminFolder;
                 }
@@ -86,31 +81,14 @@ namespace Reinforcement
         }
 
         /// <summary>
-        /// Локальное время — та же шкала, что и App_Folders.GetLatestFileTime
-        /// и App_Folders.GetDateTimeFolder. Сравнивать UTC с локальным нельзя.
-        /// </summary>
-        private static DateTime GetNewestDllExeLocal(string dir)
-        {
-            try
-            {
-                return new[] { "*.dll", "*.exe" }
-                    .SelectMany(m => Directory.EnumerateFiles(dir, m, SearchOption.AllDirectories))
-                    .Select(File.GetLastWriteTime)
-                    .DefaultIfEmpty(DateTime.MinValue)
-                    .Max();
-            }
-            catch (Exception ex) { AppErrors.LogError(ex); return DateTime.MinValue; }
-        }
-
-        /// <summary>
         /// Сравнить и при наличии обновления показать диалог.
         /// forceShow = true — показать даже если cooldown не истёк (для ручной кнопки).
         /// </summary>
-        private static bool CheckAndNotify(bool forceShow = false)
+        private static bool CheckAndNotify(CheckResult? checkedUpdate, bool forceShow)
         {
             try
             {
-                var r = CheckForUpdates();
+                var r = checkedUpdate ?? CheckForUpdates();
                 if (!r.HasUpdate) return false;
 
                 if (!forceShow && (DateTime.Now - _lastNotifiedTime) < NotifyCooldown)
@@ -136,7 +114,7 @@ namespace Reinforcement
         private static bool existShow = false;
         private static void ShowUpdateDialog(CheckResult r)
         {
-            string textNewVersion = App_History.GetUpdate(r.NewestSourceDateLocal);
+            string textNewVersion = App_History.GetUpdate(r);
             //existShow= true;
             var td = new TaskDialog("Обновление плагина");
             td.MainInstruction = "Доступно свежее обновление плагина";

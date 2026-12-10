@@ -33,8 +33,7 @@ namespace Reinforcement
     public class ElementMemory
     {
         //если нет директории - сохраняет во временную
-        public static string PrimaryPath =
-            @"Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\RezervCopy\MemoryViews";
+        public static string PrimaryPath => Path.Combine(App_Folders.FolderMain, "RezervCopy", "MemoryViews");
 
         public static string FolderName = "MemoryViews";
 

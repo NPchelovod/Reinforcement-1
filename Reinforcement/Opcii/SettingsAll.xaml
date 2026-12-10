@@ -53,7 +53,7 @@
                         <Separator Margin="0,12,0,10"/>
 
                         <!-- === рабочий набор (отдел) === -->
-                        <TextBlock Text="Мой рабочий набор (отдел)"
+                        <TextBlock Text="Мой Отдел (для конфигурации и контроля рабочих наборов)"
                                    FontWeight="Bold"
                                    FontSize="13"
                                    Margin="0,0,0,4"/>
@@ -282,10 +282,46 @@
                                        Text="Контрольный расчёт…"/>
                         </Border>
 
-                        <TextBlock x:Name="txtSettingsPath"
-                                   Foreground="DimGray"
-                                   FontSize="10"
-                                   TextWrapping="Wrap"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem x:Name="tabPaths" Header="Пути">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="15,10,15,15">
+                        <Label Content="Альтернативная папка обновления плагина"
+                               Target="{Binding ElementName=txtAlternativeUpdateRoot}"
+                               FontWeight="Bold" Padding="0" Margin="0,0,0,6"/>
+
+                        <DockPanel Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right" Content="Обзор…" Width="90"
+                                    Margin="8,0,0,0" Click="BrowseUpdateRoot_Click"/>
+                            <TextBox x:Name="txtAlternativeUpdateRoot"
+                                     Height="25" VerticalContentAlignment="Center"/>
+                        </DockPanel>
+
+                        <TextBlock Text="Сначала проверяется корпоративный источник на Y:. Если оттуда недоступна Reinforcement.dll, используется запасная папка с UpdaterENS и ES_BIM_Плагин. Новый путь применяется при следующем запуске Revit."
+                                   Foreground="DimGray" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                        <TextBlock x:Name="txtActiveUpdateRoot" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                        <Separator Margin="0,8,0,12"/>
+                        <Label Content="Запасная общая папка (FolderMain) (сбор ошибок и др.)"
+                               Target="{Binding ElementName=txtAlternativeMainFolder}"
+                               FontWeight="Bold" Padding="0" Margin="0,0,0,6"/>
+
+                        <DockPanel Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right" Content="Обзор…" Width="90"
+                                    Margin="8,0,0,0" Click="BrowseMainFolder_Click"/>
+                            <TextBox x:Name="txtAlternativeMainFolder"
+                                     Height="25" VerticalContentAlignment="Center"/>
+                        </DockPanel>
+
+                        <TextBlock Text="Эта папка проверяется при запуске, если корпоративная папка на Y: недоступна. Пустое поле возвращает значение по умолчанию."
+                                   Foreground="DimGray" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                        <TextBlock x:Name="txtActiveMainFolder" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <TextBlock x:Name="txtSettingsPath" Foreground="DimGray"
+                                   FontSize="10" TextWrapping="Wrap"/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
@@ -304,7 +340,7 @@
                        FontSize="11"
                        VerticalAlignment="Center"
                        TextWrapping="Wrap"
-                       Text="Настройки сохраняются в файл и применяются сразу."/>
+                       Text="Чтобы записать изменения, нажмите «Сохранить»."/>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button Content="Сохранить" Width="110" Height="26" Margin="0,0,8,0"

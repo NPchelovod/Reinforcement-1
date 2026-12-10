@@ -1,6 +1,5 @@
 ﻿using Autodesk.Revit.UI;
 using System.Drawing;
-using System.Reflection;
 using System.Windows.Media;
 
 namespace Reinforcement
@@ -19,7 +18,7 @@ namespace Reinforcement
             var data = new PulldownButtonData(name, name);
             FillPullDown(ribbonPanel, data);
         }
-        private static readonly string assemblyPath = Assembly.GetExecutingAssembly().Location;
+
         //private static RibbonPanel targetPanel;
         private static void FillPullDown(RibbonPanel ribbonPanel, PulldownButtonData data)
         {
@@ -27,9 +26,8 @@ namespace Reinforcement
             Image OV1 = Properties.Resources.file_excel_icon;
             Image OV2 = Properties.Resources.Properties;
 
-            App_Helper_Button.AddButtonToPullDownButton(item, "КубикАр", assemblyPath, "Reinforcement.CreateCubesAtIntersections",
-           "Кубик из ВШ... \n" + "кубики по перекрытиям", OV1);
-
+            App_Helper_Button.AddMenuButton(item, "КубикАр", "Reinforcement.CreateCubesAtIntersections",
+                "Создаёт кубики заданий в местах пересечения вентшахт с перекрытиями.", OV1, text: "Кубики по вентшахтам");
 
             // Устанавливаем иконку для самой PulldownButton
             ImageSource imageSource = App_Helper_Button.Convert(OV1);

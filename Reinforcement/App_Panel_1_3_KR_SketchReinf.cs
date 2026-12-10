@@ -1,7 +1,5 @@
 ﻿using Autodesk.Revit.UI;
 
-using System.Collections.Generic;
-
 using System.Linq;
 
 namespace Reinforcement
@@ -20,12 +18,11 @@ namespace Reinforcement
                    panelSketchReinf);
 
             RibbonItemData distrPRebar = App_Helper_Button.CreateButtonData("Распределение П и Г-стержней", "Распределение П и Г-стержней", "Reinforcement.PRebarDistribCommand", Properties.Resources.PRebarDistrib,
-                     "Размещение распределения П и Г-стержней", $"Имя семейства должно быть {PRebarDistribCommand.list_Name.FirstOrDefault()}", panelSketchReinf);
+                     "Размещение распределения П и Г-стержней", $"Имя семейства должно быть {PRebarDistribCommand.list_Name.FirstOrDefault()}");
             RibbonItemData distrHomut = App_Helper_Button.CreateButtonData("Распределение хомутов", "Распределение хомутов", "Reinforcement.HomutDistribCommand", Properties.Resources.HomutDistrib,
-               "Размещение распределения хомутов", $"Имя семейства должно быть {HomutDistribCommand.list_Name.FirstOrDefault()}", panelSketchReinf);
+               "Размещение распределения хомутов", $"Имя семейства должно быть {HomutDistribCommand.list_Name.FirstOrDefault()}");
 
-            IList<RibbonItem> stackedDistrRebars =
-                App_Helper_Button.CreateStackedItems(panelSketchReinf, distrPRebar, distrHomut, "Распределение П и Г-стержней", "Распределение хомутов", tabName);
+            App_Helper_Button.CreateStackedItems(panelSketchReinf, distrPRebar, distrHomut, "Распределение П и Г-стержней", "Распределение хомутов", tabName);
 
         }
     }

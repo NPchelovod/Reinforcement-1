@@ -1,5 +1,4 @@
-﻿
-using Autodesk.Revit.UI;
+﻿using Autodesk.Revit.UI;
 
 using System.Collections.Generic;
 
@@ -14,9 +13,9 @@ namespace Reinforcement
             //4. PanelDrawing
             //Create buttons for changing colors of elements on the active view
             RibbonItemData reinfColors = App_Helper_Button.CreateButtonData("Цвета арматуры", "Цвета арматуры", "Reinforcement.ReinforcementColors", Properties.Resources.ES_RColors,
-               "Применение фильтров для цвета арматуры", "Команда не срабатывает при уже назначенных цветовых фильтров на вид", panelDrawing);
+               "Применение фильтров для цвета арматуры", "Команда не срабатывает при уже назначенных цветовых фильтров на вид");
             RibbonItemData openColors = App_Helper_Button.CreateButtonData("Цвета отверстий", "Цвета отверстий", "Reinforcement.OpeningsColors", Properties.Resources.ES_OpColors,
-               "Применение фильтров для цвета отверстий", "Команда не срабатывает при уже назначенных цветовых фильтров на вид", panelDrawing);
+               "Применение фильтров для цвета отверстий", "Команда не срабатывает при уже назначенных цветовых фильтров на вид");
             IList<RibbonItem> stackedItems = panelDrawing.AddStackedItems(openColors, reinfColors);
 
             var btnReinfColors = App_Helper_Button.GetButton(tabName, panelDrawing.Name, "Цвета арматуры");

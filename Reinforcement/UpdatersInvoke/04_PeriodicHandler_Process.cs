@@ -67,14 +67,6 @@ namespace Reinforcement
             //прежде записи для автора нужно записать дату
             _nowDate = dateTime.ToString("dd.MM.yy.HH");
 
-            //проверка рабочего набора: если появились новые элементы и это чужой файл,
-            //работать в нём можно только в наборе своего отдела. Окна показывает Idling —
-            //здесь мы внутри транзакции, показывать UI отсюда нельзя.
-            if (snapshot.AddedIds != null && snapshot.AddedIds.Count > 0)
-            {
-                WorkNabor_Control.ControlWorkNabor(doc);
-            }
-
             //захват в рабочие наборы - отключен
             ProcessNabor(dateTime, snapshot, doc);
             //наверно надо ограничение на количество элементов, представь у тебя 10000 будет элементов

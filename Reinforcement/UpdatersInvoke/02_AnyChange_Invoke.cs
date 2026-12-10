@@ -56,10 +56,6 @@ namespace Reinforcement
 
             }// ⬅️ рвёт рекурсию мы итак в нашем изменении
             DateTime now = DateTime.Now;
-            if ((now-DateLastExecute).TotalMilliseconds< TimeOutMilliseconds)
-            {
-                return;
-            }
             //наверно надо еще и задержку по времени добавить в 0.1 - 0.2 секунды чтобы после нашего вмешательства не срабатывало повторно
 
             try
@@ -82,6 +78,13 @@ namespace Reinforcement
                 }
 
                 var added = data.GetAddedElementIds();
+                // Контроль создания работает и в пределах паузы между автозаполнениями.
+                if (!IsCentralUpdateInProgress && added.Count > 0)
+                    WorkNabor_Control.ControlWorkNabor(doc, added);
+
+                if ((now - DateLastExecute).TotalMilliseconds < TimeOutMilliseconds)
+                    return;
+
                 var modified = data.GetModifiedElementIds();
                 var deleted = data.GetDeletedElementIds();
                 if (added.Count == 0 && modified.Count == 0 && deleted.Count == 0) { return; }

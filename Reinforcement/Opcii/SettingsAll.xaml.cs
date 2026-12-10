@@ -15,7 +15,8 @@ namespace Reinforcement
     ///  • «Общие» — версия, обновление, рабочий набор (отдел), служебные
     ///    переключатели, текстовые данные;
     ///  • «Заполнения» — что заполнять автоматически (автор, согласование кубиков,
-    ///    ширина полки выноски) и параметры расчёта ширины полки.
+    ///    ширина полки выноски) и параметры расчёта ширины полки;
+    ///  • «Пути» — запасной источник обновления и общая рабочая папка.
     ///
     /// Настройки вкладки «Заполнения» и выбранный рабочий набор сохраняются в файл
     /// (см. <see cref="PluginSettings"/>) и живут между запусками Revit.
@@ -34,7 +35,7 @@ namespace Reinforcement
 
         public static string GetStringFromDate(DateTime date)
         {
-            return $"{date.ToLocalTime():d MMM yyyy, HH:mm}";
+            return date == DateTime.MinValue ? "дата неизвестна" : $"{date.ToLocalTime():d MMM yyyy, HH:mm}";
         }
 
         private void SettingsWindow_Loaded(object sender, RoutedEventArgs e)
@@ -45,8 +46,6 @@ namespace Reinforcement
             // ===== Общие =====
             chk_GroupPass.IsChecked = !AnyChangeClass.CorrectGroop;
 
-            var buildDate = App_Folders.DatePluginDll.ToLocalTime(); //локальное время
-            var version = App_Folders.VersionString;
             string status = !App_Folders.UserIsAvtor ? "Рядовой" : "Командир";
             txtPluginVersion.Text = GetDatePluginText + $", Пользователь: {status}";
 
@@ -66,63 +65,53 @@ namespace Reinforcement
             txtExtra25.Text = FormatNumber(PluginSettings.ShelfExtra25mm);
             txtExtra35.Text = FormatNumber(PluginSettings.ShelfExtra35mm);
 
+            txtAlternativeUpdateRoot.Text = PluginSettings.AlternativeUpdateRoot;
+            txtActiveUpdateRoot.Text = "Источник при запуске Revit: " + App_Folders.UpdateRoot;
+            txtAlternativeMainFolder.Text = PluginSettings.AlternativeMainFolder;
+            txtActiveMainFolder.Text = App_Folders.IsTempFolders
+                ? "Общая папка недоступна. Статистика сохраняется локально."
+                : "Общая папка в этом сеансе: " + App_Folders.FolderMain;
             txtSettingsPath.Text = "Файл настроек: " + (PluginSettings.FilePath ?? "недоступен");
 
-            ControlVersion();
+            ControlVersion(App_History.ReadData());
             OtherProp();
             sborStatAndErrors.IsChecked = StatUsers.SborStat;
 
             UpdateShelfPreview();
         }
 
-        private void ControlVersion()
+        private void ControlVersion(UpdaterCheck.CheckResult check)
         {
-            var upData = App_History.NewVersion;
-            if (upData != null && !string.IsNullOrEmpty(upData.Message))
+            if (check.HasUpdate)
             {
-                txtNewVersion.Text =
-                    $"Имеется новая {upData.GetMessegeVersion()}";
-                txtNewVersion.Foreground = System.Windows.Media.Brushes.Red;   // есть обновление — красный
-                txtNewVersion.Visibility = Visibility.Visible;
+                var release = App_History.NewVersion;
+                txtNewVersion.Text = string.IsNullOrWhiteSpace(release?.Message)
+                    ? $"Доступна сборка от {GetStringFromDate(check.NewestSourceDateLocal)}. Описание выпуска не найдено."
+                    : $"Доступна {release.GetMessegeVersion()}";
+                txtNewVersion.Foreground = System.Windows.Media.Brushes.Red;
             }
             else
             {
-                var ourV = App_History.OurVersion;
-                if (UpdaterCheck.NewVersionData.HasUpdate)
-                {
-                    //из самого dll
-                    txtNewVersion.Text = $"Имеется новая версия {GetStringFromDate(UpdaterCheck.NewVersionData.NewestSourceDateLocal)}, отличия от вашей неизвестны";
-                    txtNewVersion.Foreground = System.Windows.Media.Brushes.Red;   // есть обновление — красный
-                }
-                else if (ourV != null && !string.IsNullOrEmpty(ourV.Message))
-                {
-                    txtNewVersion.Text =
-                   $"Версия новее не найдена, но ваша {ourV.GetMessegeVersion()}";
-                }
-                else
-                {
-                    txtNewVersion.Text = $"Версия новее не найдена";
-                }
-
-                //txtNewVersion.Visibility = Visibility.Collapsed;
-                txtNewVersion.Visibility = Visibility.Visible;
+                var installed = App_History.OurVersion;
+                string status = check.NewestSourceDateUtc == DateTime.MinValue
+                    ? "Источник обновлений недоступен."
+                    : "Версия новее не найдена.";
+                txtNewVersion.Text = string.IsNullOrWhiteSpace(installed?.Message)
+                    ? status
+                    : status + "\nУстановлена " + installed.GetMessegeVersion();
+                txtNewVersion.Foreground = System.Windows.Media.Brushes.DimGray;
             }
+
+            txtNewVersion.Visibility = Visibility.Visible;
         }
 
         private void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
         {
             try
             {
-                // ручная проверка: перечитываем папки-источники заново, а не берём кэш сессии
-                UpdaterCheck.CheckForUpdates();
-
-                // пересобирает NewVersion/OurVersion уже по свежим данным
-                App_History.ReadData();
-
-                // свой диалог обновления (сам решает, показывать ли)
-                UpdaterCheck.GetResult();
-
-                ControlVersion();
+                var check = App_History.ReadData();
+                ControlVersion(check);
+                UpdaterCheck.GetResult(checkedUpdate: check);
             }
             catch (Exception ex)
             {
@@ -135,7 +124,7 @@ namespace Reinforcement
             //другие характеристика например доступность диска share
             if (App_Folders.IsTempFolders)
             {
-                txtShareDostup.Text = "Диск Share не доступен";
+                txtShareDostup.Text = "Общая папка недоступна. Статистика сохраняется локально.";
                 txtShareDostup.Foreground = System.Windows.Media.Brushes.Red;
                 txtShareDostup.Visibility = Visibility.Visible;
             }
@@ -217,11 +206,50 @@ namespace Reinforcement
         //  СОХРАНЕНИЕ
         // ====================================================================
 
+        private void BrowseUpdateRoot_Click(object sender, RoutedEventArgs e)
+            => BrowseFolder(txtAlternativeUpdateRoot, "Выберите общую папку обновления ENS BIM.");
+
+        private void BrowseMainFolder_Click(object sender, RoutedEventArgs e)
+            => BrowseFolder(txtAlternativeMainFolder, "Выберите запасную общую папку ENS BIM.");
+
+        private static void BrowseFolder(TextBox field, string description)
+        {
+            using (var dialog = new System.Windows.Forms.FolderBrowserDialog
+            {
+                Description = description,
+                ShowNewFolderButton = false
+            })
+            {
+                if (PluginSettings.TryNormalizeFolderPath(field.Text, out string root))
+                    dialog.SelectedPath = root;
+
+                if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                    field.Text = dialog.SelectedPath;
+            }
+        }
+
+        private bool TryReadFolder(TextBox field, string description, out string folder)
+        {
+            if (PluginSettings.TryNormalizeFolderPath(field.Text, out folder)) return true;
+
+            tabPaths.IsSelected = true;
+            field.Focus();
+            txtStatus.Foreground = System.Windows.Media.Brushes.Red;
+            txtStatus.Text = $"Укажите полный путь к {description} или оставьте поле пустым.";
+            return false;
+        }
+
         private void SaveButton_Click(object sender, RoutedEventArgs e)
         {
             // 1) числовые поля — проверяем до применения, чтобы не записать мусор
             if (!TryReadNumbers(out double correction, out double extra25, out double extra35))
                 return;
+
+            if (!TryReadFolder(txtAlternativeUpdateRoot, "папке обновления", out string updateRoot) ||
+                !TryReadFolder(txtAlternativeMainFolder, "запасной общей папке", out string mainFolder))
+                return;
+
+            if (mainFolder.Length == 0) mainFolder = App_Folders.DefaultMainFolder;
 
             // ===== Общие (в пределах сессии, как и раньше) =====
             AnyChangeClass.CorrectGroop = chk_GroupPass.IsChecked != true;
@@ -255,7 +283,20 @@ namespace Reinforcement
                 App.EUserOtdel = otdelOption.Value;
             }
 
-            PluginSettings.Save();
+            string previousUpdateRoot = PluginSettings.AlternativeUpdateRoot;
+            string previousMainFolder = PluginSettings.AlternativeMainFolder;
+            PluginSettings.AlternativeUpdateRoot = updateRoot;
+            PluginSettings.AlternativeMainFolder = mainFolder;
+            if (!PluginSettings.Save())
+            {
+                PluginSettings.AlternativeUpdateRoot = previousUpdateRoot;
+                PluginSettings.AlternativeMainFolder = previousMainFolder;
+                txtStatus.Foreground = System.Windows.Media.Brushes.Red;
+                txtStatus.Text = "Не удалось записать файл настроек.";
+                return;
+            }
+            txtAlternativeUpdateRoot.Text = updateRoot;
+            txtAlternativeMainFolder.Text = mainFolder;
 
             // показываем нормализованные значения (например, если ввели 1,5 вместо 1,092)
             txtCorrection.Text = FormatNumber(PluginSettings.IsoCpeurWidthCorrection);
@@ -266,9 +307,11 @@ namespace Reinforcement
             UpdateUserOtdelHint();
 
             txtStatus.Foreground = System.Windows.Media.Brushes.Green;
+            bool pathsChanged = !string.Equals(previousUpdateRoot, updateRoot, StringComparison.OrdinalIgnoreCase) ||
+                                !string.Equals(previousMainFolder, mainFolder, StringComparison.OrdinalIgnoreCase);
             txtStatus.Text = $"Сохранено в {DateTime.Now:HH:mm:ss}. " +
-                             $"Рабочий набор: {UserOtdelInfo.GetName(PluginSettings.UserOtdel)}. " +
-                             "Окно можно оставить открытым.";
+                             (pathsChanged ? "Новые пути будут проверены при следующем запуске Revit."
+                                 : $"Рабочий набор: {UserOtdelInfo.GetName(PluginSettings.UserOtdel)}.");
         }
 
         private void ResetFills_Click(object sender, RoutedEventArgs e)

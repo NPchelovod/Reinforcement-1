@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -7,24 +7,8 @@ using Autodesk.Revit.DB;
 namespace Reinforcement
 {
     /// <summary>
-    /// Кэш чтения параметров по имени: «как прочитать параметр X у элемента типа T».
-    ///
-    /// <para>
-    /// Зачем. <c>LookupParameter</c> ищет параметр по строке и на каждом элементе делает
-    /// это заново. В поиске («Найти») такое разрешение выполнялось на каждый фильтр
-    /// для каждого элемента модели, а если параметра у элемента нет — ещё и полным
-    /// перебором всех его параметров с нормализацией имён. На большой модели это
-    /// десятки миллионов сравнений строк.
-    /// </para>
-    ///
-    /// <para>
-    /// Что делает. Результат разрешения имени запоминается на пару (тип элемента, имя):
-    /// как именно читать — по GUID общего параметра, по <see cref="Definition"/> или по
-    /// <see cref="BuiltInParameter"/>. Дальше остаётся один-два
-    /// <c>get_Parameter(...)</c> вместо десятка <c>LookupParameter</c>.
-    /// <b>Отрицательный результат тоже кэшируется</b>: если у типа параметра нет,
-    /// следующие элементы этого типа уже не платят за полный перебор.
-    /// </para>
+    /// Кэш типоразмеров и вариантов имён параметров для одного документа.
+    /// Значения и порядок запасных имён проверяются для каждого экземпляра.
     ///
     /// <para>
     /// Как пользоваться в любом процессе:
@@ -43,12 +27,7 @@ namespace Reinforcement
     /// на момент выдачи экземпляра.
     /// </para>
     ///
-    /// <para>
-    /// Важно: кэш живёт в пределах одного <see cref="Document"/>. Если параметры
-    /// на элементе поменялись (тип переименовали, параметр добавили), кэш можно
-    /// сбросить вызовом <see cref="Clear"/> — иначе для такого типа сохранится
-    /// устаревший «параметра нет».
-    /// </para>
+    /// <para>Кэш типоразмеров можно сбросить вызовом <see cref="Clear"/>.</para>
     /// </summary>
     public sealed class ParameterCache
     {
@@ -88,16 +67,12 @@ namespace Reinforcement
         /// <summary>Элемент типа по Id типа: <c>doc.GetElement(typeId)</c> — самый частый вызов.</summary>
         private readonly Dictionary<long, Element> _typeElements = new Dictionary<long, Element>();
 
-        /// <summary>Как читать параметр для конкретного типа.</summary>
-        private readonly Dictionary<ParamKey, ParamAccess> _access = new Dictionary<ParamKey, ParamAccess>();
-
         /// <summary>Имя параметра → нормализованное имя (без префикса, пробелов, в нижнем регистре).</summary>
         private readonly Dictionary<string, string> _normalizedNames =
             new Dictionary<string, string>(StringComparer.Ordinal);
 
-        /// <summary>Имя параметра → варианты написания с префиксами ФОП.</summary>
-        private readonly Dictionary<string, string[]> _variants =
-            new Dictionary<string, string[]>(StringComparer.Ordinal);
+        private readonly Dictionary<string, ParameterLookup> _lookups =
+            new Dictionary<string, ParameterLookup>(StringComparer.Ordinal);
 
         public ParameterCache(Document doc)
         {
@@ -106,15 +81,14 @@ namespace Reinforcement
 
         public Document Document => _doc;
 
-        public bool IsFor(Document doc) => ReferenceEquals(_doc, doc);
+        public bool IsFor(Document doc) => _doc.Equals(doc);
 
         /// <summary>Сбросить всё, что накопилось (документ тот же).</summary>
         public void Clear()
         {
             _typeElements.Clear();
-            _access.Clear();
             _normalizedNames.Clear();
-            _variants.Clear();
+            _lookups.Clear();
         }
 
         // ============================ чтение ============================
@@ -123,29 +97,21 @@ namespace Reinforcement
         public Parameter Find(Element el, string name)
         {
             if (el == null || string.IsNullOrEmpty(name)) return null;
-            if (!ReferenceEquals(SafeDocument(el), _doc)) return null;   // элемент из другого документа
+            if (!IsFor(SafeDocument(el))) return null;
 
-            Element typeEl = GetTypeElement(el);
-            long typeKey = GetTypeKey(el);
-
-            var key = new ParamKey(typeKey, NormalizeName(name));
-
-            ParamAccess cached;
-            if (_access.TryGetValue(key, out cached))
+            if (!_lookups.TryGetValue(name, out var lookup))
             {
-                if (!cached.Found) return null;
-
-                Parameter fast = Apply(el, typeEl, cached);
-                if (fast != null) return fast;
-
-                // Не совпало — параметр переименовали или поменяли привязку.
-                // Разрешаем заново и обновляем запись (один раз, дальше снова быстро).
+                lookup = new ParameterLookup
+                {
+                    Guid = ArmSpecParameters.GuidOf(name),
+                    Variants = BuildVariants(name),
+                    BuiltIn = MapNameToBuiltIn(name),
+                    NormalizedName = NormalizeName(name)
+                };
+                _lookups.Add(name, lookup);
             }
 
-            ParamAccess resolved = Resolve(el, typeEl, name);
-            _access[key] = resolved;
-
-            return resolved.Found ? Apply(el, typeEl, resolved) : null;
+            return Resolve(el, GetTypeElement(el), lookup);
         }
 
         /// <summary>Значение параметра строкой; null — параметра нет или он пуст.</summary>
@@ -184,114 +150,61 @@ namespace Reinforcement
             long key = typeId.Value;
 
             Element cached;
-            if (_typeElements.TryGetValue(key, out cached)) return cached;
+            if (_typeElements.TryGetValue(key, out cached) && cached.IsValidObject) return cached;
 
             Element typeEl = null;
             try { typeEl = _doc.GetElement(typeId); }
             catch { }
 
-            _typeElements[key] = typeEl;
+            if (typeEl == null) _typeElements.Remove(key);
+            else _typeElements[key] = typeEl;
             return typeEl;
         }
 
         public int CachedTypeCount => _typeElements.Count;
 
-        public int CachedAccessCount => _access.Count;
+        public int CachedAccessCount => _lookups.Count;
 
         // ==================== разрешение имени (медленный путь) ====================
 
-        private ParamAccess Resolve(Element el, Element typeEl, string name)
+
+        private Parameter Resolve(Element el, Element typeEl, ParameterLookup lookup)
         {
-            // 1) общий параметр ФОП по GUID — точнее любого имени
-            Guid guid = ArmSpecParameters.GuidOf(name);
-            if (guid != Guid.Empty &&
-                (HasUsableValue(GetParameterSafe(el, guid)) ||
-                 HasUsableValue(GetParameterSafe(typeEl, guid))))
+            if (lookup.Guid != Guid.Empty)
             {
-                return new ParamAccess { Found = true, Guid = guid };
+                Parameter parameter = GetParameterSafe(el, lookup.Guid);
+                if (HasUsableValue(parameter)) return parameter;
+
+                parameter = GetParameterSafe(typeEl, lookup.Guid);
+                if (HasUsableValue(parameter)) return parameter;
             }
 
-            // 2) по имени с вариантами префиксов ФОП
-            foreach (string variant in VariantsOf(name))
+            foreach (string variant in lookup.Variants)
             {
-                Parameter p = el.LookupParameter(variant);
-                if (HasUsableValue(p))
-                    return new ParamAccess { Found = true, Definition = p.Definition };
+                Parameter parameter = el.LookupParameter(variant);
+                if (HasUsableValue(parameter)) return parameter;
 
-                p = typeEl?.LookupParameter(variant);
-                if (HasUsableValue(p))
-                    return new ParamAccess { Found = true, Definition = p.Definition };
+                parameter = typeEl?.LookupParameter(variant);
+                if (HasUsableValue(parameter)) return parameter;
             }
 
-            // 3) стандартный параметр Revit
-            BuiltInParameter bip = MapNameToBuiltIn(name);
-            if (bip != BuiltInParameter.INVALID &&
-                (HasUsableValue(GetParameterSafe(el, bip)) ||
-                 HasUsableValue(GetParameterSafe(typeEl, bip))))
+            if (lookup.BuiltIn != BuiltInParameter.INVALID)
             {
-                return new ParamAccess { Found = true, Bip = bip };
+                Parameter parameter = GetParameterSafe(el, lookup.BuiltIn);
+                if (HasUsableValue(parameter)) return parameter;
+
+                parameter = GetParameterSafe(typeEl, lookup.BuiltIn);
+                if (HasUsableValue(parameter)) return parameter;
             }
 
-            // 4) последний шанс: поиск по нормализованному имени среди всех параметров
-            string target = NormalizeName(name);
-            if (target.Length > 0)
-            {
-                Parameter found = FindByNormalizedName(el.Parameters, target);
-                if (found != null)
-                    return new ParamAccess { Found = true, Definition = found.Definition };
-
-                found = FindByNormalizedName(typeEl?.Parameters, target);
-                if (found != null)
-                    return new ParamAccess { Found = true, Definition = found.Definition };
-            }
-
-            // параметра у этого типа нет — запомним это, чтобы больше не искать
-            return new ParamAccess { Found = false };
-        }
-
-        /// <summary>Быстрое применение уже найденного способа чтения: экземпляр, затем тип.</summary>
-        private static Parameter Apply(Element el, Element typeEl, ParamAccess access)
-        {
-            if (access.Guid != Guid.Empty)
-            {
-                Parameter p = GetParameterSafe(el, access.Guid);
-                if (HasUsableValue(p)) return p;
-
-                p = GetParameterSafe(typeEl, access.Guid);
-                if (HasUsableValue(p)) return p;
-            }
-
-            if (access.Definition != null)
-            {
-                Parameter p = GetParameterSafe(el, access.Definition);
-                if (HasUsableValue(p)) return p;
-
-                p = GetParameterSafe(typeEl, access.Definition);
-                if (HasUsableValue(p)) return p;
-            }
-
-            if (access.Bip != BuiltInParameter.INVALID)
-            {
-                Parameter p = GetParameterSafe(el, access.Bip);
-                if (HasUsableValue(p)) return p;
-
-                p = GetParameterSafe(typeEl, access.Bip);
-                if (HasUsableValue(p)) return p;
-            }
-
-            return null;
+            return FindByNormalizedName(el.Parameters, lookup.NormalizedName)
+                ?? FindByNormalizedName(typeEl?.Parameters, lookup.NormalizedName);
         }
 
         private static Parameter GetParameterSafe(Element el, Guid guid)
         {
             if (el == null) return null;
             try { return el.get_Parameter(guid); } catch { return null; }
-        }
-
-        private static Parameter GetParameterSafe(Element el, Definition def)
-        {
-            if (el == null || def == null) return null;
-            try { return el.get_Parameter(def); } catch { return null; }
         }
 
         private static Parameter GetParameterSafe(Element el, BuiltInParameter bip)
@@ -315,44 +228,9 @@ namespace Reinforcement
 
         // ============================ ключи и имена ============================
 
-        /// <summary>
-        /// Ключ «тип элемента». У элементов без типа (аннотации, линии) — категория,
-        /// чтобы кэш не смешивал разные наборы параметров.
-        /// </summary>
-        private static long GetTypeKey(Element el)
-        {
-            try
-            {
-                ElementId typeId = el.GetTypeId();
-                if (typeId != null && typeId != ElementId.InvalidElementId)
-                    return typeId.Value;
-            }
-            catch { }
-
-            try
-            {
-                ElementId categoryId = el.Category?.Id;
-                if (categoryId != null && categoryId != ElementId.InvalidElementId)
-                    return -(categoryId.Value + 1);
-            }
-            catch { }
-
-            return 0L;
-        }
-
         private static Document SafeDocument(Element el)
         {
             try { return el.Document; } catch { return null; }
-        }
-
-        private string[] VariantsOf(string name)
-        {
-            string[] cached;
-            if (_variants.TryGetValue(name, out cached)) return cached;
-
-            cached = BuildVariants(name);
-            _variants[name] = cached;
-            return cached;
         }
 
         private static string[] BuildVariants(string name)
@@ -513,40 +391,12 @@ namespace Reinforcement
 
         // ============================ служебное ============================
 
-        /// <summary>Ключ кэша: тип элемента + нормализованное имя параметра.</summary>
-        private struct ParamKey : IEquatable<ParamKey>
+        private struct ParameterLookup
         {
-            private readonly long _typeKey;
-            private readonly string _name;
-
-            public ParamKey(long typeKey, string name)
-            {
-                _typeKey = typeKey;
-                _name = name;
-            }
-
-            public bool Equals(ParamKey other)
-                => _typeKey == other._typeKey &&
-                   string.Equals(_name, other._name, StringComparison.Ordinal);
-
-            public override bool Equals(object obj) => obj is ParamKey other && Equals(other);
-
-            public override int GetHashCode()
-            {
-                unchecked
-                {
-                    return (_typeKey.GetHashCode() * 397) ^ (_name?.GetHashCode() ?? 0);
-                }
-            }
-        }
-
-        /// <summary>Найденный способ чтения параметра.</summary>
-        private struct ParamAccess
-        {
-            public bool Found;
             public Guid Guid;
-            public Definition Definition;
-            public BuiltInParameter Bip;
+            public string[] Variants;
+            public BuiltInParameter BuiltIn;
+            public string NormalizedName;
         }
     }
 }

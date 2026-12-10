@@ -6,14 +6,12 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
-using System.Reflection;
 using System.Text;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AW = Autodesk.Windows;
 
 using System.Linq;
-
 
 namespace Reinforcement
 {
@@ -32,7 +30,6 @@ namespace Reinforcement
             FillPullDown(ribbonPanel, data);
         }
 
-        private static readonly string assemblyPath = Assembly.GetExecutingAssembly().Location;
         //private static RibbonPanel targetPanel;
 
         private static void FillPullDown(RibbonPanel ribbonPanel, PulldownButtonData data)
@@ -53,7 +50,7 @@ namespace Reinforcement
                     KR_config = dateConfig.image;// считай главная у нас будет та что главная
                 }
                 
-                App_Helper_Button.AddButtonToPullDownButton(item, dateConfig.Name, assemblyPath, dateConfig.Comand, dateConfig.SurName, dateConfig.image);
+                App_Helper_Button.AddMenuButton(item, dateConfig.Name, dateConfig.Comand, dateConfig.SurName, dateConfig.image);
             }
             if (KR_config == null)
             {
@@ -68,9 +65,3 @@ namespace Reinforcement
       
     }
 }
-
-
-
-
-
-    

@@ -1,8 +1,7 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
-using Autodesk.Revit.UI.Events;
 
 namespace Reinforcement
 {
@@ -22,75 +21,94 @@ namespace Reinforcement
 
     }
 
+
     /// <summary>
-    /// Контроль рабочих наборов (workset) при создании элементов.
-    ///
-    /// <para>
-    /// Правило простое: <b>в своём файле</b> (файл КР, а я из КР) можно работать в любом
-    /// рабочем наборе. <b>В чужом файле</b> — только в наборе своего отдела. Общие наборы
-    /// («Общие уровни», «Рабочий набор 1») разрешены всем, на них не ругаемся.
-    /// </para>
-    ///
-    /// <para>
-    /// Вызывается из апдейтера (<see cref="AnyChangeClass.Execute"/>), то есть <b>внутри
-    /// транзакции Revit</b>. Показывать UI оттуда нельзя, поэтому метод только ставит
-    /// запрос в очередь, а окна показывает обработчик <c>Idling</c> — это уже нормальный
-    /// контекст, где TaskDialog и WPF-окно работают.
-    /// </para>
-    ///
-    /// <para>
-    /// Предупреждение показывается <b>один раз на документ</b>: после первого показа ключ
-    /// документа запоминается до конца сессии Revit, и больше по нему не ругаемся,
-    /// даже если человек так и остался в чужом наборе.
-    /// </para>
+    /// Контроль рабочих наборов при создании элементов в совместных моделях.
+    /// Апдейтер собирает заявки, а ExternalEvent показывает окна после транзакции.
     /// </summary>
     public static class WorkNabor_Control
     {
-        /// <summary>К чему свелась проверка одного «захода».</summary>
-        private enum EVerdict
+        private sealed class PendingCheck
         {
-            /// <summary>Нарушения нет (или проверить нечем) — ничего не показываем.</summary>
-            Ok,
-            /// <summary>Отдел пользователя неизвестен — надо спросить «Начальной конфигурацией».</summary>
-            NeedOtdel,
-            /// <summary>Чужой файл + чужой рабочий набор — надо предупредить.</summary>
-            WrongWorkNabor,
+            public Document Document { get; }
+            public EUserOtdel FileDepartment { get; }
+            public Dictionary<ElementId, string> CreatedElements { get; } = new Dictionary<ElementId, string>();
+
+            public PendingCheck(Document document, EUserOtdel fileDepartment)
+            {
+                Document = document;
+                FileDepartment = fileDepartment;
+            }
         }
 
-        // ================= состояние (живёт в пределах сессии Revit) =================
-        private static readonly object _sync = new object();
-
-        /// <summary>Документы, по которым предупреждение уже показано — второй раз не показываем.</summary>
+        // Апдейтер и ExternalEvent выполняются в UI-потоке Revit.
         private static readonly HashSet<string> _warnedDocuments = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, PendingCheck> _pending =
+            new Dictionary<string, PendingCheck>(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>Документы, которые уже стоят в очереди на показ (чтобы не дублировать).</summary>
-        private static readonly HashSet<string> _queuedDocuments = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        /// <summary>Очередь на показ: наполняется из апдейтера, разбирается в Idling.</summary>
-        private static readonly Queue<Document> _pending = new Queue<Document>();
-
-        /// <summary>Человек отказался выбирать отдел — больше не спрашиваем до перезапуска Revit.</summary>
+        private static ExternalEvent _notificationEvent;
         private static bool _askOtdelRefused;
 
-        private static bool _idlingSubscribed;
+        public static void InitializeExternalEvent()
+        {
+            if (_notificationEvent == null)
+                _notificationEvent = ExternalEvent.Create(new NotificationHandler());
+        }
 
-        // ============================== публичное API ==============================
+        public static void Shutdown()
+        {
+            var notificationEvent = _notificationEvent;
+            _notificationEvent = null;
+            ResetSessionState();
+            notificationEvent?.Dispose();
+        }
 
-        /// <summary>
-        /// Подписка на Idling. Вызывать один раз при старте Revit (в App.Startup/Podpiska).
-        /// Обработчик нужен потому, что из апдейтера показывать окна нельзя.
-        /// </summary>
-        public static void SubscribeIdling(UIControlledApplication app)
+        public static void ControlWorkNabor(Document doc, ICollection<ElementId> addedIds)
         {
             try
             {
-                lock (_sync)
-                {
-                    if (_idlingSubscribed || app == null) return;
+                if (_notificationEvent == null || addedIds.Count == 0 || !ExistPossibleViewsAndPastControl(doc))
+                    return;
 
-                    app.Idling += OnIdling;
-                    _idlingSubscribed = true;
+                EUserOtdel userDepartment = App.EUserOtdel;
+                bool needsDepartment = UserOtdelInfo.IsUndefined(userDepartment);
+                if (needsDepartment && _askOtdelRefused) return;
+
+                var info = RevitAPIDoc.GetDocumentInfo(doc);
+                string key = GetDocumentKey(info);
+                if (string.IsNullOrEmpty(key) || _warnedDocuments.Contains(key)) return;
+
+                EUserOtdel fileDepartment = GetFileDepartment(info.FileName);
+                if (fileDepartment == EUserOtdel.None || fileDepartment == userDepartment) return;
+
+                var table = doc.GetWorksetTable();
+                if (table == null) return;
+
+                _pending.TryGetValue(key, out var pending);
+                if (pending != null && !doc.Equals(pending.Document)) pending = null;
+
+                var worksets = new Dictionary<WorksetId, Workset>();
+                foreach (ElementId id in addedIds)
+                {
+                    var element = doc.GetElement(id);
+                    var workset = GetUserWorkset(table, worksets, element);
+                    if (workset == null || (!needsDepartment && !IsForeignWorkset(workset.Name, userDepartment)))
+                        continue;
+
+                    if (pending == null)
+                    {
+                        pending = new PendingCheck(doc, fileDepartment);
+                        _pending[key] = pending;
+                    }
+
+                    pending.CreatedElements[id] = element.UniqueId;
                 }
+
+                if (pending == null || _notificationEvent.IsPending) return;
+
+                ExternalEventRequest result = _notificationEvent.Raise();
+                if (result != ExternalEventRequest.Accepted && result != ExternalEventRequest.Pending)
+                    _pending.Clear();
             }
             catch (Exception ex)
             {
@@ -98,212 +116,117 @@ namespace Reinforcement
             }
         }
 
-        /// <summary>
-        /// Вызывается из апдейтера, когда в документе появились новые элементы.
-        /// Ничего не показывает и не бросает исключений: только ставит запрос в очередь.
-        /// </summary>
-        public static void ControlWorkNabor(Document doc)
-        {
-            try
-            {
-                if (!ExistPossibleViewsAndPastControl(doc)) { return; }
-
-                var key = GetDocumentKey(doc);
-                if (string.IsNullOrEmpty(key)) { return; }
-
-                // дешёвая проверка: по этому документу уже всё сказано или он уже в очереди —
-                // не тратим время на чтение рабочего набора
-                lock (_sync)
-                {
-                    if (_warnedDocuments.Contains(key)) { return; }
-                    if (_queuedDocuments.Contains(key)) { return; }
-                }
-
-                var verdict = Evaluate(doc, out _, out _);
-                if (verdict == EVerdict.Ok) { return; }
-                if (_askOtdelRefused && verdict == EVerdict.NeedOtdel) { return; }
-
-                lock (_sync)
-                {
-                    // перепроверяем под блокировкой: между проверкой и постановкой могла
-                    // прийти такая же заявка от другого вызова
-                    if (_warnedDocuments.Contains(key)) { return; }
-                    if (_queuedDocuments.Contains(key)) { return; }
-
-                    _queuedDocuments.Add(key);
-                    _pending.Enqueue(doc);
-                }
-            }
-            catch (Exception ex)
-            {
-                AppErrors.LogError(ex);
-            }
-        }
-
-        /// <summary>
-        /// Ставит ли что-то сказать по этому документу (для логов и отладки).
-        /// UI не показывает.
-        /// </summary>
         public static bool HasPendingFor(Document doc)
         {
             if (!ExistPossibleViewsAndPastControl(doc)) return false;
-
-            var key = GetDocumentKey(doc);
-            if (string.IsNullOrEmpty(key)) return false;
-
-            lock (_sync)
-            {
-                return _queuedDocuments.Contains(key);
-            }
+            string key = GetDocumentKey(RevitAPIDoc.GetDocumentInfo(doc));
+            return key != null && _pending.ContainsKey(key);
         }
 
-        /// <summary>
-        /// Сбрасывает память о показанных предупреждениях и отказах.
-        /// Нужно только для отладки: в обычной работе состояние живёт до конца сессии.
-        /// </summary>
         public static void ResetSessionState()
         {
-            lock (_sync)
+            _warnedDocuments.Clear();
+            _pending.Clear();
+            _askOtdelRefused = false;
+        }
+
+        private sealed class NotificationHandler : IExternalEventHandler
+        {
+            public string GetName() => "Контроль рабочих наборов ENS";
+
+            public void Execute(UIApplication app)
             {
-                _warnedDocuments.Clear();
-                _queuedDocuments.Clear();
+                var requests = new List<KeyValuePair<string, PendingCheck>>(_pending);
                 _pending.Clear();
-                _askOtdelRefused = false;
-            }
-        }
-
-        // ============================ показ окон (Idling) ============================
-
-        private static void OnIdling(object sender, IdlingEventArgs args)
-        {
-            Document doc;
-
-            lock (_sync)
-            {
-                if (_pending.Count == 0) return;
-                doc = _pending.Dequeue();
-            }
-
-            var key = GetDocumentKey(doc);
-            try
-            {
-                ShowPending(doc, key);
-            }
-            catch (Exception ex)
-            {
-                AppErrors.LogError(ex);
-            }
-            finally
-            {
-                if (!string.IsNullOrEmpty(key))
+                foreach (var request in requests)
                 {
-                    lock (_sync) { _queuedDocuments.Remove(key); }
+                    try { ShowPending(request.Key, request.Value); }
+                    catch (Exception ex) { AppErrors.LogError(ex); }
                 }
             }
         }
 
-        /// <summary>
-        /// Здесь уже можно показывать окна: Idling вызывается вне транзакции.
-        /// Порядок как просили: сначала (если нужно) «Начальная конфигурация»,
-        /// и только потом — предупреждение о чужом рабочем наборе.
-        /// </summary>
-        private static void ShowPending(Document doc, string key)
+        private static void ShowPending(string key, PendingCheck request)
         {
-            if (!ExistPossibleViewsAndPastControl(doc)) { return; }
-            if (string.IsNullOrEmpty(key)) { return; }
+            var doc = request.Document;
+            if (!ExistPossibleViewsAndPastControl(doc) || _warnedDocuments.Contains(key))
+                return;
 
-            var verdict = Evaluate(doc, out var activeWorkNabor, out _);
+            EUserOtdel userDepartment = App.EUserOtdel;
+            if (userDepartment == request.FileDepartment) return;
 
-            if (verdict == EVerdict.NeedOtdel)
+            var table = doc.GetWorksetTable();
+            if (table == null) return;
+
+            var worksets = new Dictionary<WorksetId, Workset>();
+            foreach (var candidate in request.CreatedElements)
             {
-                if (_askOtdelRefused) { return; }
+                var element = doc.GetElement(candidate.Key);
+                // После отката или удаления элемента предупреждение не требуется.
+                if (element == null || element.UniqueId != candidate.Value) continue;
 
-                if (!InitialOtdelWindow.TryAsk(out var pickedOtdel))
+                var workset = GetUserWorkset(table, worksets, element);
+                if (workset == null) continue;
+
+                if (UserOtdelInfo.IsUndefined(userDepartment))
                 {
-                    // отказался — больше не пристаём до перезапуска Revit
-                    lock (_sync) { _askOtdelRefused = true; }
-                    return;
+                    if (_askOtdelRefused) return;
+                    if (!InitialOtdelWindow.TryAsk(out userDepartment))
+                    {
+                        _askOtdelRefused = true;
+                        return;
+                    }
+
+                    App.EUserOtdel = userDepartment;
+                    PluginSettings.UserOtdel = userDepartment;
+                    PluginSettings.Save();
+                    if (userDepartment == request.FileDepartment) return;
                 }
 
-                App.EUserOtdel = pickedOtdel;
-                PluginSettings.UserOtdel = pickedOtdel;
-                PluginSettings.Save();
+                if (!IsForeignWorkset(workset.Name, userDepartment)) continue;
 
-                // отдел стал известен — пересчитываем по тем же правилам
-                verdict = Evaluate(doc, out activeWorkNabor, out _);
-            }
-
-            if (verdict != EVerdict.WrongWorkNabor) { return; }
-
-            lock (_sync)
-            {
-                if (_warnedDocuments.Contains(key)) { return; }
+                ShowErrorWorkNabor(workset.Name, doc.Title);
                 _warnedDocuments.Add(key);
+                return;
             }
-
-            ShowErrorWorkNabor(activeWorkNabor.Name);
         }
 
-        /// <summary>
-        /// Само правило. Ничего не показывает — только классифицирует ситуацию.
-        /// </summary>
-        private static EVerdict Evaluate(Document doc, out ElementWorkNabor activeWorkNabor, out bool needOtdel)
+        private static Workset GetUserWorkset(WorksetTable table, Dictionary<WorksetId, Workset> cache, Element element)
         {
-            activeWorkNabor = GetOtdelWorkNabor(doc);
-            needOtdel = false;
+            if (element == null || element is ElementType) return null;
 
-            // нет рабочих наборов / активный набор не прочитался
-            if (string.IsNullOrEmpty(activeWorkNabor.Name)) { return EVerdict.Ok; }
-
-            // общий набор («Общие уровни», «Рабочий набор 1») — можно всем
-            if (activeWorkNabor.ETypeWorkNabor != ETypeWorkNabor.Otdel) { return EVerdict.Ok; }
-
-            // набор не опознан по префиксу — не ограничиваем
-            if (activeWorkNabor.OtdelWorkNabor == EUserOtdel.None) { return EVerdict.Ok; }
-
-            var otdelFile = GetOtdelFileName(doc);
-            // файл не наш или не опознан — правило не применяем
-            if (otdelFile == EUserOtdel.None) { return EVerdict.Ok; }
-
-            var otdelUser = App.EUserOtdel;
-            if (UserOtdelInfo.IsUndefined(otdelUser))
+            WorksetId id = element.WorksetId;
+            if (id == null || id.Equals(WorksetId.InvalidWorksetId)) return null;
+            if (!cache.TryGetValue(id, out var workset))
             {
-                // отдел неизвестен (None или Engineer) — сначала надо спросить
-                needOtdel = true;
-                return EVerdict.NeedOtdel;
+                workset = table.GetWorkset(id);
+                cache[id] = workset;
             }
 
-            // свой файл — можно работать в любом наборе
-            if (otdelFile == otdelUser) { return EVerdict.Ok; }
-
-            // чужой файл — только в наборе своего отдела
-            if (activeWorkNabor.OtdelWorkNabor == otdelUser) { return EVerdict.Ok; }
-
-            return EVerdict.WrongWorkNabor;
+            return workset?.Kind == WorksetKind.UserWorkset ? workset : null;
         }
 
-        // ================================ окна ================================
+        private static bool IsForeignWorkset(string name, EUserOtdel userDepartment)
+        {
+            ElementWorkNabor workset = ClassifyWorkset(name);
+            return workset.ETypeWorkNabor == ETypeWorkNabor.Otdel && workset.OtdelWorkNabor != userDepartment;
+        }
 
-        /// <summary>
-        /// Предупреждение о чужом рабочем наборе. Показывать только из Idling.
-        /// </summary>
-        public static void ShowErrorWorkNabor(string activeName)
+        public static void ShowErrorWorkNabor(string worksetName, string documentTitle = null)
         {
             string ownOtdel = UserOtdelInfo.GetName(App.EUserOtdel);
+            string model = string.IsNullOrEmpty(documentTitle) ? "" : $"Модель: «{documentTitle}»\n";
 
             var dialog = new TaskDialog("Внимание: не тот рабочий набор");
-            dialog.MainInstruction = "Вы работаете не в своём рабочем наборе";
-
+            dialog.MainInstruction = "Элемент создан в рабочем наборе другого отдела";
             dialog.MainContent =
-                $"Файл принадлежит не вашему отделу, поэтому работа в нём разрешена только в рабочем наборе своего отдела.\n\n" +
+                "В чужой модели используйте рабочий набор своего отдела.\n\n" +
+                model +
                 $"Ваш отдел: {ownOtdel}\n" +
-                $"Текущий рабочий набор: «{activeName}»\n\n" +
-                "Переключитесь на рабочий набор своего отдела. Это предупреждение показывается " +
-                "один раз на файл и больше не появится.";
-
+                $"Рабочий набор элемента: «{worksetName}»\n\n" +
+                "Предупреждение показывается один раз на модель за сеанс Revit.";
             dialog.CommonButtons = TaskDialogCommonButtons.Ok;
             dialog.DefaultButton = TaskDialogResult.Ok;
-
             dialog.Show();
         }
 
@@ -340,10 +263,11 @@ namespace Reinforcement
         /// </summary>
         public static EUserOtdel GetOtdelFileName(Document doc)
         {
-            var fileInfo = RevitAPIDoc.GetDocumentInfo(doc);
-            if (fileInfo == null) return EUserOtdel.None;
+            return GetFileDepartment(RevitAPIDoc.GetDocumentInfo(doc)?.FileName);
+        }
 
-            string fileName = fileInfo.FileName;
+        private static EUserOtdel GetFileDepartment(string fileName)
+        {
             if (string.IsNullOrEmpty(fileName)) return EUserOtdel.None;
 
             foreach (var fpd in App.DictOtdelAndPrefixNameFile)
@@ -364,10 +288,13 @@ namespace Reinforcement
         /// Разбирает имя активного рабочего набора: чей он и общий он или отдела.
         /// </summary>
         public static ElementWorkNabor GetOtdelWorkNabor(Document doc)
+            => ClassifyWorkset(GetActiveWorksetNameSafe(doc));
+
+        private static ElementWorkNabor ClassifyWorkset(string name)
         {
             var answer = new ElementWorkNabor()
             {
-                Name = GetActiveWorksetNameSafe(doc),
+                Name = name,
                 OtdelWorkNabor = EUserOtdel.None,
                 ETypeWorkNabor = ETypeWorkNabor.None,
             };
@@ -439,22 +366,10 @@ namespace Reinforcement
         /// поэтому переоткрытие файла в той же сессии повторно не ругается.
         /// Для несохранённого документа остаётся ключ из <see cref="RevitAPIDoc"/> (по объекту).
         /// </summary>
-        private static string GetDocumentKey(Document doc)
+        private static string GetDocumentKey(DocumentInfo info)
         {
-            try
-            {
-                var info = RevitAPIDoc.GetDocumentInfo(doc);
-                if (info == null) return null;
-
-                if (!string.IsNullOrEmpty(info.CreationGuid))
-                    return "g:" + info.CreationGuid;
-
-                return info.Key;
-            }
-            catch
-            {
-                return null;
-            }
+            if (info == null) return null;
+            return string.IsNullOrEmpty(info.CreationGuid) ? info.Key : "g:" + info.CreationGuid;
         }
     }
 }

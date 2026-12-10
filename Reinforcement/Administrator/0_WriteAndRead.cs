@@ -305,7 +305,7 @@ namespace Reinforcement
         private const int FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
         private const uint INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF;
 
-        [DllImport("kernel32.dll", SetLastError = true)]
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern uint GetFileAttributes(string lpFileName);
 
         public static bool DirectoryExistsFast(string path)

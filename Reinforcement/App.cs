@@ -498,6 +498,15 @@ namespace Reinforcement
         {
             try
             {
+                WorkNabor_Control.InitializeExternalEvent();
+            }
+            catch (Exception ex)
+            {
+                ErrorException(ex, "WorkNaborExternalEvent");
+                AppErrors.LogError(ex);
+            }
+            try
+            {
                 ApprovalAudit = new ApprovalAudit(app);
             }
             catch (Exception ex)
@@ -527,17 +536,6 @@ namespace Reinforcement
                 AppErrors.LogError(ex);
             }
 
-            try
-            {
-                //Idling нужен контролю рабочих наборов: из апдейтера нельзя показывать окна,
-                //поэтому предупреждения и «Начальная конфигурация» выводятся здесь
-                WorkNabor_Control.SubscribeIdling(app);
-            }
-            catch (Exception ex)
-            {
-                ErrorException(ex, "PodpiskaWorkNaborIdling");
-                AppErrors.LogError(ex);
-            }
             try
             {
                 // подписка на все изменения элементов, возможно ненужна
@@ -588,6 +586,9 @@ namespace Reinforcement
       
         public Result OnShutdown(UIControlledApplication application)
         {
+            try { WorkNabor_Control.Shutdown(); }
+            catch (Exception ex) { AppErrors.LogError(ex); }
+
             try
             {
                 // Отписываемся от событий, чтобы избежать утечек памяти

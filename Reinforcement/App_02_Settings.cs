@@ -11,10 +11,8 @@ namespace Reinforcement
     /// кубиков, ширины полки выноски).
     ///
     /// <para>
-    /// В JSON-файл <c>%APPDATA%\Reinforcement\settings.json</c> сохраняются числовые
-    /// настройки подбора (коэффициент ширины полки и добавки к шрифтам) — их долго
-    /// подбирать, и они должны переживать перезапуск Revit — и выбранный рабочий набор,
-    /// то есть отдел пользователя (<see cref="UserOtdel"/>).
+    /// В JSON-файл <c>%APPDATA%\Reinforcement\settings.json</c> сохраняются
+    /// параметры ширины полки, выбранный отдел и альтернативные пути.
     /// </para>
     /// <para>
     /// Галочки «Заполнять автора», «Заполнять согласование кубиков», «Заполнять ширину
@@ -81,6 +79,31 @@ namespace Reinforcement
         /// <see cref="EUserOtdel.None"/> означает «ещё не выбрано».
         /// </summary>
         public static EUserOtdel UserOtdel { get; set; } = EUserOtdel.None;
+
+        /// <summary>Общая папка апдейтера и плагина. Пусто — использовать обычный источник.</summary>
+        public static string AlternativeUpdateRoot { get; set; } = string.Empty;
+
+        /// <summary>Запасная общая папка для данных плагина.</summary>
+        public static string AlternativeMainFolder { get; set; } = App_Folders.DefaultMainFolder;
+
+        internal static bool TryNormalizeFolderPath(string value, out string normalized)
+        {
+            normalized = string.Empty;
+            string path = (value ?? string.Empty).Trim().Trim('"').Trim();
+            if (path.Length == 0) return true;
+
+            try
+            {
+                string root = Path.GetPathRoot(path);
+                if (root == null || root.Length <= 2) return false;
+
+                normalized = Path.GetFullPath(path);
+                return true;
+            }
+            catch (ArgumentException) { return false; }
+            catch (NotSupportedException) { return false; }
+            catch (PathTooLongException) { return false; }
+        }
 
         // Числовые настройки подбора — сохраняются в файл.
 
@@ -151,6 +174,10 @@ namespace Reinforcement
                     UserOtdel = UserOtdelInfo.IsKnown(data.UserOtdel)
                         ? data.UserOtdel
                         : EUserOtdel.None;
+                    TryNormalizeFolderPath(data.AlternativeUpdateRoot, out string updateRoot);
+                    AlternativeUpdateRoot = updateRoot;
+                    TryNormalizeFolderPath(data.AlternativeMainFolder, out string mainFolder);
+                    AlternativeMainFolder = mainFolder.Length == 0 ? App_Folders.DefaultMainFolder : mainFolder;
                     IsoCpeurWidthCorrection = ClampCorrection(data.IsoCpeurWidthCorrection);
                     ShelfExtra25mm = ClampExtra(data.ShelfExtra25mm);
                     ShelfExtra35mm = ClampExtra(data.ShelfExtra35mm);
@@ -163,17 +190,17 @@ namespace Reinforcement
         }
 
         /// <summary>
-        /// Записать в файл рабочий набор (отдел) и числовые настройки подбора.
+        /// Записать в файл отдел, путь обновления и числовые настройки подбора.
         /// Галочки заполнения в файл не попадают — они сбрасываются при запуске Revit.
         /// </summary>
-        public static void Save()
+        public static bool Save()
         {
             lock (_ioLock)
             {
                 try
                 {
                     string path = FilePath;
-                    if (string.IsNullOrEmpty(path)) return;
+                    if (string.IsNullOrEmpty(path)) return false;
 
                     string dir = Path.GetDirectoryName(path);
                     if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
@@ -188,14 +215,18 @@ namespace Reinforcement
                         // округляем, иначе в файле появляется 1,1499999999999999
                         IsoCpeurWidthCorrection = Math.Round(ClampCorrection(IsoCpeurWidthCorrection), 6),
                         ShelfExtra25mm = Math.Round(ClampExtra(ShelfExtra25mm), 3),
-                        ShelfExtra35mm = Math.Round(ClampExtra(ShelfExtra35mm), 3)
+                        ShelfExtra35mm = Math.Round(ClampExtra(ShelfExtra35mm), 3),
+                        AlternativeUpdateRoot = AlternativeUpdateRoot,
+                        AlternativeMainFolder = AlternativeMainFolder
                     };
 
                     File.WriteAllText(path, JsonSerializer.Serialize(data, Options));
+                    return true;
                 }
                 catch (Exception ex)
                 {
                     AppErrors.LogError(ex);
+                    return false;
                 }
             }
         }
@@ -252,6 +283,9 @@ namespace Reinforcement
             /// остаётся <see cref="EUserOtdel.None"/>, и отдел определяется по логину.
             /// </summary>
             public EUserOtdel UserOtdel { get; set; } = EUserOtdel.None;
+
+            public string AlternativeUpdateRoot { get; set; } = string.Empty;
+            public string AlternativeMainFolder { get; set; } = App_Folders.DefaultMainFolder;
 
             public double IsoCpeurWidthCorrection { get; set; } = DefaultIsoCpeurWidthCorrection;
             public double ShelfExtra25mm { get; set; } = DefaultShelfExtra25mm;

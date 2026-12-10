@@ -80,7 +80,7 @@ namespace UpdaterENS
 
                     // Ждём закрытия Revit с проверкой, что PID всё ещё принадлежит Revit,
                     // и с ограничением по времени (см. WaitForProcessExit).
-                    WaitForProcessExit(pid, null);
+                    if (!WaitForProcessExit(pid, null)) return;
 
                     if (!IsUpdateNeeded(args))
                     {
@@ -137,26 +137,8 @@ namespace UpdaterENS
                 isAuthor = false;
             }
 
-            string sourceDir = ChoosePluginSource(mainSourceDir, adminSourceDir, isAuthor);
-            if (sourceDir == null) return false;
-            if (PathsEqual(sourceDir, targetDir)) return false;
-
-            DateTime sourceMaxUtc = GetMaxFileTimeUtc(sourceDir);
-            DateTime targetMaxUtc = GetMaxFileTimeUtc(targetDir);
-
-            if (sourceMaxUtc <= targetMaxUtc) return false;
-
-            string srcMain = Path.Combine(sourceDir, mainDllName);
-            string dstMain = Path.Combine(targetDir, mainDllName);
-
-            if (File.Exists(srcMain))
-            {
-                bool mainDllNewer = !File.Exists(dstMain) ||
-                    File.GetLastWriteTimeUtc(srcMain) > File.GetLastWriteTimeUtc(dstMain);
-                if (!mainDllNewer) return false;
-            }
-
-            return true;
+            string sourceDir = ChoosePluginSource(args, mainSourceDir, adminSourceDir, isAuthor);
+            return sourceDir != null && !PathsEqual(sourceDir, targetDir) && HasNewerMainDll(sourceDir, targetDir);
         }
 
         public static UpdateOutcome RunUpdate(string[] args, CancellationToken token = default(CancellationToken))
@@ -188,9 +170,7 @@ namespace UpdaterENS
                 isAuthor = false;
             }
 
-            const string certSourceDir = @"Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\Сертифицирование\Certs";
-            EnsureCertificate(certSourceDir, logFile);
-
+            logFile = ResolveLogFile(logFile);
             TrimLogIfNeeded(logFile);
 
             Log(logFile, $"Update started at {DateTime.Now}. Waiting for process {pid} to exit...");
@@ -205,15 +185,18 @@ namespace UpdaterENS
 
             try
             {
-                WaitForProcessExit(pid, logFile);
-                SleepInterruptible(3000, token);
+                if (!WaitForProcessExit(pid, logFile)) return UpdateOutcome.Failed;
 
-                if (PathsEqual(mainSourceDir, targetDir) ||
-                    (!string.IsNullOrEmpty(adminSourceDir) && PathsEqual(adminSourceDir, targetDir)))
+                string sourceDir = ChoosePluginSource(args, mainSourceDir, adminSourceDir, isAuthor);
+                if (sourceDir == null)
                 {
-                    Log(logFile, "Source equals target. Aborting.");
-                    return UpdateOutcome.Failed;
+                    Log(logFile, "Источник с Reinforcement.dll недоступен. Обновление пропущено.");
+                    return UpdateOutcome.NothingToDo;
                 }
+                if (PathsEqual(sourceDir, targetDir) || !HasNewerMainDll(sourceDir, targetDir))
+                    return UpdateOutcome.NothingToDo;
+
+                SleepInterruptible(3000, token);
 
                 if (!WaitForOtherRevitProcesses(pid, logFile, token))
                 {
@@ -227,12 +210,12 @@ namespace UpdaterENS
                     return UpdateOutcome.Failed;
                 }
 
-                string sourceDir = ChoosePluginSource(mainSourceDir, adminSourceDir, isAuthor);
-                if (sourceDir == null)
-                {
-                    Log(logFile, "No valid plugin source directory. Nothing to update.");
-                    return UpdateOutcome.Failed;
-                }
+                sourceDir = ChoosePluginSource(args, mainSourceDir, adminSourceDir, isAuthor);
+                if (sourceDir == null || PathsEqual(sourceDir, targetDir) || !HasNewerMainDll(sourceDir, targetDir))
+                    return UpdateOutcome.NothingToDo;
+
+                const string certSourceDir = @"Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\Сертифицирование\Certs";
+                if (Directory.Exists(certSourceDir)) EnsureCertificate(certSourceDir, logFile);
 
                 Log(logFile, $"Resolved plugin source: {sourceDir}");
 
@@ -261,6 +244,33 @@ namespace UpdaterENS
             }
         }
 
+        private static string ResolveLogFile(string requestedPath)
+        {
+            if (!string.IsNullOrWhiteSpace(requestedPath))
+            {
+                try
+                {
+                    string path = Path.GetFullPath(requestedPath);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    using (File.Open(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read)) { }
+                    return path;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                catch (ArgumentException) { }
+                catch (NotSupportedException) { }
+            }
+
+            string localDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ENS_Updater");
+            try
+            {
+                Directory.CreateDirectory(localDir);
+                return Path.Combine(localDir, "UpdaterENS.log");
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
         static void Log(string logFile, string message)
         {
             Console.WriteLine(message);
@@ -284,8 +294,7 @@ namespace UpdaterENS
 
         /// <summary>
         /// Максимальное ожидание закрытия Revit. Заведомо больше рабочего дня:
-        /// если процесс «не отпускает», лучше продолжить, чем висеть вечно
-        /// и держать мьютекс, блокируя обновления.
+        /// при превышении времени файлы плагина остаются на месте.
         /// </summary>
         private const int MaxWaitForRevitMs = 6 * 60 * 60 * 1000;
 
@@ -296,7 +305,7 @@ namespace UpdaterENS
         /// PID — достаться другому процессу. Тогда WaitForExit без проверки повис бы
         /// навсегда. Поэтому проверяем имя процесса и ограничиваем ожидание.
         /// </summary>
-        static void WaitForProcessExit(int pid, string logFile)
+        static bool WaitForProcessExit(int pid, string logFile)
         {
             Process process;
             try
@@ -306,7 +315,7 @@ namespace UpdaterENS
             catch (ArgumentException)
             {
                 Log(logFile, $"Процесс {pid} не найден. Считаем, что он уже закрыт.");
-                return;
+                return true;
             }
 
             using (process)
@@ -322,7 +331,7 @@ namespace UpdaterENS
                     Log(logFile,
                         $"PID {pid} теперь принадлежит процессу '{processName}', а не Revit. " +
                         "Считаем, что Revit уже закрыт.");
-                    return;
+                    return true;
                 }
 
                 Log(logFile, $"Ожидание закрытия процесса {pid}" +
@@ -336,15 +345,16 @@ namespace UpdaterENS
                 catch (Exception ex)
                 {
                     Log(logFile, $"Ожидание процесса {pid} прервано ошибкой: {ex.Message}");
-                    return;
+                    return false;
                 }
 
                 if (!exited)
                 {
                     Log(logFile,
                         $"Процесс {pid} не закрылся за {MaxWaitForRevitMs / 60000} мин. " +
-                        "Продолжаем, иначе обновления не будет никогда.");
+                        "Обновление пропущено.");
                 }
+                return exited;
             }
         }
 
@@ -370,7 +380,7 @@ namespace UpdaterENS
                 catch (Exception ex)
                 {
                     Log(logFile, $"Ошибка получения списка процессов Revit: {ex.Message}");
-                    return true;
+                    return false;
                 }
 
                 int count = others.Length;
@@ -421,10 +431,14 @@ namespace UpdaterENS
                         .Where(f => !IsFileWritable(f))
                         .ToList();
                 }
+                catch (DirectoryNotFoundException)
+                {
+                    return !Directory.Exists(targetDir);
+                }
                 catch (Exception ex)
                 {
                     Log(logFile, $"WaitForTargetDllsFree scan error: {ex.Message}");
-                    return true;
+                    return false;
                 }
 
                 if (locked.Count == 0)
@@ -479,54 +493,17 @@ namespace UpdaterENS
 
             CleanupOldTempFolders(targetDir, logFile);
 
-            DateTime sourceMaxUtc = GetMaxFileTimeUtc(sourceDir);
-            DateTime targetMaxUtc = GetMaxFileTimeUtc(targetDir);
-
-            if (sourceMaxUtc <= targetMaxUtc)
+            if (!HasNewerMainDll(sourceDir, targetDir))
             {
-                Log(logFile,
-                    $"No update needed: target plugin ({targetMaxUtc:u}) " +
-                    $"is not older than source ({sourceMaxUtc:u}).");
+                Log(logFile, "Reinforcement.dll в источнике отсутствует или не новее установленной.");
                 return 0;
-            }
-
-            string srcMain = Path.Combine(sourceDir, mainDllName);
-            string dstMain = Path.Combine(targetDir, mainDllName);
-
-            if (File.Exists(srcMain))
-            {
-                bool mainDllNewer =
-                    !File.Exists(dstMain) ||
-                    File.GetLastWriteTimeUtc(srcMain) > File.GetLastWriteTimeUtc(dstMain);
-
-                if (!mainDllNewer)
-                {
-                    Log(logFile,
-                        $"No update needed: main dll is not newer " +
-                        $"(src={File.GetLastWriteTimeUtc(srcMain):u}, dst={File.GetLastWriteTimeUtc(dstMain):u}).");
-                    return 0;
-                }
-            }
-
-            try
-            {
-                int srcCleaned = 0, srcFailed = 0;
-                foreach (var f in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
-                {
-                    if (RemoveZoneIdentifierVerified(f, null)) srcCleaned++;
-                    else srcFailed++;
-                }
-                Log(logFile, $"Source zone cleanup: cleaned={srcCleaned}, failed={srcFailed}");
-            }
-            catch (Exception ex)
-            {
-                Log(logFile, $"Source zone cleanup skipped: {ex.Message}");
             }
 
             var filesToUpdate = new List<string>();
 
             foreach (var sourceFilePath in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
             {
+                token.ThrowIfCancellationRequested();
                 string relative = GetRelativePath(sourceDir, sourceFilePath);
                 string targetFilePath = Path.Combine(targetDir, relative);
 
@@ -539,7 +516,7 @@ namespace UpdaterENS
                 DateTime srcTime = File.GetLastWriteTimeUtc(sourceFilePath);
                 DateTime dstTime = File.GetLastWriteTimeUtc(targetFilePath);
 
-                if (srcTime == dstTime)
+                if (srcTime == dstTime && new FileInfo(sourceFilePath).Length == new FileInfo(targetFilePath).Length)
                     continue;
 
                 filesToUpdate.Add(relative);
@@ -558,6 +535,7 @@ namespace UpdaterENS
 
             foreach (var relative in filesToUpdate)
             {
+                token.ThrowIfCancellationRequested();
                 string sourceFilePath = Path.Combine(sourceDir, relative);
                 string tempFilePath = Path.Combine(tempSubdir, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(tempFilePath));
@@ -593,10 +571,9 @@ namespace UpdaterENS
             string rollbackDir = Path.Combine(targetDir, $".rollback_tmp_{Guid.NewGuid():N}");
             var replacedFiles = new List<ReplacedFile>();
 
-            int failedCount = 0;
             string failedFile = null;
 
-            foreach (var relative in dllFiles)
+            foreach (var relative in dllFiles.Concat(otherFiles))
             {
                 string tempFilePath = Path.Combine(tempSubdir, relative);
                 string targetFilePath = Path.Combine(targetDir, relative);
@@ -613,48 +590,16 @@ namespace UpdaterENS
                 }
                 else
                 {
-                    failedCount++;
+                    // File.Replace может переместить оригинал в backup и затем вернуть ошибку.
+                    if (hadOriginal && (File.Exists(rollbackFilePath) || !File.Exists(targetFilePath)))
+                        replacedFiles.Add(new ReplacedFile(relative, hadOriginal: true));
                     failedFile = relative;
-                    Log(logFile,
-                        $"Stopping dll replacement: '{relative}' failed. " +
-                        $"Remaining {dllFiles.Count - replacedFiles.Count - failedCount} dll(s) will not be touched.");
                     break;
                 }
             }
 
-            if (failedCount == 0)
-            {
-                foreach (var relative in otherFiles)
-                {
-                    string tempFilePath = Path.Combine(tempSubdir, relative);
-                    string targetFilePath = Path.Combine(targetDir, relative);
-                    string rollbackFilePath = Path.Combine(rollbackDir, relative);
-                    string backupFilePath = Path.Combine(backupDir, relative);
-
-                    bool hadOriginal = File.Exists(targetFilePath);
-
-                    if (TrySwapFile(tempFilePath, targetFilePath, rollbackFilePath, backupFilePath,
-                                    relative, logFile, token))
-                    {
-                        replacedFiles.Add(new ReplacedFile(relative, hadOriginal));
-                        updatedFilesList.Add(relative);
-                    }
-                    else
-                    {
-                        failedCount++;
-                        failedFile = relative;
-                        Log(logFile, $"Stopping: '{relative}' failed. Rolling everything back.");
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                Log(logFile, $"Skipped {otherFiles.Count} non-dll file(s): '{failedFile}' failed.");
-            }
-
             // ---- Сбой посреди замены: возвращаем уже заменённые файлы на место ----
-            if (failedCount > 0)
+            if (failedFile != null)
             {
                 int restored = RollbackFiles(targetDir, rollbackDir, replacedFiles, logFile);
                 bool fullyRestored = restored == replacedFiles.Count;
@@ -673,13 +618,11 @@ namespace UpdaterENS
 
                 updatedFilesList.Clear();
 
-                Log(logFile,
-                    $"Update aborted on '{failedFile}'. Rolled back {restored} of " +
-                    $"{replacedFiles.Count} replaced file(s). The plugin is on the previous version.");
-
-                throw new InvalidOperationException(
-                    $"Не удалось заменить «{failedFile}». Плагин возвращён к предыдущей версии " +
-                    $"(восстановлено файлов: {restored} из {replacedFiles.Count}).");
+                string recovery = fullyRestored
+                    ? "Плагин возвращён к предыдущей версии."
+                    : $"Откат неполный. Копии для восстановления находятся в «{rollbackDir}».";
+                throw new InvalidOperationException($"Не удалось заменить «{failedFile}». {recovery} " +
+                    $"Восстановлено файлов: {restored} из {replacedFiles.Count}.");
             }
 
             int updated = replacedFiles.Count;
@@ -693,7 +636,13 @@ namespace UpdaterENS
             // Рабочие копии для откката больше не нужны — из них уже забрали DLL.
             try
             {
-                if (Directory.Exists(rollbackDir))
+                bool originalDllsPresent = replacedFiles.Any(file => file.HadOriginal &&
+                    file.Relative.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
+                if (originalDllsPresent && string.IsNullOrEmpty(localBackup))
+                {
+                    Log(logFile, $"Рабочие копии DLL оставлены в «{rollbackDir}».");
+                }
+                else if (Directory.Exists(rollbackDir))
                 {
                     Directory.Delete(rollbackDir, recursive: true);
                     Log(logFile, "Rollback folder deleted.");
@@ -884,9 +833,10 @@ namespace UpdaterENS
                     }
                 }
 
-                if (saved == 0)
+                if (saved != dllFiles.Length)
                 {
                     try { if (Directory.Exists(setDir)) Directory.Delete(setDir, recursive: true); } catch { }
+                    Log(logFile, $"Local dll backup incomplete: saved {saved} of {dllFiles.Length}.");
                     return null;
                 }
 
@@ -975,6 +925,7 @@ namespace UpdaterENS
 
             while (attempt < maxAttempts)
             {
+                if (token.IsCancellationRequested) return false;
                 attempt++;
 
                 if (!File.Exists(targetFilePath))
@@ -1007,8 +958,6 @@ namespace UpdaterENS
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(rollbackFilePath));
-                    if (File.Exists(rollbackFilePath)) File.Delete(rollbackFilePath);
-
                     File.Replace(tempFilePath, targetFilePath,
                                  destinationBackupFileName: rollbackFilePath,
                                  ignoreMetadataErrors: true);
@@ -1020,48 +969,14 @@ namespace UpdaterENS
                 catch (Exception exReplace)
                 {
                     Log(logFile, $"[{relativePath}] File.Replace attempt {attempt} failed: {exReplace.Message}");
-                }
-
-                // Запасной путь: оригинал переносим в копию для откката и ставим новый файл.
-                bool originalMoved = false;
-                try
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(rollbackFilePath));
-                    if (File.Exists(rollbackFilePath)) File.Delete(rollbackFilePath);
-
-                    File.Move(targetFilePath, rollbackFilePath);
-                    originalMoved = true;
-
-                    File.Move(tempFilePath, targetFilePath);
-                    RemoveZoneIdentifierVerified(targetFilePath, logFile);
-                    KeepExternalBackup(rollbackFilePath, backupFilePath, relativePath, logFile);
-                    Log(logFile, $"Renamed-swap: {relativePath} (attempt {attempt})");
-                    return true;
-                }
-                catch (Exception exMove)
-                {
-                    Log(logFile, $"[{relativePath}] rename-swap attempt {attempt} failed: {exMove.Message}");
-
-                    try
-                    {
-                        if (originalMoved && !File.Exists(targetFilePath) && File.Exists(rollbackFilePath))
-                        {
-                            File.Move(rollbackFilePath, targetFilePath);
-                            Log(logFile, $"[{relativePath}] original restored.");
-                        }
-                    }
-                    catch (Exception exRestore)
-                    {
-                        Log(logFile, $"[{relativePath}] !!! FAILED TO RESTORE: {exRestore.Message}");
-                    }
+                    if (File.Exists(rollbackFilePath) || !File.Exists(targetFilePath)) return false;
 
                     try { SleepBackoff(attempt, logFile, token); }
                     catch (OperationCanceledException) { Log(logFile, $"[{relativePath}] cancelled."); return false; }
                 }
             }
 
-            Log(logFile, $"Giving up on '{relativePath}' after {maxAttempts} attempts. " +
-                         "Original file kept in place.");
+            Log(logFile, $"Giving up on '{relativePath}' after {maxAttempts} attempts.");
             return false;
         }
 
@@ -1160,41 +1075,25 @@ namespace UpdaterENS
 
         static void CleanupOldTempFolders(string targetDir, string logFile = null)
         {
-            // .update_tmp_* — недокопированные новые файлы, их можно удалять сразу.
-            // .rollback_tmp_* — копии для откката. Если откат не удался, там лежит
-            // единственная копия прежней сборки, поэтому сносим только совсем старые.
-            DateTime rollbackThreshold = DateTime.Now.AddDays(-1);
-
-            foreach (string pattern in new[] { ".update_tmp_*", ".rollback_tmp_*" })
+            // Каталоги .rollback_tmp_* могут содержать единственную копию оригиналов.
+            try
             {
-                try
+                foreach (var dir in Directory.GetDirectories(targetDir, ".update_tmp_*", SearchOption.TopDirectoryOnly))
                 {
-                    foreach (var dir in Directory.GetDirectories(targetDir, pattern, SearchOption.TopDirectoryOnly))
+                    try
                     {
-                        try
-                        {
-                            // У каталогов Windows лениво обновляет LastWriteTime, а вот
-                            // время создания стабильно — по нему и отличаем свежую копию.
-                            if (pattern.StartsWith(".rollback", StringComparison.Ordinal) &&
-                                Directory.GetCreationTime(dir) >= rollbackThreshold)
-                            {
-                                Log(logFile, $"Keeping recent rollback folder (may be needed): {dir}");
-                                continue;
-                            }
-
-                            Directory.Delete(dir, recursive: true);
-                            Log(logFile, $"Deleted old temp folder: {dir}");
-                        }
-                        catch (Exception ex)
-                        {
-                            Log(logFile, $"Failed to delete '{dir}': {ex.Message}");
-                        }
+                        Directory.Delete(dir, recursive: true);
+                        Log(logFile, $"Deleted old temp folder: {dir}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Log(logFile, $"Failed to delete '{dir}': {ex.Message}");
                     }
                 }
-                catch (Exception ex)
-                {
-                    Log(logFile, $"Error scanning for old temp folders ({pattern}): {ex.Message}");
-                }
+            }
+            catch (Exception ex)
+            {
+                Log(logFile, $"Error scanning for old temp folders: {ex.Message}");
             }
         }
 
@@ -1219,21 +1118,22 @@ namespace UpdaterENS
             return string.Equals(f1, f2, StringComparison.OrdinalIgnoreCase);
         }
 
+        private static string ChoosePluginSource(string[] args, string mainDir, string adminDir, bool isAuthor)
+        {
+            if (args.Length < 11)
+                return ChoosePluginSource(mainDir, adminDir, isAuthor);
+
+            return ChoosePluginSource(args[7], args[8], isAuthor)
+                ?? ChoosePluginSource(args[9], args[10], isAuthor);
+        }
+
         private static string ChoosePluginSource(string mainDir, string adminDir, bool isAuthor)
         {
-            bool mainOk = !string.IsNullOrWhiteSpace(mainDir) && Directory.Exists(mainDir);
-            bool adminOk = isAuthor
-                           && !string.IsNullOrWhiteSpace(adminDir)
-                           && Directory.Exists(adminDir);
+            DateTime mainTime = GetMainDllTimeUtc(mainDir);
+            DateTime adminTime = isAuthor ? GetMainDllTimeUtc(adminDir) : DateTime.MinValue;
 
-            if (!mainOk && !adminOk) return null;
-            if (!adminOk) return mainDir;
-            if (!mainOk) return adminDir;
-
-            DateTime mainTime = GetMaxFileTimeUtc(mainDir);
-            DateTime adminTime = GetMaxFileTimeUtc(adminDir);
-
-            return adminTime > mainTime ? adminDir : mainDir;
+            if (mainTime == DateTime.MinValue && adminTime == DateTime.MinValue) return null;
+            return adminTime >= mainTime ? adminDir : mainDir;
         }
 
         static void TrimLogIfNeeded(string logFile)
@@ -1470,16 +1370,14 @@ namespace UpdaterENS
                 Log(logFile, "Certificate installation could not be verified.");
         }
 
-        private static DateTime GetMaxFileTimeUtc(string dir)
-        {
-            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
-                return DateTime.MinValue;
+        private static bool HasNewerMainDll(string sourceDir, string targetDir)
+            => GetMainDllTimeUtc(sourceDir) > GetMainDllTimeUtc(targetDir);
 
-            return new[] { "*.dll", "*.exe" }
-                .SelectMany(mask => Directory.EnumerateFiles(dir, mask, SearchOption.AllDirectories))
-                .Select(File.GetLastWriteTimeUtc)
-                .DefaultIfEmpty(DateTime.MinValue)
-                .Max();
+        private static DateTime GetMainDllTimeUtc(string dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return DateTime.MinValue;
+            var mainDll = new FileInfo(Path.Combine(dir, mainDllName));
+            return mainDll.Exists ? mainDll.LastWriteTimeUtc : DateTime.MinValue;
         }
 
         /// <summary>Путь к JSON-файлу статистики рядом с логом: <logDir>\Json\<имя_лога>.json</summary>

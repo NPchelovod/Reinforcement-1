@@ -77,11 +77,9 @@ namespace RevitApprovalAudit
         /// <summary>
         /// Папка публикации по умолчанию. Используется, если рядом с DLL нет
         /// ApprovalAuditFolder.txt (или он пустой). Локальная копия пишется всегда.
-        /// Кириллица задана \u-escape, чтобы путь не зависел от кодировки .cs-файла.
-        /// Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\_statistics\_cubics
+        /// Используется общая папка статистики, выбранная при запуске плагина.
         /// </summary>
-        private const string DefaultSharedFolder =
-            "Y:\\Revit\\_\u0415\u0421 BIM_\u041f\u043b\u0430\u0433\u0438\u043d\\0_\u0420\u0430\u0437\u0440\u0430\u0431\u043e\u0442\u0447\u0438\u043a\u0443\\_statistics\\_cubics";
+        private static string DefaultSharedFolder => Path.Combine(Reinforcement.App_Folders.FolderStatistics, "_cubics");
 
         private static string ReadSharedFolder()
         {

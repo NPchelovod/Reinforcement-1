@@ -1,12 +1,8 @@
-﻿
-using Autodesk.Revit.UI;
+﻿using Autodesk.Revit.UI;
 
 using System.Drawing;
 
-using System.Reflection;
-
 using System.Windows.Media;
-
 
 namespace Reinforcement
 {
@@ -24,7 +20,6 @@ namespace Reinforcement
 
         }
 
-
         public static void AddSplitButton(RibbonPanel ribbonPanel, string name)
         {
             var data = new SplitButtonData(name, name);
@@ -36,25 +31,23 @@ namespace Reinforcement
             var data = new PulldownButtonData(name, name);
             FillPullDown(ribbonPanel, data);
         }
-        private static readonly string assemblyPath = Assembly.GetExecutingAssembly().Location;
+
         private static void FillPullDown(RibbonPanel ribbonPanel, PulldownButtonData data)
         {
             var item = ribbonPanel.AddItem(data) as PulldownButton;
             Image OV1 = Properties.Resources.flight;
             Image OV2 = Properties.Resources.Properties;
             //предполагается тест и так далее
-            App_Helper_Button.AddButtonToPullDownButton(item, "Аэро", assemblyPath, "Reinforcement.OV_Panel_GetPipes", "Позволяет считать аэродинамику", OV1);
-            //App_Helper_Button.AddButtonToPullDownButton(item, "Отверстия\n в плите", assemblyPath, "Reinforcement.RoundDistanceForOpeningsInSlabs", "Дорабатывает отверстия в плите для корректного отображения в ведомости отверстий\n\nОкругляет привязки выбранных отверстий до 5 мм. Поворачивает отверстия, чтобы Ширина - был размер по Х. Поворачивает отверстия для корректного отображения знака проема", OV2);
-
+            App_Helper_Button.AddMenuButton(item, "Аэро", "Reinforcement.OV_Panel_GetPipes",
+                "Открывает окно аэродинамического расчёта ОВ.", OV1, text: "Аэродинамический расчёт");
+            //App_Helper_Button.AddMenuButton(item, "Отверстия\n в плите", "Reinforcement.RoundDistanceForOpeningsInSlabs", "Дорабатывает отверстия в плите для корректного отображения в ведомости отверстий\n\nОкругляет привязки выбранных отверстий до 5 мм. Поворачивает отверстия, чтобы Ширина - был размер по Х. Поворачивает отверстия для корректного отображения знака проема", OV2);
 
             
-
 
             // Устанавливаем иконку для самой PulldownButton
             ImageSource imageSource = App_Helper_Button.Convert(OV1);
             item.LargeImage = imageSource;
         }
-
 
     }
 }

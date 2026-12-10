@@ -1,7 +1,4 @@
-﻿
-using Autodesk.Revit.UI;
-
-using System.Collections.Generic;
+﻿using Autodesk.Revit.UI;
 
 using System.Linq;
 
@@ -24,24 +21,21 @@ namespace Reinforcement
                panelDetailReinf);
 
             RibbonItemData pRebarEqual = App_Helper_Button.CreateButtonData("П-стержень равнополочный", "П-стержень равнополочный", "Reinforcement.PRebarEqualCommand", Properties.Resources.PRebarEqual,
-                "Размещение равнополочного п-стержня", $"Имя семейства должно быть {PRebarEqualCommand.list_Name.FirstOrDefault()}", panelDetailReinf);
+                "Размещение равнополочного п-стержня", $"Имя семейства должно быть {PRebarEqualCommand.list_Name.FirstOrDefault()}");
             RibbonItemData pRebarNotEqual = App_Helper_Button.CreateButtonData("П-стержень неравнополочный", "П-стержень неравнополочный", "Reinforcement.PRebarNotEqualCommand", Properties.Resources.PRebarNotEqual,
-                  "Размещение неравнополочного п-стержня", $"Имя семейства должно быть {PRebarNotEqualCommand.list_Name.FirstOrDefault()}", panelDetailReinf);
+                  "Размещение неравнополочного п-стержня", $"Имя семейства должно быть {PRebarNotEqualCommand.list_Name.FirstOrDefault()}");
 
-            IList<RibbonItem> stackedPRebars =
-                 App_Helper_Button.CreateStackedItems(panelDetailReinf, pRebarEqual, pRebarNotEqual, "П-стержень равнополочный", "П-стержень неравнополочный", tabName);
+            App_Helper_Button.CreateStackedItems(panelDetailReinf, pRebarEqual, pRebarNotEqual, "П-стержень равнополочный", "П-стержень неравнополочный", tabName);
 
             RibbonItemData gRebar = App_Helper_Button.CreateButtonData("Г-стержень", "Г-стержень", "Reinforcement.RcGRebarCommand", Properties.Resources.GRebar,
-                 "Размещение Г-стержня", $"Имя семейства должно быть {RcGRebarCommand.list_Name.FirstOrDefault()}", panelDetailReinf);
+                 "Размещение Г-стержня", $"Имя семейства должно быть {RcGRebarCommand.list_Name.FirstOrDefault()}");
             RibbonItemData shpilka = App_Helper_Button.CreateButtonData("Шпилька", "Шпилька", "Reinforcement.RcShpilkaCommand", Properties.Resources.Shpilka,
                 "Размещение шпильки",
                $"Для размещения нужно выделить два арматурных стержня в сечении по которым построится шпилька\n" +
-                 $"Имя семейства должно быть {RcShpilkaCommand.FamName}", panelDetailReinf);
+                 $"Имя семейства должно быть {RcShpilkaCommand.FamName}");
 
-            IList<RibbonItem> stackedGRebarShpilka =
-                App_Helper_Button.CreateStackedItems(panelDetailReinf, gRebar, shpilka, "Г-стержень", "Шпилька", tabName);
+            App_Helper_Button.CreateStackedItems(panelDetailReinf, gRebar, shpilka, "Г-стержень", "Шпилька", tabName);
         }
-
 
     }
 }

@@ -6,43 +6,20 @@ using System.Drawing;
 
 using System.Windows.Media.Imaging;
 using Autodesk.Revit.UI;
-using System.Reflection;
 using System.Windows.Media;
 using AW = Autodesk.Windows;
 
 namespace Reinforcement
-
-
-// служит для добавления кнопок 
 {
     public class App_Helper_Button
     {
-        // для конфигуратора
-        public static void AddButtonToPullDownButton(PulldownButton button, string name, string path, string linkToCommand, string toolTip, Image img)
+        private static readonly string AssemblyPath = typeof(App_Helper_Button).Assembly.Location;
+
+        internal static PushButton AddMenuButton(PulldownButton menu, string name, string className,
+            string toolTip, Image image, string text = null, string longDescription = null)
         {
-            var data = new PushButtonData(name, name, path, linkToCommand);
-            var pushButton = button.AddPushButton(data) as PushButton;
-            pushButton.ToolTip = toolTip;
-
-            // Загружаем изображения
-            var smallImage = App_Helper_Button.Convert(img);
-
-            ImageSource imageSource = smallImage;
-            var largeImage = imageSource;
-
-            // Устанавливаем изображения с проверкой на null
-            if (smallImage != null) pushButton.Image = smallImage;
-            if (largeImage != null) pushButton.LargeImage = largeImage;
+            return menu.AddPushButton(CreateButtonData(name, text ?? name, className, image, toolTip, longDescription));
         }
-
-
-
-
-
-
-
-
-
 
         public static IList<RibbonItem> CreateStackedItems(RibbonPanel panel, RibbonItemData firstItem,
             RibbonItemData secondItem, string firstButtonName, string secondButtonName, string tabName)
@@ -67,26 +44,22 @@ namespace Reinforcement
         public static void CreateButton(string name, string text, string className, Image img, string toolTip, string longDescription, RibbonPanel panel)
         {
             if (panel == null) throw new ArgumentNullException(nameof(panel));
-            panel.AddItem(CreateButtonData(name, text, className, img, toolTip, longDescription, panel));
+            panel.AddItem(CreateButtonData(name, text, className, img, toolTip, longDescription));
         }
 
-
-
         public static PushButtonData CreateButtonForSplit(string name, string text, string className, Image img, string toolTip, string longDescription)
-        { return CreateButtonData(name, text, className, img, toolTip, longDescription, null); }
-
-
+        { return CreateButtonData(name, text, className, img, toolTip, longDescription); }
 
         public static PushButtonData CreateButtonData(string name, string text, string className, Image img, string toolTip,
-            string longDescription, RibbonPanel panel)
+            string longDescription)
         {
             PushButtonData buttonData =
-                new PushButtonData(name, text, Assembly.GetExecutingAssembly().Location, className);
+                new PushButtonData(name, text, AssemblyPath, className);
             ImageSource imageSource = Convert(img);
             buttonData.LargeImage = imageSource;
             buttonData.Image = imageSource;
             buttonData.ToolTip = toolTip;
-            buttonData.LongDescription = longDescription;
+            if (!string.IsNullOrEmpty(longDescription)) buttonData.LongDescription = longDescription;
             return buttonData;
         }
 
@@ -110,7 +83,7 @@ namespace Reinforcement
             return null;
         }
         public static PulldownButton CreatePulldownButton(
-        RibbonPanel panel, string uniqueName, string text, Image image)
+            RibbonPanel panel, string uniqueName, string text, Image image)
         {
             if (panel == null) throw new ArgumentNullException(nameof(panel));
 
@@ -127,10 +100,6 @@ namespace Reinforcement
             return button;
         }
 
-
-
-
-
         public static BitmapImage Convert(Image img)
         {
             if (img == null) throw new ArgumentNullException(nameof(img));
@@ -138,12 +107,13 @@ namespace Reinforcement
             catch (Exception ex)
             {
                 AppErrors.LogError(ex);
-                Debug.WriteLine(ex.Message); return null;
+                Debug.WriteLine(ex.Message);
+                return null;
             }
         }
 
         public static SplitButton CreateSplitButton(
-    RibbonPanel panel, string uniqueName, string text, Image image)
+            RibbonPanel panel, string uniqueName, string text, Image image)
         {
             if (panel == null) throw new ArgumentNullException(nameof(panel));
 
@@ -159,26 +129,6 @@ namespace Reinforcement
             }
             return button;
         }
-
-        public static PushButton AddButtonToSplitButton(
-            SplitButton button, string name, string path,
-            string linkToCommand, string toolTip, Image img)
-        {
-            var data = new PushButtonData(name, name, path, linkToCommand);
-            var pushButton = button.AddPushButton(data) as PushButton;
-            if (pushButton == null) return null;
-
-            pushButton.ToolTip = toolTip;
-
-            var imageSource = App_Helper_Button.Convert(img);
-            if (imageSource != null)
-            {
-                pushButton.Image = imageSource;
-                pushButton.LargeImage = imageSource;
-            }
-            return pushButton;
-        }
-
 
     }
 }

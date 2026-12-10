@@ -1,8 +1,6 @@
 ﻿using Autodesk.Revit.UI;
 using System.Drawing;
-using System.Reflection;
 using System.Windows.Media;
-
 
 namespace Reinforcement
 {
@@ -15,8 +13,6 @@ namespace Reinforcement
             FillPullDown(ribbonPanel, data);
         }
 
-       
-        private static readonly string assemblyPath = Assembly.GetExecutingAssembly().Location;
         //private static RibbonPanel targetPanel;
         private static void FillPullDown(RibbonPanel ribbonPanel, PulldownButtonData data)
         {
@@ -24,11 +20,13 @@ namespace Reinforcement
             Image OV1 = Properties.Resources.hole_in_walls;
 
             Image OV2 = Properties.Resources.LestnicaMK;
-            App_Helper_Button.AddButtonToPullDownButton(item, "Перфорация\n стены", assemblyPath, "Reinforcement.Perforation_walls_Command", "перфорация стены", OV1);
-            App_Helper_Button.AddButtonToPullDownButton(item, "Перфорация\n перекрытия", assemblyPath, "Reinforcement.Perforation_floor_Command", "перфорация перекрытия", OV1);
+            App_Helper_Button.AddMenuButton(item, "Перфорация\n стены", "Reinforcement.Perforation_walls_Command",
+                "Создаёт перфорацию в стене.", OV1, text: "Перфорация стены");
+            App_Helper_Button.AddMenuButton(item, "Перфорация\n перекрытия", "Reinforcement.Perforation_floor_Command",
+                "Создаёт перфорацию в перекрытии.", OV1, text: "Перфорация перекрытия");
 
-
-            App_Helper_Button.AddButtonToPullDownButton(item, "Лестница\nМеталл", assemblyPath, "Reinforcement.GeneratorLestnicaMK", "Создание металлической лестницы", OV2);
+            App_Helper_Button.AddMenuButton(item, "Лестница\nМеталл", "Reinforcement.GeneratorLestnicaMK",
+                "Создаёт модель металлической лестницы.", OV2, text: "Металлическая лестница");
 
             // Устанавливаем иконку для самой PulldownButton
             ImageSource imageSource = App_Helper_Button.Convert(OV1);

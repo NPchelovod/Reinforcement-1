@@ -1,9 +1,6 @@
 ﻿using Autodesk.Revit.UI;
 using System.Drawing;
-using System.Reflection;
 using System.Windows.Media;
-
-
 
 namespace Reinforcement
 {
@@ -35,67 +32,59 @@ namespace Reinforcement
             //panelSAPR);
 
         }
-        private static readonly string assemblyPath = Assembly.GetExecutingAssembly().Location;
+
         private static void FillPullDown(RibbonPanel ribbonPanel, PulldownButtonData data)
         {
             var item = ribbonPanel.AddItem(data) as PulldownButton;
             Image OV1 = Properties.Resources.ES_PilesFromDwg;
             Image OV2 = Properties.Resources.ES_PilesFromDwg;
 
-            App_Helper_Button.AddButtonToPullDownButton(item, "Свай номера", assemblyPath, "Reinforcement.NumPiles", "На виде должны быть сваи,\n\n позволяет нумеромать сваи и выставлять УГО", OV2);
+            App_Helper_Button.AddMenuButton(item, "Свай номера", "Reinforcement.NumPiles",
+                "Нумерует сваи и расставляет условные обозначения. Откройте вид, на котором видны сваи.", OV2, text: "Нумерация свай");
 
-            App_Helper_Button.AddButtonToPullDownButton(item, "Сваи по DWG", assemblyPath, "Reinforcement.SetPilesByDWG", "Сваи из DWG подложки \n\n на виде должны быть расчетная подложка DWG свай в виде точек", OV1);
+            App_Helper_Button.AddMenuButton(item, "Сваи по DWG", "Reinforcement.SetPilesByDWG",
+                "Расставляет сваи по точкам расчётной DWG-подложки на активном виде.", OV1);
 
-            App_Helper_Button.AddButtonToPullDownButton(item, "Оси перевести в 2D", assemblyPath, "Reinforcement.Grid3To2D",
-                "Перевод осей в 2Д", OV1);
+            App_Helper_Button.AddMenuButton(item, "Оси перевести в 2D", "Reinforcement.Grid3To2D",
+                "Переводит границы осей на активном виде в режим 2D.", OV1, text: "Оси в 2D");
 
-            App_Helper_Button.AddButtonToPullDownButton(item, "Осей размеры", assemblyPath, "Reinforcement.GridSizes",
-                 "Размеры между осями", OV1);
-            App_Helper_Button.AddButtonToPullDownButton(item, "ОкруглитьЭлементы", assemblyPath, "Reinforcement.RoundElementPositions",
-                 "Округляет координаты выделенных элементов", OV1);
-            App_Helper_Button.AddButtonToPullDownButton(item, "ОшибкиСтенДж", assemblyPath, "Reinforcement.CheckWallsMarkaJ",
-                 "Если длины Дж или друг над другом Дж разного размеры, то выделит их на виде", OV1);
+            App_Helper_Button.AddMenuButton(item, "Осей размеры", "Reinforcement.GridSizes",
+                "Проставляет размеры между осями на активном виде.", OV1, text: "Размеры между осями");
+            App_Helper_Button.AddMenuButton(item, "ОкруглитьЭлементы", "Reinforcement.RoundElementPositions",
+                "Округляет координаты выделенных элементов.", OV1, text: "Округлить координаты");
+            App_Helper_Button.AddMenuButton(item, "ОшибкиСтенДж", "Reinforcement.CheckWallsMarkaJ",
+                "Выделяет стены ДЖ с различающимися габаритами в группе.", OV1, text: "Проверить стены ДЖ");
 
+            App_Helper_Button.AddMenuButton(item, "Дублирование геометрии", "Reinforcement.SeachDublicateOnView",
+                "Ищет совпадающие элементы на активном виде. Для проверки пилонов откройте 3D-вид.", OV1, text: "Найти дубли геометрии");
 
+            App_Helper_Button.AddMenuButton(item, "Арм погон", "Reinforcement.ArmLengthEquels",
+                "Записывает длину погонной арматуры в параметр длины стержня старых семейств.", OV1, text: "Длина погонной арматуры");
 
+            App_Helper_Button.AddMenuButton(item, "!Дубли семейств", "Reinforcement.DeleteDublicateFamily",
+                "Заменяет дубли семейств на активном виде. Если есть выделение, обрабатывает только выделенные элементы.", OV1, text: "Заменить дубли на виде");
 
-            App_Helper_Button.AddButtonToPullDownButton(item, "Дублирование геометрии", assemblyPath, "Reinforcement.SeachDublicateOnView",
-                 "Поиск совпадающих объектов на активном виде\nрекомендую на 3D смотреть задвоение пилонов и тд", OV1);
-
-            App_Helper_Button.AddButtonToPullDownButton(item, "Арм погон", assemblyPath, "Reinforcement.ArmLengthEquels",
-                "Погонная арматура, запись её длины в длину стержня\n"+"для старых семейств", OV1);
-
-            App_Helper_Button.AddButtonToPullDownButton(item, "!Дубли семейств", assemblyPath, "Reinforcement.DeleteDublicateFamily",
-                "Замена дублей семейств на ВИДЕ, если что-то выделено заменяет только выделенное\n" +
-                "семействоА2 типоразмерБ3 меняет на семействоА типоразмерБ", OV1);
-
-            App_Helper_Button.AddButtonToPullDownButton(item, "!Дубли всех семейств", assemblyPath, "Reinforcement.ReplaceDuplicatesAllViews",
-                "Замена дублей семейств, во ВСЕМ проекте!!!\n"+ 
-                "семействоА2 типоразмерБ3 меняет на семействоА типоразмерБ\n"+
-                "если вы выделили семействоА2 то меняется только оно в проекте", OV1);
-            App_Helper_Button.AddButtonToPullDownButton(item, "Виды дублей всех\nсемейств", assemblyPath, "Reinforcement.ListDuplicateFamiliesByView",
-                "Показать виды и листы на которых дубли семейств\nпоказывает где дублированные семейства", OV1);
-            App_Helper_Button.AddButtonToPullDownButton(item, "Префикс размера 200xn", assemblyPath, "Reinforcement.App_Dimensions_MultipleOf200",
+            App_Helper_Button.AddMenuButton(item, "!Дубли всех семейств", "Reinforcement.ReplaceDuplicatesAllViews",
+                "Заменяет дубли семейств во всём проекте. Если выделен дубль, обрабатывает дубли выбранных семейств.", OV1, text: "Заменить дубли в проекте");
+            App_Helper_Button.AddMenuButton(item, "Виды дублей всех\nсемейств", "Reinforcement.ListDuplicateFamiliesByView",
+                "Показывает виды и листы, на которых размещены дубли семейств.", OV1, text: "Где размещены дубли");
+            App_Helper_Button.AddMenuButton(item, "Префикс размера 200xn", "Reinforcement.App_Dimensions_MultipleOf200",
                "Размерам кратным 200 добавляет префикс 200xn\nдля армирования полезно", OV1);
-            App_Helper_Button.AddButtonToPullDownButton(item, "Префикс размера 100xn", assemblyPath, "Reinforcement.App_Dimensions_MultipleOf100",
+            App_Helper_Button.AddMenuButton(item, "Префикс размера 100xn", "Reinforcement.App_Dimensions_MultipleOf100",
                "Размерам кратным 100 добавляет префикс 100xn\nдля армирования полезно", OV1);
 
+            App_Helper_Button.AddMenuButton(item, "Найти семейство", "Reinforcement.SeachViewsFamily",
+                "Ищет виды и листы, на которых размещено семейство.", OV1, text: "Найти семейство на видах");
 
-            App_Helper_Button.AddButtonToPullDownButton(item, "Найти семейство", assemblyPath, "Reinforcement.SeachViewsFamily",
-              "Поиск листов и видов где семейство размещено, работает и в спецификации\n"+"таже кнопка что и Найти элемент", OV1);
+            App_Helper_Button.AddMenuButton(item, "Грунт Колонка", "Reinforcement.Aspirant.CreateGroundColumn",
+                "Создаёт колонку грунта из адаптивного семейства «ЕС_Балка».", OV1, text: "Создать колонку грунта");
+            App_Helper_Button.AddMenuButton(item, "Грунт Слои", "Reinforcement.Aspirant.ConnectGroundColumns2",
+                "Соединяет колонки грунта адаптивными элементами семейства «ЕС_Балка».", OV1, text: "Соединить колонки грунта");
 
-
-            App_Helper_Button.AddButtonToPullDownButton(item, "Грунт Колонка", assemblyPath, "Reinforcement.Aspirant.CreateGroundColumn",
-              "Создать колонку грунта\n" + "из адаптивного семейства ЕС_Балка", OV1);
-            App_Helper_Button.AddButtonToPullDownButton(item, "Грунт Слои", assemblyPath, "Reinforcement.Aspirant.ConnectGroundColumns2",
-              "Создать соединение колонок грунта\n" + "из адаптивного семейства ЕС_Балка соединение скважин", OV1);
-
-
-            App_Helper_Button.AddButtonToPullDownButton(item, "Грунт Краска", assemblyPath, "Reinforcement.Aspirant.ColorizeGroundBeams",
-             "Разукрасить на 3д виде\n" + "из адаптивного семейства ЕС_Балка", OV1);
-            App_Helper_Button.AddButtonToPullDownButton(item, "Балка дотяг", assemblyPath, "Reinforcement.Aspirant.SnapBeamEndToBeam",
-            "Соединить балки\n" + "сначала выберете одну балку и нажмите кнопку", OV1);
-
+            App_Helper_Button.AddMenuButton(item, "Грунт Краска", "Reinforcement.Aspirant.ColorizeGroundBeams",
+                "Настраивает цвет элементов грунта на 3D-виде.", OV1, text: "Окрасить слои грунта");
+            App_Helper_Button.AddMenuButton(item, "Балка дотяг", "Reinforcement.Aspirant.SnapBeamEndToBeam",
+                "Подтягивает конец балки к другой балке. Перед запуском выделите одну балку.", OV1, text: "Соединить балки");
 
             
             // Устанавливаем иконку для самой PulldownButton
@@ -108,17 +97,16 @@ namespace Reinforcement
             Image OV1 = Properties.Resources.ES_Specification;
             Image OV2 = Properties.Resources.ES_Specification;
 
+            App_Helper_Button.AddMenuButton(item, "Копирование\nспецификаций", "Reinforcement.CopySelectedSchedules.CommandCopySelectedSchedules",
+                "Копирует спецификации с заменой марки конструкции. Сначала выделите нужные спецификации.", OV1, text: "Копировать спецификации");
 
-            App_Helper_Button.AddButtonToPullDownButton(item, "Копирование\nспецификаций", assemblyPath, "Reinforcement.CopySelectedSchedules.CommandCopySelectedSchedules", "Позволяет скопировать спецификации с заменой марки конструкции \n Для работы плагина нужно сначала выделить спецификации для копирования, а потом нажать на кнопку", OV1);
-
-
-            App_Helper_Button.AddButtonToPullDownButton(item, "Групповая\nспецификация", assemblyPath, "Reinforcement.GroupSpecification", "Редактор групповой спецификации ДЖ, ПМ", OV2);
+            App_Helper_Button.AddMenuButton(item, "Групповая\nспецификация", "Reinforcement.GroupSpecification",
+                "Открывает редактор групповой спецификации ДЖ и ПМ.", OV2, text: "Групповая спецификация");
 
             // Устанавливаем иконку для самой PulldownButton
             System.Windows.Media.ImageSource imageSource = App_Helper_Button.Convert(OV1);
             item.LargeImage = imageSource;
         }
-
 
     }
 

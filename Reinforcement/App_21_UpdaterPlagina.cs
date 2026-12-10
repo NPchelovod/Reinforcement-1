@@ -27,17 +27,8 @@ namespace Reinforcement
                     App_Folders.Initializator();
                 }
 
-                if (!AutomaticUpdatesEnabled) return;
-                // Разово вылечиваем текущую папку плагина от Zone.Identifier —
-                // на случай, если предыдущее обновление оставило метки.
-                App_Folders.CleanupTargetFolder(App_Folders.TargetPluginDir);
-
-                Directory.CreateDirectory(App_Folders.TempUpdaterDir);
-
-                if (App_Folders.IsExistProcessCurent(App_Folders.UpdaterNameProcess))
-                {
+                if (!AutomaticUpdatesEnabled || App_Folders.IsExistProcessCurent(App_Folders.UpdaterNameProcess))
                     return;
-                }
 
                 // --- 1. Выбираем папку-источник САМОГО апдейтера ---
                 // --- выбор апдейтера оставляем здесь: exe нужно СКОПИРОВАТЬ и ЗАПУСТИТЬ,
@@ -49,12 +40,15 @@ namespace Reinforcement
                     adminDir: App_Folders.UpdaterSourceDirAvtor,
                     isAuthor: App_Folders.UserIsAvtor);
 
-                if (updaterSource == null)
+                if (updaterSource == null ||
+                    (!File.Exists(Path.Combine(App_Folders.SourcePluginDir, "Reinforcement.dll")) &&
+                     !(App_Folders.UserIsAvtor && File.Exists(Path.Combine(App_Folders.SourcePluginDirAvtor, "Reinforcement.dll")))))
                 {
-                    TaskDialog.Show("Ошибка обновления", "Папка с апдейтером не найдена, проверь доступ к Share.");
                     return;
                 }
 
+                // При недоступном источнике запуск Revit не зависит от обновлятора.
+                App_Folders.CleanupTargetFolder(App_Folders.TargetPluginDir);
                 CopyDirectory(updaterSource, App_Folders.TempUpdaterDir);
 
                
@@ -66,21 +60,11 @@ namespace Reinforcement
 
                 App_Folders.CleanupTargetFolder(App_Folders.TempUpdaterDir);
 
-                // Валидация наличия источника плагина — но не выбор.
-                // Источник выберет UpdaterENS уже после закрытия Revit.
-                if (!Directory.Exists(App_Folders.SourcePluginDir) &&
-                    !(App_Folders.UserIsAvtor && Directory.Exists(App_Folders.SourcePluginDirAvtor)))
-                {
-                    TaskDialog.Show("Ошибка обновления", "Папка с обновлением плагина не найдена.");
-                    return;
-                }
-
-                Directory.CreateDirectory(App_Folders.BackupDir);
-
                 int pid = Process.GetCurrentProcess().Id;
                 
 
-                // pid, mainSource, adminSource, target, backup, logFile, isAuthor
+                // Первые семь аргументов работают и со старым UpdaterENS.exe.
+                // Дальше передаём обе пары, чтобы перепроверить доступность после закрытия Revit.
                 string arguments = string.Join(" ",
                     Quote(pid.ToString()),
                     Quote(App_Folders.SourcePluginDir),        // main
@@ -88,17 +72,23 @@ namespace Reinforcement
                     Quote(App_Folders.TargetPluginDir),
                     Quote(App_Folders.BackupDir),
                     Quote(App_Folders.LogUpdaterFile),
-                    Quote(App_Folders.UserIsAvtor ? "1" : "0"));
+                    Quote(App_Folders.UserIsAvtor ? "1" : "0"),
+                    Quote(App_Folders.GetPluginSourceDirectory(App_Folders.CorporateUpdateRoot, isAdmin: false)),
+                    Quote(App_Folders.GetPluginSourceDirectory(App_Folders.CorporateUpdateRoot, isAdmin: true)),
+                    Quote(App_Folders.GetPluginSourceDirectory(App_Folders.AlternativeUpdateRoot, isAdmin: false)),
+                    Quote(App_Folders.GetPluginSourceDirectory(App_Folders.AlternativeUpdateRoot, isAdmin: true)));
 
-                Process.Start(new ProcessStartInfo
+                using (var updater = Process.Start(new ProcessStartInfo
                 {
                     FileName = App_Folders.TempUpdaterExe,
                     Arguments = arguments,
                     WindowStyle = ProcessWindowStyle.Hidden,
                     CreateNoWindow = true,
                     UseShellExecute = false
-                });
-                UpdaterIsStart=true;
+                }))
+                {
+                    UpdaterIsStart = updater != null;
+                }
             }
             catch (Exception ex)
             {
@@ -109,21 +99,20 @@ namespace Reinforcement
 
 
 
-        public static bool AutomaticUpdatesEnabled => true;
-        public static bool AutomaticUpdatesEnabled2
+        public static bool AutomaticUpdatesEnabled
         {
             get
             {
                 string path = Assembly.GetExecutingAssembly().Location + ".config";
-                if (!File.Exists(path)) return false;
+                if (!File.Exists(path)) return true;
                 try
                 {
                     var map = new ExeConfigurationFileMap { ExeConfigFilename = path };
                     var configuration = ConfigurationManager.OpenMappedExeConfiguration(map, ConfigurationUserLevel.None);
-                    return string.Equals(configuration.AppSettings.Settings["EnableAutomaticUpdates"]?.Value,
-                        "true", StringComparison.OrdinalIgnoreCase);
+                    return !bool.TryParse(configuration.AppSettings.Settings["EnableAutomaticUpdates"]?.Value,
+                        out bool enabled) || enabled;
                 }
-                catch (ConfigurationErrorsException) { return false; }
+                catch (ConfigurationErrorsException) { return true; }
             }
         }
 
@@ -140,22 +129,23 @@ namespace Reinforcement
         /// </summary>
         private static string ChooseSource(string mainDir, string adminDir, bool isAuthor)
         {
-            bool mainOk = !string.IsNullOrWhiteSpace(mainDir) && Directory.Exists(mainDir);
+            const string updaterName = "UpdaterENS.exe";
+            bool mainOk = !string.IsNullOrWhiteSpace(mainDir) && File.Exists(Path.Combine(mainDir, updaterName));
             bool adminOk = isAuthor
                            && !string.IsNullOrWhiteSpace(adminDir)
-                           && Directory.Exists(adminDir);
+                           && File.Exists(Path.Combine(adminDir, updaterName));
 
             if (!mainOk && !adminOk) return null;
             if (!adminOk) return mainDir;
             if (!mainOk) return adminDir;
 
-            return App_Folders.GetDateTimeFolder(adminDir) > App_Folders.GetDateTimeFolder(mainDir)
+            return File.GetLastWriteTimeUtc(Path.Combine(adminDir, updaterName)) >=
+                   File.GetLastWriteTimeUtc(Path.Combine(mainDir, updaterName))
                 ? adminDir
                 : mainDir;
         }
         
 
-        // Рекурсивное копирование директории с учётом дат изменения
         // Рекурсивное копирование директории с учётом дат изменения
         private static void CopyDirectory(string sourceDir, string targetDir)
         {
@@ -171,9 +161,10 @@ namespace Reinforcement
                 string targetFileDir = Path.GetDirectoryName(targetFilePath);
                 Directory.CreateDirectory(targetFileDir);
 
-                // Копируем, если файл отсутствует или источник новее
+                // Источник может смениться между основной и административной сборкой.
                 if (!File.Exists(targetFilePath) ||
-                    File.GetLastWriteTime(filePath) > File.GetLastWriteTime(targetFilePath))
+                    File.GetLastWriteTimeUtc(filePath) != File.GetLastWriteTimeUtc(targetFilePath) ||
+                    new FileInfo(filePath).Length != new FileInfo(targetFilePath).Length)
                 {
                     File.Copy(filePath, targetFilePath, overwrite: true);
 
