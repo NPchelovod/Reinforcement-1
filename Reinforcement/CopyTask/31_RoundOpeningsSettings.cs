@@ -2,6 +2,17 @@ using System.Collections.Generic;
 
 namespace Reinforcement
 {
+    /// <summary>Где искать кубики для обработки.</summary>
+    public enum RoundOpeningsScope
+    {
+        /// <summary>Из выделенного (если ничего не выделено — рамкой).</summary>
+        Selection = 0,
+        /// <summary>На активном виде.</summary>
+        CurrentView = 1,
+        /// <summary>Во всём проекте.</summary>
+        WholeProject = 2
+    }
+
     /// <summary>
     /// Настройки команды «Округление отверстий в перекрытиях».
     /// Аналог CubeSettings, но только для этой команды.
@@ -38,5 +49,14 @@ namespace Reinforcement
         public static string FamilyNamePart = "Кубик_Перекрытие_Прямоугольный";
         public static string LengthParamName = "Длина";
         public static string WidthParamName = "Ширина";
+
+        /// <summary>
+        /// Имя семейства (фильтр) брать у выделенного экземпляра, а не из <see cref="FamilyNamePart"/>.
+        /// Удобно, когда в выделении есть лишние элементы: по взятому семейству они отфильтруются.
+        /// </summary>
+        public static bool TakeFamilyFromSelection = false;
+
+        /// <summary>Где искать кубики: выделение / активный вид / весь проект.</summary>
+        public static RoundOpeningsScope Scope = RoundOpeningsScope.Selection;
     }
 }

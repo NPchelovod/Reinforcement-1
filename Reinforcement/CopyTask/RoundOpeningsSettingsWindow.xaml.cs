@@ -17,6 +17,9 @@ namespace Reinforcement
         /// </summary>
         public event Action ContinueRequested;
 
+        /// <summary>Защита от рекурсии при взаимном снятии галочек области поиска.</summary>
+        private bool _scopeSync;
+
         public RoundOpeningsSettingsWindow()
         {
             InitializeComponent();
@@ -43,6 +46,30 @@ namespace Reinforcement
             LengthParamTextBox.Text = RoundOpeningsSettings.LengthParamName;
             WidthParamTextBox.Text = RoundOpeningsSettings.WidthParamName;
 
+            TakeFamilyFromSelectionCheckBox.IsChecked = RoundOpeningsSettings.TakeFamilyFromSelection;
+
+            // три взаимоисключающие галочки области поиска ставим без срабатывания обработчиков
+            _scopeSync = true;
+            try
+            {
+                ScopeSelectionCheckBox.IsChecked = RoundOpeningsSettings.Scope == RoundOpeningsScope.Selection;
+                ScopeViewCheckBox.IsChecked = RoundOpeningsSettings.Scope == RoundOpeningsScope.CurrentView;
+                ScopeProjectCheckBox.IsChecked = RoundOpeningsSettings.Scope == RoundOpeningsScope.WholeProject;
+            }
+            finally
+            {
+                _scopeSync = false;
+            }
+
+            // страховка: если в настройках неожиданное значение — работаем «из выделенного»
+            if (ScopeSelectionCheckBox.IsChecked != true
+                && ScopeViewCheckBox.IsChecked != true
+                && ScopeProjectCheckBox.IsChecked != true)
+            {
+                ScopeSelectionCheckBox.IsChecked = true;
+            }
+
+            UpdateFamilyEnabledState();
             UpdateEnabledState();
         }
 
@@ -52,8 +79,10 @@ namespace Reinforcement
             {
 
                 string fam = (FamilyNameTextBox.Text ?? "").Trim();
-                if (string.IsNullOrEmpty(fam))
-                    throw new FormatException("Поле «Имя семейства» не должно быть пустым.");
+                bool takeFamilyFromSelection = TakeFamilyFromSelectionCheckBox.IsChecked == true;
+                if (!takeFamilyFromSelection && string.IsNullOrEmpty(fam))
+                    throw new FormatException("Поле «Имя семейства» не должно быть пустым. " +
+                                              "Либо включите «Семейство взять из выделенного».");
 
                 string lenParam = (LengthParamTextBox.Text ?? "").Trim();
                 if (string.IsNullOrEmpty(lenParam))
@@ -63,9 +92,18 @@ namespace Reinforcement
                 if (string.IsNullOrEmpty(wParam))
                     throw new FormatException("Поле «Параметр Ширина» не должно быть пустым.");
 
-                RoundOpeningsSettings.FamilyNamePart = fam;
+                // Пустое поле оставляем как было: при «взять из выделенного» оно не используется,
+                // а прежнее значение пригодится, когда галочку снимут.
+                if (!string.IsNullOrEmpty(fam))
+                    RoundOpeningsSettings.FamilyNamePart = fam;
                 RoundOpeningsSettings.LengthParamName = lenParam;
                 RoundOpeningsSettings.WidthParamName = wParam;
+
+                RoundOpeningsSettings.TakeFamilyFromSelection = takeFamilyFromSelection;
+                RoundOpeningsSettings.Scope =
+                    ScopeViewCheckBox.IsChecked == true ? RoundOpeningsScope.CurrentView :
+                    ScopeProjectCheckBox.IsChecked == true ? RoundOpeningsScope.WholeProject :
+                    RoundOpeningsScope.Selection;
 
                 RoundOpeningsSettings.RoundCoordinates = RoundCoordinatesCheckBox.IsChecked == true;
                 if (RoundOpeningsSettings.RoundCoordinates)
@@ -101,6 +139,58 @@ namespace Reinforcement
         {
             ContinueExecution = false;
             Close();
+        }
+
+        // ===== Семейство из выделенного =====
+        private void TakeFamilyFromSelection_Changed(object sender, RoutedEventArgs e)
+            => UpdateFamilyEnabledState();
+
+        private void UpdateFamilyEnabledState()
+        {
+            if (FamilyNameTextBox == null) return;
+
+            bool fromSelection = TakeFamilyFromSelectionCheckBox.IsChecked == true;
+            FamilyNameTextBox.IsEnabled = !fromSelection;
+            FamilyNameTextBox.Opacity = fromSelection ? 0.5 : 1.0;
+        }
+
+        // ===== Область поиска: три взаимоисключающие галочки =====
+        private void Scope_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_scopeSync) return;
+
+            var box = sender as System.Windows.Controls.CheckBox;
+            if (box == null) return;
+
+            _scopeSync = true;
+            try
+            {
+                if (box != ScopeSelectionCheckBox) ScopeSelectionCheckBox.IsChecked = false;
+                if (box != ScopeViewCheckBox) ScopeViewCheckBox.IsChecked = false;
+                if (box != ScopeProjectCheckBox) ScopeProjectCheckBox.IsChecked = false;
+            }
+            finally
+            {
+                _scopeSync = false;
+            }
+        }
+
+        private void Scope_Unchecked(object sender, RoutedEventArgs e)
+        {
+            if (_scopeSync) return;
+
+            // хотя бы одна галочка должна остаться: последнюю не даём снять
+            if (ScopeSelectionCheckBox.IsChecked != true
+                && ScopeViewCheckBox.IsChecked != true
+                && ScopeProjectCheckBox.IsChecked != true)
+            {
+                var box = sender as System.Windows.Controls.CheckBox;
+                if (box == null) return;
+
+                _scopeSync = true;
+                try { box.IsChecked = true; }
+                finally { _scopeSync = false; }
+            }
         }
 
         // ===== Обработчики для актуализации видимости полей =====

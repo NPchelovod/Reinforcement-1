@@ -9,6 +9,9 @@ using System.Runtime.InteropServices;
 using System.Globalization;
 using System.Windows.Forms;
 using System.Drawing;
+using System.Runtime.Serialization;                 // [DataContract]/[DataMember]
+using System.Runtime.Serialization.Json;             // DataContractJsonSerializer, JsonReaderWriterFactory
+using System.Text;                                   // Encoding для писателя
 
 namespace UpdaterENS
 {
@@ -239,8 +242,16 @@ namespace UpdaterENS
 
                 Log(logFile, $"Resolved plugin source: {sourceDir}");
 
-                int copied = CopyFilesAtomically(sourceDir, targetDir, backupDir, logFile, token);
+                List<string> updatedFiles;
+                int copied = CopyFilesAtomically(sourceDir, targetDir, backupDir,
+                                                 out updatedFiles, logFile, token);
                 Log(logFile, $"Update completed. Files updated: {copied}");
+
+                if (copied > 0)
+                {
+                    SaveUpdateInfoJson(logFile, sourceDir, targetDir,
+                                       copied, updatedFiles, isAuthor, pid);
+                }
 
                 return copied == 0 ? UpdateOutcome.NothingToDo : UpdateOutcome.Success;
             }
@@ -405,10 +416,13 @@ namespace UpdaterENS
         // Копирование
         // -------------------------------------------------------------------
 
-        static int CopyFilesAtomically(string sourceDir, string targetDir, string backupDir,
-                                       string logFile = null,
-                                       CancellationToken token = default(CancellationToken))
+        static int CopyFilesAtomically(
+         string sourceDir, string targetDir, string backupDir,
+         out List<string> updatedFilesList,                          // <-- НОВОЕ
+         string logFile = null,
+         CancellationToken token = default(CancellationToken))
         {
+            updatedFilesList = new List<string>();                       // <-- НОВОЕ
             if (!Directory.Exists(sourceDir))
                 throw new DirectoryNotFoundException($"Source directory not found: {sourceDir}");
 
@@ -542,6 +556,7 @@ namespace UpdaterENS
                 if (TrySwapFile(tempFilePath, targetFilePath, backupFilePath, relative, logFile, token))
                 {
                     updated++;
+                    updatedFilesList.Add(relative);
                 }
                 else
                 {
@@ -563,7 +578,10 @@ namespace UpdaterENS
                     string backupFilePath = Path.Combine(backupDir, relative);
 
                     if (TrySwapFile(tempFilePath, targetFilePath, backupFilePath, relative, logFile, token))
+                    {
                         updated++;
+                        updatedFilesList.Add(relative);                  // <-- НОВОЕ
+                    }
                 }
             }
             else
@@ -1115,6 +1133,95 @@ namespace UpdaterENS
                 .DefaultIfEmpty(DateTime.MinValue)
                 .Max();
         }
+
+        /// <summary>Путь к JSON-файлу статистики рядом с логом: <logDir>\Json\<имя_лога>.json</summary>
+        public static string GetUpdateInfoJsonPath(string logFile)
+        {
+            if (string.IsNullOrEmpty(logFile)) return null;
+            string logDir = Path.GetDirectoryName(logFile);
+            if (string.IsNullOrEmpty(logDir)) return null;
+            string logName = Path.GetFileNameWithoutExtension(logFile);
+            return Path.Combine(logDir, "Json", logName + ".json");
+        }
+
+        /// <summary>Сохраняет JSON со сведениями об установке. Вызывать только при удачном апдейте.</summary>
+        public static void SaveUpdateInfoJson(
+            string logFile,
+            string sourceDir,
+            string targetDir,
+            int filesUpdated,
+            List<string> updatedFiles,
+            bool isAuthor,
+            int pid)
+        {
+            if (string.IsNullOrEmpty(logFile)) return;
+
+            try
+            {
+                string jsonPath = GetUpdateInfoJsonPath(logFile);
+                if (jsonPath == null) return;
+
+                Directory.CreateDirectory(Path.GetDirectoryName(jsonPath));
+
+                var now = DateTime.Now;
+                var utcNow = DateTime.UtcNow;
+
+                string fileVer = "", prodVer = "";
+                try
+                {
+                    string mainDllPath = Path.Combine(targetDir, mainDllName);
+                    if (File.Exists(mainDllPath))
+                    {
+                        var vi = FileVersionInfo.GetVersionInfo(mainDllPath);
+                        fileVer = vi.FileVersion ?? "";
+                        prodVer = vi.ProductVersion ?? "";
+                    }
+                }
+                catch { }
+
+                string updaterVer = "";
+                try { updaterVer = typeof(Program).Assembly.GetName().Version?.ToString() ?? ""; } catch { }
+
+                var info = new UpdateInfo
+                {
+                    InstalledDate = now.ToString("yyyy-MM-dd"),
+                    InstalledTime = now.ToString("HH:mm:ss"),
+                    InstalledAtLocal = now.ToString("yyyy-MM-ddTHH:mm:ss"),
+                    InstalledAtUtc = utcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                    MainDllVersion = fileVer,
+                    MainDllFileVersion = fileVer,
+                    MainDllProductVersion = prodVer,
+                    UpdaterVersion = updaterVer,
+                    FilesUpdated = filesUpdated,
+                    SourceDir = sourceDir,
+                    TargetDir = targetDir,
+                    UserName = Environment.UserName,
+                    MachineName = Environment.MachineName,
+                    IsAuthor = isAuthor,
+                    RevitPid = pid.ToString(),
+                    UpdatedFiles = updatedFiles?.ToArray() ?? new string[0]
+                };
+
+                var ser = new DataContractJsonSerializer(typeof(UpdateInfo));
+                using (var ms = new MemoryStream())
+                {
+                    // pretty-print с отступами — удобно смотреть глазами
+                    using (var writer = JsonReaderWriterFactory.CreateJsonWriter(
+                               ms, Encoding.UTF8, ownsStream: true, indent: true, indentChars: "  "))
+                    {
+                        ser.WriteObject(writer, info);
+                        writer.Flush();
+                    }
+                    File.WriteAllBytes(jsonPath, ms.ToArray());
+                }
+
+                Log(logFile, $"Update info JSON saved: {jsonPath}");
+            }
+            catch (Exception ex)
+            {
+                Log(logFile, $"Failed to save update info JSON: {ex.Message}");
+            }
+        }
     }
 
     // ===================================================================
@@ -1342,5 +1449,28 @@ namespace UpdaterENS
                     "Пока окно открыто, обновление можно запустить заново.";
             }
         }
+    }
+    [DataContract]
+    public class UpdateInfo
+    {
+        [DataMember(Name = "installedDate", Order = 1)] public string InstalledDate { get; set; }   // "2024-12-10"
+        [DataMember(Name = "installedTime", Order = 2)] public string InstalledTime { get; set; }   // "15:30:45"
+        [DataMember(Name = "installedAtLocal", Order = 3)] public string InstalledAtLocal { get; set; }
+        [DataMember(Name = "installedAtUtc", Order = 4)] public string InstalledAtUtc { get; set; }
+
+        [DataMember(Name = "mainDllVersion", Order = 5)] public string MainDllVersion { get; set; }
+        [DataMember(Name = "mainDllFileVersion", Order = 6)] public string MainDllFileVersion { get; set; }
+        [DataMember(Name = "mainDllProductVersion", Order = 7)] public string MainDllProductVersion { get; set; }
+        [DataMember(Name = "updaterVersion", Order = 8)] public string UpdaterVersion { get; set; }
+
+        [DataMember(Name = "filesUpdated", Order = 9)] public int FilesUpdated { get; set; }
+        [DataMember(Name = "sourceDir", Order = 10)] public string SourceDir { get; set; }
+        [DataMember(Name = "targetDir", Order = 11)] public string TargetDir { get; set; }
+
+        [DataMember(Name = "userName", Order = 12)] public string UserName { get; set; }
+        [DataMember(Name = "machineName", Order = 13)] public string MachineName { get; set; }
+        [DataMember(Name = "isAuthor", Order = 14)] public bool IsAuthor { get; set; }
+        [DataMember(Name = "revitPid", Order = 15)] public string RevitPid { get; set; }
+        [DataMember(Name = "updatedFiles", Order = 16)] public string[] UpdatedFiles { get; set; }
     }
 }

@@ -205,8 +205,22 @@ namespace Reinforcement
             }
 
             // ближайшая запись новее текущей DLL — для окна настроек
+
+            //с учетом даты плагина
+            DateTime NewPlaginDllDate = UpdaterCheck.NewVersionData.NewestSourceDateLocal;
+            if (!UpdaterCheck.NewVersionData.HasUpdate || NewPlaginDllDate <= dllDate)
+            {
+                UpdaterCheck.CheckForUpdates();
+            }
+
+            NewPlaginDllDate = UpdaterCheck.NewVersionData.NewestSourceDateLocal;
+            if(NewPlaginDllDate <= dllDate)
+            {
+                NewPlaginDllDate = dllDate;
+            }
+
             var upData = UpdateAllVersion.UpdateStructVersion
-                .Where(x => x.DateTimeDll > dllDate)
+                .Where(x => x.DateTimeDll>= NewPlaginDllDate)
                 .OrderByDescending(x => x.DateTimeDll)
                 .FirstOrDefault();
 

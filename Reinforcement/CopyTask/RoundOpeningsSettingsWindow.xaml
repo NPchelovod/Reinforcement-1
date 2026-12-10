@@ -13,7 +13,7 @@
                        FontSize="16" FontWeight="Bold"
                        HorizontalAlignment="Center" Margin="0,0,0,10"/>
 
-            <TextBlock Text="До открытия окна можно выделить кубики — они будут обработаны без повторного выбора. Если ничего не выделено, плагин попросит показать кубики прямоугольной рамкой."
+            <TextBlock Text="Кубики можно взять из выделенного (или показать их рамкой), найти на активном виде либо во всём проекте — область выбирается галочками ниже. Семейство фильтруется по имени из поля или берётся у выделенного экземпляра."
                        FontSize="10" FontStyle="Italic"
                        Foreground="Gray" TextWrapping="Wrap"
                        TextAlignment="Center"
@@ -23,6 +23,17 @@
             <!-- ===== Что обрабатываем ===== -->
             <GroupBox Header="Обрабатываемые кубики" Margin="0,0,0,10">
                 <StackPanel Margin="5">
+                    <CheckBox x:Name="TakeFamilyFromSelectionCheckBox"
+                              Checked="TakeFamilyFromSelection_Changed"
+                              Unchecked="TakeFamilyFromSelection_Changed"
+                              Margin="0,5,0,0">
+                        <TextBlock TextWrapping="Wrap"
+                                   Text="Семейство взять из выделенного (имя из поля ниже не используется)"/>
+                    </CheckBox>
+                    <TextBlock Text="Если включено — имя семейства берётся у выделенного экземпляра; лишние элементы в выделении отсеются по этому семейству. Если выключено — фильтр по имени из поля ниже."
+                               FontSize="10" FontStyle="Italic"
+                               Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,8"/>
+
                     <DockPanel Margin="0,5">
                         <TextBlock Text="Имя семейства (подстрока):"
                        Width="240" VerticalAlignment="Center"/>
@@ -47,7 +58,30 @@
                    Foreground="Gray" TextWrapping="Wrap" Margin="0,2,0,0"/>
                 </StackPanel>
             </GroupBox>
-            <!-- ===== Округление координат ===== -->
+
+            <!-- ===== Где искать кубики ===== -->
+            <GroupBox Header="Где искать кубики" Margin="0,0,0,10">
+                <StackPanel Margin="5">
+                    <CheckBox x:Name="ScopeSelectionCheckBox"
+                              Content="Выбрать из выделенного (если ничего не выделено — показать рамкой)"
+                              Checked="Scope_Checked"
+                              Unchecked="Scope_Unchecked"
+                              Margin="0,5,0,5"/>
+                    <CheckBox x:Name="ScopeViewCheckBox"
+                              Content="Выбрать на активном виде"
+                              Checked="Scope_Checked"
+                              Unchecked="Scope_Unchecked"
+                              Margin="0,5,0,5"/>
+                    <CheckBox x:Name="ScopeProjectCheckBox"
+                              Content="Выбрать во всём проекте"
+                              Checked="Scope_Checked"
+                              Unchecked="Scope_Unchecked"
+                              Margin="0,5,0,5"/>
+                    <TextBlock Text="Галочки взаимоисключающие: включена всегда ровно одна."
+                               FontSize="10" FontStyle="Italic"
+                               Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </StackPanel>
+            </GroupBox>
             <GroupBox Header="Округление координат (X / Y / Z)" Margin="0,0,0,10">
                 <StackPanel Margin="5">
                     <CheckBox x:Name="RoundCoordinatesCheckBox"

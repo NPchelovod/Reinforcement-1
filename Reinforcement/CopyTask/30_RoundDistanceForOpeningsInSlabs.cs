@@ -6,6 +6,9 @@ using System.Linq;
 using Autodesk.Revit.UI.Selection;
 using Reinforcement;
 using System;
+using System.Globalization;
+using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Interop;
 
@@ -64,31 +67,44 @@ namespace Reinforcement
             // Получаем внутреннее начало координат
             XYZ internalOrigin = GetInternalOrigin(doc);
 
-            // ПРЕДЛАГАЕМ ПОЛЬЗОВАТЕЛЮ ВЫБРАТЬ ЭЛЕМЕНТЫ
-            IList<Element> selectedCubes=new List<Element>();  
-            try
+            // ===== Что обрабатываем: семейство и область поиска =====
+            string familyFilter;
+            IList<Element> preselected = null;
+
+            if (RoundOpeningsSettings.TakeFamilyFromSelection)
             {
-                var filter = new FamilyInstanceSelectionFilter(RoundOpeningsSettings.FamilyNamePart);
+                familyFilter = TryGetFamilyFromSelection(uidoc, doc);
 
-                // Сначала пробуем текущее выделение
-                var preSelected = uidoc.Selection.GetElementIds()
-                    .Select(id => doc.GetElement(id))
-                    .Where(el => el != null && filter.AllowElement(el))
-                    .ToList();
-
-                
-                if (preSelected.Count > 0)
-                {
-                    selectedCubes = preSelected;      // уже выделено — не переспрашиваем
-                }
-                else
+                // Ничего не выделено и ищем «из выделенного» — просим показать рамкой
+                // и берём семейство уже у выбранных элементов.
+                if (string.IsNullOrEmpty(familyFilter)
+                    && RoundOpeningsSettings.Scope == RoundOpeningsScope.Selection)
                 {
                     try
                     {
-                        TransparentNotificationWindow.ShowNotification("Выберите кубики в перекрытии", uidoc, 5);
-                        selectedCubes = uidoc.Selection.PickElementsByRectangle(
-                            filter,
-                            $"Выберите элементы с семейством «{RoundOpeningsSettings.FamilyNamePart}»");
+                        TransparentNotificationWindow.ShowNotification(
+                            "Выберите кубики в перекрытии", uidoc, 5);
+
+                        var picked = uidoc.Selection.PickElementsByRectangle(
+                            new FamilyInstanceSelectionFilter(string.Empty),
+                            "Выберите кубики — семейство возьмём у выбранного элемента");
+
+                        if (picked == null || picked.Count == 0) return;
+
+                        familyFilter = picked.OfType<FamilyInstance>()
+                            .Select(fi => fi.Symbol?.Family?.Name)
+                            .FirstOrDefault(name => !string.IsNullOrEmpty(name));
+
+                        if (string.IsNullOrEmpty(familyFilter))
+                        {
+                            TaskDialog.Show("Кубики не выбраны",
+                                "Среди выбранных элементов нет экземпляров семейств — " +
+                                "взять имя семейства негде.");
+                            return;
+                        }
+
+                        var pickedFilter = new FamilyInstanceSelectionFilter(familyFilter);
+                        preselected = picked.Where(el => pickedFilter.AllowElement(el)).ToList();
                     }
                     catch (Autodesk.Revit.Exceptions.OperationCanceledException)
                     {
@@ -97,26 +113,58 @@ namespace Reinforcement
                     catch (Exception ex)
                     {
                         AppErrors.LogError(ex);
-                        return;
-                    }
-
-                    if (selectedCubes == null || selectedCubes.Count == 0)
-                    {
-                        TaskDialog.Show("Кубики не выбраны",
-                            $"Ни один выбранный элемент не соответствует семейству " +
-                            $"«{RoundOpeningsSettings.FamilyNamePart}».\n" +
-                            "Проверьте имя семейства на вкладке «Изменить тип» " +
-                            "или измените его в окне настроек команды.");
-
+                        TaskDialog.Show("Округление отверстий",
+                            "Не удалось выбрать кубики рамкой:\n" + ex.Message);
                         return;
                     }
                 }
+
+                if (string.IsNullOrEmpty(familyFilter))
+                {
+                    TaskDialog.Show("Округление отверстий",
+                        "Не удалось взять семейство из выделенного.\n\n" +
+                        "Выделите кубик (или снимите галочку «Семейство взять из выделенного» " +
+                        "и укажите имя семейства в окне настроек).");
+                    return;
+                }
+            }
+            else
+            {
+                familyFilter = (RoundOpeningsSettings.FamilyNamePart ?? string.Empty).Trim();
+                if (familyFilter.Length == 0)
+                {
+                    TaskDialog.Show("Округление отверстий",
+                        "Не задано имя семейства кубика.\n\n" +
+                        "Укажите его в окне настроек или включите «Семейство взять из выделенного».");
+                    return;
+                }
+            }
+
+            IList<Element> selectedCubes;
+            try
+            {
+                selectedCubes = CollectCubes(uidoc, doc, familyFilter, preselected);
+            }
+            catch (Autodesk.Revit.Exceptions.OperationCanceledException)
+            {
+                return;      // Esc — не ошибка
             }
             catch (Exception ex)
             {
-               AppErrors.LogError(ex);
+                AppErrors.LogError(ex);
+                TaskDialog.Show("Округление отверстий",
+                    "Не удалось получить кубики:\n" + ex.Message);
                 return;
             }
+
+            if (selectedCubes == null || selectedCubes.Count == 0)
+            {
+                TaskDialog.Show("Кубики не найдены",
+                    $"Кубики семейства «{familyFilter}» {ScopeLabel()} не найдены.\n\n" +
+                    "Проверьте имя семейства и галочки «Где искать кубики» в окне настроек.");
+                return;
+            }
+
             // Снапперы/память для ширины/длины — только если включено
             double cubeSizeStepFeet = UnitUtils.ConvertToInternalUnits(
                 RoundOpeningsSettings.CubeSizeStepMm, UnitTypeId.Millimeters);
@@ -151,125 +199,414 @@ namespace Reinforcement
             {
                 trans.Start();
 
-                var results = new List<string>();
+                var report = new List<CubeChangeRow>();
                 int movedCount = 0;
                 int rotatedCount = 0;
+                int sizedCount = 0;
 
                 foreach (Element element in selectedCubes)
                 {
-                    if (element is FamilyInstance cube && cube.Location is LocationPoint location)
+                    var row = new CubeChangeRow { Id = element.Id.Value };
+
+                    var cube = element as FamilyInstance;
+                    if (cube != null)
                     {
-                        XYZ currentPosition = location.Point;
-
-                        // Округление координат можно отключить: тогда кубик остаётся на месте,
-                        // но по-прежнему доворачивается и (при повороте на 90°) меняет местами
-                        // длину и ширину, чтобы габариты по X/Y не изменились.
-                        XYZ newPosition = currentPosition;
-                        if (RoundOpeningsSettings.RoundCoordinates)
-                        {
-                            // Вычисляем смещение
-                            XYZ offset = currentPosition - internalOrigin;
-
-                            // Округляем компоненты
-                            double roundedX = xSnapper.Snap(offset.X);
-                            double roundedY = ySnapper.Snap(offset.Y);
-                            double roundedZ = zSnapper.Snap(offset.Z);
-
-                            // Новая позиция
-                            newPosition = new XYZ(
-                                internalOrigin.X + roundedX,
-                                internalOrigin.Y + roundedY,
-                                internalOrigin.Z + roundedZ
-                            );
-                        }
-
-                        // Перемещаем при изменении позиции
-                        if (!currentPosition.IsAlmostEqualTo(newPosition))
-                        {
-                            ElementTransformUtils.MoveElement(doc, cube.Id, newPosition - currentPosition);
-                            movedCount++;
-
-                            // Расчет расстояния для отчета
-                            double distanceInMm = UnitUtils.ConvertFromInternalUnits(
-                                newPosition.DistanceTo(internalOrigin),
-                                UnitTypeId.Millimeters
-                            );
-                            results.Add($"ID {cube.Id}: {distanceInMm:0.00} мм");
-                        }
-                        // ===== Ориентация кубика =====
-                        // Требование: длина — по вертикали плана (ось Y), ширина — по горизонтали (ось X).
-                        // FacingOrientation — это локальная ось Y (длина), поэтому цель — +Y.
-                        // Поворот можно отключить галочкой «Поворачивать кубики».
-                        XYZ facing = cube.FacingOrientation;
-                        double angle = 0;
-                        if (RoundOpeningsSettings.RotateCubes)
-                        {
-                            if (facing.IsAlmostEqualTo(XYZ.BasisX)) angle = Math.PI / 2;        // +X → +Y
-                            else if (facing.IsAlmostEqualTo(-XYZ.BasisX)) angle = -Math.PI / 2; // -X → +Y
-                            else if (facing.IsAlmostEqualTo(-XYZ.BasisY)) angle = Math.PI;      // -Y → +Y
-                        }
-
-                        bool swapSizes = Math.Abs(Math.Abs(angle) - Math.PI / 2) < 1e-9;
-
-                        var pW = cube.LookupParameter(RoundOpeningsSettings.WidthParamName);
-                        var pL = cube.LookupParameter(RoundOpeningsSettings.LengthParamName);
-                        if (pW != null && pL != null && !pW.IsReadOnly && !pL.IsReadOnly)
-                        {
-                            double wNow = pW.AsDouble();
-                            double lNow = pL.AsDouble();
-
-                            // После поворота на 90° ширина встанет по X, длина — по Y.
-                            // Чтобы габариты по X/Y остались прежними, значения длины и ширины
-                            // меняем местами: ширина (X) берёт прежнюю длину, длина (Y) — прежнюю ширину.
-                            double targetWidth = swapSizes ? lNow : wNow;
-                            double targetLength = swapSizes ? wNow : lNow;
-
-                            double wNew = ApplySize(targetWidth, minWidthFeet,
-                                RoundOpeningsSettings.SkipIfSmallerThanMin, widthAllowed, widthStepSnapper);
-                            double lNew = ApplySize(targetLength, minLengthFeet,
-                                RoundOpeningsSettings.SkipIfSmallerThanMin, lengthAllowed, lengthStepSnapper);
-
-                            // Если ApplySize вернул -1 (skip) — оставляем размер как был
-                            if (wNew >= 0 && lNew >= 0)
-                            {
-                                if (Math.Abs(wNew - wNow) > 1e-9) pW.Set(wNew);
-                                if (Math.Abs(lNew - lNow) > 1e-9) pL.Set(lNew);
-                            }
-                        }
-
-                        if (Math.Abs(angle) > 1e-9)
-                        {
-                            // Ось — через ЦЕЛЕВУЮ позицию: MoveElement ещё не применился,
-                            // location.Point вернёт старую точку, и поворот уведёт кубик с целевой позиции.
-                            Line axis = Line.CreateUnbound(newPosition, XYZ.BasisZ);
-                            ElementTransformUtils.RotateElement(doc, cube.Id, axis, angle);
-                            rotatedCount++;
-                        }
-
+                        row.Family = cube.Symbol?.Family?.Name;
+                        row.Type = cube.Symbol?.Name;
                     }
+
+                    var location = cube?.Location as LocationPoint;
+                    if (cube == null || location == null)
+                    {
+                        row.Action = "пропущен";
+                        row.Note = "не точечный экземпляр семейства";
+                        report.Add(row);
+                        continue;
+                    }
+
+                    XYZ currentPosition = location.Point;
+                    row.XBeforeMm = ToMm(currentPosition.X);
+                    row.YBeforeMm = ToMm(currentPosition.Y);
+                    row.ZBeforeMm = ToMm(currentPosition.Z);
+
+                    // Округление координат можно отключить: тогда кубик остаётся на месте,
+                    // но по-прежнему доворачивается и (при повороте на 90°) меняет местами
+                    // длину и ширину, чтобы габариты по X/Y не изменились.
+                    XYZ newPosition = currentPosition;
+                    if (RoundOpeningsSettings.RoundCoordinates)
+                    {
+                        // Вычисляем смещение
+                        XYZ offset = currentPosition - internalOrigin;
+
+                        // Округляем компоненты
+                        double roundedX = xSnapper.Snap(offset.X);
+                        double roundedY = ySnapper.Snap(offset.Y);
+                        double roundedZ = zSnapper.Snap(offset.Z);
+
+                        // Новая позиция
+                        newPosition = new XYZ(
+                            internalOrigin.X + roundedX,
+                            internalOrigin.Y + roundedY,
+                            internalOrigin.Z + roundedZ
+                        );
+                    }
+
+                    bool moved = !currentPosition.IsAlmostEqualTo(newPosition);
+
+                    // Перемещаем при изменении позиции
+                    if (moved)
+                    {
+                        ElementTransformUtils.MoveElement(doc, cube.Id, newPosition - currentPosition);
+                        movedCount++;
+                    }
+
+                    row.XAfterMm = ToMm(newPosition.X);
+                    row.YAfterMm = ToMm(newPosition.Y);
+                    row.ZAfterMm = ToMm(newPosition.Z);
+                    row.DistanceMm = ToMm(newPosition.DistanceTo(currentPosition));
+
+                    // ===== Ориентация кубика =====
+                    // Требование: длина — по вертикали плана (ось Y), ширина — по горизонтали (ось X).
+                    // FacingOrientation — это локальная ось Y (длина), поэтому цель — +Y.
+                    // Поворот можно отключить галочкой «Поворачивать кубики».
+                    XYZ facing = cube.FacingOrientation;
+                    double angle = 0;
+                    if (RoundOpeningsSettings.RotateCubes)
+                    {
+                        if (facing.IsAlmostEqualTo(XYZ.BasisX)) angle = Math.PI / 2;        // +X → +Y
+                        else if (facing.IsAlmostEqualTo(-XYZ.BasisX)) angle = -Math.PI / 2; // -X → +Y
+                        else if (facing.IsAlmostEqualTo(-XYZ.BasisY)) angle = Math.PI;      // -Y → +Y
+                    }
+
+                    bool swapSizes = Math.Abs(Math.Abs(angle) - Math.PI / 2) < 1e-9;
+                    bool sized = false;
+
+                    var pW = cube.LookupParameter(RoundOpeningsSettings.WidthParamName);
+                    var pL = cube.LookupParameter(RoundOpeningsSettings.LengthParamName);
+                    if (pW != null && pL != null && !pW.IsReadOnly && !pL.IsReadOnly)
+                    {
+                        double wNow = pW.AsDouble();
+                        double lNow = pL.AsDouble();
+                        row.WidthBeforeMm = ToMm(wNow);
+                        row.LengthBeforeMm = ToMm(lNow);
+                        row.WidthAfterMm = row.WidthBeforeMm;
+                        row.LengthAfterMm = row.LengthBeforeMm;
+
+                        // После поворота на 90° ширина встанет по X, длина — по Y.
+                        // Чтобы габариты по X/Y остались прежними, значения длины и ширины
+                        // меняем местами: ширина (X) берёт прежнюю длину, длина (Y) — прежнюю ширину.
+                        double targetWidth = swapSizes ? lNow : wNow;
+                        double targetLength = swapSizes ? wNow : lNow;
+
+                        double wNew = ApplySize(targetWidth, minWidthFeet,
+                            RoundOpeningsSettings.SkipIfSmallerThanMin, widthAllowed, widthStepSnapper);
+                        double lNew = ApplySize(targetLength, minLengthFeet,
+                            RoundOpeningsSettings.SkipIfSmallerThanMin, lengthAllowed, lengthStepSnapper);
+
+                        // Если ApplySize вернул -1 (skip) — оставляем размер как был
+                        if (wNew >= 0 && lNew >= 0)
+                        {
+                            bool sizeChanged = false;
+
+                            if (Math.Abs(wNew - wNow) > 1e-9)
+                            {
+                                pW.Set(wNew);
+                                row.WidthAfterMm = ToMm(wNew);
+                                sizeChanged = true;
+                            }
+                            if (Math.Abs(lNew - lNow) > 1e-9)
+                            {
+                                pL.Set(lNew);
+                                row.LengthAfterMm = ToMm(lNew);
+                                sizeChanged = true;
+                            }
+
+                            if (sizeChanged) sizedCount++;
+                            sized = sizeChanged;
+                        }
+                    }
+
+                    bool rotated = Math.Abs(angle) > 1e-9;
+                    if (rotated)
+                    {
+                        // Ось — через ЦЕЛЕВУЮ позицию: MoveElement ещё не применился,
+                        // location.Point вернёт старую точку, и поворот уведёт кубик с целевой позиции.
+                        Line axis = Line.CreateUnbound(newPosition, XYZ.BasisZ);
+                        ElementTransformUtils.RotateElement(doc, cube.Id, axis, angle);
+                        rotatedCount++;
+                        row.AngleDeg = angle * 180.0 / Math.PI;
+                    }
+
+                    row.Action = BuildAction(moved, rotated, sized);
+                    if (row.WidthBeforeMm == null && row.LengthBeforeMm == null)
+                        row.Note = "нет параметров ширины/длины";
+
+                    report.Add(row);
                 }
 
                 trans.Commit();
 
-                // Результаты
-                if (movedCount > 0 || rotatedCount > 0)
-                {
-                    var summary = new List<string>();
-                    if (movedCount > 0) summary.Add($"Перемещено: {movedCount}");
-                    if (rotatedCount > 0) summary.Add($"Повёрнуто: {rotatedCount}");
+                // ===== Итог + выгрузка отчёта (Id кубиков и что с ними сделано) =====
+                var summaryParts = new List<string> { $"Кубиков в отчёте: {report.Count}" };
+                if (movedCount > 0) summaryParts.Add($"перемещено: {movedCount}");
+                if (rotatedCount > 0) summaryParts.Add($"повёрнуто: {rotatedCount}");
+                if (sizedCount > 0) summaryParts.Add($"изменены размеры: {sizedCount}");
 
-                    TaskDialog.Show("Готово",
-                        string.Join(". ", summary) + "\n" + string.Join("\n", results));
-                }
-                else
-                {
-                    TaskDialog.Show("Информация", "Выбранные элементы не требуют перемещения или поворота");
-                }
+                ShowResultDialog(string.Join(". ", summaryParts) + ".", report);
             }
 
         }
 
         private const double Tol = 1e-6;
+
+        // ===================================================================
+        //  Где искать кубики / откуда брать семейство
+        // ===================================================================
+
+        /// <summary>Человекочитаемое название выбранной области поиска.</summary>
+        private static string ScopeLabel()
+        {
+            switch (RoundOpeningsSettings.Scope)
+            {
+                case RoundOpeningsScope.CurrentView: return "на активном виде";
+                case RoundOpeningsScope.WholeProject: return "во всём проекте";
+                default: return "в выделении";
+            }
+        }
+
+        /// <summary>
+        /// Собирает кубики по выбранной области (выделенное / активный вид / весь проект)
+        /// и фильтрует их по имени семейства.
+        /// </summary>
+        private static IList<Element> CollectCubes(UIDocument uidoc, Document doc,
+            string familyFilter, IList<Element> preselected)
+        {
+            switch (RoundOpeningsSettings.Scope)
+            {
+                case RoundOpeningsScope.CurrentView:
+                    return CollectCubesInActiveView(doc, familyFilter);
+                case RoundOpeningsScope.WholeProject:
+                    return CollectCubesInProject(doc, familyFilter);
+                default:
+                    return CollectCubesFromSelection(uidoc, doc, familyFilter, preselected);
+            }
+        }
+
+        /// <summary>
+        /// Кубики из выделения. Если ничего подходящего не выделено — просим показать рамкой.
+        /// </summary>
+        private static IList<Element> CollectCubesFromSelection(UIDocument uidoc, Document doc,
+            string familyFilter, IList<Element> preselected)
+        {
+            var filter = new FamilyInstanceSelectionFilter(familyFilter);
+
+            var selected = preselected ?? GetSelectedCubes(uidoc, doc, familyFilter);
+            if (selected.Count > 0)
+                return selected.Where(el => filter.AllowElement(el)).ToList();
+
+            TransparentNotificationWindow.ShowNotification("Выберите кубики в перекрытии", uidoc, 5);
+            var picked = uidoc.Selection.PickElementsByRectangle(
+                filter, $"Выберите элементы с семейством «{familyFilter}»");
+
+            return picked == null
+                ? new List<Element>()
+                : picked.Where(el => filter.AllowElement(el)).ToList();
+        }
+
+        /// <summary>Элементы текущего выделения, подходящие под фильтр семейства.</summary>
+        private static List<Element> GetSelectedCubes(UIDocument uidoc, Document doc, string familyFilter)
+        {
+            var filter = new FamilyInstanceSelectionFilter(familyFilter);
+            return uidoc.Selection.GetElementIds()
+                .Select(id => doc.GetElement(id))
+                .Where(el => el != null && filter.AllowElement(el))
+                .ToList();
+        }
+
+        /// <summary>Кубики на активном виде. Для листов/спецификаций поиск не имеет смысла.</summary>
+        private static IList<Element> CollectCubesInActiveView(Document doc, string familyFilter)
+        {
+            View view = doc.ActiveView;
+            if (view == null || view is ViewSheet || view is ViewSchedule)
+                throw new InvalidOperationException(
+                    "Активный вид не подходит для поиска кубиков. Откройте план или 3D-вид.");
+
+            var filter = new FamilyInstanceSelectionFilter(familyFilter);
+            return new FilteredElementCollector(doc, view.Id)
+                .WhereElementIsNotElementType()
+                .Where(el => filter.AllowElement(el))
+                .ToList();
+        }
+
+        /// <summary>Кубики во всём проекте.</summary>
+        private static IList<Element> CollectCubesInProject(Document doc, string familyFilter)
+        {
+            var filter = new FamilyInstanceSelectionFilter(familyFilter);
+            return new FilteredElementCollector(doc)
+                .OfClass(typeof(FamilyInstance))
+                .Where(el => filter.AllowElement(el))
+                .ToList();
+        }
+
+        /// <summary>
+        /// Берёт имя семейства у выделенного экземпляра. Предпочитает экземпляр,
+        /// у которого есть параметры длины/ширины (это кубик), а не случайный элемент.
+        /// </summary>
+        private static string TryGetFamilyFromSelection(UIDocument uidoc, Document doc)
+        {
+            var instances = uidoc.Selection.GetElementIds()
+                .Select(id => doc.GetElement(id))
+                .OfType<FamilyInstance>()
+                .ToList();
+
+            if (instances.Count == 0) return null;
+
+            FamilyInstance cube = instances.FirstOrDefault(LooksLikeCube) ?? instances[0];
+            return cube.Symbol?.Family?.Name;
+        }
+
+        /// <summary>Похож ли экземпляр на кубик: есть оба настроенных параметра.</summary>
+        private static bool LooksLikeCube(FamilyInstance instance)
+        {
+            if (instance == null) return false;
+            return instance.LookupParameter(RoundOpeningsSettings.LengthParamName) != null
+                && instance.LookupParameter(RoundOpeningsSettings.WidthParamName) != null;
+        }
+
+        // ===================================================================
+        //  Отчёт: id кубиков и что с ними сделано (+ выгрузка в CSV)
+        // ===================================================================
+
+        private static double ToMm(double internalLength)
+            => UnitUtils.ConvertFromInternalUnits(internalLength, UnitTypeId.Millimeters);
+
+        private static string BuildAction(bool moved, bool rotated, bool sized)
+        {
+            var parts = new List<string>();
+            if (moved) parts.Add("перемещён");
+            if (rotated) parts.Add("повёрнут");
+            if (sized) parts.Add("изменены размеры");
+            return parts.Count == 0 ? "без изменений" : string.Join("; ", parts);
+        }
+
+        /// <summary>
+        /// Итоговое окно: сводка + команда «Сохранить отчёт в CSV…».
+        /// </summary>
+        private static void ShowResultDialog(string summary, List<CubeChangeRow> report)
+        {
+            var td = new TaskDialog("Округление отверстий — готово");
+            td.MainInstruction = summary;
+
+            if (report.Count == 0)
+            {
+                td.MainContent = "Кубики не обрабатывались.";
+            }
+            else
+            {
+                var preview = new StringBuilder();
+                preview.AppendLine("Id кубиков и что с ними сделано:");
+                foreach (CubeChangeRow row in report.Take(12))
+                {
+                    preview.Append($"ID {row.Id}: {row.Action}");
+                    if (!string.IsNullOrEmpty(row.Note)) preview.Append(" (").Append(row.Note).Append(')');
+                    preview.AppendLine();
+                }
+                if (report.Count > 12)
+                    preview.AppendLine($"… ещё {report.Count - 12}. Полный список — в CSV.");
+
+                td.MainContent = preview.ToString();
+
+                td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,
+                    "Сохранить отчёт в CSV…",
+                    $"{report.Count} строк: Id, семейство, тип, действия, координаты, размеры");
+            }
+
+            td.CommonButtons = TaskDialogCommonButtons.Close;
+            TaskDialogResult result = td.Show();
+
+            if (result == TaskDialogResult.CommandLink1)
+                SaveReportCsv(report);
+        }
+
+        /// <summary>
+        /// CSV: разделитель «;» и UTF-8 с BOM — так Excel сразу покажет колонки и кириллицу.
+        /// </summary>
+        private static void SaveReportCsv(IList<CubeChangeRow> report)
+        {
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Filter = "CSV для Excel (*.csv)|*.csv|Все файлы (*.*)|*.*",
+                FileName = "round_openings_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv",
+                Title = "Сохранить отчёт по кубикам"
+            };
+
+            if (dlg.ShowDialog() != true) return;
+
+            try
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine(string.Join(";", new[]
+                {
+                    "Id", "Семейство", "Тип", "Что сделано",
+                    "Смещение, мм",
+                    "X до, мм", "Y до, мм", "Z до, мм",
+                    "X после, мм", "Y после, мм", "Z после, мм",
+                    "Угол поворота, °",
+                    "Ширина до, мм", "Ширина после, мм",
+                    "Длина до, мм", "Длина после, мм",
+                    "Примечание"
+                }));
+
+                foreach (CubeChangeRow row in report)
+                {
+                    sb.AppendLine(string.Join(";", new[]
+                    {
+                        row.Id.ToString(CultureInfo.InvariantCulture),
+                        CsvText(row.Family),
+                        CsvText(row.Type),
+                        CsvText(row.Action),
+                        NumOrEmpty(row.DistanceMm),
+                        NumOrEmpty(row.XBeforeMm), NumOrEmpty(row.YBeforeMm), NumOrEmpty(row.ZBeforeMm),
+                        NumOrEmpty(row.XAfterMm), NumOrEmpty(row.YAfterMm), NumOrEmpty(row.ZAfterMm),
+                        NumOrEmpty(row.AngleDeg),
+                        NumOrEmpty(row.WidthBeforeMm), NumOrEmpty(row.WidthAfterMm),
+                        NumOrEmpty(row.LengthBeforeMm), NumOrEmpty(row.LengthAfterMm),
+                        CsvText(row.Note)
+                    }));
+                }
+
+                File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
+                TaskDialog.Show("Экспорт CSV", "Сохранено:\n" + dlg.FileName);
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                TaskDialog.Show("Экспорт CSV", "Не удалось сохранить файл:\n" + ex.Message);
+            }
+        }
+
+        private static string CsvText(string value)
+            => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
+
+        private static string NumOrEmpty(double? value)
+            => value.HasValue ? value.Value.ToString("0.###", CultureInfo.CurrentCulture) : string.Empty;
+
+        /// <summary>Одна строка отчёта: что сделали с кубиком.</summary>
+        private sealed class CubeChangeRow
+        {
+            public long Id;
+            public string Family;
+            public string Type;
+            public string Action;
+            public string Note;
+
+            public double? DistanceMm;
+            public double? XBeforeMm, YBeforeMm, ZBeforeMm;
+            public double? XAfterMm, YAfterMm, ZAfterMm;
+            public double? AngleDeg;
+            public double? WidthBeforeMm, WidthAfterMm;
+            public double? LengthBeforeMm, LengthAfterMm;
+        }
 
         private static double ApplySize(double raw, double min, bool skipIfSmaller,
             AllowedValueMemory allowed, RoundingMemory step)

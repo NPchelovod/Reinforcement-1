@@ -76,6 +76,7 @@
     <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="WorkNabors\11_WorkNabor_Control.cs" />
     <Reference Include="AdWindows">
       <HintPath>$(RevitInstallDir)\AdWindows.dll</HintPath>
       <Private>False</Private>

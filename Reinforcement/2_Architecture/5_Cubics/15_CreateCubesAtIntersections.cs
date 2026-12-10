@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Runtime;
+using System.Text;
 using System.Windows;
 using System.Windows.Interop;
 using Autodesk.Revit.Attributes;
@@ -73,9 +76,11 @@ namespace Reinforcement
         /// после того как пользователь нажал «Продолжить» в немодальном окне.
         /// summary — текст итогового сообщения, message — причина отказа.
         /// </summary>
-        internal static Result CreateCubes(UIDocument uidoc, ref string message, out string summary)
+        internal static Result CreateCubes(UIDocument uidoc, ref string message, out string summary,
+            out List<CubeReportRow> report)
         {
             summary = null;
+            report = null;
             if (uidoc == null || uidoc.Document == null)
             {
                 message = "Нет активного документа Revit.";
@@ -239,6 +244,10 @@ namespace Reinforcement
             var newCubes = new List<(FamilyInstance Cube, Solid SourceShaft, double PieceVolume)>();
             var pendingAligns = new List<(FamilyInstance Cube, double MinZ, double MaxZ)>();
 
+            // Отчёт: id кубиков и что с ними сделано (создан / удалён страховкой / удалён из-за пересечения).
+            var reportRows = new List<CubeReportRow>();
+            var rowByCubeId = new Dictionary<long, CubeReportRow>();
+
             using (var tx = new Transaction(doc, "Создание кубиков по пересечениям ВШ и перекрытий"))
             {
                 tx.Start();
@@ -338,6 +347,22 @@ namespace Reinforcement
                                     idShaft: shaftId,//неверно, пусть пока будет номер щахты
                                     keyDoc: keyDoc,
                                     dateTime: now);
+
+                                // Строка отчёта по созданному кубику
+                                var reportRow = new CubeReportRow
+                                {
+                                    Id = cube.Id.Value,
+                                    LevelId = idLevel,
+                                    LevelName = floorLevel?.Name,
+                                    SlabId = idFloor,
+                                    ShaftId = shaftId,
+                                    WidthMm = ToMm(width),
+                                    LengthMm = ToMm(length),
+                                    ThicknessMm = floorThickness > Tol ? ToMm(floorThickness) : (double?)null,
+                                    Action = "создан"
+                                };
+                                reportRows.Add(reportRow);
+                                rowByCubeId[reportRow.Id] = reportRow;
                             }
                         }
                     }
@@ -366,7 +391,15 @@ namespace Reinforcement
                     if (badCubeIds.Count > 0)
                     {
                         foreach (var id in badCubeIds)
+                        {
+                            if (rowByCubeId.TryGetValue(id.Value, out var row))
+                            {
+                                row.Action = "удалён: не пересекает ВШ";
+                                row.Note = "доля пересечения ниже порога страховки";
+                            }
+
                             if (doc.GetElement(id) != null) doc.Delete(id);
+                        }
                         newCubes.RemoveAll(i => badCubeIds.Contains(i.Cube.Id));
                         badCubeIdsCountForInfo = badCubeIds.Count;
                         doc.Regenerate();
@@ -395,10 +428,29 @@ namespace Reinforcement
                         else foreach (var h in hits) oldToDelete.Add(h.Id);
                     }
 
+                    // Старые кубики, которые удаляем из-за пересечения с новыми — тоже в отчёт
                     foreach (var id in oldToDelete)
-                        if (doc.GetElement(id) != null) doc.Delete(id);
+                    {
+                        var oldElement = doc.GetElement(id);
+                        if (oldElement != null)
+                        {
+                            var oldRow = CreateRowFromExistingCube(doc, oldElement,
+                                "удалён старый: пересекается с новым");
+                            if (oldRow != null) reportRows.Add(oldRow);
+                            doc.Delete(id);
+                        }
+                    }
+
                     foreach (var id in newToDelete)
+                    {
+                        if (rowByCubeId.TryGetValue(id.Value, out var row))
+                        {
+                            row.Action = "удалён: пересекается со старым";
+                            row.Note = "включена галочка «Не создавать новый, если попадает на старый»";
+                        }
+
                         if (doc.GetElement(id) != null) doc.Delete(id);
+                    }
                 }
 
                 tx.Commit();
@@ -429,6 +481,7 @@ namespace Reinforcement
             summary = $"Создано кубиков: {newCubes.Count}\n" +
                       $"Выделено в модели: {createdCubeIds.Count}\n" +
                       $"Отброшено на страховке (не пересекают ВШ): {badCubeIdsCountForInfo}";
+            report = reportRows;
             //var diag = string.Join("\n", newCubes.Take(5).Select(i =>
             //{
             //    var b = i.Cube.IsValidObject ? i.Cube.get_BoundingBox(null) : null;
@@ -795,6 +848,148 @@ namespace Reinforcement
             }
             return total;
         }
+
+        // ===================================================================
+        //  Отчёт: id кубиков и что с ними сделано (+ выгрузка в CSV)
+        // ===================================================================
+
+        private static double ToMm(double internalLength)
+            => UnitUtils.ConvertFromInternalUnits(internalLength, UnitTypeId.Millimeters);
+
+        private static double? GetParamMm(Element element, string paramName)
+        {
+            var p = element?.LookupParameter(paramName);
+            if (p == null || p.StorageType != StorageType.Double) return null;
+            try { return ToMm(p.AsDouble()); }
+            catch { return null; }
+        }
+
+        /// <summary>Строка отчёта для уже существующего (старого) кубика, который удаляем.</summary>
+        private static CubeReportRow CreateRowFromExistingCube(Document doc, Element element, string action)
+        {
+            if (element == null) return null;
+
+            ElementId levelId = element.LevelId;
+            if (levelId == null || levelId == ElementId.InvalidElementId) levelId = null;
+
+            var row = new CubeReportRow
+            {
+                Id = element.Id.Value,
+                LevelId = levelId != null ? levelId.Value : 0,
+                LevelName = levelId != null ? (doc.GetElement(levelId) as Level)?.Name : null,
+                WidthMm = GetParamMm(element, "Ширина"),
+                LengthMm = GetParamMm(element, "Длина"),
+                ThicknessMm = GetParamMm(element, "Толщина плиты"),
+                Action = action
+            };
+            return row;
+        }
+
+        /// <summary>Итоговое окно: сводка + команда «Сохранить отчёт в CSV…».</summary>
+        internal static void ShowReportDialog(string summary, List<CubeReportRow> report)
+        {
+            var td = new TaskDialog("Кубики перекрытий — готово");
+            td.MainInstruction = summary;
+
+            if (report == null || report.Count == 0)
+            {
+                td.MainContent = "Кубики не создавались.";
+            }
+            else
+            {
+                var preview = new StringBuilder();
+                preview.AppendLine("Id кубиков и что с ними сделано:");
+                foreach (CubeReportRow row in report.Take(12))
+                {
+                    preview.Append($"ID {row.Id}: {row.Action}");
+                    if (!string.IsNullOrEmpty(row.Note)) preview.Append(" (").Append(row.Note).Append(')');
+                    preview.AppendLine();
+                }
+                if (report.Count > 12)
+                    preview.AppendLine($"… ещё {report.Count - 12}. Полный список — в CSV.");
+
+                td.MainContent = preview.ToString();
+
+                td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,
+                    "Сохранить отчёт в CSV…",
+                    $"{report.Count} строк: Id, уровень, плита, шахта, размеры, действие");
+            }
+
+            td.CommonButtons = TaskDialogCommonButtons.Close;
+            TaskDialogResult result = td.Show();
+
+            if (result == TaskDialogResult.CommandLink1)
+                SaveReportCsv(report);
+        }
+
+        /// <summary>CSV: разделитель «;» и UTF-8 с BOM — Excel покажет колонки и кириллицу.</summary>
+        private static void SaveReportCsv(IList<CubeReportRow> report)
+        {
+            if (report == null || report.Count == 0) return;
+
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Filter = "CSV для Excel (*.csv)|*.csv|Все файлы (*.*)|*.*",
+                FileName = "cubes_created_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv",
+                Title = "Сохранить отчёт по кубикам"
+            };
+
+            if (dlg.ShowDialog() != true) return;
+
+            try
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine(string.Join(";", new[]
+                {
+                    "Id", "Уровень", "Id уровня", "Id плиты", "Id шахты",
+                    "Ширина, мм", "Длина, мм", "Толщина плиты, мм",
+                    "Действие", "Примечание"
+                }));
+
+                foreach (CubeReportRow row in report)
+                {
+                    sb.AppendLine(string.Join(";", new[]
+                    {
+                        row.Id.ToString(CultureInfo.InvariantCulture),
+                        CsvText(row.LevelName),
+                        row.LevelId == 0 ? string.Empty : row.LevelId.ToString(CultureInfo.InvariantCulture),
+                        row.SlabId == 0 ? string.Empty : row.SlabId.ToString(CultureInfo.InvariantCulture),
+                        row.ShaftId == 0 ? string.Empty : row.ShaftId.ToString(CultureInfo.InvariantCulture),
+                        NumOrEmpty(row.WidthMm), NumOrEmpty(row.LengthMm), NumOrEmpty(row.ThicknessMm),
+                        CsvText(row.Action), CsvText(row.Note)
+                    }));
+                }
+
+                File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
+                TaskDialog.Show("Экспорт CSV", "Сохранено:\n" + dlg.FileName);
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                TaskDialog.Show("Экспорт CSV", "Не удалось сохранить файл:\n" + ex.Message);
+            }
+        }
+
+        private static string CsvText(string value)
+            => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
+
+        private static string NumOrEmpty(double? value)
+            => value.HasValue ? value.Value.ToString("0.###", CultureInfo.CurrentCulture) : string.Empty;
+    }
+
+    /// <summary>Одна строка отчёта по кубику: что с ним сделано.</summary>
+    internal sealed class CubeReportRow
+    {
+        public long Id;
+        public long LevelId;
+        public string LevelName;
+        public long SlabId;
+        public long ShaftId;
+        public double? WidthMm;
+        public double? LengthMm;
+        public double? ThicknessMm;
+        public string Action;
+        public string Note;
     }
 
     /// <summary>
@@ -958,10 +1153,11 @@ namespace Reinforcement
         {
             string info = null;
             string message = string.Empty;
+            List<CubeReportRow> report = null;
             Result result = Result.Cancelled;
 
             Run(
-                uidoc => result = CreateCubesAtIntersections.CreateCubes(uidoc, ref message, out info),
+                uidoc => result = CreateCubesAtIntersections.CreateCubes(uidoc, ref message, out info, out report),
                 error =>
                 {
                     if (error != null)
@@ -972,7 +1168,7 @@ namespace Reinforcement
 
                     if (result == Result.Succeeded)
                     {
-                        if (info != null) TaskDialog.Show("Готово", info);
+                        CreateCubesAtIntersections.ShowReportDialog(info ?? "Готово", report);
                     }
                     else if (!string.IsNullOrWhiteSpace(message))
                     {
