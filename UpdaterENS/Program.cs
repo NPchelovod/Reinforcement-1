@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -78,16 +78,9 @@ namespace UpdaterENS
                         return;
                     }
 
-                    try
-                    {
-                        using (var p = Process.GetProcessById(pid))
-                        {
-                            p.WaitForExit();
-                        }
-                    }
-                    catch (ArgumentException)
-                    {
-                    }
+                    // Ждём закрытия Revit с проверкой, что PID всё ещё принадлежит Revit,
+                    // и с ограничением по времени (см. WaitForProcessExit).
+                    WaitForProcessExit(pid, null);
 
                     if (!IsUpdateNeeded(args))
                     {
@@ -207,7 +200,8 @@ namespace UpdaterENS
             if (!string.IsNullOrEmpty(adminSourceDir))
                 Log(logFile, $"Admin source: {adminSourceDir}");
             Log(logFile, $"Target      : {targetDir}");
-            Log(logFile, $"Backup      : {backupDir} (enabled={rezervCopy})");
+            Log(logFile, "Rollback    : включён (локально, .rollback_tmp_* рядом с целью)");
+            Log(logFile, $"Backup copy : {backupDir} (enabled={rezervCopy})");
 
             try
             {
@@ -288,19 +282,69 @@ namespace UpdaterENS
         // Ожидания (с поддержкой отмены)
         // -------------------------------------------------------------------
 
+        /// <summary>
+        /// Максимальное ожидание закрытия Revit. Заведомо больше рабочего дня:
+        /// если процесс «не отпускает», лучше продолжить, чем висеть вечно
+        /// и держать мьютекс, блокируя обновления.
+        /// </summary>
+        private const int MaxWaitForRevitMs = 6 * 60 * 60 * 1000;
+
+        /// <summary>
+        /// Ждёт закрытия процесса Revit по PID.
+        ///
+        /// PID в Windows переиспользуется: пока мы ждали, Revit мог закрыться, а его
+        /// PID — достаться другому процессу. Тогда WaitForExit без проверки повис бы
+        /// навсегда. Поэтому проверяем имя процесса и ограничиваем ожидание.
+        /// </summary>
         static void WaitForProcessExit(int pid, string logFile)
         {
+            Process process;
             try
             {
-                using (var p = Process.GetProcessById(pid))
-                {
-                    Log(logFile, $"Ожидание закрытия процесса {pid}...");
-                    p.WaitForExit();
-                }
+                process = Process.GetProcessById(pid);
             }
             catch (ArgumentException)
             {
                 Log(logFile, $"Процесс {pid} не найден. Считаем, что он уже закрыт.");
+                return;
+            }
+
+            using (process)
+            {
+                string processName = null;
+                try { processName = process.ProcessName; }
+                catch { /* процесс мог закрыться между вызовами */ }
+
+                if (processName != null &&
+                    processName.IndexOf("Revit", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    // PID уже принадлежит не Revit — ждать нечего
+                    Log(logFile,
+                        $"PID {pid} теперь принадлежит процессу '{processName}', а не Revit. " +
+                        "Считаем, что Revit уже закрыт.");
+                    return;
+                }
+
+                Log(logFile, $"Ожидание закрытия процесса {pid}" +
+                             (processName != null ? $" ({processName})" : "") + "...");
+
+                bool exited;
+                try
+                {
+                    exited = process.WaitForExit(MaxWaitForRevitMs);
+                }
+                catch (Exception ex)
+                {
+                    Log(logFile, $"Ожидание процесса {pid} прервано ошибкой: {ex.Message}");
+                    return;
+                }
+
+                if (!exited)
+                {
+                    Log(logFile,
+                        $"Процесс {pid} не закрылся за {MaxWaitForRevitMs / 60000} мин. " +
+                        "Продолжаем, иначе обновления не будет никогда.");
+                }
             }
         }
 
@@ -543,53 +587,121 @@ namespace UpdaterENS
                 .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            int updated = 0;
-            int dllFailed = 0;
-            string failedDll = null;
+            // Копии заменяемых файлов для откката. Держим локально, в папке плагина
+            // (тот же том, что и цель): бэкап на шаре ненадёжен — если она недоступна,
+            // File.Replace вообще не сможет записать копию, и обновление сорвётся.
+            string rollbackDir = Path.Combine(targetDir, $".rollback_tmp_{Guid.NewGuid():N}");
+            var replacedFiles = new List<ReplacedFile>();
+
+            int failedCount = 0;
+            string failedFile = null;
 
             foreach (var relative in dllFiles)
             {
                 string tempFilePath = Path.Combine(tempSubdir, relative);
                 string targetFilePath = Path.Combine(targetDir, relative);
+                string rollbackFilePath = Path.Combine(rollbackDir, relative);
                 string backupFilePath = Path.Combine(backupDir, relative);
 
-                if (TrySwapFile(tempFilePath, targetFilePath, backupFilePath, relative, logFile, token))
+                bool hadOriginal = File.Exists(targetFilePath);
+
+                if (TrySwapFile(tempFilePath, targetFilePath, rollbackFilePath, backupFilePath,
+                                relative, logFile, token))
                 {
-                    updated++;
+                    replacedFiles.Add(new ReplacedFile(relative, hadOriginal));
                     updatedFilesList.Add(relative);
                 }
                 else
                 {
-                    dllFailed++;
-                    failedDll = relative;
+                    failedCount++;
+                    failedFile = relative;
                     Log(logFile,
                         $"Stopping dll replacement: '{relative}' failed. " +
-                        $"Remaining {dllFiles.Count - updated - dllFailed} dll(s) will not be touched.");
+                        $"Remaining {dllFiles.Count - replacedFiles.Count - failedCount} dll(s) will not be touched.");
                     break;
                 }
             }
 
-            if (dllFailed == 0)
+            if (failedCount == 0)
             {
                 foreach (var relative in otherFiles)
                 {
                     string tempFilePath = Path.Combine(tempSubdir, relative);
                     string targetFilePath = Path.Combine(targetDir, relative);
+                    string rollbackFilePath = Path.Combine(rollbackDir, relative);
                     string backupFilePath = Path.Combine(backupDir, relative);
 
-                    if (TrySwapFile(tempFilePath, targetFilePath, backupFilePath, relative, logFile, token))
+                    bool hadOriginal = File.Exists(targetFilePath);
+
+                    if (TrySwapFile(tempFilePath, targetFilePath, rollbackFilePath, backupFilePath,
+                                    relative, logFile, token))
                     {
-                        updated++;
-                        updatedFilesList.Add(relative);                  // <-- НОВОЕ
+                        replacedFiles.Add(new ReplacedFile(relative, hadOriginal));
+                        updatedFilesList.Add(relative);
+                    }
+                    else
+                    {
+                        failedCount++;
+                        failedFile = relative;
+                        Log(logFile, $"Stopping: '{relative}' failed. Rolling everything back.");
+                        break;
                     }
                 }
             }
             else
             {
+                Log(logFile, $"Skipped {otherFiles.Count} non-dll file(s): '{failedFile}' failed.");
+            }
+
+            // ---- Сбой посреди замены: возвращаем уже заменённые файлы на место ----
+            if (failedCount > 0)
+            {
+                int restored = RollbackFiles(targetDir, rollbackDir, replacedFiles, logFile);
+                bool fullyRestored = restored == replacedFiles.Count;
+
+                if (fullyRestored)
+                {
+                    try { if (Directory.Exists(rollbackDir)) Directory.Delete(rollbackDir, recursive: true); }
+                    catch { }
+                }
+                else
+                {
+                    Log(logFile,
+                        $"!!! Не все файлы удалось вернуть. Копии оставлены в '{rollbackDir}' — " +
+                        "восстановите вручную или переустановите плагин.");
+                }
+
+                updatedFilesList.Clear();
+
                 Log(logFile,
-                    $"Skipped {otherFiles.Count} non-dll file(s): " +
-                    $"dll '{failedDll}' could not be replaced. " +
-                    "Plugin left on the previous version to avoid version mismatch.");
+                    $"Update aborted on '{failedFile}'. Rolled back {restored} of " +
+                    $"{replacedFiles.Count} replaced file(s). The plugin is on the previous version.");
+
+                throw new InvalidOperationException(
+                    $"Не удалось заменить «{failedFile}». Плагин возвращён к предыдущей версии " +
+                    $"(восстановлено файлов: {restored} из {replacedFiles.Count}).");
+            }
+
+            int updated = replacedFiles.Count;
+
+            // Старые DLL сохраняем локально навсегда: новая сборка может оказаться
+            // плохой, и откатиться будет нечем. На шару ничего не пишем.
+            string localBackup = KeepLocalDllBackup(rollbackDir, targetDir, logFile);
+            if (!string.IsNullOrEmpty(localBackup))
+                Log(logFile, $"Local dll backup kept: {localBackup}");
+
+            // Рабочие копии для откката больше не нужны — из них уже забрали DLL.
+            try
+            {
+                if (Directory.Exists(rollbackDir))
+                {
+                    Directory.Delete(rollbackDir, recursive: true);
+                    Log(logFile, "Rollback folder deleted.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log(logFile, $"Failed to delete rollback folder: {ex.Message}");
             }
 
             int zoneFailed = 0;
@@ -598,6 +710,8 @@ namespace UpdaterENS
                 foreach (var file in Directory.GetFiles(targetDir, "*", SearchOption.AllDirectories))
                 {
                     if (file.StartsWith(tempSubdir, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (file.StartsWith(rollbackDir, StringComparison.OrdinalIgnoreCase))
                         continue;
 
                     if (!RemoveZoneIdentifierVerified(file, logFile))
@@ -630,9 +744,230 @@ namespace UpdaterENS
             return updated;
         }
 
+        /// <summary>Что уже заменено в целевой папке — нужно для откката.</summary>
+        private struct ReplacedFile
+        {
+            public readonly string Relative;
+            /// <summary>true — файл был и лежит копией в rollback; false — файл новый, откат = удалить.</summary>
+            public readonly bool HadOriginal;
+
+            public ReplacedFile(string relative, bool hadOriginal)
+            {
+                Relative = relative;
+                HadOriginal = hadOriginal;
+            }
+        }
+
+        /// <summary>
+        /// Возвращает ранее заменённые файлы из копий в <paramref name="rollbackDir"/>.
+        /// Идём в обратном порядке — так состояние отккатывается к исходному.
+        /// Возвращает число успешно восстановленных файлов.
+        /// </summary>
+        static int RollbackFiles(string targetDir, string rollbackDir,
+                                 List<ReplacedFile> replaced, string logFile)
+        {
+            if (replaced == null || replaced.Count == 0) return 0;
+
+            Log(logFile, $"Rolling back {replaced.Count} file(s)...");
+
+            int restored = 0;
+
+            for (int i = replaced.Count - 1; i >= 0; i--)
+            {
+                ReplacedFile item = replaced[i];
+                string targetFilePath = Path.Combine(targetDir, item.Relative);
+                string rollbackFilePath = Path.Combine(rollbackDir, item.Relative);
+
+                try
+                {
+                    if (item.HadOriginal)
+                    {
+                        if (!File.Exists(rollbackFilePath))
+                        {
+                            Log(logFile, $"!!! Cannot roll back '{item.Relative}': copy is missing.");
+                            continue;
+                        }
+
+                        File.Copy(rollbackFilePath, targetFilePath, overwrite: true);
+                        RemoveZoneIdentifierVerified(targetFilePath, logFile);
+                    }
+                    else
+                    {
+                        // файла раньше не было — убираем новый
+                        if (File.Exists(targetFilePath)) File.Delete(targetFilePath);
+                    }
+
+                    restored++;
+                    Log(logFile, $"Rolled back: {item.Relative}");
+                }
+                catch (Exception ex)
+                {
+                    Log(logFile, $"!!! FAILED to roll back '{item.Relative}': {ex.Message}");
+                }
+            }
+
+            return restored;
+        }
+
+        /// <summary>
+        /// Необязательная копия на шару (rezervCopy). Ошибка здесь не должна срывать
+        /// обновление: локальная копия для откката уже есть.
+        /// </summary>
+        static void KeepExternalBackup(string rollbackFilePath, string backupFilePath,
+                                       string relativePath, string logFile)
+        {
+            if (!rezervCopy) return;
+
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(backupFilePath));
+                if (File.Exists(backupFilePath)) File.Delete(backupFilePath);
+                File.Copy(rollbackFilePath, backupFilePath);
+            }
+            catch (Exception ex)
+            {
+                Log(logFile, $"[{relativePath}] external backup skipped: {ex.Message}");
+            }
+        }
+
+        // -------------------------------------------------------------------
+        // Локальный бэкап старых dll
+        // -------------------------------------------------------------------
+
+        /// <summary>Сколько последних наборов бэкапа храним для одной папки плагина.</summary>
+        private const int LocalBackupSetsToKeep = 3;
+
+        /// <summary>
+        /// Складывает локально старые версии заменённых dll:
+        /// <c>%LOCALAPPDATA%\UpdaterENS\Backup\&lt;имя папки плагина&gt;\&lt;ГГГГ-ММ-ДД_ЧЧ-ММ-СС&gt;</c>.
+        /// Храним последние <see cref="LocalBackupSetsToKeep"/> наборов, более старые удаляем.
+        /// На шару ничего не пишем.
+        /// Возвращает путь к набору или null, если сохранять нечего.
+        /// </summary>
+        static string KeepLocalDllBackup(string rollbackDir, string targetDir, string logFile)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(rollbackDir) || !Directory.Exists(rollbackDir)) return null;
+
+                var dllFiles = Directory.GetFiles(rollbackDir, "*.dll", SearchOption.AllDirectories);
+                if (dllFiles.Length == 0) return null;
+
+                string backupRoot = GetLocalBackupRoot(targetDir);
+                Directory.CreateDirectory(backupRoot);
+
+                string setName = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+                string setDir = Path.Combine(backupRoot, setName);
+
+                // две сборки в одну секунду — не перезаписываем предыдущую
+                if (Directory.Exists(setDir))
+                    setDir = Path.Combine(backupRoot, setName + "_" + Guid.NewGuid().ToString("N").Substring(0, 6));
+
+                int saved = 0;
+
+                foreach (string file in dllFiles)
+                {
+                    try
+                    {
+                        string relative = GetRelativePath(rollbackDir, file);
+                        string dest = Path.Combine(setDir, relative);
+
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest));
+
+                        // Copy, а не Move: папка плагина может быть на другом томе
+                        File.Copy(file, dest, overwrite: true);
+                        saved++;
+                    }
+                    catch (Exception ex)
+                    {
+                        Log(logFile, $"Local backup: cannot save '{file}': {ex.Message}");
+                    }
+                }
+
+                if (saved == 0)
+                {
+                    try { if (Directory.Exists(setDir)) Directory.Delete(setDir, recursive: true); } catch { }
+                    return null;
+                }
+
+                Log(logFile, $"Local dll backup: {saved} file(s) -> {setDir}");
+
+                CleanupOldLocalBackups(backupRoot, logFile);
+                return setDir;
+            }
+            catch (Exception ex)
+            {
+                Log(logFile, $"Local dll backup failed: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Папка локальных бэкапов для конкретной папки плагина.
+        /// По умолчанию <c>%LOCALAPPDATA%\UpdaterENS\Backup\&lt;имя папки плагина&gt;</c>.
+        /// Корень можно переопределить переменной окружения
+        /// <c>UPDATERENS_BACKUP_ROOT</c> — например, чтобы держать копии на другом диске.
+        /// </summary>
+        static string GetLocalBackupRoot(string targetDir)
+        {
+            string name = "plugin";
+            try
+            {
+                string full = Path.GetFullPath(targetDir)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+                string folderName = Path.GetFileName(full);
+                if (!string.IsNullOrEmpty(folderName)) name = folderName;
+            }
+            catch { }
+
+            string overridden = Environment.GetEnvironmentVariable("UPDATERENS_BACKUP_ROOT");
+            if (!string.IsNullOrWhiteSpace(overridden))
+            {
+                try { return Path.Combine(Path.GetFullPath(overridden), name); }
+                catch { /* кривой путь — падаем на путь по умолчанию */ }
+            }
+
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(localAppData, "UpdaterENS", "Backup", name);
+        }
+
+        /// <summary>Оставляет только последние наборы локального бэкапа.</summary>
+        static void CleanupOldLocalBackups(string backupRoot, string logFile)
+        {
+            try
+            {
+                var sets = Directory.GetDirectories(backupRoot)
+                    .OrderByDescending(d => Directory.GetCreationTime(d))
+                    .ToList();
+
+                for (int i = LocalBackupSetsToKeep; i < sets.Count; i++)
+                {
+                    try
+                    {
+                        Directory.Delete(sets[i], recursive: true);
+                        Log(logFile, $"Deleted old local backup: {sets[i]}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Log(logFile, $"Failed to delete old local backup '{sets[i]}': {ex.Message}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log(logFile, $"Local backup cleanup failed: {ex.Message}");
+            }
+        }
+
         const int maxAttempts = 12;
 
-        static bool TrySwapFile(string tempFilePath, string targetFilePath,
+        /// <summary>
+        /// Ставит новый файл на место старого, сохраняя копию старого в
+        /// <paramref name="rollbackFilePath"/> — по ней вызывающий откатит обновление,
+        /// если следующий файл заменить не удастся.
+        /// </summary>
+        static bool TrySwapFile(string tempFilePath, string targetFilePath, string rollbackFilePath,
                         string backupFilePath, string relativePath, string logFile,
                         CancellationToken token = default(CancellationToken))
         {
@@ -671,18 +1006,14 @@ namespace UpdaterENS
 
                 try
                 {
-                    string backupForReplace = null;
-                    if (rezervCopy)
-                    {
-                        Directory.CreateDirectory(Path.GetDirectoryName(backupFilePath));
-                        if (File.Exists(backupFilePath)) File.Delete(backupFilePath);
-                        backupForReplace = backupFilePath;
-                    }
+                    Directory.CreateDirectory(Path.GetDirectoryName(rollbackFilePath));
+                    if (File.Exists(rollbackFilePath)) File.Delete(rollbackFilePath);
 
                     File.Replace(tempFilePath, targetFilePath,
-                                 destinationBackupFileName: backupForReplace,
+                                 destinationBackupFileName: rollbackFilePath,
                                  ignoreMetadataErrors: true);
                     RemoveZoneIdentifierVerified(targetFilePath, logFile);
+                    KeepExternalBackup(rollbackFilePath, backupFilePath, relativePath, logFile);
                     Log(logFile, $"Replaced: {relativePath} (attempt {attempt})");
                     return true;
                 }
@@ -691,15 +1022,19 @@ namespace UpdaterENS
                     Log(logFile, $"[{relativePath}] File.Replace attempt {attempt} failed: {exReplace.Message}");
                 }
 
-                string sideBak = targetFilePath + ".old_" + Guid.NewGuid().ToString("N");
-                bool originalRenamed = false;
+                // Запасной путь: оригинал переносим в копию для откката и ставим новый файл.
+                bool originalMoved = false;
                 try
                 {
-                    File.Move(targetFilePath, sideBak);
-                    originalRenamed = true;
+                    Directory.CreateDirectory(Path.GetDirectoryName(rollbackFilePath));
+                    if (File.Exists(rollbackFilePath)) File.Delete(rollbackFilePath);
+
+                    File.Move(targetFilePath, rollbackFilePath);
+                    originalMoved = true;
+
                     File.Move(tempFilePath, targetFilePath);
                     RemoveZoneIdentifierVerified(targetFilePath, logFile);
-                    try { File.Delete(sideBak); } catch { }
+                    KeepExternalBackup(rollbackFilePath, backupFilePath, relativePath, logFile);
                     Log(logFile, $"Renamed-swap: {relativePath} (attempt {attempt})");
                     return true;
                 }
@@ -709,14 +1044,10 @@ namespace UpdaterENS
 
                     try
                     {
-                        if (originalRenamed && !File.Exists(targetFilePath) && File.Exists(sideBak))
+                        if (originalMoved && !File.Exists(targetFilePath) && File.Exists(rollbackFilePath))
                         {
-                            File.Move(sideBak, targetFilePath);
+                            File.Move(rollbackFilePath, targetFilePath);
                             Log(logFile, $"[{relativePath}] original restored.");
-                        }
-                        else if (File.Exists(sideBak))
-                        {
-                            File.Delete(sideBak);
                         }
                     }
                     catch (Exception exRestore)
@@ -829,24 +1160,41 @@ namespace UpdaterENS
 
         static void CleanupOldTempFolders(string targetDir, string logFile = null)
         {
-            try
+            // .update_tmp_* — недокопированные новые файлы, их можно удалять сразу.
+            // .rollback_tmp_* — копии для откката. Если откат не удался, там лежит
+            // единственная копия прежней сборки, поэтому сносим только совсем старые.
+            DateTime rollbackThreshold = DateTime.Now.AddDays(-1);
+
+            foreach (string pattern in new[] { ".update_tmp_*", ".rollback_tmp_*" })
             {
-                foreach (var dir in Directory.GetDirectories(targetDir, ".update_tmp_*", SearchOption.TopDirectoryOnly))
+                try
                 {
-                    try
+                    foreach (var dir in Directory.GetDirectories(targetDir, pattern, SearchOption.TopDirectoryOnly))
                     {
-                        Directory.Delete(dir, recursive: true);
-                        Log(logFile, $"Deleted old temp folder: {dir}");
-                    }
-                    catch (Exception ex)
-                    {
-                        Log(logFile, $"Failed to delete '{dir}': {ex.Message}");
+                        try
+                        {
+                            // У каталогов Windows лениво обновляет LastWriteTime, а вот
+                            // время создания стабильно — по нему и отличаем свежую копию.
+                            if (pattern.StartsWith(".rollback", StringComparison.Ordinal) &&
+                                Directory.GetCreationTime(dir) >= rollbackThreshold)
+                            {
+                                Log(logFile, $"Keeping recent rollback folder (may be needed): {dir}");
+                                continue;
+                            }
+
+                            Directory.Delete(dir, recursive: true);
+                            Log(logFile, $"Deleted old temp folder: {dir}");
+                        }
+                        catch (Exception ex)
+                        {
+                            Log(logFile, $"Failed to delete '{dir}': {ex.Message}");
+                        }
                     }
                 }
-            }
-            catch (Exception ex)
-            {
-                Log(logFile, $"Error scanning for old temp folders: {ex.Message}");
+                catch (Exception ex)
+                {
+                    Log(logFile, $"Error scanning for old temp folders ({pattern}): {ex.Message}");
+                }
             }
         }
 
@@ -1326,6 +1674,10 @@ namespace UpdaterENS
 
         private void StartUpdate()
         {
+            // Обновление уже идёт. Второй поток начал бы менять те же файлы —
+            // два CopyFilesAtomically по одной папке дают гонку и битую сборку.
+            if (updateInProgress) return;
+
             // ---- 1. Отменяем предыдущую операцию ----
             var previousCts = _currentCts;
             _currentCts = new CancellationTokenSource();
@@ -1341,7 +1693,7 @@ namespace UpdaterENS
             allowClose = false;
 
             retryButton.Visible = true;
-            retryButton.Enabled = true;
+            retryButton.Enabled = false;   // пока идёт работа — повтор запускать нельзя
             closeButton.Visible = false;
 
             statusLabel.Text = _firstStart
