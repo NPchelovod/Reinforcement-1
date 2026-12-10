@@ -69,10 +69,10 @@ namespace Reinforcement
                 
                 // ⚠️ КЛЮЧЕВОЙ ФИЛЬТР: пропускаем свои транзакции.
                 // Здесь и рвётся потенциальная рекурсия.
-                bool ours = txNames.Any(n =>
-                    !string.IsNullOrEmpty(n) &&
-                    n.StartsWith(PeriodicHandler.TransactionName, StringComparison.OrdinalIgnoreCase));
-                if (ours) return;
+                //bool ours = txNames.Any(n =>
+                //    !string.IsNullOrEmpty(n) &&
+                //    n.StartsWith(App.TransactionName, StringComparison.OrdinalIgnoreCase));
+                //if (ours) return;
                
 
                 Document doc = e.GetDocument();

@@ -19,41 +19,10 @@ namespace Reinforcement
         GeomModifiedElements,
         DeleteModifiedElements,
     }
-    public static class UpdaterSubscriber
+    
+    public partial class PeriodicHandler
     {
-        private static ExternalEvent _externalEvent;
-        private static Timer _fallbackTimer;
-
-        public static void Initialize(UIApplication app)
-        {
-
-
-            //_externalEvent = ExternalEvent.Create(new PeriodicHandler());
-            //AnyChangeClass.ExternalEventRef = _externalEvent;
-
-            //// Страховка: если Raise() из AnyChange был отклонён,
-            //// а новых изменений нет — таймер добьёт обработку.
-            //_fallbackTimer = new Timer(_ =>
-            //{
-            //    if (!AnyChangeClass.IsExistElementsChange) return;
-            //    try { _externalEvent?.Raise(); } catch { }
-            //}, null, dueTime: 10000, period: 10000);//столько времени до следующей попытки 
-        }
-
-        public static void Shutdown()
-        {
-            //_fallbackTimer?.Dispose(); _fallbackTimer = null;
-            //_externalEvent?.Dispose(); _externalEvent = null;
-            //AnyChangeClass.ExternalEventRef = null;
-            //RegisterAutoFillUpdater.Unregister();
-        }
-    }
-    public partial class PeriodicHandler : IExternalEventHandler
-    {
-        public string GetName() => "PeriodicHandler";
-        public static readonly string TransactionName =
-            RevitAPI.GetTranzactionName("Отложенное действие");
-
+      
         public static volatile bool IsProcessingOwnChange = false;
 
         // Монотонная метка через Stopwatch — надёжнее DateTime
@@ -73,68 +42,14 @@ namespace Reinforcement
             return elapsedSeconds < window.TotalSeconds;
         }
 
-        public void Execute(UIApplication app)
-        {
-            return;// может когда-то пригодится
-            //if (IsProcessingOwnChange)
-            //{
-            //    return;
-            //}
-            //if (!AnyChangeClass.IsExistElementsChange)
-            //{
-            //    return;
-            //}
-
-            //UIDocument uidoc = app.ActiveUIDocument;
-            //if (uidoc == null) return;
-
-            //Document doc = uidoc.Document;
-            //if (doc == null || doc.IsReadOnly) return;
-
-            //// Revit занят другой транзакцией — выйдем, таймер-страховка повторит Raise()
-            //if (doc.IsModifiable) return;
-
-            //SnapShotElements snap = AnyChangeClass.GetSnapShotElements(doc);
-            //if (snap == null) return;
-
-            //IsProcessingOwnChange = true;
-            //try
-            //{
-            //    using (var t = new Transaction(doc, TransactionName))
-            //    {
-            //        t.Start();
-            //        try
-            //        {
-            //            ProcessSnapshot(snap.DateTimeCreate, snap, doc);
-            //            t.Commit();
-            //        }
-            //        catch
-            //        {
-            //            if (t.GetStatus() == TransactionStatus.Started) t.RollBack();
-            //            throw;
-            //        }
-            //    }
-            //}
-            //catch (Exception ex)
-            //{
-            //    AppErrors.LogError(ex);
-            //}
-            //finally
-            //{
-            //    IsProcessingOwnChange = false;
-            //    // Фиксируем момент ЗАВЕРШЕНИЯ — от него отсчитывается cooldown в AnyChange
-            //    Interlocked.Exchange(ref _lastExecuteTimestamp, Stopwatch.GetTimestamp());
-            //}
-        }
-
-
+      
 
         private static string _userName = Environment.UserName.ToString();
         private static string _nowDate; // dd.MM.yy.HH
         //необходим для анализа истинно нами созданных = созданные и в будущем геом измененные то верно наши
         private static HashSet<ElementId> elementIdsPastAdd = new HashSet<ElementId>();
-        private static HashSet<ElementId> elementIdsPastGeom=new HashSet<ElementId> { };
-        private static DocumentInfo _pastDocInfo=null;
+        private static HashSet<ElementId> elementIdsPastGeom = new HashSet<ElementId> { };
+        private static DocumentInfo _pastDocInfo = null;
         private static void ProcessSnapshot(DateTime dateTime, SnapShotElements snapshot, Document doc)
         {
             //чистка кэша
@@ -147,10 +62,18 @@ namespace Reinforcement
                 elementIdsPastAdd = new HashSet<ElementId>();
                 elementIdsPastGeom = new HashSet<ElementId>();
             }
-            
+
 
             //прежде записи для автора нужно записать дату
             _nowDate = dateTime.ToString("dd.MM.yy.HH");
+
+            //проверка рабочего набора: если появились новые элементы и это чужой файл,
+            //работать в нём можно только в наборе своего отдела. Окна показывает Idling —
+            //здесь мы внутри транзакции, показывать UI отсюда нельзя.
+            if (snapshot.AddedIds != null && snapshot.AddedIds.Count > 0)
+            {
+                WorkNabor_Control.ControlWorkNabor(doc);
+            }
 
             //захват в рабочие наборы - отключен
             ProcessNabor(dateTime, snapshot, doc);
@@ -179,21 +102,21 @@ namespace Reinforcement
             elementIdsPastAdd = snapshot.AddedIds;//присваиваем чтобы если затем будем менять геометрию поменялось
                                                   // копия, а не ссылка
             elementIdsPastGeom = snapshot.GeomModificationIds;
-           _pastDocInfo = docInfo;
+            _pastDocInfo = docInfo;
         }
         private static void ProcessNabor(DateTime dateTime, SnapShotElements snapshot, Document doc)
         {
             //захват в рабочие наборы
         }
 
-      
+
         private static void ProcessElement(DateTime dateTime, Document doc, ElementId elementId, Element element, ETypeChangeEl eTypeChangeEl)
         {
             if (element == null || !element.IsValidObject || !element.IsModifiable) return;
 
             /*В IUpdater.Execute IsModifiable обычно возвращает true, но в некоторых состояниях(например, при вложенных транзакциях или при работе с элементами внутри редактируемой группы) может *///вернуть false.Это не ошибка — просто вы отсекаете лишние срабатывания.Вреда от этого нет.
 
-            
+
             // НОВАЯ ПРОВЕРКА: можем ли мы вообще редактировать этот элемент?
             if (!CanEditElement(doc, element))
             {
@@ -245,7 +168,7 @@ namespace Reinforcement
                 twoGeomChange = true;
             }
 
-           
+
 
             //записываем автора
             try
@@ -257,7 +180,7 @@ namespace Reinforcement
                 AppErrors.LogError(ex);
             }
 
-            BuiltInCategory bic=BuiltInCategory.INVALID;
+            BuiltInCategory bic = BuiltInCategory.INVALID;
             if (element.Category != null)
             {
                 bic = element.Category.BuiltInCategory;
@@ -266,7 +189,7 @@ namespace Reinforcement
             try
             {
                 //сбрасываем кубики
-                CubicWriter(dateTime,bic, doc, element, eTypeChangeEl);
+                CubicWriter(dateTime, bic, doc, element, eTypeChangeEl);
 
                 //меняем длину выноски
             }
@@ -276,7 +199,7 @@ namespace Reinforcement
             }
             try
             {
-                CubicWriterLevel(dateTime,bic, doc, element, eTypeChangeEl);
+                CubicWriterLevel(dateTime, bic, doc, element, eTypeChangeEl);
             }
             catch (Exception ex)
             {
@@ -285,7 +208,7 @@ namespace Reinforcement
 
             try
             {
-                AnnotationWriter(dateTime,bic, doc, element, eTypeChangeEl);
+                AnnotationWriter(dateTime, bic, doc, element, eTypeChangeEl);
             }
             catch (Exception ex)
             {
@@ -372,6 +295,6 @@ namespace Reinforcement
 
 
 }
-    
+
 
 

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 
 namespace Reinforcement
@@ -11,13 +12,15 @@ namespace Reinforcement
     /// Окно настроек плагина. Немодальное: можно работать в Revit, не закрывая его.
     ///
     /// Вкладки:
-    ///  • «Общие» — версия, обновление, служебные переключатели, текстовые данные;
+    ///  • «Общие» — версия, обновление, рабочий набор (отдел), служебные
+    ///    переключатели, текстовые данные;
     ///  • «Заполнения» — что заполнять автоматически (автор, согласование кубиков,
     ///    ширина полки выноски) и параметры расчёта ширины полки.
     ///
-    /// Настройки вкладки «Заполнения» сохраняются в файл (см. <see cref="PluginSettings"/>)
-    /// и живут между запусками Revit. «Сохранить» применяет их и НЕ закрывает окно —
-    /// так удобно подбирать коэффициент, глядя на выноску в модели.
+    /// Настройки вкладки «Заполнения» и выбранный рабочий набор сохраняются в файл
+    /// (см. <see cref="PluginSettings"/>) и живут между запусками Revit.
+    /// «Сохранить» применяет их и НЕ закрывает окно — так удобно подбирать
+    /// коэффициент, глядя на выноску в модели.
     /// </summary>
     public partial class SettingsWindow : Window
     {
@@ -50,6 +53,9 @@ namespace Reinforcement
             logErrorsShow.IsChecked = AppErrors.LookErrorsAdmin;
             chkUpdater.IsChecked = AnyChangeClass.AllUpdater;
             chkSkipDuringSync.IsChecked = PluginSettings.SkipDuringSynchronization;
+
+            // ===== Рабочий набор (отдел) =====
+            InitUserOtdel();
 
             // ===== Заполнения =====
             chkFillAuthor.IsChecked = PluginSettings.FillAuthor;
@@ -105,11 +111,23 @@ namespace Reinforcement
 
         private void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
         {
-            // ваша существующая логика проверки, например:
-            // UpdateChecker.CheckForUpdate();
-            App_History.ReadData();
-            UpdaterCheck.GetResult();
-            ControlVersion();
+            try
+            {
+                // ручная проверка: перечитываем папки-источники заново, а не берём кэш сессии
+                UpdaterCheck.CheckForUpdates();
+
+                // пересобирает NewVersion/OurVersion уже по свежим данным
+                App_History.ReadData();
+
+                // свой диалог обновления (сам решает, показывать ли)
+                UpdaterCheck.GetResult();
+
+                ControlVersion();
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+            }
         }
 
         private void OtherProp()
@@ -127,6 +145,72 @@ namespace Reinforcement
             $"Путь хранения текущего плагина: {App_Folders.TargetPluginDir}\r\n" +
             $"Путь резервного хранения: {App_Folders.TempFolder}\r\n";
             txtData.Text = answer;
+        }
+
+        // ====================================================================
+        //  РАБОЧИЙ НАБОР (ОТДЕЛ)
+        // ====================================================================
+
+        /// <summary>
+        /// Наполняет список отделов и показывает текущий выбор.
+        /// Если в файле записано «инженер, но неизвестно какой», в списке ничего не
+        /// выделено — человек должен выбрать конкретный отдел.
+        /// </summary>
+        private void InitUserOtdel()
+        {
+            if (cmbUserOtdel == null) return;
+
+            cmbUserOtdel.ItemsSource = UserOtdelInfo.All;
+
+            var current = PluginSettings.UserOtdel;
+            if (!UserOtdelInfo.IsSelectable(current))
+                current = App.EUserOtdel;   // могли применить без сохранения
+
+            SelectUserOtdel(current);
+            UpdateUserOtdelHint();
+        }
+
+        /// <summary>Выделяет в списке пункт с нужным отделом; None просто игнорируется.</summary>
+        private void SelectUserOtdel(EUserOtdel value)
+        {
+            if (cmbUserOtdel == null || !UserOtdelInfo.IsSelectable(value)) return;
+
+            foreach (var option in UserOtdelInfo.All)
+            {
+                if (option.Value != value) continue;
+
+                cmbUserOtdel.SelectedItem = option;
+                return;
+            }
+        }
+
+        private void UserOtdel_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            UpdateUserOtdelHint();
+        }
+
+        /// <summary>
+        /// Подсказка справа от списка: что даёт выбранный отдел и запомнен ли он уже в файле.
+        /// </summary>
+        private void UpdateUserOtdelHint()
+        {
+            if (txtUserOtdelHint == null) return;
+
+            var option = cmbUserOtdel == null
+                ? null
+                : cmbUserOtdel.SelectedItem as UserOtdelInfo.Option;
+
+            var saved = PluginSettings.UserOtdel;
+
+            string where;
+            if (UserOtdelInfo.IsSelectable(saved))
+                where = $"Запомнено в файле: {UserOtdelInfo.GetName(saved)}.";
+            else if (saved == EUserOtdel.Engineer)
+                where = "В файле записан «инженер (отдел не уточнён)» — выберите конкретный отдел.";
+            else
+                where = "В файле настроек отдел ещё не записан — при сохранении выбор запомнится.";
+
+            txtUserOtdelHint.Text = option == null ? where : option.Hint + " " + where;
         }
 
         // ====================================================================
@@ -158,6 +242,19 @@ namespace Reinforcement
             PluginSettings.IsoCpeurWidthCorrection = correction;
             PluginSettings.ShelfExtra25mm = extra25;
             PluginSettings.ShelfExtra35mm = extra35;
+
+            // ===== Рабочий набор (отдел) — сохраняется в файл навсегда =====
+            // App.EUserOtdel обновляем сразу: окно немодальное и часть логики читает
+            // отдел во время работы. При следующем запуске Revit значение возьмёт из файла.
+            var otdelOption = cmbUserOtdel == null
+                ? null
+                : cmbUserOtdel.SelectedItem as UserOtdelInfo.Option;
+            if (otdelOption != null)
+            {
+                PluginSettings.UserOtdel = otdelOption.Value;
+                App.EUserOtdel = otdelOption.Value;
+            }
+
             PluginSettings.Save();
 
             // показываем нормализованные значения (например, если ввели 1,5 вместо 1,092)
@@ -166,9 +263,12 @@ namespace Reinforcement
             txtExtra35.Text = FormatNumber(PluginSettings.ShelfExtra35mm);
 
             UpdateShelfPreview();
+            UpdateUserOtdelHint();
 
             txtStatus.Foreground = System.Windows.Media.Brushes.Green;
-            txtStatus.Text = $"Сохранено в {DateTime.Now:HH:mm:ss}. Окно можно оставить открытым.";
+            txtStatus.Text = $"Сохранено в {DateTime.Now:HH:mm:ss}. " +
+                             $"Рабочий набор: {UserOtdelInfo.GetName(PluginSettings.UserOtdel)}. " +
+                             "Окно можно оставить открытым.";
         }
 
         private void ResetFills_Click(object sender, RoutedEventArgs e)

@@ -21,7 +21,12 @@ namespace Reinforcement
         public static UpdateStructVersion OurVersion = null;
 
         /// <summary>
-        /// история обновления. Возвращает данные новой версии относительно переданной даты
+        /// история обновления. Возвращает текст отличий именно для сборки с датой <paramref name="dateTime"/>.
+        ///
+        /// Сравнение строго по дате DLL, а не «любая запись не новее»: в общем json лежат
+        /// заметки от сборок разных авторов из разных папок (в т.ч. <c>ES_BIM_Плагин_Admin</c>),
+        /// и «ближайшая подходящая» запросто оказывается чужой сборкой, которую этот
+        /// пользователь никогда не получит.
         /// </summary>
         public static string GetUpdate(DateTime dateTime)
         {
@@ -31,15 +36,11 @@ namespace Reinforcement
             ReadData();
             if (!FileIsRead || UpdateAllVersion?.UpdateStructVersion == null) return DifferentZeor;
 
-            var entry = UpdateAllVersion.UpdateStructVersion
-                .Where(x => x.DateTimeDll <= dateTime)
-                .OrderByDescending(x => x.DateTimeDll)
-                .FirstOrDefault();
+            var entry = FindVersionFor(dateTime);
 
             if (entry == null || string.IsNullOrEmpty(entry.Message) || entry.Message == CurrentVersion)
                 return DifferentZeor;
-            //NewVersion = entry;
-            
+
             return entry.Message;
         }
 
@@ -103,9 +104,9 @@ namespace Reinforcement
             {
                 FolderVersion = FolderVersionDefaultPath;
             }
-            if (!FastDirectoryChecker.DirectoryExistsFast(FolderVersion)) 
+            if (!FastDirectoryChecker.DirectoryExistsFast(FolderVersion))
             {
-                
+
                 //пробуем папку temp
                 FolderVersion = App_Folders.TempFolder;
                 if (!FastDirectoryChecker.DirectoryExistsFast(FolderVersion))
@@ -113,7 +114,7 @@ namespace Reinforcement
                     FolderVersion = FolderVersionDefaultPath;
                     return false;
                 }
-               
+
             }
             return true;
         }
@@ -126,7 +127,7 @@ namespace Reinforcement
             UpdateAllVersion = new UpdateAllVersion();
             NewVersion = null;
 
-            if(!GetFolderExist())
+            if (!GetFolderExist())
             {
                 return;
             }
@@ -162,10 +163,10 @@ namespace Reinforcement
             if (dllDate != DateTime.MinValue &&
                 !UpdateAllVersion.UpdateStructVersion.Any(x => x.DateTimeDll == dllDate))
             {
-                
-                var lastPastVersion = UpdateAllVersion.UpdateStructVersion.OrderByDescending(x=>x.DateTimeDll).FirstOrDefault();
+
+                var lastPastVersion = UpdateAllVersion.UpdateStructVersion.OrderByDescending(x => x.DateTimeDll).FirstOrDefault();
                 int vPast = 0;
-                if (lastPastVersion!=null)
+                if (lastPastVersion != null)
                 {
                     vPast = UpdateAllVersion.UpdateStructVersion.Select(x => x.NumVersion).Max();
                     string lastMessage = lastPastVersion.Message;
@@ -174,10 +175,10 @@ namespace Reinforcement
                         CurrentVersion = DifferentEquelPast;
                     }
                 }
-                
+
                 OurVersion = new UpdateStructVersion
                 {
-                    NumVersion = vPast+1,
+                    NumVersion = vPast + 1,
                     DateTimeDll = dllDate,
                     WriteInJson = DateTime.Now,
                     IsAvtor = App_Folders.UserIsAvtor,
@@ -204,30 +205,50 @@ namespace Reinforcement
                 }
             }
 
-            // ближайшая запись новее текущей DLL — для окна настроек
+            // ===== что показать в окне настроек как «новую версию» =====
+            //
+            // 1. Сообщение имеет смысл только если для ЭТОГО пользователя действительно
+            //    есть свежая DLL: UpdaterCheck уже знает, откуда он берёт обновление —
+            //    обычный пользователь только из SourcePluginDir, автор ещё и из
+            //    SourcePluginDirAvtor.
+            // 2. Описание берём строго у той сборки, которую он получит. Иначе на общей
+            //    шаре всплывает заметка от чужой сборки из _Admin, которой у пользователя
+            //    никогда не будет.
+            NewVersion = null;
 
-            //с учетом даты плагина
-            DateTime NewPlaginDllDate = UpdaterCheck.NewVersionData.NewestSourceDateLocal;
-            if (!UpdaterCheck.NewVersionData.HasUpdate || NewPlaginDllDate <= dllDate)
+            var updateCheck = UpdaterCheck.NewVersionData;
+            if (!updateCheck.HasUpdate)
             {
+                // ещё не считали (или новее ничего не было) — обновим данные о шаре
                 UpdaterCheck.CheckForUpdates();
+                updateCheck = UpdaterCheck.NewVersionData;
             }
 
-            NewPlaginDllDate = UpdaterCheck.NewVersionData.NewestSourceDateLocal;
-            if(NewPlaginDllDate <= dllDate)
+            if (!updateCheck.HasUpdate)
             {
-                NewPlaginDllDate = dllDate;
+                return;   // новее ничего нет — окно так и скажет
             }
 
-            var upData = UpdateAllVersion.UpdateStructVersion
-                .Where(x => x.DateTimeDll>= NewPlaginDllDate)
-                .OrderByDescending(x => x.DateTimeDll)
+            NewVersion = FindVersionFor(updateCheck.NewestSourceDateLocal);
+        }
+
+        /// <summary>
+        /// Запись истории именно для этой сборки (сравнение по точной дате DLL).
+        ///
+        /// Дата записи — это дата установленной DLL у автора в момент публикации, и та же
+        /// самая дата лежит в папке-источнике (File.Copy сохраняет время изменения файла).
+        /// Поэтому «своя» сборка находится точным совпадением, а чужие записи не подмешиваются.
+        /// Если записи нет — вернём null, и окно честно покажет «отличия от вашей неизвестны».
+        /// </summary>
+        private static UpdateStructVersion FindVersionFor(DateTime dllDate)
+        {
+            if (dllDate == DateTime.MinValue) return null;
+            if (UpdateAllVersion?.UpdateStructVersion == null) return null;
+
+            return UpdateAllVersion.UpdateStructVersion
+                .Where(x => x.DateTimeDll == dllDate)
+                .OrderByDescending(x => x.WriteInJson)
                 .FirstOrDefault();
-
-            if (upData != null && !string.IsNullOrEmpty(upData.Message))
-            {
-                NewVersion = upData;
-            }
         }
 
         private static volatile bool FolderExist = false;

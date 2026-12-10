@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Reinforcement
 {
@@ -9,9 +11,10 @@ namespace Reinforcement
     /// кубиков, ширины полки выноски).
     ///
     /// <para>
-    /// В JSON-файл <c>%APPDATA%\Reinforcement\settings.json</c> сохраняются ТОЛЬКО
-    /// числовые настройки подбора (коэффициент ширины полки и добавки к шрифтам) —
-    /// их долго подбирать, и они должны переживать перезапуск Revit.
+    /// В JSON-файл <c>%APPDATA%\Reinforcement\settings.json</c> сохраняются числовые
+    /// настройки подбора (коэффициент ширины полки и добавки к шрифтам) — их долго
+    /// подбирать, и они должны переживать перезапуск Revit — и выбранный рабочий набор,
+    /// то есть отдел пользователя (<see cref="UserOtdel"/>).
     /// </para>
     /// <para>
     /// Галочки «Заполнять автора», «Заполнять согласование кубиков», «Заполнять ширину
@@ -71,6 +74,14 @@ namespace Reinforcement
         /// </summary>
         public static bool SkipDuringSynchronization { get; set; } = DefaultSkipDuringSynchronization;
 
+        /// <summary>
+        /// Рабочий набор пользователя — его отдел (<see cref="EUserOtdel"/>).
+        /// Сохраняется в файл: человек выбирает отдел один раз в настройках, и дальше
+        /// при запуске Revit берётся именно это значение, а не догадка по логину.
+        /// <see cref="EUserOtdel.None"/> означает «ещё не выбрано».
+        /// </summary>
+        public static EUserOtdel UserOtdel { get; set; } = EUserOtdel.None;
+
         // Числовые настройки подбора — сохраняются в файл.
 
         /// <summary>Коэффициент поправки ширины текста (MeasureString → Revit).</summary>
@@ -106,7 +117,9 @@ namespace Reinforcement
                 }
             }
         }
-
+        /// <summary>
+        /// чтение при первоз запуске
+        /// </summary>
         static PluginSettings()
         {
             // читаем один раз при первом обращении (в т.ч. из апдейтера, до открытия окна)
@@ -114,8 +127,9 @@ namespace Reinforcement
         }
 
         /// <summary>
-        /// Перечитать с диска ЧИСЛОВЫЕ настройки (если файла нет — остаются значения
-        /// по умолчанию). Галочки заполнения не читаются: они живут только в памяти.
+        /// Перечитать с диска сохранённые настройки: рабочий набор (отдел) и ЧИСЛОВЫЕ
+        /// параметры подбора (если файла нет — остаются значения по умолчанию).
+        /// Галочки заполнения не читаются: они живут только в памяти.
         /// </summary>
         public static void Reload()
         {
@@ -134,6 +148,9 @@ namespace Reinforcement
 
                     // галочки заполнения (FillAuthor / FillCubicApproval / FillShelfWidth)
                     // намеренно не читаются: при запуске Revit они всегда по умолчанию
+                    UserOtdel = UserOtdelInfo.IsKnown(data.UserOtdel)
+                        ? data.UserOtdel
+                        : EUserOtdel.None;
                     IsoCpeurWidthCorrection = ClampCorrection(data.IsoCpeurWidthCorrection);
                     ShelfExtra25mm = ClampExtra(data.ShelfExtra25mm);
                     ShelfExtra35mm = ClampExtra(data.ShelfExtra35mm);
@@ -146,7 +163,7 @@ namespace Reinforcement
         }
 
         /// <summary>
-        /// Записать в файл только числовые настройки подбора.
+        /// Записать в файл рабочий набор (отдел) и числовые настройки подбора.
         /// Галочки заполнения в файл не попадают — они сбрасываются при запуске Revit.
         /// </summary>
         public static void Save()
@@ -164,6 +181,10 @@ namespace Reinforcement
 
                     var data = new Data
                     {
+                        // рабочий набор: None в файле не пишем — пусть будет «не выбрано»
+                        UserOtdel = UserOtdelInfo.IsKnown(UserOtdel)
+                            ? UserOtdel
+                            : EUserOtdel.None,
                         // округляем, иначе в файле появляется 1,1499999999999999
                         IsoCpeurWidthCorrection = Math.Round(ClampCorrection(IsoCpeurWidthCorrection), 6),
                         ShelfExtra25mm = Math.Round(ClampExtra(ShelfExtra25mm), 3),
@@ -212,19 +233,146 @@ namespace Reinforcement
 
         private static readonly JsonSerializerOptions Options = new JsonSerializerOptions
         {
-            WriteIndented = true
+            WriteIndented = true,
+            // enum пишем строкой ("KR", "AR", "Engineer"): файл читается глазами,
+            // а числа при добавлении новых значений в enum легко перепутать.
+            // Чтение чисел конвертер тоже поддерживает — старый файл не сломается.
+            Converters = { new JsonStringEnumConverter() }
         };
 
         /// <summary>
-        /// Что лежит в файле настроек: только числовые параметры подбора.
+        /// Что лежит в файле настроек: рабочий набор (отдел) и числовые параметры подбора.
         /// Галочек заполнения здесь нет — они всегда берутся по умолчанию при старте Revit.
         /// Старые файлы с лишними полями читаются нормально: неизвестные поля игнорируются.
         /// </summary>
         public class Data
         {
+            /// <summary>
+            /// Выбранный рабочий набор (отдел). В старых файлах поля нет — тогда
+            /// остаётся <see cref="EUserOtdel.None"/>, и отдел определяется по логину.
+            /// </summary>
+            public EUserOtdel UserOtdel { get; set; } = EUserOtdel.None;
+
             public double IsoCpeurWidthCorrection { get; set; } = DefaultIsoCpeurWidthCorrection;
             public double ShelfExtra25mm { get; set; } = DefaultShelfExtra25mm;
             public double ShelfExtra35mm { get; set; } = DefaultShelfExtra35mm;
+        }
+    }
+
+    /// <summary>
+    /// Подписи и подсказки для <see cref="EUserOtdel"/>. Список в настройках и в окне
+    /// «Начальная конфигурация» берёт названия отсюда, чтобы формулировки про отделы
+    /// не расходились по плагину.
+    /// </summary>
+    public static class UserOtdelInfo
+    {
+        /// <summary>Один пункт выпадающего списка «рабочий набор».</summary>
+        public sealed class Option
+        {
+            public EUserOtdel Value { get; set; }
+            public string Name { get; set; }
+            public string Hint { get; set; }
+
+            // ComboBox без DisplayMemberPath тоже покажет нормальную подпись
+            public override string ToString() => Name;
+        }
+
+        /// <summary>
+        /// Варианты, которые можно выбрать.
+        ///
+        /// Здесь только отделы, у которых есть свой рабочий набор (префикс в
+        /// <see cref="App.DictOtdelAndPrefixWorkNabor"/>): иначе выбор ничего не менял бы.
+        /// <see cref="EUserOtdel.None"/> и <see cref="EUserOtdel.Engineer"/> в список
+        /// не входят намеренно: это «отдел ещё не известен», а не отдел.
+        /// </summary>
+        public static readonly IReadOnlyList<Option> All = new List<Option>
+        {
+            new Option
+            {
+                Value = EUserOtdel.KR,
+                Name = "КР — конструктив",
+                Hint = "Конструктивные решения: армирование, СПДС, чертежи КР."
+            },
+            new Option
+            {
+                Value = EUserOtdel.AR,
+                Name = "АР — архитектура",
+                Hint = "Архитектурные решения: панели и команды оформления АР."
+            },
+            new Option
+            {
+                Value = EUserOtdel.OV,
+                Name = "ОВ — отопление и вентиляция",
+                Hint = "Инженерные системы: отопление и вентиляция."
+            },
+            new Option
+            {
+                Value = EUserOtdel.VK,
+                Name = "ВК — водоснабжение и канализация",
+                Hint = "Инженерные системы: водоснабжение и канализация."
+            },
+            new Option
+            {
+                Value = EUserOtdel.EL,
+                Name = "ЭЛ — электрика",
+                Hint = "Инженерные системы: электрика и электроосвещение."
+            },
+            new Option
+            {
+                Value = EUserOtdel.SS,
+                Name = "СС — слаботочные системы",
+                Hint = "Инженерные системы: слаботочные системы."
+            },
+        };
+
+        /// <summary>Можно ли это значение выбрать в списке, то есть это конкретный отдел.</summary>
+        public static bool IsSelectable(EUserOtdel value)
+        {
+            foreach (var option in All)
+            {
+                if (option.Value == value) return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Значение вообще относится к отделам (а не мусор из файла).
+        /// В отличие от <see cref="IsSelectable"/> сюда входит <see cref="EUserOtdel.Engineer"/>:
+        /// его нельзя выбрать руками, но в файле оно может лежать.
+        /// </summary>
+        public static bool IsKnown(EUserOtdel value)
+        {
+            return value != EUserOtdel.None && Enum.IsDefined(typeof(EUserOtdel), value);
+        }
+
+        /// <summary>
+        /// Отдел не определён: не выбран или «инженер, но неизвестно какой».
+        /// Пока отдел не определён, правило рабочих наборов проверить нельзя —
+        /// надо спросить пользователя окном «Начальная конфигурация».
+        /// </summary>
+        public static bool IsUndefined(EUserOtdel value)
+        {
+            return value == EUserOtdel.None || value == EUserOtdel.Engineer;
+        }
+
+        /// <summary>Название отдела для подсказок и логов.</summary>
+        public static string GetName(EUserOtdel value)
+        {
+            foreach (var option in All)
+            {
+                if (option.Value == value) return option.Name;
+            }
+
+            switch (value)
+            {
+                case EUserOtdel.None:
+                    return "не выбран";
+                case EUserOtdel.Engineer:
+                    return "инженер (отдел не уточнён)";
+                default:
+                    return value.ToString();
+            }
         }
     }
 }

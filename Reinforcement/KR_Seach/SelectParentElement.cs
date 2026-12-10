@@ -10,6 +10,7 @@ using System.Windows.Interop;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Events;
 using Microsoft.Win32;
 using static Reinforcement.SearchUtils;
 
@@ -77,6 +78,72 @@ namespace Reinforcement
             UiApp = uiApp;
         }
 
+        private bool _needsNextBatch;
+        private bool _idlingHooked;
+
+        /// <summary>
+        /// Поиск обработал одну порцию и просит следующую. Пробуем поднять сразу,
+        /// а Idling страхует: если Revit в этот момент занят и Raise не приняли —
+        /// повтор на ближайшем Idling. Возврат управления между порциями всё равно
+        /// происходит: следующий Execute Revit вызовет уже из своего цикла сообщений,
+        /// поэтому окно успевает обработать нажатие «Отменить».
+        /// </summary>
+        public void RequestNextBatch()
+        {
+            _needsNextBatch = true;
+            RaiseOnce();
+        }
+
+        private bool RaiseOnce()
+        {
+            ExternalEvent externalEvent = ExternalEvent;
+            if (externalEvent == null) return false;
+
+            try
+            {
+                ExternalEventRequest status = externalEvent.Raise();
+                return status == ExternalEventRequest.Accepted || status == ExternalEventRequest.Pending;
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                return false;
+            }
+        }
+
+        private void HookIdling()
+        {
+            if (_idlingHooked || UiApp == null) return;
+
+            try
+            {
+                UiApp.Idling += OnIdling;
+                _idlingHooked = true;
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+            }
+        }
+
+        private void UnhookIdling()
+        {
+            if (!_idlingHooked || UiApp == null) return;
+
+            try { UiApp.Idling -= OnIdling; } catch { }
+            _idlingHooked = false;
+            _needsNextBatch = false;
+        }
+
+        private void OnIdling(object sender, IdlingEventArgs args)
+        {
+            // Страховка: если Raise из RequestNextBatch не приняли, досылаем здесь.
+            if (!_needsNextBatch) return;
+
+            _needsNextBatch = false;
+            RaiseOnce();
+        }
+
         public void OpenWindow(IntPtr owner, bool takeParamsFromSelection = false)
         {
             if (Window != null)
@@ -91,6 +158,7 @@ namespace Reinforcement
 
             Handler = new SearchHandler(this);
             ExternalEvent = ExternalEvent.Create(Handler);
+            HookIdling();
 
             Window = new SearchWindow(this);
             Window.Title += " — " + Document.Title;
@@ -102,6 +170,7 @@ namespace Reinforcement
 
         private void ReleaseWindow()
         {
+            UnhookIdling();
             Window = null;
             ExternalEvent = null;
             Handler = null;
@@ -110,12 +179,22 @@ namespace Reinforcement
         public bool RunSearch(SearchRequest request)
         {
             if (Handler == null || Handler.HasPendingAction) return false;
+            Handler.ResetCancel();                       // ← добавить
             Handler.PendingRequest = request;
             if (TryRaise()) return true;
             Handler.PendingRequest = null;
             return false;
         }
-
+        /// <summary>
+        /// Попросить текущий поиск остановиться.
+        /// Возвращает true, если обработчик существует (запрос доставлен).
+        /// </summary>
+        public bool CancelSearch()
+        {
+            if (Handler == null) return false;
+            Handler.RequestCancel();
+            return true;
+        }
         public bool RunReadSelection()
         {
             if (Handler == null || Handler.HasPendingAction) return false;
@@ -244,6 +323,13 @@ namespace Reinforcement
         /// </summary>
         public bool ManualInput;
 
+        /// <summary>
+        /// Ограничить поиск одной категорией. Заполняется, когда параметры взяты
+        /// из выделенного элемента: тогда незачем перебирать всю модель.
+        /// <see cref="BuiltInCategory.INVALID"/> — не ограничивать.
+        /// </summary>
+        public BuiltInCategory Category = BuiltInCategory.INVALID;
+
         public static SearchRequest FromSelection()
             => new SearchRequest { FromSelectionOnly = true };
     }
@@ -257,6 +343,9 @@ namespace Reinforcement
         public string ElementMark = "";
         public string Mark = "";
         public string ConstructionMark = "";
+
+        /// <summary>Категория выделенного элемента — ею можно сузить весь поиск.</summary>
+        public BuiltInCategory Category = BuiltInCategory.INVALID;
     }
 
     internal sealed class SearchResult
@@ -279,7 +368,11 @@ namespace Reinforcement
         public bool PendingShow;
         public bool PendingReadSelection;
         public bool HasPendingAction => PendingRequest != null || PendingExport != null || PendingShow || PendingReadSelection;
-
+        // === NEW: флаг отмены. volatile — читается из другого потока ===
+        private volatile bool _cancelRequested;
+        public void RequestCancel() => _cancelRequested = true;
+        public void ResetCancel() => _cancelRequested = false;
+        public bool IsCancelled => _cancelRequested;
         public SearchHandler(ElementSearchSession session) { _session = session; }
 
         public void Execute(UIApplication app)
@@ -294,6 +387,15 @@ namespace Reinforcement
             PendingExport = null;
             PendingShow = false;
             PendingReadSelection = false;
+
+            // Идёт порционный поиск — продолжаем его. Новые заявки на это время
+            // не берём: окно занято, его кнопки заблокированы.
+            if (_run != null)
+            {
+                if (request != null) return;
+                ContinueRun();
+                return;
+            }
 
             if (readSelection)
             {
@@ -312,15 +414,92 @@ namespace Reinforcement
             }
             if (request == null) return;
 
-            SearchResult result;
+            // «Взять только выделенное» — один быстрый шаг, порции не нужны
+            if (request.FromSelectionOnly)
+            {
+                ApplyResult(SearchFromSelection(_session.Document, app.ActiveUIDocument));
+                return;
+            }
+
+            _run = new SearchRun { Request = request };
+            ContinueRun();
+        }
+
+        /// <summary>
+        /// Выполнить очередную порцию поиска. Если работа не закончена — попросить
+        /// следующую: её разбудит Idling, а до того момента поток Revit свободен,
+        /// поэтому окно успевает обработать нажатие «Отменить».
+        /// </summary>
+        private void ContinueRun()
+        {
+            if (_run == null) return;
+
+            if (_cancelRequested)
+            {
+                FinishRun(cancelled: true);
+                return;
+            }
+
+            bool more;
             try
             {
-                result = PerformSearch(_session.Document, app.ActiveUIDocument, request);
+                more = StepRun();
+            }
+            catch (OperationCanceledException)
+            {
+                FinishRun(cancelled: true);
+                return;
             }
             catch (Exception ex)
             {
-                result = new SearchResult { Report = "Ошибка поиска: " + ex.Message };
+                AppErrors.LogError(ex);
+                FinishRun(cancelled: false, error: "Ошибка поиска: " + ex.Message);
+                return;
             }
+
+            if (more)
+            {
+                if (_run.Stage == ESearchStage.Buckets)
+                    _session.Window?.UpdateProgress(_run.BucketIndex, _run.Matched.Count, true);
+                else
+                    _session.Window?.UpdateProgress(_run.CandidateIndex, _run.Candidates.Count, false);
+
+                _session.RequestNextBatch();
+                return;
+            }
+
+            FinishRun(cancelled: false);
+        }
+
+        /// <summary>Закончить поиск: отмена, ошибка или готовый результат.</summary>
+        private void FinishRun(bool cancelled, string error = null)
+        {
+            SearchRun run = _run;
+            _run = null;
+
+            if (run == null) return;
+
+            if (cancelled)
+            {
+                // Ранее найденное не трогаем: пусть человек сам решает, что делать дальше.
+                _session.Window?.UpdateReport("Поиск отменён пользователем.",
+                    _session.LastFoundIds.Count, true);
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(error))
+            {
+                _session.Window?.UpdateReport(error, 0, false);
+                return;
+            }
+
+            ApplyResult(BuildResult(run));
+        }
+
+        /// <summary>Показать результат: выделить найденное в модели и обновить окно.</summary>
+        private void ApplyResult(SearchResult result)
+        {
+            if (result == null) return;
 
             _session.LastFoundIds.Clear();
             _session.LastFoundIds.AddRange(result.Ids);
@@ -328,11 +507,11 @@ namespace Reinforcement
 
             if (result.Ids.Count > 0)
             {
-                try { app.ActiveUIDocument.Selection.SetElementIds(result.Ids); }
+                try { _session.UiApp?.ActiveUIDocument?.Selection.SetElementIds(result.Ids); }
                 catch { }
             }
 
-            _session.Window?.UpdateReport(result.Report, result.Ids.Count);
+            _session.Window?.UpdateReport(result.Report, result.Ids.Count, false);
         }
 
         /// <summary>
@@ -452,6 +631,10 @@ namespace Reinforcement
 
             try
             {
+                // Выгрузка читает те же параметры через общий кэш. Между поиском и
+                // выгрузкой модель могли править — начинаем с чистого кэша.
+                ParameterCache.For(_session.Document)?.Clear();
+
                 List<ExportElementOnSheetExcell> sheets =
                     ElementExcelExport.BuildSheets(_session.Document, request.Ids, request.Options);
 
@@ -467,9 +650,83 @@ namespace Reinforcement
         public string GetName() => "Поиск элементов";
 
         // ---------------------------------------------------------------
-        private static SearchResult PerformSearch(Document doc, UIDocument uidoc, SearchRequest req)
+        // ===================================================================
+        //  Поиск шагами: подготовка → элементы → группировка
+        //
+        //  Раньше весь поиск шёл одним куском внутри Execute. Пока он работал,
+        //  главный поток Revit был занят: окно не перерисовывалось, и кнопку
+        //  «Отменить» нажать было невозможно — клик доходил только после
+        //  окончания поиска. Теперь Execute делает одну порцию и просит
+        //  следующую через Idling, поэтому между порциями поток свободен:
+        //  Revit жив, кнопка работает, флаг отмены доходит.
+        // ===================================================================
+
+        /// <summary>Сколько элементов разбираем за одно срабатывание.</summary>
+        private const int ElementBatchSize = 2000;
+
+        /// <summary>Сколько найденных элементов группируем за одно срабатывание.</summary>
+        private const int BucketBatchSize = 5000;
+
+        private enum ESearchStage
+        {
+            Prepare,
+            Elements,
+            Buckets,
+            Done,
+        }
+
+        /// <summary>Состояние поиска, которое переживает паузу между порциями.</summary>
+        private sealed class SearchRun
+        {
+            public SearchRequest Request;
+
+            public ESearchStage Stage = ESearchStage.Prepare;
+
+            /// <summary>Кандидаты: уже отфильтрованные по типу и «пригодности» элемента.</summary>
+            public List<ElementId> Candidates = new List<ElementId>();
+            public int CandidateIndex;
+
+            public readonly List<ElementId> Matched = new List<ElementId>();
+
+            public SearchBuckets Buckets;
+            public Dictionary<ElementId, (string Name, string Number)> ViewToSheet;
+            public int BucketIndex;
+
+            public string Header = "";
+
+            /// <summary>Причина, по которой искать нечего. Заполняется в Prepare.</summary>
+            public string FatalReport;
+
+            // Фильтры, уже разобранные: галочки и пустые значения учтены.
+            public string SectionFilter;
+            public string ElementMarkFilter;
+            public string MarkFilter;
+            public string ConstructionMarkFilter;
+            public string LastAuthorFilter;
+            public string AdskNoteFilter;
+            public string CommentsFilter;
+            public string ParamFilter;
+            public string ParamValue;
+            public string ParamFilter2;
+            public string ParamValue2;
+            public bool UseParamFilter;
+            public bool UseParamFilter2;
+
+            public HashSet<ElementId> ScopeViews;
+        }
+
+        private SearchRun _run;
+
+        /// <summary>Идёт ли сейчас порционный поиск.</summary>
+        public bool IsRunning => _run != null;
+
+        // ---------------------------------------------------------------
+        //  «Взять только выделенное» — один быстрый шаг, порции не нужны
+        // ---------------------------------------------------------------
+        private static SearchResult SearchFromSelection(Document doc, UIDocument uidoc)
         {
             var result = new SearchResult();
+
             if (doc == null)
             {
                 result.Report = "Нет активного документа Revit.";
@@ -481,104 +738,172 @@ namespace Reinforcement
                 return result;
             }
 
-            // ----- 0) Вернуть выделение как результат -----
-            if (req.FromSelectionOnly)
+            ICollection<ElementId> selection = uidoc.Selection.GetElementIds();
+            if (selection == null || selection.Count == 0)
             {
-                ICollection<ElementId> selection = uidoc.Selection.GetElementIds();
-                if (selection == null || selection.Count == 0)
-                {
-                    result.Report = "В модели ничего не выделено.";
-                    return result;
-                }
-
-                var selected = selection
-                    .Where(id =>
-                    {
-                        var e = doc.GetElement(id);
-                        return e != null && !(e is ViewSchedule);
-                    })
-                    .ToList();
-
-                if (selected.Count == 0)
-                {
-                    result.Report = "В выделении нет пригодных элементов.";
-                    return result;
-                }
-
-                result.Ids = selected;
-                result.Buckets = CollectBuckets(doc, selected);
-                result.Report = ComposeReport(
-                    $"Источник: выделение в модели (экз.: {selected.Count})", selected.Count, result.Buckets);
+                result.Report = "В модели ничего не выделено.";
                 return result;
             }
+
+            var selected = selection
+                .Where(id =>
+                {
+                    var e = doc.GetElement(id);
+                    return e != null && !(e is ViewSchedule);
+                })
+                .ToList();
+
+            if (selected.Count == 0)
+            {
+                result.Report = "В выделении нет пригодных элементов.";
+                return result;
+            }
+
+            result.Ids = selected;
+            result.Buckets = CollectBuckets(doc, selected);
+            result.Report = ComposeReport(
+                $"Источник: выделение в модели (экз.: {selected.Count})", selected.Count, result.Buckets);
+            return result;
+        }
+
+        // ---------------------------------------------------------------
+        //  Шаги
+        // ---------------------------------------------------------------
+
+        /// <summary>Один шаг поиска. true — работа не закончена, нужна ещё порция.</summary>
+        private bool StepRun()
+        {
+            switch (_run.Stage)
+            {
+                case ESearchStage.Prepare:
+                    if (!PrepareRun())
+                    {
+                        _run.Stage = ESearchStage.Done;
+                        return false;
+                    }
+                    _run.Stage = ESearchStage.Elements;
+                    return true;
+
+                case ESearchStage.Elements:
+                    ProcessCandidates(ElementBatchSize);
+                    if (_run.CandidateIndex < _run.Candidates.Count) return true;
+
+                    if (_run.Matched.Count == 0)
+                    {
+                        _run.FatalReport = "Ничего не найдено по заданным фильтрам.";
+                        _run.Stage = ESearchStage.Done;
+                        return false;
+                    }
+
+                    _run.Buckets = new SearchBuckets();
+                    _run.ViewToSheet = BuildViewToSheetMap(_session.Document);
+                    _run.BucketIndex = 0;
+                    _run.Stage = ESearchStage.Buckets;
+                    return true;
+
+                case ESearchStage.Buckets:
+                    ProcessBuckets(BucketBatchSize);
+                    if (_run.BucketIndex < _run.Matched.Count) return true;
+                    _run.Stage = ESearchStage.Done;
+                    return false;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Разбор условий: что и где ищем и какие элементы вообще стоит перебирать.
+        /// false — искать нечего, причина в <see cref="SearchRun.FatalReport"/>.
+        /// </summary>
+        private bool PrepareRun()
+        {
+            Document doc = _session.Document;
+            UIDocument uidoc = _session.UiApp?.ActiveUIDocument;
+            SearchRequest req = _run.Request;
+
+            if (doc == null)
+            {
+                _run.FatalReport = "Нет активного документа Revit.";
+                return false;
+            }
+            if (!doc.Equals(uidoc?.Document))
+            {
+                _run.FatalReport = "Активируйте модель, для которой открыто это окно поиска.";
+                return false;
+            }
+
+            // Между поисками модель могла измениться (переименовали параметр, поменяли
+            // привязку) — кэш разрешений начинаем с чистого листа. Внутри одного поиска
+            // он работает на полную.
+            ParameterCache.For(doc)?.Clear();
 
             // ----- 1) Фильтры -----
             string famQuery = SafeTrim(req.FamilyName);
             string typeQuery = SafeTrim(req.TypeName);
 
             // снятая галочка фильтра = условие не применяется, даже если в поле есть текст
-            string sectionFilter = req.SectionEnabled ? SafeTrim(req.Section) : "";
-            string elementMarkFilter = req.ElementMarkEnabled ? SafeTrim(req.ElementMark) : "";
-            string markFilter = req.MarkEnabled ? SafeTrim(req.Mark) : "";
-            string constructionMarkFilter = req.ConstructionMarkEnabled ? SafeTrim(req.ConstructionMark) : "";
-            string lastAuthorFilter = req.LastAuthorEnabled ? SafeTrim(req.LastAuthor) : "";
-            string adskNoteFilter = req.AdskNoteEnabled ? SafeTrim(req.AdskNote) : "";
-            string commentsFilter = req.CommentsEnabled ? SafeTrim(req.Comments) : "";
+            _run.SectionFilter = req.SectionEnabled ? SafeTrim(req.Section) : "";
+            _run.ElementMarkFilter = req.ElementMarkEnabled ? SafeTrim(req.ElementMark) : "";
+            _run.MarkFilter = req.MarkEnabled ? SafeTrim(req.Mark) : "";
+            _run.ConstructionMarkFilter = req.ConstructionMarkEnabled ? SafeTrim(req.ConstructionMark) : "";
+            _run.LastAuthorFilter = req.LastAuthorEnabled ? SafeTrim(req.LastAuthor) : "";
+            _run.AdskNoteFilter = req.AdskNoteEnabled ? SafeTrim(req.AdskNote) : "";
+            _run.CommentsFilter = req.CommentsEnabled ? SafeTrim(req.Comments) : "";
 
-            string paramFilter = SafeTrim(req.ParameterName);
-            string paramValue = SafeTrim(req.ParameterValue);
-            string paramFilter2 = SafeTrim(req.ParameterName2);
-            string paramValue2 = SafeTrim(req.ParameterValue2);
+            _run.ParamFilter = SafeTrim(req.ParameterName);
+            _run.ParamValue = SafeTrim(req.ParameterValue);
+            _run.ParamFilter2 = SafeTrim(req.ParameterName2);
+            _run.ParamValue2 = SafeTrim(req.ParameterValue2);
 
             bool useTypeFilter = !string.IsNullOrEmpty(famQuery) || !string.IsNullOrEmpty(typeQuery);
-            bool useParamFilter = !string.IsNullOrEmpty(paramFilter) && !string.IsNullOrEmpty(paramValue);
-            bool useParamFilter2 = !string.IsNullOrEmpty(paramFilter2) && !string.IsNullOrEmpty(paramValue2);
-            bool useNamedFilters = !string.IsNullOrEmpty(sectionFilter)
-                                   || !string.IsNullOrEmpty(elementMarkFilter)
-                                   || !string.IsNullOrEmpty(markFilter)
-                                   || !string.IsNullOrEmpty(constructionMarkFilter)
-                                   || !string.IsNullOrEmpty(lastAuthorFilter)
-                                   || !string.IsNullOrEmpty(adskNoteFilter)
-                                   || !string.IsNullOrEmpty(commentsFilter)
+            _run.UseParamFilter = !string.IsNullOrEmpty(_run.ParamFilter) && !string.IsNullOrEmpty(_run.ParamValue);
+            _run.UseParamFilter2 = !string.IsNullOrEmpty(_run.ParamFilter2) && !string.IsNullOrEmpty(_run.ParamValue2);
+            bool useNamedFilters = !string.IsNullOrEmpty(_run.SectionFilter)
+                                   || !string.IsNullOrEmpty(_run.ElementMarkFilter)
+                                   || !string.IsNullOrEmpty(_run.MarkFilter)
+                                   || !string.IsNullOrEmpty(_run.ConstructionMarkFilter)
+                                   || !string.IsNullOrEmpty(_run.LastAuthorFilter)
+                                   || !string.IsNullOrEmpty(_run.AdskNoteFilter)
+                                   || !string.IsNullOrEmpty(_run.CommentsFilter)
                                    || req.IncludeInSpec.HasValue;
 
             // Искать можно и без семейства/типа — по разделу, маркам, учёту, примечанию или параметрам.
-            if (!useTypeFilter && !useParamFilter && !useParamFilter2 && !useNamedFilters)
+            if (!useTypeFilter && !_run.UseParamFilter && !_run.UseParamFilter2 && !useNamedFilters)
             {
-                result.Report =
+                _run.FatalReport =
                     "Не заданы фильтры.\r\n" +
                     "Заполните раздел / марку элемента / марку / ЕС_Посл Автор / ADSK_Примечание / " +
                     "комментарии или выберите «Учет в спецификации» (можно несколько сразу), " +
                     "либо укажите семейство/тип или параметры.";
-                return result;
+                return false;
             }
 
             // ----- 2) Область действия -----
-            HashSet<ElementId> scopeViews = null;
+            _run.ScopeViews = null;
             string scopeLabel = "вся модель";
 
             if (req.CurrentSheetOnly)
             {
                 View active = doc.ActiveView;
-                scopeViews = GetViewsOnActiveSheet(doc, active);
-                if (scopeViews.Count == 0)
+                _run.ScopeViews = GetViewsOnActiveSheet(doc, active);
+                if (_run.ScopeViews.Count == 0)
                 {
-                    result.Report = active == null
+                    _run.FatalReport = active == null
                         ? "Нет активного вида."
                         : $"Активный вид «{active.Name}» не размещён на листе — область поиска не определена.";
-                    return result;
+                    return false;
                 }
                 scopeLabel = "лист: " + active.Name;
             }
             else if (req.CurrentViewOnly)
             {
-                scopeViews = new HashSet<ElementId>();
+                _run.ScopeViews = new HashSet<ElementId>();
                 if (doc.ActiveView != null)
-                    scopeViews.Add(doc.ActiveView.Id);
+                    _run.ScopeViews.Add(doc.ActiveView.Id);
                 else
                 {
-                    result.Report = "Нет активного вида.";
-                    return result;
+                    _run.FatalReport = "Нет активного вида.";
+                    return false;
                 }
                 scopeLabel = "вид: " + doc.ActiveView.Name;
             }
@@ -591,9 +916,14 @@ namespace Reinforcement
             if (useTypeFilter)
             {
                 targetSymbolIds = new HashSet<ElementId>();
+                int tCounter = 0;
+
                 foreach (ElementType type in new FilteredElementCollector(doc)
                              .WhereElementIsElementType().OfType<ElementType>())
                 {
+                    if ((tCounter++ & 0x3F) == 0 && _cancelRequested)
+                        throw new OperationCanceledException();
+
                     if (!string.IsNullOrEmpty(famQuery) &&
                         !NameMatches(SafeTrim(type.FamilyName), famQuery, req.NameStartsWith))
                         continue;
@@ -609,88 +939,180 @@ namespace Reinforcement
 
                 if (targetSymbolIds.Count == 0)
                 {
-                    result.Report = string.Format(
+                    _run.FatalReport = string.Format(
                         "Типоразмеры по фильтру не найдены (семейство «{0}», тип «{1}»{2}).",
                         famQuery, typeQuery, req.NameStartsWith ? ", сравнение по префиксу" : "");
-                    return result;
+                    return false;
                 }
             }
 
-            // ----- 4) Собираем экземпляры -----
-            var all = new FilteredElementCollector(doc).WhereElementIsNotElementType();
-            var matched = new List<ElementId>();
+            // ----- 4) Кандидаты -----
+            // Берём только то, что вообще может быть найдено: без видов, листов,
+            // уровней, сеток и опорных плоскостей. Если категория известна
+            // (параметры взяты из выделения) — сразу ограничиваем ею сборщик,
+            // это отсекает почти всё лишнее на стороне Revit.
+            FilteredElementCollector collector = new FilteredElementCollector(doc);
 
-            foreach (Element el in all)
+            if (req.Category != BuiltInCategory.INVALID)
+                collector = collector.OfCategory(req.Category);
+
+            collector = collector.WhereElementIsNotElementType();
+
+            var candidates = new List<ElementId>();
+            int eCounter = 0;
+
+            foreach (Element el in collector)
             {
+                if ((eCounter++ & 0x3F) == 0 && _cancelRequested)
+                    throw new OperationCanceledException();
+
                 if (targetSymbolIds != null && !targetSymbolIds.Contains(el.GetTypeId()))
                     continue;
 
-                if (scopeViews != null && !IsInScope(doc, el, scopeViews))
+                if (!IsSearchableElement(el))
                     continue;
 
-                if (!MatchesNamedFilters(doc, el, req, sectionFilter, elementMarkFilter, markFilter,
-                        constructionMarkFilter, lastAuthorFilter, adskNoteFilter, commentsFilter))
-                    continue;
-
-                if (useParamFilter)
-                {
-                    string actual = GetParameterValue(doc, el, paramFilter);
-                    if (actual == null) continue;
-                    if (actual.IndexOf(paramValue, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                }
-
-                if (useParamFilter2)
-                {
-                    string actual = GetParameterValue(doc, el, paramFilter2);
-                    if (actual == null) continue;
-                    if (actual.IndexOf(paramValue2, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                }
-
-                matched.Add(el.Id);
+                candidates.Add(el.Id);
             }
 
-            if (matched.Count == 0)
-            {
-                result.Report = "Ничего не найдено по заданным фильтрам.";
-                return result;
-            }
+            _run.Candidates = candidates;
 
-            // ----- 5) Отчёт -----
+            // ----- 5) Шапка отчёта -----
             string header = $"Область: {scopeLabel}";
             if (req.ManualInput)
                 header += " | ввод вручную (по полям окна)";
-            if (!string.IsNullOrEmpty(sectionFilter))
-                header += $" | раздел «{sectionFilter}»";
-            if (!string.IsNullOrEmpty(elementMarkFilter))
-                header += $" | марка элемента «{elementMarkFilter}»";
-            if (!string.IsNullOrEmpty(markFilter))
-                header += $" | марка «{markFilter}»";
-            if (!string.IsNullOrEmpty(constructionMarkFilter))
-                header += $" | марка конструкции «{constructionMarkFilter}»";
-            if (!string.IsNullOrEmpty(lastAuthorFilter))
-                header += $" | ЕС_Посл Автор содержит «{lastAuthorFilter}»";
-            if (!string.IsNullOrEmpty(adskNoteFilter))
-                header += $" | ADSK_Примечание содержит «{adskNoteFilter}»";
-            if (!string.IsNullOrEmpty(commentsFilter))
-                header += $" | Комментарии содержит «{commentsFilter}»";
+            if (req.Category != BuiltInCategory.INVALID)
+                header += $" | категория: {req.Category}";
+            if (!string.IsNullOrEmpty(_run.SectionFilter))
+                header += $" | раздел «{_run.SectionFilter}»";
+            if (!string.IsNullOrEmpty(_run.ElementMarkFilter))
+                header += $" | марка элемента «{_run.ElementMarkFilter}»";
+            if (!string.IsNullOrEmpty(_run.MarkFilter))
+                header += $" | марка «{_run.MarkFilter}»";
+            if (!string.IsNullOrEmpty(_run.ConstructionMarkFilter))
+                header += $" | марка конструкции «{_run.ConstructionMarkFilter}»";
+            if (!string.IsNullOrEmpty(_run.LastAuthorFilter))
+                header += $" | ЕС_Посл Автор содержит «{_run.LastAuthorFilter}»";
+            if (!string.IsNullOrEmpty(_run.AdskNoteFilter))
+                header += $" | ADSK_Примечание содержит «{_run.AdskNoteFilter}»";
+            if (!string.IsNullOrEmpty(_run.CommentsFilter))
+                header += $" | Комментарии содержит «{_run.CommentsFilter}»";
             if (req.IncludeInSpec.HasValue)
                 header += req.IncludeInSpec.Value
                     ? " | учет в спецификации: да"
                     : " | учет в спецификации: нет";
-            if (useParamFilter)
-                header += $" | параметр «{paramFilter}» содержит «{paramValue}»";
-            if (useParamFilter2)
-                header += $" | параметр «{paramFilter2}» содержит «{paramValue2}»";
+            if (_run.UseParamFilter)
+                header += $" | параметр «{_run.ParamFilter}» содержит «{_run.ParamValue}»";
+            if (_run.UseParamFilter2)
+                header += $" | параметр «{_run.ParamFilter2}» содержит «{_run.ParamValue2}»";
             if (useTypeFilter)
                 header += $" | семейство «{familyLabel}»"
                           + (req.NameStartsWith ? " (по префиксу)" : "");
             if (!string.IsNullOrEmpty(typeQuery))
                 header += $" [{typeLabel}]" + (req.TypeNameStartsWith ? " (по префиксу)" : "");
 
-            result.Ids = matched;
-            result.Buckets = CollectBuckets(doc, matched);
-            result.Report = ComposeReport(header, matched.Count, result.Buckets);
+            _run.Header = header;
+            return true;
+        }
+
+        /// <summary>Разобрать очередную порцию кандидатов.</summary>
+        private void ProcessCandidates(int count)
+        {
+            Document doc = _session.Document;
+            SearchRun run = _run;
+
+            int end = Math.Min(run.Candidates.Count, run.CandidateIndex + count);
+
+            for (; run.CandidateIndex < end; run.CandidateIndex++)
+            {
+                if (_cancelRequested)
+                    throw new OperationCanceledException();
+
+                Element el = doc.GetElement(run.Candidates[run.CandidateIndex]);
+                if (el == null) continue;
+
+                // сначала дешёвые условия по параметрам, проверку видимости на виде —
+                // в конце: она самая дорогая
+                if (!MatchesNamedFilters(doc, el, run.Request, run.SectionFilter, run.ElementMarkFilter,
+                        run.MarkFilter, run.ConstructionMarkFilter, run.LastAuthorFilter,
+                        run.AdskNoteFilter, run.CommentsFilter))
+                    continue;
+
+                if (run.UseParamFilter)
+                {
+                    string actual = GetParameterValue(doc, el, run.ParamFilter);
+                    if (actual == null) continue;
+                    if (actual.IndexOf(run.ParamValue, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                }
+
+                if (run.UseParamFilter2)
+                {
+                    string actual = GetParameterValue(doc, el, run.ParamFilter2);
+                    if (actual == null) continue;
+                    if (actual.IndexOf(run.ParamValue2, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                }
+
+                if (run.ScopeViews != null && !IsInScope(doc, el, run.ScopeViews))
+                    continue;
+
+                run.Matched.Add(el.Id);
+            }
+        }
+
+        /// <summary>Сгруппировать очередную порцию найденного по листам и видам.</summary>
+        private void ProcessBuckets(int count)
+        {
+            SearchRun run = _run;
+
+            int end = Math.Min(run.Matched.Count, run.BucketIndex + count);
+
+            for (; run.BucketIndex < end; run.BucketIndex++)
+            {
+                if (_cancelRequested)
+                    throw new OperationCanceledException();
+
+                AddToBuckets(_session.Document, run.Matched[run.BucketIndex], run.Buckets, run.ViewToSheet);
+            }
+        }
+
+        private static SearchResult BuildResult(SearchRun run)
+        {
+            var result = new SearchResult();
+
+            if (!string.IsNullOrEmpty(run.FatalReport))
+            {
+                result.Report = run.FatalReport;
+                return result;
+            }
+
+            result.Ids = run.Matched;
+            result.Buckets = run.Buckets;
+            result.Report = ComposeReport(run.Header, run.Matched.Count, run.Buckets);
             return result;
+        }
+
+        /// <summary>
+        /// Отбрасываем то, что искать бессмысленно: сами виды, листы, уровни, сетки,
+        /// опорные плоскости. Раньше по ним тоже прогонялись все фильтры.
+        /// </summary>
+        private static bool IsSearchableElement(Element el)
+        {
+            if (el == null) return false;
+            if (el is View) return false;          // сюда же ViewSheet и ViewSchedule
+            if (el is Level) return false;
+            if (el is Autodesk.Revit.DB.Grid) return false;   // Grid есть и в System.Windows.Controls
+            if (el is ReferencePlane) return false;
+
+            try
+            {
+                if (el.Category == null) return false;
+            }
+            catch
+            {
+                return false;
+            }
+
+            return true;
         }
 
         // ---------------------------------------------------------------
@@ -785,7 +1207,8 @@ namespace Reinforcement
                         Section = SafeTrim(GetSection(doc, el)),
                         ElementMark = SafeTrim(GetElementMark(doc, el)),
                         Mark = SafeTrim(GetMark(doc, el)),
-                        ConstructionMark = SafeTrim(GetConstructionMark(doc, el))
+                        ConstructionMark = SafeTrim(GetConstructionMark(doc, el)),
+                        Category = ReadCategory(el)
                     };
                     string source = $"Поля заполнены по элементу {id.Value}.";
                     if (selected.Count > 1) source += $" В выделении {selected.Count} эл., взят первый элемент с типоразмером.";
@@ -805,6 +1228,25 @@ namespace Reinforcement
         }
 
         // ---------------------------------------------------------------
+        /// <summary>
+        /// Категория элемента в виде <see cref="BuiltInCategory"/>.
+        /// Нужна, чтобы сузить поиск до категории выделенного элемента.
+        /// </summary>
+        private static BuiltInCategory ReadCategory(Element el)
+        {
+            try
+            {
+                Category category = el?.Category;
+                if (category == null) return BuiltInCategory.INVALID;
+
+                return category.BuiltInCategory;
+            }
+            catch
+            {
+                return BuiltInCategory.INVALID;
+            }
+        }
+
         private static bool IsInScope(Document doc, Element el, HashSet<ElementId> scopeViews)
         {
             if (scopeViews.Contains(el.OwnerViewId)) return true;
@@ -896,12 +1338,16 @@ namespace Reinforcement
         private System.Windows.Controls.TextBox _txtParamValue2;
         private CheckBox _chkTakeOnlySelection;
         private CheckBox _chkTakeParamsFromSelection;
+
+        /// <summary>Категория элемента, из которого взяты параметры поиска.</summary>
+        private BuiltInCategory _selectionCategory = BuiltInCategory.INVALID;
         private CheckBox _chkManualInput;
         private GroupBox _selectionPanel;
         private Button _btnReadSelection;
         private System.Windows.Controls.TextBox _txtReport;
         private TextBlock _txtStatus;
         private Button _btnFind;
+        private Button _btnCancel;
         private Button _btnShow;
         private Button _btnExcel;
         private Button _btnCsv;
@@ -912,7 +1358,7 @@ namespace Reinforcement
             _session = session;
             BuildUi();
         }
-
+        
         // ---------------------------------------------------------------
         private void BuildUi()
         {
@@ -1202,6 +1648,16 @@ namespace Reinforcement
                 Margin = new Thickness(0, 0, 0, 8)
             };
             _btnFind = new Button { Content = "Найти", Width = 100, Margin = new Thickness(0, 0, 8, 0), IsDefault = true };
+            _btnCancel = new Button
+            {
+                Content = "Отмена",
+                Width = 90,
+                Margin = new Thickness(0, 0, 8, 0),
+                IsEnabled = false,
+                ToolTip = "Прервать текущий поиск. Найденные элементы и выделение не обновятся."
+            };
+            _btnCancel.Click += BtnCancel_Click;
+
             _btnShow = new Button
             {
                 Content = "Показать",
@@ -1215,11 +1671,13 @@ namespace Reinforcement
             _btnCsv = new Button { Content = "CSV…", Width = 90, IsEnabled = false };
 
             _btnFind.Click += BtnFind_Click;
+
             _btnShow.Click += BtnShow_Click;
             _btnExcel.Click += BtnExcel_Click;
             _btnCsv.Click += BtnCsv_Click;
 
             buttons.Children.Add(_btnFind);
+            buttons.Children.Add(_btnCancel);      // === NEW
             buttons.Children.Add(_btnShow);
             buttons.Children.Add(_btnExcel);
             buttons.Children.Add(_btnCsv);
@@ -1337,12 +1795,35 @@ namespace Reinforcement
         }
 
         // ---------------------------------------------------------------
-        public void UpdateReport(string report, int count)
+        /// <summary>
+        /// Промежуточный статус, пока поиск идёт порциями. Обновляется между порциями,
+        /// поэтому видно, что процесс жив, и сколько уже обработано.
+        /// </summary>
+        public void UpdateProgress(int processed, int total, bool grouping)
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                if (!_busy) return;
+
+                if (_btnCancel != null) _btnCancel.IsEnabled = true;
+
+                _txtStatus.Text = grouping
+                    ? $"Группирую найденное… {processed} из {total}"
+                    : total > 0
+                        ? $"Ищу элементы… {processed} из {total} (можно отменить)"
+                        : "Ищу элементы… (можно отменить)";
+            }));
+        }
+
+        public void UpdateReport(string report, int count, bool cancelled = false)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_btnCancel != null) _btnCancel.IsEnabled = false;
                 _txtReport.Text = report ?? "";
-                _txtStatus.Text = $"Найдено: {count}";
+                _txtStatus.Text = cancelled
+                    ? "Поиск отменён."
+                    : $"Найдено: {count}";
 
                 SetBusy(false);
             }));
@@ -1372,6 +1853,13 @@ namespace Reinforcement
                     _txtElementMark.Text = values.ElementMark;
                     _txtMark.Text = values.Mark;
                     _txtConstructionMark.Text = values.ConstructionMark;
+
+                    // категорию запоминаем: по ней можно сразу ограничить поиск
+                    _selectionCategory = values.Category;
+                }
+                else
+                {
+                    _selectionCategory = BuiltInCategory.INVALID;
                 }
 
                 _txtStatus.Text = status;
@@ -1437,6 +1925,7 @@ namespace Reinforcement
             _btnShow.IsEnabled = !busy && hasResults;
             _btnExcel.IsEnabled = !busy && hasResults;
             _btnCsv.IsEnabled = !busy && hasResults;
+            if (_btnCancel != null) _btnCancel.IsEnabled = false;   // ← добавить
         }
 
         // ---------------------------------------------------------------
@@ -1546,17 +2035,33 @@ namespace Reinforcement
                 ConstructionMarkEnabled = _chkConstructionMarkEnabled.IsChecked == true,
                 LastAuthorEnabled = _chkLastAuthorEnabled.IsChecked == true,
                 AdskNoteEnabled = _chkAdskNoteEnabled.IsChecked == true,
-                CommentsEnabled = _chkCommentsEnabled.IsChecked == true
+                CommentsEnabled = _chkCommentsEnabled.IsChecked == true,
+
+                // Параметры взяты из выделенного элемента — незачем перебирать всю
+                // модель: ограничиваем сборщик его категорией.
+                Category = _chkTakeParamsFromSelection.IsChecked == true
+                    ? _selectionCategory
+                    : BuiltInCategory.INVALID
             };
             StartSearch(req);
         }
-
+        private void BtnCancel_Click(object sender, RoutedEventArgs e)
+        {
+            if (_btnCancel == null || !_btnCancel.IsEnabled) return;
+            _btnCancel.IsEnabled = false;              // защита от двойного клика
+            if (_session.CancelSearch())
+                _txtStatus.Text = "Отмена поиска…";
+            else
+                _txtStatus.Text = "Поиск уже завершён.";
+        }
         private void StartSearch(SearchRequest request)
         {
             SetBusy(true);
-            _txtStatus.Text = "Ищу элементы…";
+            _btnCancel.IsEnabled = true;                 // ← добавить
+            _txtStatus.Text = "Ищу элементы… (можно отменить)"; // ← поменять текст
             if (_session.RunSearch(request)) return;
 
+            _btnCancel.IsEnabled = false;                // ← на случай неудачи Raise
             SetBusy(false);
             _txtStatus.Text = "Revit занят. Повторите поиск.";
         }
@@ -2501,88 +3006,16 @@ namespace Reinforcement
         {
             if (el == null || string.IsNullOrEmpty(name)) return null;
 
-            Guid guid = ArmSpecParameters.GuidOf(name);
-            if (guid != Guid.Empty)
-            {
-                Parameter parameter = el.get_Parameter(guid);
-                if (HasUsableValue(parameter)) return parameter;
-            }
-
-            Element typeEl = doc?.GetElement(el.GetTypeId());
-            if (guid != Guid.Empty)
-            {
-                Parameter parameter = typeEl?.get_Parameter(guid);
-                if (HasUsableValue(parameter)) return parameter;
-            }
-
-            foreach (string variant in NameVariants(name))
-            {
-                Parameter p = el.LookupParameter(variant);
-                if (HasUsableValue(p)) return p;
-
-                p = typeEl?.LookupParameter(variant);
-                if (HasUsableValue(p)) return p;
-            }
-
-            BuiltInParameter bip = MapNameToBuiltIn(name);
-            if (bip != BuiltInParameter.INVALID)
-            {
-                Parameter p = el.get_Parameter(bip);
-                if (HasUsableValue(p)) return p;
-
-                p = typeEl?.get_Parameter(bip);
-                if (HasUsableValue(p)) return p;
-            }
-
-            // Последний шанс: имя с другим префиксом/пробелами («*Марка конструкции»).
-            string target = NormalizeParameterName(name);
-            if (target.Length > 0)
-            {
-                Parameter found = FindByNormalizedName(el.Parameters, target);
-                if (found != null) return found;
-
-                if (typeEl != null)
-                {
-                    found = FindByNormalizedName(typeEl.Parameters, target);
-                    if (found != null) return found;
-                }
-            }
-
-            return null;
+            // Всю работу (GUID общего параметра → имя с префиксами ФОП → BuiltInParameter →
+            // нормализованное имя) делает кэш: для пары (тип элемента, имя) он запоминает,
+            // как читать параметр, и не повторяет перебор на каждом элементе.
+            ParameterCache cache = ParameterCache.For(doc);
+            return cache?.Find(el, name);
         }
-
-        private static bool HasUsableValue(Parameter p)
-            => p != null && p.HasValue && (p.StorageType != StorageType.String || SafeTrim(p.AsString()).Length > 0);
 
         /// <summary>Имя параметра без префикса ФОП, пробелов, в нижнем регистре.</summary>
         public static string NormalizeParameterName(string name)
-        {
-            if (string.IsNullOrEmpty(name)) return string.Empty;
-
-            string text = name.Trim(TrimChars);
-            if (text.Length > 1 && "◦•*".IndexOf(text[0]) >= 0)
-                text = text.Substring(1);
-
-            var sb = new StringBuilder(text.Length);
-            foreach (char c in text)
-            {
-                if (char.IsWhiteSpace(c)) continue;
-                sb.Append(char.ToLowerInvariant(c));
-            }
-            return sb.ToString();
-        }
-
-        private static Parameter FindByNormalizedName(ParameterSet parameters, string target)
-        {
-            if (parameters == null) return null;
-
-            foreach (Parameter p in parameters)
-            {
-                if (p?.Definition == null || !HasUsableValue(p)) continue;
-                if (NormalizeParameterName(p.Definition.Name) == target) return p;
-            }
-            return null;
-        }
+            => ParameterCache.NormalizeNameCore(name);
 
         /// <summary>Значение параметра как строка; null — параметра нет или он пуст.</summary>
         public static string GetParameterValue(Document doc, Element el, string name)
@@ -2625,46 +3058,10 @@ namespace Reinforcement
 
         /// <summary>Имя без префикса ФОП: «• Марка элемента» → «Марка элемента».</summary>
         public static string WithoutPrefix(string name)
-        {
-            if (string.IsNullOrEmpty(name)) return name;
-
-            string text = name.Trim();
-            if (text.Length > 1 && "◦•*".IndexOf(text[0]) >= 0)
-                return text.Substring(1).TrimStart();
-            return text;
-        }
-
-        private static IEnumerable<string> NameVariants(string name)
-        {
-            string key = name.Trim();
-            string bare = WithoutPrefix(key);
-
-            yield return key;
-            if (bare != key) yield return bare;
-
-            yield return "◦ " + bare;
-            yield return "• " + bare;
-            yield return "* " + bare;
-            yield return "*" + bare;
-        }
+            => ParameterCache.WithoutPrefix(name);
 
         public static BuiltInParameter MapNameToBuiltIn(string name)
-        {
-            switch (name?.Trim().ToLowerInvariant())
-            {
-                case "марка":
-                case "марка элемента":
-                    return BuiltInParameter.ALL_MODEL_MARK;
-                case "марка типоразмера":
-                    return BuiltInParameter.ALL_MODEL_TYPE_MARK;
-                case "описание":
-                    return BuiltInParameter.ALL_MODEL_DESCRIPTION;
-                case "комментарии":
-                    return BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS;
-                default:
-                    return BuiltInParameter.INVALID;
-            }
-        }
+            => ParameterCache.MapNameToBuiltIn(name);
 
         // ---------- карточка элемента ----------
 
@@ -2677,7 +3074,7 @@ namespace Reinforcement
             typeName = null;
             if (el == null) { familyName = null; return; }
 
-            Element typeEl = doc.GetElement(el.GetTypeId());
+            Element typeEl = GetCachedTypeElement(el, doc);
             if (typeEl is FamilySymbol sym)
             {
                 familyName = SafeTrim(sym.FamilyName);
@@ -2709,9 +3106,21 @@ namespace Reinforcement
             string value = ReadParameterOrNull(el.get_Parameter(BuiltInParameter.ALL_MODEL_MARK));
             if (!string.IsNullOrEmpty(value)) return value;
 
-            Element typeEl = el as ElementType ?? doc?.GetElement(el.GetTypeId());
+            Element typeEl = el as ElementType ?? GetCachedTypeElement(el, doc);
             value = ReadParameterOrNull(typeEl?.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_MARK));
             return value ?? GetElementMark(doc, el) ?? "";
+        }
+
+        /// <summary>
+        /// Элемент типа через кэш: <c>doc.GetElement(el.GetTypeId())</c> повторялся
+        /// на каждом элементе по нескольку раз (в фильтрах и в группировке).
+        /// </summary>
+        private static Element GetCachedTypeElement(Element el, Document doc)
+        {
+            ParameterCache cache = ParameterCache.For(doc);
+            if (cache != null) return cache.GetTypeElement(el);
+
+            return doc?.GetElement(el.GetTypeId());
         }
 
         public static string GetLevelName(Document doc, Element el)
@@ -2809,47 +3218,59 @@ namespace Reinforcement
 
             foreach (ElementId id in ids)
             {
-                if (id == null) continue;
-                Element el = doc.GetElement(id);
-                if (el == null) continue;
-
-                buckets.Total++;
-
-                GetFamilyAndType(el, doc, out string fam, out string typ);
-                ResolveViewAndSheet(el, doc, viewToSheet,
-                    out string viewName, out string sheetName, out string sheetNum);
-
-                if (string.IsNullOrEmpty(viewName))
-                {
-                    buckets.NoView++;
-                    viewName = "<вид не определён>";
-                }
-
-                string groupName = el.GroupId != ElementId.InvalidElementId
-                    ? GetGroupName(doc, el)
-                    : null;
-
-                ViewBucket vb;
-                if (!string.IsNullOrEmpty(sheetName))
-                {
-                    string key = sheetNum + "|" + sheetName;
-                    if (!buckets.Sheets.TryGetValue(key, out SheetBucket b))
-                        buckets.Sheets[key] = b = new SheetBucket { Name = sheetName, Number = sheetNum };
-                    if (!b.Views.TryGetValue(viewName, out vb))
-                        b.Views[viewName] = vb = new ViewBucket();
-                    b.TotalInstances++;
-                }
-                else
-                {
-                    if (!buckets.OrphanViews.TryGetValue(viewName, out vb))
-                        buckets.OrphanViews[viewName] = vb = new ViewBucket();
-                }
-
-                vb.IncrementFamilyType(fam, typ, el.Id.Value);
-                if (!string.IsNullOrEmpty(groupName)) vb.IncrementGroup(groupName);
+                AddToBuckets(doc, id, buckets, viewToSheet);
             }
 
             return buckets;
+        }
+
+        /// <summary>
+        /// Добавить один элемент в группы «лист → вид → семейство/тип».
+        /// Отдельным методом — чтобы поиск мог группировать найденное порциями
+        /// (и прерывать это по кнопке «Отменить»), а не одним длинным проходом.
+        /// </summary>
+        public static void AddToBuckets(Document doc, ElementId id, SearchBuckets buckets,
+            Dictionary<ElementId, (string Name, string Number)> viewToSheet)
+        {
+            if (doc == null || buckets == null || id == null) return;
+
+            Element el = doc.GetElement(id);
+            if (el == null) return;
+
+            buckets.Total++;
+
+            GetFamilyAndType(el, doc, out string fam, out string typ);
+            ResolveViewAndSheet(el, doc, viewToSheet,
+                out string viewName, out string sheetName, out string sheetNum);
+
+            if (string.IsNullOrEmpty(viewName))
+            {
+                buckets.NoView++;
+                viewName = "<вид не определён>";
+            }
+
+            string groupName = el.GroupId != ElementId.InvalidElementId
+                ? GetGroupName(doc, el)
+                : null;
+
+            ViewBucket vb;
+            if (!string.IsNullOrEmpty(sheetName))
+            {
+                string key = sheetNum + "|" + sheetName;
+                if (!buckets.Sheets.TryGetValue(key, out SheetBucket b))
+                    buckets.Sheets[key] = b = new SheetBucket { Name = sheetName, Number = sheetNum };
+                if (!b.Views.TryGetValue(viewName, out vb))
+                    b.Views[viewName] = vb = new ViewBucket();
+                b.TotalInstances++;
+            }
+            else
+            {
+                if (!buckets.OrphanViews.TryGetValue(viewName, out vb))
+                    buckets.OrphanViews[viewName] = vb = new ViewBucket();
+            }
+
+            vb.IncrementFamilyType(fam, typ, el.Id.Value);
+            if (!string.IsNullOrEmpty(groupName)) vb.IncrementGroup(groupName);
         }
 
         public static string ComposeReport(string header, int total, SearchBuckets buckets)

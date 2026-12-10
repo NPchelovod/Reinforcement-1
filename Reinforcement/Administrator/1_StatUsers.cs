@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -45,6 +46,21 @@ namespace Reinforcement
         /// <summary>Точная дата сборки плагина, которым записан файл (DateTime.MinValue — неизвестна).</summary>
         public DateTime DatePluginDll { get; set; } = DateTime.MinValue;
 
+        /// <summary>
+        /// Рабочий набор (отдел) пользователя на момент записи файла: КР, АР, ОВ, ВК, ЭЛ, СС…
+        /// <see cref="EUserOtdel.None"/> — отдел ещё не выбран; старые файлы статистики
+        /// приходят без этого поля и тоже читаются как None.
+        /// </summary>
+        /// <remarks>
+        /// Пишется строкой («KR»), а не числом: файл статистики читают глазами, а номера
+        /// значений в enum легко перепутать. Числа из старых или правленых руками
+        /// файлов конвертер тоже понимает.
+        /// Проставляется в <see cref="ApplyCurrentVersion"/> и переносится в
+        /// <see cref="Merge"/> по тому же правилу, что и версия плагина.
+        /// </remarks>
+        [JsonConverter(typeof(JsonStringEnumConverter))]
+        public EUserOtdel UserOtdel { get; set; } = EUserOtdel.None;
+
         public DateTime DateDay { get; set; } = DateTime.Now;//дата текущего дня
         public Dictionary<DateTime, Dictionary<string, DocStats>> DictDateDocStats { get; set; }
             = new Dictionary<DateTime, Dictionary<string, DocStats>>();
@@ -65,6 +81,11 @@ namespace Reinforcement
 
             // Версию плагина переносим из «другого» файла: он записан текущей сборкой.
             ApplyVersionFrom(other);
+
+            // Отдел переносим по тому же правилу: файл, записанный последним,
+            // и показывает, в каком отделе человек работает сейчас.
+            if (other.UserOtdel != EUserOtdel.None)
+                UserOtdel = other.UserOtdel;
 
             // Старые файлы могли быть без UserName — подставляем имя, чтобы оно попало в JSON.
             if (string.IsNullOrEmpty(UserName) && !string.IsNullOrEmpty(other.UserName))
@@ -113,6 +134,9 @@ namespace Reinforcement
         {
             try
             {
+                // Отдел от даты сборки не зависит — проставляем его всегда.
+                UserOtdel = App.EUserOtdel;
+
                 // Если дату сборки плагина определить не удалось — не пишем «01.01.0001»,
                 // лучше оставить то, что уже есть в файле.
                 if (App_Folders.DatePluginDll == DateTime.MinValue) return;
@@ -211,6 +235,12 @@ namespace Reinforcement
             var element = new StatElement();
             try { element.UserName = App_Folders.UserName; }
             catch { }
+
+            // Отдел на момент создания записи. При каждом сохранении файла его всё равно
+            // перезапишет ApplyCurrentVersion, но пусть поле будет заполнено сразу.
+            try { element.UserOtdel = App.EUserOtdel; }
+            catch { }
+
             return element;
         }
 

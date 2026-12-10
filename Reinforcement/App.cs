@@ -1,4 +1,4 @@
-﻿#region Namespaces
+#region Namespaces
 using Autodesk.Revit.ApplicationServices;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
@@ -155,6 +155,7 @@ namespace Reinforcement
         public static readonly Dictionary<EUserOtdel, List<string>> DictOtdelAndPrefixWorkNabor = new Dictionary<EUserOtdel, List<string>>
         {
             { EUserOtdel.KR, new List<string> { "КР"} },
+            { EUserOtdel.AR, new List<string> { "АР"} },
             { EUserOtdel.VK, new List<string> { "ВК"} },
             { EUserOtdel.OV, new List<string> { "ОВ"} },
             { EUserOtdel.EL, new List<string> { "ЭОМ", "ЭЛ"} },
@@ -164,6 +165,7 @@ namespace Reinforcement
         public static readonly Dictionary<EUserOtdel, List<string>> DictOtdelAndPrefixNameFile = new Dictionary<EUserOtdel, List<string>>
         {
             { EUserOtdel.KR, new List<string> { "КР"} },
+            { EUserOtdel.AR, new List<string> { "АР"} },
             { EUserOtdel.VK, new List<string> { "ВК"} },
             { EUserOtdel.OV, new List<string> { "ОВ"} },
             { EUserOtdel.EL, new List<string> { "ЭОМ", "ЭЛ"} },
@@ -415,21 +417,9 @@ namespace Reinforcement
                 }
 
             }
-
-            //определяем пользователя
-            string usName = Environment.UserName.ToLower();
-            if (usName.StartsWith("k"))
-            {
-                EUserOtdel = EUserOtdel.KR;
-            }
-            else if (usName.StartsWith("a"))
-            {
-                EUserOtdel = EUserOtdel.AR;
-            }
-            else if (usName.StartsWith("i"))
-            {
-                EUserOtdel = EUserOtdel.Engineer;
-            }
+            //определяем пользователя: сохранённый в настройках рабочий набор главнее логина
+            EUserOtdel = ResolveUserOtdel();
+            
 
 
 
@@ -445,7 +435,62 @@ namespace Reinforcement
             AppActive = true;
             return Result.Succeeded;
         }
+        /// <summary>
+        /// Рабочий набор (отдел) пользователя на эту сессию.
+        ///
+        /// Порядок: сначала сохранённое в настройках значение — его человек выбрал сам
+        /// в окне «Настройки». И только если в файле ничего нет, отдел угадывается
+        /// по логину Windows и тут же запоминается, чтобы дальше логин уже не влиял.
+        /// </summary>
+        public static EUserOtdel ResolveUserOtdel()
+        {
+            try
+            {
+                var saved = PluginSettings.UserOtdel;
+                if (UserOtdelInfo.IsKnown(saved))
+                {
+                    // Engineer тоже годится: это «инженер, но неизвестно какой».
+                    // Конкретный отдел спросит окно «Начальная конфигурация».
+                    return saved;
+                }
 
+                var guessed = GuessUserOtdel();
+                if (UserOtdelInfo.IsKnown(guessed))
+                {
+                    PluginSettings.UserOtdel = guessed;
+                    PluginSettings.Save();//запоминаем догадку один раз: дальше значение живёт в файле
+                }
+
+                return guessed;
+            }
+            catch (Exception ex)
+            {
+                ErrorException(ex, "ResolveUserOtdel");
+                return EUserOtdel.None;
+            }
+        }
+
+        /// <summary>
+        /// Догадка об отделе по логину Windows: первая буква k / a / i.
+        /// Нужна только тогда, когда человек ещё не выбрал рабочий набор в настройках.
+        /// </summary>
+        public static EUserOtdel GuessUserOtdel()
+        {
+            string usName;
+            try
+            {
+                usName = (Environment.UserName ?? string.Empty).Trim().ToLowerInvariant();
+            }
+            catch
+            {
+                return EUserOtdel.None;
+            }
+
+            if (usName.StartsWith("k")) return EUserOtdel.KR;
+            if (usName.StartsWith("a")) return EUserOtdel.AR;
+            if (usName.StartsWith("i")) return EUserOtdel.Engineer;
+            return EUserOtdel.None;
+        }
         public static bool ExistPodpiskaOnChanged = false;// активна ли подписка
 
         private ApprovalAudit ApprovalAudit;
@@ -479,6 +524,18 @@ namespace Reinforcement
             catch (Exception ex)
             {
                 ErrorException(ex, "PodpiskaOnWorksharedProgress");
+                AppErrors.LogError(ex);
+            }
+
+            try
+            {
+                //Idling нужен контролю рабочих наборов: из апдейтера нельзя показывать окна,
+                //поэтому предупреждения и «Начальная конфигурация» выводятся здесь
+                WorkNabor_Control.SubscribeIdling(app);
+            }
+            catch (Exception ex)
+            {
+                ErrorException(ex, "PodpiskaWorkNaborIdling");
                 AppErrors.LogError(ex);
             }
             try
@@ -528,26 +585,7 @@ namespace Reinforcement
             }
         }
 
-        //public static void PodpiskaAll(UIControlledApplication app)
-        //{
-        //    //var app = App.Application;//RevitAPI.UiApplication;
-
-        //    //RegisterUpdater.addInId = app.ActiveAddInId;
-        //    //RegisterUpdater.Register();
-
-        //    //RegisterZakladkaUpdater.addInId = app.ActiveAddInId;
-        //    //RegisterZakladkaUpdater.Register();
-
-        //    RegisterAutoFillUpdater.addInId = app.ActiveAddInId;
-
-        //    RegisterAutoFillUpdater.Register();
-
-
-
-
-        //}
-
-
+      
         public Result OnShutdown(UIControlledApplication application)
         {
             try

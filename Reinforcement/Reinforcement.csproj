@@ -77,6 +77,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="WorkNabors\11_WorkNabor_Control.cs" />
+    <Compile Include="WorkNabors\12_InitialOtdelWindow.xaml.cs">
+      <DependentUpon>12_InitialOtdelWindow.xaml</DependentUpon>
+    </Compile>
     <Reference Include="AdWindows">
       <HintPath>$(RevitInstallDir)\AdWindows.dll</HintPath>
       <Private>False</Private>
@@ -267,6 +270,7 @@
     <Compile Include="General\NaborsConfig.cs" />
     <Compile Include="Infrastructure\FamilyCacheEvents.cs" />
     <Compile Include="Infrastructure\ParameterHelper.cs" />
+    <Compile Include="Infrastructure\ParameterCache.cs" />
     <Compile Include="Infrastructure\RibbonImageHelper.cs" />
     <Compile Include="Infrastructure\StringSimilarity.cs" />
     <Compile Include="Infrastructure\BatchReport.cs" />
@@ -799,6 +803,10 @@
       <Generator>MSBuild:Compile</Generator>
     </Page>
     <Page Include="SelectAllElementsByFamilyName\MainViewSelectAllElementsByFamilyName.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="WorkNabors\12_InitialOtdelWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>

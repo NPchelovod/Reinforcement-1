@@ -99,6 +99,7 @@ namespace Reinforcement
         {
             DialogResult = false;
         }
+       
     }
 
     /// <summary>Колонка листа «Элементы» с галочкой (для ListBox в настройках выгрузки).</summary>

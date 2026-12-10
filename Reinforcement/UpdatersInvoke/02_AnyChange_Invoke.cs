@@ -44,6 +44,7 @@ namespace Reinforcement
         //public static volatile bool IsExistElementsChange = false;
 
         public static volatile bool IsProcessingOwnChange = false;
+        public static bool IsCentralUpdateInProgress = false;
         public void Execute(UpdaterData data)
         {
             if (!AllUpdater) { return; }
@@ -71,9 +72,9 @@ namespace Reinforcement
                 if (doc == null) { return; }
 
                 //проверка что находимся в моменте синхронизации
-                bool isCentralUpdateInProgress = InvokersHistory.IsCentralUpdateInProgress(doc);
+                IsCentralUpdateInProgress = InvokersHistory.IsCentralUpdateInProgress(doc);
                 bool shouldProcessChanges = !PluginSettings.SkipDuringSynchronization
-                    || !isCentralUpdateInProgress;
+                    || !IsCentralUpdateInProgress;
                 
                 if (!shouldProcessChanges)
                 {
