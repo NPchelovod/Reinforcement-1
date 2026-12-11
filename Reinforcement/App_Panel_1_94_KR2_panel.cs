@@ -27,7 +27,7 @@ namespace Reinforcement
             Image OV2 = Properties.Resources.Properties;
 
             App_Helper_Button.AddMenuButton(item, "КубикАр", "Reinforcement.CreateCubesAtIntersections",
-                "Создаёт кубики заданий в местах пересечения вентшахт с перекрытиями.", OV1, text: "Кубики по вентшахтам");
+                "Создаёт кубики заданий в местах пересечения вентшахт с перекрытиями.", OV1, text: "Кубики\nпо вентшахтам");
 
             // Устанавливаем иконку для самой PulldownButton
             ImageSource imageSource = App_Helper_Button.Convert(OV1);

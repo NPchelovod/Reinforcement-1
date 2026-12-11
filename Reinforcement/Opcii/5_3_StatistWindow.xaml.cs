@@ -111,19 +111,62 @@ namespace Reinforcement
                                 MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
+        /// <summary>
+        /// «Сохранить FB Json» — файл настроек экспорта FutureBIM.
+        ///
+        /// После «Загрузить статистику» мы знаем пути ко всем моделям, поэтому задачу
+        /// можно собрать целиком: объект → модели → вид «Navisworks» и имена NWC-файлов.
+        /// Пути выгрузки (RVT/NWC/IFC) сознательно оставляем пустыми: из статистики
+        /// они не следуют — она знает, откуда модель, но не куда её складывать.
+        /// </summary>
         private void SaveButtonFB_Click(object sender, RoutedEventArgs e)
         {
             try
             {
-                //надо открыть окно для FB
+                if (StatLoad == null || StatLoad.DictFileDataLook == null || StatLoad.DictFileDataLook.Count == 0)
+                {
+                    MessageBox.Show(this,
+                        "Сначала нажмите «Загрузить статистику» — из неё берутся пути к моделям.",
+                        "FB Json",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                List<string> modelPaths = StatLoad.DictFileDataLook.Keys
+                    .Where(FbJsonBuilder.IsModelPath)
+                    // «Задания»/«_Задания» — служебные ИОС-модели: в статистике они есть,
+                    // но в FB Json (экспорт в Navisworks) не нужны.
+                    .Where(p => !FbJsonBuilder.IsTaskModelPath(p))
+                    .ToList();
+
+                if (modelPaths.Count == 0)
+                {
+                    MessageBox.Show(this,
+                        "В загруженной статистике нет путей к моделям Revit — сохранять нечего.",
+                        "FB Json",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                FbJsonRoot root = FbJsonBuilder.Build(modelPaths);
+
+                // Окно: вкладка на объект, внутри — его модели и поля «куда выгружать».
+                var window = new FbJsonWindow(root) { Owner = this };
+                if (window.ShowDialog() != true) return;
+
+                MessageBox.Show(this,
+                    "Готово. Файл сохранён:\r\n" + window.SavedPath + "\r\n\r\n" +
+                    FbJsonBuilder.Describe(root),
+                    "FB Json",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
             }
-            catch (System.Exception ex)
+            catch (Exception ex)
             {
-
-            
+                AppErrors.LogError(ex);
+                MessageBox.Show(this, ex.Message, "Ошибка сохранения FB Json",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
             }
-
-         }
+        }
         private void CancelButton_Click(object sender, RoutedEventArgs e)
         {
             DialogResult = false;

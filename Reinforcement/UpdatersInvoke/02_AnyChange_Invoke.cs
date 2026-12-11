@@ -80,7 +80,9 @@ namespace Reinforcement
                 var added = data.GetAddedElementIds();
                 // Контроль создания работает и в пределах паузы между автозаполнениями.
                 if (!IsCentralUpdateInProgress && added.Count > 0)
+                {
                     WorkNabor_Control.ControlWorkNabor(doc, added);
+                }
 
                 if ((now - DateLastExecute).TotalMilliseconds < TimeOutMilliseconds)
                     return;

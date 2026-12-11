@@ -409,6 +409,9 @@ namespace Reinforcement
                 InvokersHistory.RemoveCentralUpdateState(doc);
                 RevitAPIDoc.Remove(doc);
 
+                // закрывается документ, к которому была привязана нумерация кубиков
+                PluginSettings.ForgetCubicNumberDocument(doc);
+
                 // сброс состояния IUpdater (если есть метод)
                 // AnyChangeClass.ResetDocumentState();
             }

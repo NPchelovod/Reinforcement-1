@@ -39,7 +39,7 @@ namespace Reinforcement
             Image OV2 = Properties.Resources.Properties;
             //предполагается тест и так далее
             App_Helper_Button.AddMenuButton(item, "Аэро", "Reinforcement.OV_Panel_GetPipes",
-                "Открывает окно аэродинамического расчёта ОВ.", OV1, text: "Аэродинамический расчёт");
+                "Открывает окно аэродинамического расчёта ОВ.", OV1, text: "Аэродинамический\nрасчёт");
             //App_Helper_Button.AddMenuButton(item, "Отверстия\n в плите", "Reinforcement.RoundDistanceForOpeningsInSlabs", "Дорабатывает отверстия в плите для корректного отображения в ведомости отверстий\n\nОкругляет привязки выбранных отверстий до 5 мм. Поворачивает отверстия, чтобы Ширина - был размер по Х. Поворачивает отверстия для корректного отображения знака проема", OV2);
 
             

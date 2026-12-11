@@ -1481,6 +1481,13 @@ namespace UpdaterENS
         private Button closeButton;
 
         private volatile bool updateInProgress = false;
+
+        /// <summary>
+        /// Пользователь нажал «Повторить» во время ожидания. Текущая операция
+        /// отменяется, а новая запускается сразу после выхода рабочего потока —
+        /// так два копирования не работают с одной папкой одновременно.
+        /// </summary>
+        private volatile bool _restartRequested = false;
         private bool allowClose = false;
 
         private int _updateGeneration = 0;
@@ -1534,7 +1541,7 @@ namespace UpdaterENS
                 Visible = false,
                 Enabled = true,
             };
-            retryButton.Click += (s, e) => StartUpdate();
+            retryButton.Click += (s, e) => RetryClicked();
             Controls.Add(retryButton);
 
             closeButton = new Button
@@ -1570,11 +1577,44 @@ namespace UpdaterENS
             base.OnFormClosing(e);
         }
 
+        /// <summary>
+        /// «Повторить попытку». Если обновление уже идёт (например, идёт 30-секундное
+        /// ожидание закрытия Revit или освобождения DLL), не ждём конца паузы:
+        /// отменяем текущую операцию и сразу запускаем новый проход.
+        /// </summary>
+        private void RetryClicked()
+        {
+            if (!updateInProgress)
+            {
+                _restartRequested = false;
+                StartUpdate();
+                return;
+            }
+
+            _restartRequested = true;
+
+            // Кнопку гасим до старта нового прохода, чтобы не копить нажатия.
+            retryButton.Enabled = false;
+            statusLabel.Text = "Обновление ENS BIM...\r\n\r\nПерезапуск...";
+
+            try
+            {
+                _currentCts?.Cancel();
+            }
+            catch
+            {
+            }
+        }
+
         private void StartUpdate()
         {
             // Обновление уже идёт. Второй поток начал бы менять те же файлы —
             // два CopyFilesAtomically по одной папке дают гонку и битую сборку.
+            // Перезапуск во время работы идёт через RetryClicked: он отменяет
+            // текущий проход, и новый стартует после выхода рабочего потока.
             if (updateInProgress) return;
+
+            _restartRequested = false;
 
             // ---- 1. Отменяем предыдущую операцию ----
             var previousCts = _currentCts;
@@ -1591,7 +1631,9 @@ namespace UpdaterENS
             allowClose = false;
 
             retryButton.Visible = true;
-            retryButton.Enabled = false;   // пока идёт работа — повтор запускать нельзя
+
+            // Во время ожиданий кнопка активна: нажатие прервёт паузу и начнёт заново.
+            retryButton.Enabled = true;
             closeButton.Visible = false;
 
             statusLabel.Text = _firstStart
@@ -1615,7 +1657,6 @@ namespace UpdaterENS
             var thread = new Thread(() =>
             {
                 Program.UpdateOutcome outcome;
-                bool cancelled = false;
 
                 try
                 {
@@ -1624,7 +1665,6 @@ namespace UpdaterENS
                 catch (OperationCanceledException)
                 {
                     outcome = Program.UpdateOutcome.Failed;
-                    cancelled = true;
                 }
                 catch (Exception ex)
                 {
@@ -1632,7 +1672,7 @@ namespace UpdaterENS
                     outcome = Program.UpdateOutcome.Failed;
                 }
 
-                if (cancelled || myGeneration != Volatile.Read(ref _updateGeneration))
+                if (myGeneration != Volatile.Read(ref _updateGeneration))
                     return;
 
                 try
@@ -1641,6 +1681,17 @@ namespace UpdaterENS
                     {
                         if (myGeneration != Volatile.Read(ref _updateGeneration))
                             return;
+
+                        // Пользователь нажал «Повторить» — текущий проход отменён,
+                        // сразу запускаем новый (старый поток уже завершился).
+                        if (_restartRequested)
+                        {
+                            _restartRequested = false;
+                            updateInProgress = false;
+                            StartUpdate();
+                            return;
+                        }
+
                         OnUpdateCompleted(outcome);
                     }));
                 }

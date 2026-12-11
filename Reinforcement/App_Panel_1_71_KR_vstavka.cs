@@ -20,9 +20,9 @@ namespace Reinforcement
             Image OV1 = Properties.Resources.hole_in_walls;
 
             Image OV2 = Properties.Resources.LestnicaMK;
-            App_Helper_Button.AddMenuButton(item, "Перфорация\n стены", "Reinforcement.Perforation_walls_Command",
+            App_Helper_Button.AddMenuButton(item, "Перфорация\nстены", "Reinforcement.Perforation_walls_Command",
                 "Создаёт перфорацию в стене.", OV1, text: "Перфорация стены");
-            App_Helper_Button.AddMenuButton(item, "Перфорация\n перекрытия", "Reinforcement.Perforation_floor_Command",
+            App_Helper_Button.AddMenuButton(item, "Перфорация\nперекрытия", "Reinforcement.Perforation_floor_Command",
                 "Создаёт перфорацию в перекрытии.", OV1, text: "Перфорация перекрытия");
 
             App_Helper_Button.AddMenuButton(item, "Лестница\nМеталл", "Reinforcement.GeneratorLestnicaMK",

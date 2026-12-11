@@ -23,7 +23,7 @@ namespace Reinforcement
             if (viewMemory != null)
             {
                 App_Helper_Button.AddMenuButton(viewMemory, "СохрВид", "Reinforcement.MemoryViewSave",
-                    "Сохраняет снимок видимых элементов активного вида.", viewIcon, text: "Сохранить состояние вида");
+                    "Сохраняет снимок видимых элементов активного вида.", viewIcon, text: "Сохранить\nсостояние вида");
 
                 App_Helper_Button.AddMenuButton(viewMemory, "ВосстанВид", "Reinforcement.MemoryViewCorrect",
                     "Восстанавливает видимость элементов по выбранному снимку активного вида.", viewIcon, text: "Восстановить состояние вида");
@@ -36,7 +36,7 @@ namespace Reinforcement
             if (sectionBox != null)
             {
                 App_Helper_Button.AddMenuButton(sectionBox, "Сохр3DГран", "Reinforcement.SectionBoxSave",
-                    "Запоминает секущую рамку активного 3D-вида.", viewIcon, text: "Сохранить границы 3D-вида");
+                    "Запоминает секущую рамку активного 3D-вида.", viewIcon, text: "Сохранить\nграницы 3D-вида");
 
                 App_Helper_Button.AddMenuButton(sectionBox, "Вост3DГран", "Reinforcement.SectionBoxCorrect",
                     "Восстанавливает сохранённую секущую рамку активного 3D-вида.", viewIcon, text: "Восстановить границы 3D-вида");
@@ -47,10 +47,10 @@ namespace Reinforcement
             if (fit != null)
             {
                 App_Helper_Button.AddMenuButton(fit, "3Dгор", "Reinforcement.SectionBoxFitHorizontal",
-                    "Расширяет секущую рамку активного 3D-вида по горизонтали.", viewIcon, text: "Расширить 3D-границы в плане");
+                    "Расширяет секущую рамку активного 3D-вида по горизонтали.", viewIcon, text: "Расширить 3D-границы\nв плане");
 
                 App_Helper_Button.AddMenuButton(fit, "3Dверт", "Reinforcement.SectionBoxFitVertical",
-                    "Расширяет секущую рамку активного 3D-вида по вертикали.", viewIcon, text: "Расширить 3D-границы по высоте");
+                    "Расширяет секущую рамку активного 3D-вида по вертикали.", viewIcon, text: "Расширить 3D-границы\nпо высоте");
             }
 
             var position = App_Helper_Button.CreateSplitButton(ribbonPanel,
@@ -58,7 +58,7 @@ namespace Reinforcement
             if (position != null)
             {
                 App_Helper_Button.AddMenuButton(position, "БуферВида", "Reinforcement.ViewPositionCopy",
-                    "Копирует ориентацию и секущую рамку активного 3D-вида.", viewIcon, text: "Копировать положение 3D-вида");
+                    "Копирует ориентацию и секущую рамку активного 3D-вида.", viewIcon, text: "Копировать\nположение 3D-вида");
 
                 App_Helper_Button.AddMenuButton(position, "Позиционировать", "Reinforcement.ViewPositionPaste",
                     "Применяет скопированную ориентацию и секущую рамку к активному 3D-виду.", viewIcon, text: "Применить положение 3D-вида");

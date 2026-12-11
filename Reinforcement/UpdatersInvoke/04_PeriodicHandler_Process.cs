@@ -71,7 +71,7 @@ namespace Reinforcement
             ProcessNabor(dateTime, snapshot, doc);
             //наверно надо ограничение на количество элементов, представь у тебя 10000 будет элементов
 
-
+            bool IsCentralUpdateInProgress = AnyChangeClass.IsCentralUpdateInProgress;
             // Вся разветвлённая логика здесь.
             // snapshot.AddedIds / GeomModificationIds / ModifiedIdsProp уже разделены.
             foreach (var addIds in snapshot.AddedIds)//тут добавленные элементы, включают изм геометрию и изм параметры
@@ -184,6 +184,15 @@ namespace Reinforcement
                 CubicWriter(dateTime, bic, doc, element, eTypeChangeEl);
 
                 //меняем длину выноски
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+            }
+            try
+            {
+                //проставляем «№ кубика» = Id у новых кубиков
+                CubicNumberWriter(dateTime, bic, doc, element, eTypeChangeEl);
             }
             catch (Exception ex)
             {

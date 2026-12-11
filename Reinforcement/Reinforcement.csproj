@@ -390,6 +390,9 @@
       <DependentUpon>5_3_StatistWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="Opcii\5_4_StatLoad.cs" />
+    <Compile Include="Opcii\5_8_FbJson.cs" />
+    <Compile Include="Opcii\5_9_FbJsonWindow.cs" />
+    <Compile Include="Opcii\5_10_FbCompareWindow.cs" />
     <Compile Include="Opcii\5_5_StatLoad.cs" />
     <Compile Include="Opcii\5_7_StatNominations.cs" />
     <Compile Include="Opcii\ErrorAdminWindow.xaml.cs">
@@ -431,7 +434,7 @@
     <Compile Include="App_Panel_1_5_KR_Drawing.cs" />
     <Compile Include="App_Panel_1_6_KR_Selection.cs" />
     <Compile Include="App_Panel_1_7_KR_SAPR.cs" />
-    <Compile Include="App_Panel_1_8_KR_Task.cs" />
+    <Compile Include="App_Panel_1_8_KR_TaskCopyCubic.cs" />
     <Compile Include="App_Panel_1_9_KR_to_OV.cs" />
     <Compile Include="App_Panel_2_1_Configuration_AR.cs" />
     <Compile Include="App_Panel_2_2_AR_utilit.cs" />
@@ -613,6 +616,7 @@
     <None Include="0_Aspirant\05_Fractal\ПОЛНЫЙ_КОД.md" />
     <None Include="app.config" />
     <None Include="packages.config" />
+    <None Include="Resources\Instruction.png" />
     <None Include="Resources\Снимок.PNG" />
     <None Include="Resources\CopyTaskFromElectric.png" />
     <None Include="Resources\AR_panel\rashet_walls2.png" />

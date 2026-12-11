@@ -14,7 +14,7 @@ namespace Reinforcement
             //       panelSAPR);
             var data = new SplitButtonData("СпецКор", "СпецКор");
 
-            FillPullDown2(panelSAPR, data);
+            //FillPullDown2(panelSAPR, data);
 
             App_Helper_Button.CreateButton("Подложки для плит", "Подложки\nдля плит", "Reinforcement.CommandCreateViewPlan", Properties.Resources.ES_ViewsForSlab,
              "Позволяет создать подложки для плиты и вынести их на новый лист", "Создается 3 вида, создается лист. В видах формируется имя вида и заголовок на листе\n" +
@@ -40,7 +40,7 @@ namespace Reinforcement
             Image OV2 = Properties.Resources.ES_PilesFromDwg;
 
             App_Helper_Button.AddMenuButton(item, "Свай номера", "Reinforcement.NumPiles",
-                "Нумерует сваи и расставляет условные обозначения. Откройте вид, на котором видны сваи.", OV2, text: "Нумерация свай");
+                "Нумерует сваи и расставляет условные обозначения. Откройте вид, на котором видны сваи.", OV2, text: "Нумерация\nсвай");
 
             App_Helper_Button.AddMenuButton(item, "Сваи по DWG", "Reinforcement.SetPilesByDWG",
                 "Расставляет сваи по точкам расчётной DWG-подложки на активном виде.", OV1);
@@ -91,6 +91,12 @@ namespace Reinforcement
             System.Windows.Media.ImageSource imageSource = App_Helper_Button.Convert(OV1);
             item.LargeImage = imageSource;
         }
+
+        /// <summary>
+        /// Копирование спецификаций
+        /// </summary>
+        /// <param name="ribbonPanel"></param>
+        /// <param name="data"></param>
         private static void FillPullDown2(RibbonPanel ribbonPanel, PulldownButtonData data)
         {
             var item = ribbonPanel.AddItem(data) as PulldownButton;
@@ -98,10 +104,10 @@ namespace Reinforcement
             Image OV2 = Properties.Resources.ES_Specification;
 
             App_Helper_Button.AddMenuButton(item, "Копирование\nспецификаций", "Reinforcement.CopySelectedSchedules.CommandCopySelectedSchedules",
-                "Копирует спецификации с заменой марки конструкции. Сначала выделите нужные спецификации.", OV1, text: "Копировать спецификации");
+                "Копирует спецификации с заменой марки конструкции. Сначала выделите нужные спецификации.", OV1, text: "Copy\n спецификации");
 
             App_Helper_Button.AddMenuButton(item, "Групповая\nспецификация", "Reinforcement.GroupSpecification",
-                "Открывает редактор групповой спецификации ДЖ и ПМ.", OV2, text: "Групповая спецификация");
+                "Открывает редактор групповой спецификации ДЖ и ПМ.", OV2, text: "Групповая\nспецификация");
 
             // Устанавливаем иконку для самой PulldownButton
             System.Windows.Media.ImageSource imageSource = App_Helper_Button.Convert(OV1);

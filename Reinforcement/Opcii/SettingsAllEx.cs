@@ -27,7 +27,18 @@ namespace Reinforcement
 
             try
             {
-                // уже открыто — просто выводим на передний план
+                // Документ, в котором открыли окно: к нему применяется галочка
+                // «№ кубика» = Id (настройка у каждого документа своя).
+                Document document = null;
+                try
+                {
+                    document = RevitAPI.UiApplication.ActiveUIDocument?.Document;
+                }
+                catch
+                {
+                }
+
+                // уже открыто — переключаем окно на текущий документ и выводим вперёд
                 if (_window != null)
                 {
                     try
@@ -38,6 +49,7 @@ namespace Reinforcement
                         }
                         else
                         {
+                            _window.SetTargetDocument(document);
                             _window.Activate();
                             return Result.Succeeded;
                         }
@@ -48,7 +60,7 @@ namespace Reinforcement
                     }
                 }
 
-                var window = new SettingsWindow();
+                var window = new SettingsWindow(document);
 
                 // владелец — главное окно Revit: окно не теряется за Revit и
                 // ведёт себя как дочернее, но не блокирует его

@@ -15,7 +15,7 @@ namespace Reinforcement
     ///  • «Общие» — версия, обновление, рабочий набор (отдел), служебные
     ///    переключатели, текстовые данные;
     ///  • «Заполнения» — что заполнять автоматически (автор, согласование кубиков,
-    ///    ширина полки выноски) и параметры расчёта ширины полки;
+    ///    «№ кубика» по Id, ширина полки выноски) и параметры расчёта ширины полки;
     ///  • «Пути» — запасной источник обновления и общая рабочая папка.
     ///
     /// Настройки вкладки «Заполнения» и выбранный рабочий набор сохраняются в файл
@@ -25,10 +25,38 @@ namespace Reinforcement
     /// </summary>
     public partial class SettingsWindow : Window
     {
-        public SettingsWindow()
+        private Autodesk.Revit.DB.Document _document;
+
+        public SettingsWindow() : this(null)
         {
+        }
+
+        /// <param name="document">
+        /// Документ, в котором открыли окно настроек. К нему привязывается
+        /// заполнение «№ кубика» = Id: в других документах нумерация не работает.
+        /// </param>
+        public SettingsWindow(Autodesk.Revit.DB.Document document)
+        {
+            _document = document;
             InitializeComponent();
             Loaded += SettingsWindow_Loaded;
+        }
+
+        /// <summary>
+        /// Переключить уже открытое окно на другой документ. Окно одно на сессию,
+        /// а настройка «№ кубика» своя у каждого документа — галочка показывает
+        /// состояние того документа, в котором окно вызвали.
+        /// </summary>
+        public void SetTargetDocument(Autodesk.Revit.DB.Document document)
+        {
+            _document = document;
+
+            if (chkFillCubicNumber != null)
+                chkFillCubicNumber.IsChecked = PluginSettings.IsCubicNumberEnabled(_document);
+
+            // окно могли вызвать уже в другом документе — обновляем и путь в тексте
+            if (txtData != null)
+                txtData.Text = BuildTextData();
         }
 
         public static string GetDatePluginText => $"Плагин от: {GetStringFromDate(App_Folders.DatePluginDll)}, ПК_{App_Folders.UserName_MachineName}";
@@ -59,6 +87,9 @@ namespace Reinforcement
             // ===== Заполнения =====
             chkFillAuthor.IsChecked = PluginSettings.FillAuthor;
             chkFillCubic.IsChecked = PluginSettings.FillCubicApproval;
+            // состояние именно для этого документа: в другой модели нумерация
+            // могла быть не включена, тогда галочка здесь снята
+            chkFillCubicNumber.IsChecked = PluginSettings.IsCubicNumberEnabled(_document);
             chkFillShelf.IsChecked = PluginSettings.FillShelfWidth;
 
             txtCorrection.Text = FormatNumber(PluginSettings.IsoCpeurWidthCorrection);
@@ -129,11 +160,49 @@ namespace Reinforcement
                 txtShareDostup.Visibility = Visibility.Visible;
             }
 
-            string answer =
-            $"{GetDatePluginText}\r\n" +
-            $"Путь хранения текущего плагина: {App_Folders.TargetPluginDir}\r\n" +
-            $"Путь резервного хранения: {App_Folders.TempFolder}\r\n";
-            txtData.Text = answer;
+            txtData.Text = BuildTextData();
+        }
+
+        /// <summary>
+        /// Текст для блока «Текстовые данные»: документ (путь берём из
+        /// <see cref="RevitAPIDoc.GetDocumentInfo"/> — Folder и FullPath) и пути плагина.
+        /// </summary>
+        private string BuildTextData()
+        {
+            string documentText;
+            try
+            {
+                documentText = BuildDocumentText();
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                documentText = "Текущий документ: данные недоступны\r\n";
+            }
+
+            return documentText +
+                   "\r\n" +
+                   $"{GetDatePluginText}\r\n" +
+                   $"Путь хранения текущего плагина: {App_Folders.TargetPluginDir}\r\n" +
+                   $"Путь резервного хранения: {App_Folders.TempFolder}\r\n";
+        }
+
+        /// <summary>Путь к документу, в котором открыто окно настроек.</summary>
+        private string BuildDocumentText()
+        {
+            if (_document == null || !_document.IsValidObject)
+                return "Текущий документ: не открыт\r\n";
+
+            DocumentInfo info = RevitAPIDoc.GetDocumentInfo(_document);
+            if (info == null)
+                return $"Текущий документ: {_document.Title}\r\n";
+
+            if (!info.IsSaved)
+                return $"Текущий документ: {info.Title} (не сохранён)\r\n";
+
+            return "Текущий документ: " + info.FileName + "\r\n" +
+                   "Папка документа: " + info.Folder + "\r\n" +
+                   "Путь документа: " + info.FullPath + "\r\n";
         }
 
         // ====================================================================
@@ -263,9 +332,13 @@ namespace Reinforcement
             }
             StatUsers.SborStat = sborStatAndErrors.IsChecked == true;
 
-            // ===== Заполнения (сохраняются в файл) =====
+            // ===== Заполнения (галочки живут в сессии, числа — в файле) =====
             PluginSettings.FillAuthor = chkFillAuthor.IsChecked == true;
             PluginSettings.FillCubicApproval = chkFillCubic.IsChecked == true;
+            // «№ кубика» привязываем к документу, в котором открыто это окно:
+            // в других документах нумерация не срабатывает.
+            PluginSettings.SetCubicNumberForDocument(
+                chkFillCubicNumber.IsChecked == true, _document);
             PluginSettings.FillShelfWidth = chkFillShelf.IsChecked == true;
             PluginSettings.IsoCpeurWidthCorrection = correction;
             PluginSettings.ShelfExtra25mm = extra25;
@@ -279,6 +352,11 @@ namespace Reinforcement
                 : cmbUserOtdel.SelectedItem as UserOtdelInfo.Option;
             if (otdelOption != null)
             {
+                // Сменили свой отдел — забываем, по каким рабочим наборам уже
+                // предупреждали: окно снова покажется как в первый раз.
+                if (App.EUserOtdel != otdelOption.Value)
+                    WorkNabor_Control.ResetWarningMemory();
+
                 PluginSettings.UserOtdel = otdelOption.Value;
                 App.EUserOtdel = otdelOption.Value;
             }
@@ -320,6 +398,7 @@ namespace Reinforcement
 
             chkFillAuthor.IsChecked = PluginSettings.FillAuthor;
             chkFillCubic.IsChecked = PluginSettings.FillCubicApproval;
+            chkFillCubicNumber.IsChecked = PluginSettings.IsCubicNumberEnabled(_document);
             chkFillShelf.IsChecked = PluginSettings.FillShelfWidth;
 
             txtCorrection.Text = FormatNumber(PluginSettings.IsoCpeurWidthCorrection);
@@ -494,6 +573,50 @@ namespace Reinforcement
             win.SetText(sb.ToString());
             win.Owner = this;
             win.ShowDialog();
+        }
+
+        /// <summary>
+        /// «Инструкция» — открывает тот же справочник по возможностям, что и кнопка
+        /// на ленте («Сюрприз → Инструкция»).
+        /// </summary>
+        private void InstructionButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (!OpenInstructionCommand.TryOpenInstruction(out string error))
+                {
+                    MessageBox.Show(this, error, "Инструкция",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                MessageBox.Show(this, "Не удалось открыть инструкцию:\r\n" + ex.Message,
+                    "Инструкция", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        /// <summary>
+        /// «Инструкция по обновлению» — открывает памятку по обновлению и установке
+        /// («Прочти меня перед установкой.html»).
+        /// </summary>
+        private void UpdateInstructionButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (!OpenInstructionCommand.TryOpenUpdateInstruction(out string error))
+                {
+                    MessageBox.Show(this, error, "Инструкция по обновлению",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                MessageBox.Show(this, "Не удалось открыть инструкцию по обновлению:\r\n" + ex.Message,
+                    "Инструкция по обновлению", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void CopyTextDataButton_Click(object sender, RoutedEventArgs e)

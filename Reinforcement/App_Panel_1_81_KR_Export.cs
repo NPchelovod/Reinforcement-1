@@ -27,7 +27,7 @@ namespace Reinforcement
             Image OV2 = Properties.Resources.Properties;
             //предполагается тест и так далее
             App_Helper_Button.AddMenuButton(item, "Экспорт\nExcel", "Reinforcement.ExportImport",
-                "Экспортирует данные спецификаций в Excel и импортирует их обратно.", OV1, text: "Спецификации и Excel");
+                "Экспортирует данные спецификаций в Excel и импортирует их обратно.", OV1, text: "Спецификации\nExcel");
             //App_Helper_Button.AddMenuButton(item, "Отверстия\n в плите", "Reinforcement.RoundDistanceForOpeningsInSlabs", "Дорабатывает отверстия в плите для корректного отображения в ведомости отверстий\n\nОкругляет привязки выбранных отверстий до 5 мм. Поворачивает отверстия, чтобы Ширина - был размер по Х. Поворачивает отверстия для корректного отображения знака проема", OV2);
             App_Helper_Button.AddMenuButton(item, "Арм/ВРС", "Reinforcement.CalculateSteelConsumptionCommand",
                 "Рассчитывает расход стали по спецификациям арматуры для проверки ВРС.", OV1, text: "Проверить расход стали");

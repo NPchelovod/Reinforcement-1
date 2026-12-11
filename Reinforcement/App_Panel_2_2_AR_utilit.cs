@@ -11,7 +11,7 @@ namespace Reinforcement
                 "Создаёт марки выбранных проёмов и показывает причины пропусков",
                 "На копии модели выберите окна, двери или семейства проёмов. Требуются Марка, Ширина, Высота и загруженное семейство марки.", panel);
             App_Helper_Button.CreateButton("Расчет кладки Витя", "Армирование\nкладки (базовое)", "Reinforcement.CalculateReinforcementArchitectureWallsCommand", Properties.Resources.rashet_walls2,
-                 "Открывает базовый расчёт армирования кладки.",
+                 "Открывает базовый расчёт армирования кладки.\nСтарая версия От Вити",
                  "Заполните исходные данные в форме расчёта.",
                 panel);
 
@@ -24,9 +24,9 @@ namespace Reinforcement
                 "Заполните исходные данные в окне расчёта.",
                panel);
 
-            App_Helper_Button.CreateButton("Расчет ЭнергоЭф", "Расчёт\nтеплоизоляции", "Reinforcement.CalcInsulationCommand", Properties.Resources.rashet_walls2,
+            App_Helper_Button.CreateButton("Расчет ЭнергоЭф", "Расчёт\nЭЭФ", "Reinforcement.CalcInsulationCommand", Properties.Resources.rashet_walls2,
                 "Формирует отчёт по энергоэффективности ограждающих конструкций.",
-                "Откройте вид с нужными стенами. Отчёт по охлаждаемой длине стен и теплоизоляции можно выгрузить в Excel.",
+                "Откройте вид с нужными стенами. Энергоэффективность. Отчёт по охлаждаемой длине стен и теплоизоляции можно выгрузить в Excel.",
                panel);
 
         }

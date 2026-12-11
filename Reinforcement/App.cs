@@ -144,7 +144,7 @@ namespace Reinforcement
         };
 
         //Отделы и префиксы рабочих наборов
-        //общие наборы которые у всех одинаковы и не надо на них ругаться
+        //общие наборы: в своей модели на них не ругаемся, в чужой — предупреждаем
         public static Dictionary<ETypeWorkNabor,string> GeneralWorkNaborsPrefix = new Dictionary<ETypeWorkNabor, string>() 
         {
             {ETypeWorkNabor.GeneralLevels, "Общие уровни" },
@@ -364,7 +364,7 @@ namespace Reinforcement
                             break;
 
                         case EPanels.CopyКубики:
-                            App_Panel_1_8_KR_Task.AddSplitButton(panel, TabName);
+                            App_Panel_1_8_KR_TaskCopyCubic.AddSplitButton(panel, TabName);
                             break;
                         case EPanels.КР2_панель:
                             App_Panel_1_94_KR2_panel.AddSplitButton(panel, TabName);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Autodesk.Revit.DB;
 
 namespace Reinforcement
 {
@@ -15,10 +16,10 @@ namespace Reinforcement
     /// параметры ширины полки, выбранный отдел и альтернативные пути.
     /// </para>
     /// <para>
-    /// Галочки «Заполнять автора», «Заполнять согласование кубиков», «Заполнять ширину
-    /// полки выноски» и «Все апдейтеры включены» НЕ сохраняются: при каждом запуске
-    /// Revit они принимают значения по умолчанию (автор и полка — включены,
-    /// согласование кубиков — выключено). Так никто случайно не оставит заполнение
+    /// Галочки «Заполнять автора», «Заполнять согласование кубиков», «Заполнять № кубика
+    /// по Id», «Заполнять ширину полки выноски» и «Все апдейтеры включены» НЕ сохраняются:
+    /// при каждом запуске Revit они принимают значения по умолчанию (автор и полка —
+    /// включены, согласование кубиков и номер кубика — выключено). Так никто случайно не оставит заполнение
     /// выключенным навсегда: если человек выключил его для разовой работы,
     /// после перезапуска всё снова включено.
     /// </para>
@@ -33,16 +34,16 @@ namespace Reinforcement
         public const bool DefaultFillCubicApproval = false;
         public const bool DefaultFillShelfWidth = true;
         /// <summary>Не обрабатывать изменения, пришедшие во время синхронизации с центральной моделью.</summary>
-        public const bool DefaultSkipDuringSynchronization = false;
+        public const bool DefaultSkipDuringSynchronization = true;
 
         /// <summary>Поправка между GDI+ и отрисовкой Revit (та же, что в FontDiagnostics).</summary>
         public const double DefaultIsoCpeurWidthCorrection = FontDiagnostics.IsoCpeurWidthCorrection;
 
-        /// <summary>Добавка «чтобы полки торчали по бокам» для текста 2,5 мм, мм.</summary>
-        public const double DefaultShelfExtra25mm = 2.5;
+        /// <summary>Добавка «чтобы полки торчали по бокам» для текста 2,5 мм, мм (по умолчанию 0).</summary>
+        public const double DefaultShelfExtra25mm = 0;
 
-        /// <summary>Добавка «чтобы полки торчали по бокам» для текста 3,5 мм, мм.</summary>
-        public const double DefaultShelfExtra35mm = 1.5;
+        /// <summary>Добавка «чтобы полки торчали по бокам» для текста 3,5 мм, мм (по умолчанию 0).</summary>
+        public const double DefaultShelfExtra35mm = 0;
 
         // ================== сами значения ==================
         // Галочки заполнения — только в памяти, в файл не пишутся (см. описание класса).
@@ -58,6 +59,48 @@ namespace Reinforcement
         /// Не сохраняется в файл: при запуске Revit всегда выключено (значение по умолчанию).
         /// </summary>
         public static bool FillCubicApproval { get; set; } = DefaultFillCubicApproval;
+
+        /// <summary>
+        /// Документы, в которых включено заполнение «№ кубика» = Id.
+        /// Настройка живёт только в памяти (в файл не пишется) и у каждого документа
+        /// своя: переключение документов её не сбрасывает, а там, где она не включена,
+        /// нумерация просто не срабатывает.
+        /// </summary>
+        private static readonly Dictionary<Document, bool> _cubicNumberDocuments =
+            new Dictionary<Document, bool>();
+
+        /// <summary>Включено ли заполнение «№ кубика» = Id для этого документа.</summary>
+        public static bool IsCubicNumberEnabled(Document document)
+        {
+            if (document == null) return false;
+
+            return _cubicNumberDocuments.TryGetValue(document, out bool enabled) && enabled;
+        }
+
+        /// <summary>Включить/выключить нумерацию для конкретного документа.</summary>
+        public static void SetCubicNumberForDocument(bool enabled, Document document)
+        {
+            if (document == null) return;
+
+            try
+            {
+                if (!document.IsValidObject) return;
+            }
+            catch
+            {
+                return;
+            }
+
+            _cubicNumberDocuments[document] = enabled;
+        }
+
+        /// <summary>Документ закрывается — забываем его настройку.</summary>
+        public static void ForgetCubicNumberDocument(Document document)
+        {
+            if (document == null) return;
+
+            _cubicNumberDocuments.Remove(document);
+        }
 
         /// <summary>
         /// Заполнять ширину полки выноски.
@@ -239,6 +282,7 @@ namespace Reinforcement
         {
             FillAuthor = DefaultFillAuthor;
             FillCubicApproval = DefaultFillCubicApproval;
+            _cubicNumberDocuments.Clear();
             FillShelfWidth = DefaultFillShelfWidth;
             SkipDuringSynchronization = DefaultSkipDuringSynchronization;
             IsoCpeurWidthCorrection = DefaultIsoCpeurWidthCorrection;

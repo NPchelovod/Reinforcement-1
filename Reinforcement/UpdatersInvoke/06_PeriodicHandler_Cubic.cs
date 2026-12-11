@@ -1,6 +1,6 @@
 ﻿using System;
-
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -23,6 +23,8 @@ namespace Reinforcement
 
             //if (eTypeChangeEl != ETypeChangeEl.GeomModifiedElements && eTypeChangeEl != ETypeChangeEl.AddedElements) { return; }
             if (eTypeChangeEl != ETypeChangeEl.GeomModifiedElements) { return; }//пусть будет так
+
+            if (AnyChangeClass.IsCentralUpdateInProgress) { return; }
 
             // Проверяем, является ли элемент экземпляром семейства
             if (!(element is FamilyInstance fi)) { return; }
@@ -51,6 +53,79 @@ namespace Reinforcement
             }
 
         }
+
+        // «№ кубика» — общий параметр: тот же GUID читает CubeReader в CubicsControls.
+        static readonly Guid CubicNumberGuid = new Guid("20d4179b-f499-4be2-a100-21d861636cab");
+        const string CubicNumberParamName = "№ кубика";
+
+        /// <summary>
+        /// Для новых кубиков записывает «№ кубика» = Id элемента.
+        ///
+        /// Включается галочкой «Заполнять «№ кубика» = Id» на вкладке «Заполнения»
+        /// (по умолчанию выключена, в файл настроек не сохраняется).
+        /// Настройка своя у каждого документа: переключение документов её не сбрасывает,
+        /// но в модели, где галочку не ставили, нумерация не срабатывает.
+        /// Срабатывает только на добавление (<see cref="ETypeChangeEl.AddedElements"/>):
+        /// у существующих кубиков номер не трогаем — его могли проставить вручную.
+        /// </summary>
+        private static void CubicNumberWriter(DateTime dateTime, BuiltInCategory bic, Document doc, Element element, ETypeChangeEl eTypeChangeEl)
+        {
+            // Нумерация включается отдельно для каждого документа: в модели,
+            // где галочку не ставили, Id кубиков не проставляем.
+            if (!PluginSettings.IsCubicNumberEnabled(element.Document)) { return; }
+
+            if (eTypeChangeEl != ETypeChangeEl.AddedElements) { return; }
+            if (bic != _builtInCategoryCubic) { return; }
+            if (!(element is FamilyInstance)) { return; }
+            if (AnyChangeClass.IsCentralUpdateInProgress) { return; }
+
+            Parameter number = FindCubicNumberParameter(element);
+            if (number == null || number.IsReadOnly) { return; }
+
+            // Параметр должен принадлежать самому экземпляру, а не его типу:
+            // у типа одно значение на все кубики, и Id одного «размножился» бы по всем.
+            if (number.Element != null && number.Element.Id != element.Id) { return; }
+
+            long id = element.Id.Value;
+            if (number.StorageType == StorageType.String)
+            {
+                SetStringIfChanged(number, id.ToString(CultureInfo.InvariantCulture));
+            }
+            else if (number.StorageType == StorageType.Integer &&
+                     id >= int.MinValue && id <= int.MaxValue)
+            {
+                SetIntegerIfChanged(number, (int)id);
+            }
+        }
+
+        /// <summary>«№ кубика»: сначала по GUID общего параметра, потом по имени.</summary>
+        private static Parameter FindCubicNumberParameter(Element element)
+        {
+            Parameter parameter = element.get_Parameter(CubicNumberGuid);
+            if (parameter != null) { return parameter; }
+
+            return element.LookupParameter(CubicNumberParamName);
+        }
+
+        private static bool SetStringIfChanged(Parameter parameter, string value)
+        {
+            if (parameter == null || parameter.IsReadOnly || parameter.StorageType != StorageType.String)
+            { return false; }
+            if (parameter.HasValue && string.Equals(parameter.AsString(), value, StringComparison.Ordinal))
+            { return false; }
+
+            return parameter.Set(value);
+        }
+
+        private static bool SetIntegerIfChanged(Parameter parameter, int value)
+        {
+            if (parameter == null || parameter.IsReadOnly || parameter.StorageType != StorageType.Integer)
+            { return false; }
+            if (parameter.HasValue && parameter.AsInteger() == value) { return false; }
+
+            return parameter.Set(value);
+        }
+
         static readonly BuiltInCategory _builtInCategoryCubic = BuiltInCategory.OST_GenericModel;
 
         static readonly BuiltInCategory builtInCategoryCubicAnnotation = BuiltInCategory.OST_GenericAnnotation;

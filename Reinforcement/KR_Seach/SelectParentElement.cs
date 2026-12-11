@@ -228,6 +228,9 @@ namespace Reinforcement
         public string ElementMark;
         public string Mark;
 
+        /// <summary>«• Тип элемента» — подстрока в значении параметра.</summary>
+        public string TypeElement;
+
         /// <summary>
         /// Какие из именованных фильтров включены галочками в панели «Фильтры».
         /// Снятая галочка = фильтр не применяется, даже если в поле есть текст.
@@ -235,6 +238,7 @@ namespace Reinforcement
         public bool SectionEnabled = true;
         public bool ElementMarkEnabled = true;
         public bool MarkEnabled = true;
+        public bool TypeElementEnabled = true;
         public bool ConstructionMarkEnabled = true;
 
         /// <summary>По умолчанию галочка снята — как и в окне.</summary>
@@ -682,6 +686,7 @@ namespace Reinforcement
             // Фильтры, уже разобранные: галочки и пустые значения учтены.
             public string SectionFilter;
             public string ElementMarkFilter;
+            public string TypeElementFilter;
             public string MarkFilter;
             public string ConstructionMarkFilter;
             public string LastAuthorFilter;
@@ -825,6 +830,7 @@ namespace Reinforcement
             // снятая галочка фильтра = условие не применяется, даже если в поле есть текст
             _run.SectionFilter = req.SectionEnabled ? SafeTrim(req.Section) : "";
             _run.ElementMarkFilter = req.ElementMarkEnabled ? SafeTrim(req.ElementMark) : "";
+            _run.TypeElementFilter = req.TypeElementEnabled ? SafeTrim(req.TypeElement) : "";
             _run.MarkFilter = req.MarkEnabled ? SafeTrim(req.Mark) : "";
             _run.ConstructionMarkFilter = req.ConstructionMarkEnabled ? SafeTrim(req.ConstructionMark) : "";
             _run.LastAuthorFilter = req.LastAuthorEnabled ? SafeTrim(req.LastAuthor) : "";
@@ -841,6 +847,7 @@ namespace Reinforcement
             _run.UseParamFilter2 = !string.IsNullOrEmpty(_run.ParamFilter2) && !string.IsNullOrEmpty(_run.ParamValue2);
             bool useNamedFilters = !string.IsNullOrEmpty(_run.SectionFilter)
                                    || !string.IsNullOrEmpty(_run.ElementMarkFilter)
+                                   || !string.IsNullOrEmpty(_run.TypeElementFilter)
                                    || !string.IsNullOrEmpty(_run.MarkFilter)
                                    || !string.IsNullOrEmpty(_run.ConstructionMarkFilter)
                                    || !string.IsNullOrEmpty(_run.LastAuthorFilter)
@@ -853,7 +860,7 @@ namespace Reinforcement
             {
                 _run.FatalReport =
                     "Не заданы фильтры.\r\n" +
-                    "Заполните раздел / марку элемента / марку / ЕС_Посл Автор / ADSK_Примечание / " +
+                    "Заполните раздел / марку элемента / тип элемента / марку / ЕС_Посл Автор / ADSK_Примечание / " +
                     "комментарии или выберите «Учет в спецификации» (можно несколько сразу), " +
                     "либо укажите семейство/тип или параметры.";
                 return false;
@@ -960,6 +967,8 @@ namespace Reinforcement
                 header += $" | раздел «{_run.SectionFilter}»";
             if (!string.IsNullOrEmpty(_run.ElementMarkFilter))
                 header += $" | марка элемента «{_run.ElementMarkFilter}»";
+            if (!string.IsNullOrEmpty(_run.TypeElementFilter))
+                header += $" | тип элемента содержит «{_run.TypeElementFilter}»";
             if (!string.IsNullOrEmpty(_run.MarkFilter))
                 header += $" | марка «{_run.MarkFilter}»";
             if (!string.IsNullOrEmpty(_run.ConstructionMarkFilter))
@@ -1005,8 +1014,8 @@ namespace Reinforcement
                 if (el == null) continue;
 
                 if (!MatchesNamedFilters(doc, el, run.Request, run.SectionFilter, run.ElementMarkFilter,
-                        run.MarkFilter, run.ConstructionMarkFilter, run.LastAuthorFilter,
-                        run.AdskNoteFilter, run.CommentsFilter))
+                        run.TypeElementFilter, run.MarkFilter, run.ConstructionMarkFilter,
+                        run.LastAuthorFilter, run.AdskNoteFilter, run.CommentsFilter))
                     continue;
 
                 if (run.UseParamFilter)
@@ -1091,8 +1100,8 @@ namespace Reinforcement
         /// достаточно, чтобы среди них был искомый).
         /// </summary>
         private static bool MatchesNamedFilters(Document doc, Element el, SearchRequest req,
-            string sectionFilter, string elementMarkFilter, string markFilter,
-            string constructionMarkFilter, string lastAuthorFilter,
+            string sectionFilter, string elementMarkFilter, string typeElementFilter,
+            string markFilter, string constructionMarkFilter, string lastAuthorFilter,
             string adskNoteFilter, string commentsFilter)
         {
             if (!string.IsNullOrEmpty(sectionFilter) &&
@@ -1101,6 +1110,10 @@ namespace Reinforcement
 
             if (!string.IsNullOrEmpty(elementMarkFilter) &&
                 !ContainsText(GetElementMark(doc, el), elementMarkFilter))
+                return false;
+
+            if (!string.IsNullOrEmpty(typeElementFilter) &&
+                !MatchesTypeElement(doc, el, typeElementFilter))
                 return false;
 
             if (!string.IsNullOrEmpty(markFilter) && !ContainsText(GetMark(doc, el), markFilter))
@@ -1132,6 +1145,19 @@ namespace Reinforcement
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// «• Тип элемента»: сначала общий параметр с точкой, затем обычное имя
+        /// «Тип элемента» (в разных шаблонах встречается и так, и так).
+        /// </summary>
+        private static bool MatchesTypeElement(Document doc, Element el, string filter)
+        {
+            string value = GetParameterValue(doc, el, SearchUtils.TypeElementParameter);
+            if (string.IsNullOrEmpty(value))
+                value = GetParameterValue(doc, el, "Тип элемента");
+
+            return ContainsText(value, filter);
         }
 
         private static bool ContainsText(string actual, string filter)
@@ -1259,6 +1285,7 @@ namespace Reinforcement
         private System.Windows.Controls.TextBox _txtSection;
         private System.Windows.Controls.TextBox _txtElementMark;
         private System.Windows.Controls.TextBox _txtMark;
+        private System.Windows.Controls.TextBox _txtTypeElement;
         private System.Windows.Controls.TextBox _txtConstructionMark;
         private System.Windows.Controls.TextBox _txtLastAuthor;
         private System.Windows.Controls.TextBox _txtAdskNote;
@@ -1266,6 +1293,7 @@ namespace Reinforcement
         private CheckBox _chkSectionEnabled;
         private CheckBox _chkElementMarkEnabled;
         private CheckBox _chkMarkEnabled;
+        private CheckBox _chkTypeElementEnabled;
         private CheckBox _chkConstructionMarkEnabled;
         private CheckBox _chkLastAuthorEnabled;
         private CheckBox _chkAdskNoteEnabled;
@@ -1404,7 +1432,7 @@ namespace Reinforcement
             pgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });               // 3: галочка
             pgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });               // 4: подпись
             pgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // 5: поле
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 7; i++)
                 pgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             // ---- строка 0: Раздел / Марка элемента ----
@@ -1467,25 +1495,16 @@ namespace Reinforcement
             pgrid.Children.Add(MakeLabel("ЕС_Посл Автор:", 2, 4));
             Place(pgrid, _txtLastAuthor, 5, 2);
 
-            // ---- строка 3: Другой параметр ----
-            pgrid.Children.Add(MakeLabel("Другой параметр:", 3, 1));
-            _txtParamName = MakeFilterBox("Имя параметра: «Тип элемента», «ADSK_Наименование», «◦ Марка конструкции»…");
-            Place(pgrid, _txtParamName, 2, 3);
+            // ---- строка 3: Тип элемента / ADSK_Примечание ----
+            _chkTypeElementEnabled = MakeFilterCheckBox(
+                "Галочка включена — фильтр по «• Тип элемента» работает. Снята — поле игнорируется.");
+            _txtTypeElement = MakeFilterBox("Подстрока в параметре «• Тип элемента» (или «Тип элемента»), " +
+                                            "без учёта регистра. Проверяется «содержит».");
+            LinkCheckToBox(_chkTypeElementEnabled, _txtTypeElement);
+            Place(pgrid, _chkTypeElementEnabled, 0, 3);
+            pgrid.Children.Add(MakeLabel("Тип элемента:", 3, 1));
+            Place(pgrid, _txtTypeElement, 2, 3);
 
-            pgrid.Children.Add(MakeLabel("содержит:", 3, 4));
-            _txtParamValue = MakeFilterBox("Значение, которое должно содержаться (без учёта регистра).");
-            Place(pgrid, _txtParamValue, 5, 3);
-
-            // ---- строка 4: Другой параметр 2 ----
-            pgrid.Children.Add(MakeLabel("Другой параметр 2:", 4, 1));
-            _txtParamName2 = MakeFilterBox("Второй параметр: «Тип элемента», «ЕС_Посл Автор», «Марка сборки»…");
-            Place(pgrid, _txtParamName2, 2, 4);
-
-            pgrid.Children.Add(MakeLabel("содержит:", 4, 4));
-            _txtParamValue2 = MakeFilterBox("Значение второго параметра (без учёта регистра).");
-            Place(pgrid, _txtParamValue2, 5, 4);
-
-            // ---- строка 5: ADSK_Примечание / Комментарии ----
             // по умолчанию галочки сняты: параметры редкие, случайно сузить поиск не должны
             _chkAdskNoteEnabled = MakeFilterCheckBox(
                 "Галочка включена — фильтр по «ADSK_Примечание» работает. Снята — поле игнорируется.",
@@ -1493,19 +1512,38 @@ namespace Reinforcement
             _txtAdskNote = MakeFilterBox("Подстрока в параметре «ADSK_Примечание» (без учёта регистра). " +
                                          "Проверяется «содержит».");
             LinkCheckToBox(_chkAdskNoteEnabled, _txtAdskNote);
-            Place(pgrid, _chkAdskNoteEnabled, 0, 5);
-            pgrid.Children.Add(MakeLabel("ADSK_Примечание:", 5, 1));
-            Place(pgrid, _txtAdskNote, 2, 5);
+            Place(pgrid, _chkAdskNoteEnabled, 3, 3);
+            pgrid.Children.Add(MakeLabel("ADSK_Примечание:", 3, 4));
+            Place(pgrid, _txtAdskNote, 5, 3);
 
+            // ---- строка 4: Комментарии ----
             _chkCommentsEnabled = MakeFilterCheckBox(
                 "Галочка включена — фильтр по «Комментарии» работает. Снята — поле игнорируется.",
                 isChecked: false);
             _txtComments = MakeFilterBox("Подстрока в параметре «Комментарии» (ALL_MODEL_INSTANCE_COMMENTS), " +
                                          "без учёта регистра. Проверяется «содержит».");
             LinkCheckToBox(_chkCommentsEnabled, _txtComments);
-            Place(pgrid, _chkCommentsEnabled, 3, 5);
-            pgrid.Children.Add(MakeLabel("Комментарии:", 5, 4));
-            Place(pgrid, _txtComments, 5, 5);
+            Place(pgrid, _chkCommentsEnabled, 0, 4);
+            pgrid.Children.Add(MakeLabel("Комментарии:", 4, 1));
+            Place(pgrid, _txtComments, 2, 4);
+
+            // ---- строка 5: Другой параметр ----
+            pgrid.Children.Add(MakeLabel("Другой параметр:", 5, 1));
+            _txtParamName = MakeFilterBox("Имя параметра: «Тип элемента», «ADSK_Наименование», «◦ Марка конструкции»…");
+            Place(pgrid, _txtParamName, 2, 5);
+
+            pgrid.Children.Add(MakeLabel("содержит:", 5, 4));
+            _txtParamValue = MakeFilterBox("Значение, которое должно содержаться (без учёта регистра).");
+            Place(pgrid, _txtParamValue, 5, 5);
+
+            // ---- строка 6: Другой параметр 2 ----
+            pgrid.Children.Add(MakeLabel("Другой параметр 2:", 6, 1));
+            _txtParamName2 = MakeFilterBox("Второй параметр: «Тип элемента», «ЕС_Посл Автор», «Марка сборки»…");
+            Place(pgrid, _txtParamName2, 2, 6);
+
+            pgrid.Children.Add(MakeLabel("содержит:", 6, 4));
+            _txtParamValue2 = MakeFilterBox("Значение второго параметра (без учёта регистра).");
+            Place(pgrid, _txtParamValue2, 5, 6);
 
             paramPanel.Content = pgrid;
             System.Windows.Controls.Grid.SetRow(paramPanel, 2);
@@ -1894,6 +1932,7 @@ namespace Reinforcement
             // снятая галочка фильтра = условие не применяется
             string section = _chkSectionEnabled.IsChecked == true ? SafeTrim(_txtSection.Text) : "";
             string elementMark = _chkElementMarkEnabled.IsChecked == true ? SafeTrim(_txtElementMark.Text) : "";
+            string typeElement = _chkTypeElementEnabled.IsChecked == true ? SafeTrim(_txtTypeElement.Text) : "";
             string mark = _chkMarkEnabled.IsChecked == true ? SafeTrim(_txtMark.Text) : "";
             string constructionMark = _chkConstructionMarkEnabled.IsChecked == true
                 ? SafeTrim(_txtConstructionMark.Text)
@@ -1911,6 +1950,7 @@ namespace Reinforcement
             bool hasTypeFilter = !string.IsNullOrEmpty(familyName) || !string.IsNullOrEmpty(typeName);
             bool hasNamedFilters = !string.IsNullOrEmpty(section)
                                    || !string.IsNullOrEmpty(elementMark)
+                                   || !string.IsNullOrEmpty(typeElement)
                                    || !string.IsNullOrEmpty(mark)
                                    || !string.IsNullOrEmpty(constructionMark)
                                    || !string.IsNullOrEmpty(lastAuthor)
@@ -1924,7 +1964,7 @@ namespace Reinforcement
             {
                 MessageBox.Show(
                     "Не заданы фильтры.\r\n\r\n" +
-                    "Введите семейство или тип, заполните раздел / марки / " +
+                    "Введите семейство или тип, заполните раздел / марки / тип элемента / " +
                     "«ЕС_Посл Автор» / «ADSK_Примечание» / «Комментарии», выберите «Учет в спецификации» " +
                     "(можно несколько сразу) либо укажите параметры.",
                     "Поиск элементов",
@@ -1958,6 +1998,7 @@ namespace Reinforcement
                 TypeName = typeName,
                 Section = section,
                 ElementMark = elementMark,
+                TypeElement = typeElement,
                 Mark = mark,
                 ConstructionMark = constructionMark,
                 LastAuthor = lastAuthor,
@@ -1978,6 +2019,7 @@ namespace Reinforcement
                 SectionEnabled = _chkSectionEnabled.IsChecked == true,
                 ElementMarkEnabled = _chkElementMarkEnabled.IsChecked == true,
                 MarkEnabled = _chkMarkEnabled.IsChecked == true,
+                TypeElementEnabled = _chkTypeElementEnabled.IsChecked == true,
                 ConstructionMarkEnabled = _chkConstructionMarkEnabled.IsChecked == true,
                 LastAuthorEnabled = _chkLastAuthorEnabled.IsChecked == true,
                 AdskNoteEnabled = _chkAdskNoteEnabled.IsChecked == true,
@@ -2891,6 +2933,13 @@ namespace Reinforcement
 
         /// <summary>Параметр «ADSK_Примечание» (общий параметр ADSK).</summary>
         public const string AdskNoteParameter = "ADSK_Примечание";
+
+        /// <summary>
+        /// Параметр «• Тип элемента» из ФОП: GUID 4c8d6b4e-568d-4612-aea0-0c516cf5df95.
+        /// Берём имя из <see cref="ArmSpecParameters.ElementType"/>, чтобы фильтр и
+        /// ParameterCache (поиск по GUID) использовали один и тот же параметр.
+        /// </summary>
+        public const string TypeElementParameter = ArmSpecParameters.ElementType;
 
         /// <summary>Стандартный параметр «Комментарии» (ALL_MODEL_INSTANCE_COMMENTS).</summary>
         public const string CommentsParameter = "Комментарии";

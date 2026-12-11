@@ -8,7 +8,7 @@ namespace Reinforcement
     /// <summary>
     /// По заданиям смежников
     /// </summary>
-    public class App_Panel_1_8_KR_Task
+    public class App_Panel_1_8_KR_TaskCopyCubic
     {
         // 7. panelOV временная ничто так не временно как вечность
         /*
@@ -48,14 +48,24 @@ namespace Reinforcement
             Image OV3 = Properties.Resources.Hole;
             //предполагается тест и так далее
             App_Helper_Button.AddMenuButton(item, "КубикАР", "Reinforcement.CreateCubesAtIntersections",
-                "Создаёт кубики заданий в местах пересечения вентшахт с перекрытиями.", OV1, text: "Кубики по вентшахтам");
+                "Создаёт кубики заданий в местах пересечения вентшахт с перекрытиями.", OV1, text: "Кубики\nпо вентшахтам");
 
             App_Helper_Button.AddMenuButton(item, "40_ЭЛ\n копия на вид", "Reinforcement.CopyTaskFromElectric",
                 "Копирует задание электриков из связанной модели. Откройте 3D-вид и выберите связь ЭЛ.", OV2, text: "Копировать задание ЭЛ");
             App_Helper_Button.AddMenuButton(item, "Отверстия\n в плите", "Reinforcement.RoundDistanceForOpeningsInSlabs",
                 "Готовит отверстия к ведомости. В окне команды выберите область обработки, шаг округления и нужные операции.", OV3, text: "Подготовить отверстия в плите");
+           
+            
+            Image SP1 = Properties.Resources.ES_Specification;
+            Image SP2 = Properties.Resources.ES_Specification;
 
+            App_Helper_Button.AddMenuButton(item, "Копирование\nспецификаций", "Reinforcement.CopySelectedSchedules.CommandCopySelectedSchedules",
+                "Копирует спецификации с заменой марки конструкции. Сначала выделите нужные спецификации.", SP1, text: "Copy\n спецификации");
+
+            App_Helper_Button.AddMenuButton(item, "Групповая\nспецификация", "Reinforcement.GroupSpecification",
+                "Открывает редактор групповой спецификации ДЖ и ПМ.", SP2, text: "Групповая\nспецификация");
             // Устанавливаем иконку для самой PulldownButton
+            
             ImageSource imageSource = App_Helper_Button.Convert(OV1);
             item.LargeImage = imageSource;
         }
