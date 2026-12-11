@@ -48,6 +48,7 @@ namespace Reinforcement
         Zakazchik,
         Buhgalter,
         IT,
+        TX, // технология (технологические решения)
     }
 
     public enum EPanelSelf //все конфигурации в порядке инициализации
@@ -160,6 +161,8 @@ namespace Reinforcement
             { EUserOtdel.OV, new List<string> { "ОВ"} },
             { EUserOtdel.EL, new List<string> { "ЭОМ", "ЭЛ"} },
             { EUserOtdel.SS, new List<string> {"СС" } },
+            { EUserOtdel.GP, new List<string> {"ГП" } },
+            { EUserOtdel.TX, new List<string> {"ТХ" } },
         };
         //отдел и префикс имени файла, чтобы потом файлы с иными префиксами  и тп попали в неоднозначность.
         public static readonly Dictionary<EUserOtdel, List<string>> DictOtdelAndPrefixNameFile = new Dictionary<EUserOtdel, List<string>>
@@ -170,6 +173,8 @@ namespace Reinforcement
             { EUserOtdel.OV, new List<string> { "ОВ"} },
             { EUserOtdel.EL, new List<string> { "ЭОМ", "ЭЛ"} },
             { EUserOtdel.SS, new List<string> {"СС" } },
+            { EUserOtdel.GP, new List<string> {"ГП" } },
+            { EUserOtdel.TX, new List<string> {"ТХ" } },
         };
 
 
