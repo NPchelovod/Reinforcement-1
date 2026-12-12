@@ -119,5 +119,96 @@ namespace Reinforcement
             }
             return categories;
         }
+        /// <summary>
+        /// Проверяет наличие определения параметра в ФОП и при отсутствии создаёт его.
+        /// </summary>
+        public static void EnsureDefinitionInFop(ExternalCommandData commandData, string parameterName)
+        {
+            // Открываем файл общих параметров
+            DefinitionFile sharedParamsFile = commandData.Application.Application.OpenSharedParameterFile();
+            if (sharedParamsFile == null)
+            {
+                TaskDialog.Show("Ошибка", "Файл общих параметров не найден. Создание параметра в ФОП невозможно.");
+                return;
+            }
+
+            // Ищем определение во всех группах
+            Definition existingDefinition = null;
+            foreach (DefinitionGroup group in sharedParamsFile.Groups)
+            {
+                foreach (Definition definition in group.Definitions)
+                {
+                    if (definition.Name == parameterName)
+                    {
+                        existingDefinition = definition;
+                        break;
+                    }
+                }
+                if (existingDefinition != null) break;
+            }
+
+            // Если определение уже есть — ничего не делаем
+            if (existingDefinition != null) return;
+
+            // Определения нет — создаём новое в группе по умолчанию (или можно запросить имя группы)
+            // Для простоты используем первую группу или создаём группу "Общие"
+            DefinitionGroup targetGroup = sharedParamsFile.Groups.get_Item("Общие");
+            if (targetGroup == null)
+            {
+                targetGroup = sharedParamsFile.Groups.Create("Общие");
+            }
+
+            // Создаём определение. Тип данных — Text (можно вынести в настройки)
+            ExternalDefinitionCreationOptions options = new ExternalDefinitionCreationOptions(
+                parameterName,
+                SpecTypeId.String.Text // для Revit 2022+; для старых версий используйте ParameterType.Text
+            );
+            options.Visible = true;
+            options.UserModifiable = true;
+
+            targetGroup.Definitions.Create(options);
+        }
+        /// <summary>
+        /// Проверяет наличие определения параметра в ФОП и, если его нет, создаёт с заданным типом.
+        /// </summary>
+        public static void EnsureDefinitionInFop(ExternalCommandData commandData,
+                                                 string parameterName,
+                                                 ForgeTypeId specTypeId)
+        {
+            DefinitionFile sharedParamsFile = commandData.Application.Application.OpenSharedParameterFile();
+            if (sharedParamsFile == null)
+            {
+                TaskDialog.Show("Ошибка",
+                    "Файл общих параметров не найден. Создание параметра в ФОП невозможно.");
+                return;
+            }
+
+            // Проверяем, существует ли уже определение
+            foreach (DefinitionGroup group in sharedParamsFile.Groups)
+            {
+                foreach (Definition definition in group.Definitions)
+                {
+                    if (definition.Name == parameterName) return;
+                }
+            }
+
+            // Ищем группу "Общие" или создаём её
+            DefinitionGroup targetGroup = null;
+            foreach (DefinitionGroup g in sharedParamsFile.Groups)
+            {
+                if (g.Name == "Общие") { targetGroup = g; break; }
+            }
+            if (targetGroup == null)
+                targetGroup = sharedParamsFile.Groups.Create("Общие");
+
+            // Создаём определение с заданным типом данных
+            var options = new ExternalDefinitionCreationOptions(parameterName, specTypeId)
+            {
+                Visible = true,
+                UserModifiable = true
+            };
+            targetGroup.Definitions.Create(options);
+        }
+
     }
 }
