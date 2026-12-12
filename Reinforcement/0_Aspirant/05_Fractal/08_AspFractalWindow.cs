@@ -282,18 +282,50 @@ namespace Reinforcement.Aspirant
             bool excel = sender == ExportExcel;
             var archive = _scheme?.Archive;
             if (archive == null || _fileBusy) return;
+            await ExportFileAsync(FileFilter(excel), excel ? ".xlsx" : ".json", "Фрактальная схема",
+                path => AspArchiveFiles.Save(path, archive, excel));
+        }
+
+        private async void ExportLira_Click(object sender, RoutedEventArgs args)
+        {
+            var archive = _scheme?.Archive;
+            if (archive == null || _fileBusy) return;
+            var run = ActiveRun;
+            var scenario = run == null ? null : Cases.SelectedItem as AspResultCase;
+            string variant = run == null ? "Исходные данные" : run.Title;
+            if (scenario?.ExcludedBar >= 0) variant += " - без стержня " + (scenario.ExcludedBar + 1);
+            AspFractalSettings settings = null;
+            if (run == null)
+            {
+                try { settings = ReadSettings(); }
+                catch (Exception ex) { ShowError(ex.Message); return; }
+            }
+
+            await ExportFileAsync("Текстовая задача ЛИРА-САПР (*.txt)|*.txt", ".txt", "ЛИРА - " + variant, path =>
+            {
+                if (run != null) AspArchiveFiles.SaveLira(path, run.Nodes, run.Bars, scenario?.ExcludedBar ?? -1);
+                else
+                {
+                    var model = archive.CreateModel(settings);
+                    AspArchiveFiles.SaveLira(path, model.Nodes, model.Bars, -1);
+                }
+            });
+        }
+
+        private async Task ExportFileAsync(string filter, string extension, string fileName, Action<string> save)
+        {
             var dialog = new SaveFileDialog
             {
-                Filter = FileFilter(excel), AddExtension = true, DefaultExt = excel ? ".xlsx" : ".json",
-                FileName = "Фрактальная схема"
+                Filter = filter, AddExtension = true, DefaultExt = extension, FileName = fileName
             };
             if (dialog.ShowDialog(this) != true) return;
+            string path = dialog.FileName;
             SetFileBusy(true);
-            StatusText.Text = "Экспорт архива…";
+            StatusText.Text = "Экспорт файла…";
             try
             {
-                await Task.Run(() => AspArchiveFiles.Save(dialog.FileName, archive, excel));
-                if (!_closed) StatusText.Text = "Экспорт завершён. " + dialog.FileName;
+                await Task.Run(() => save(path));
+                if (!_closed) StatusText.Text = "Экспорт завершён. " + path;
             }
             catch (Exception ex) { if (!_closed) ShowError(ex.Message); }
             finally { if (!_closed) SetFileBusy(false); }
@@ -373,7 +405,7 @@ namespace Reinforcement.Aspirant
             SupportButton.IsEnabled = BuildButton.IsEnabled;
             PointsButton.IsEnabled = ready;
             SelectModelButton.IsEnabled = ready && Bars.SelectedItems.Count > 0;
-            ExportJson.IsEnabled = ExportExcel.IsEnabled = ready && !running && hasScheme;
+            ExportJson.IsEnabled = ExportExcel.IsEnabled = ExportLira.IsEnabled = ready && !running && hasScheme;
             ImportJson.IsEnabled = ImportExcel.IsEnabled = ready && !running;
             MemberFactorButton.IsEnabled = ready && !running && ActiveRun == null && Bars.SelectedItems.Count > 0;
             ShowGeometryButton.IsEnabled = ready && !running && hasScheme &&

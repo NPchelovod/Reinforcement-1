@@ -1,7 +1,9 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using Reinforcement.Aspirant;
 
@@ -180,8 +182,86 @@ internal static class FractalVerification
         }
     }
 
-    public static void Main()
+    private static void LiraExport(string samplePath)
     {
+        var model = new FModel();
+        model.AddNode(0, 0, 0).Fixed = true;
+        var tip = model.AddNode(3000, 0, 0);
+        tip.Fx = 400;
+        tip.Fy = 600;
+        tip.Fz = -1000;
+        var bar = model.AddBar(0, 1, 0);
+        bar.E = 200000;
+        bar.G = bar.E / 2.6;
+        bar.A = 450;
+        bar.Iy = bar.Iz = 3e6;
+        bar.J = 6e6;
+        string file;
+        using (var writer = new StringWriter(CultureInfo.GetCultureInfo("ru-RU")) { NewLine = "\r\n" })
+        {
+            AspLiraExport.Write(writer, model.Nodes, model.Bars);
+            file = writer.ToString();
+        }
+
+        var documents = file.Split(new[] { ")\r\n" }, StringSplitOptions.RemoveEmptyEntries)
+            .ToDictionary(part => int.Parse(part.Substring(2, part.IndexOf('/') - 2), CultureInfo.InvariantCulture),
+                part => part.Substring(part.IndexOf('/') + 1).Split('/')
+                    .Select(row => row.Trim()).Where(row => row.Length > 0).ToArray());
+        Check(documents.Keys.OrderBy(number => number).SequenceEqual(new[] { 0, 1, 3, 4, 5, 6, 7 }), "expected LIRA documents");
+        Check(documents[0].Contains("2; 5") && documents[0].Contains("33; M 1 CM 100 T 1 C 1"), "spatial scheme and units");
+        Check(documents[1].SequenceEqual(new[] { "5 1 1 2" }), "frame element, stiffness and node numbers");
+        Check(documents[4].SequenceEqual(new[] { "0 0 0", "3 0 0" }), "coordinates in metres");
+        Check(documents[5].SequenceEqual(new[] { "1 1 2 3 4 5 6" }), "all six degrees of freedom fixed");
+        Check(documents[6].SequenceEqual(new[] { "2 0 1 1 1", "2 0 2 2 1", "2 0 3 3 1" }), "global nodal loads and one static case");
+
+        Func<string, double[]> numbers = row => row.Split(' ').Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
+        var section = numbers(documents[3].Single());
+        Near(section[1] * 9806.65, 90e6, 1e-7, "EA in ton-force");
+        Near(section[2] * 9806.65, 600000, 1e-9, "EIy in ton-force metre squared");
+        Near(section[3] * 9806.65, 600000, 1e-9, "EIz in ton-force metre squared");
+        Near(section[4] * 9806.65, bar.G * bar.J / 1e6, 1e-9, "GJ in ton-force metre squared");
+        var force = documents[7].Select(row => numbers(row)[1]).ToArray();
+        Near(-force[0] * 9806.65, 400, 1e-9, "X load sign and ton-force conversion");
+        Near(-force[1] * 9806.65, 600, 1e-9, "Y load sign and ton-force conversion");
+        Near(-force[2] * 9806.65, -1000, 1e-9, "downward Z load sign and ton-force conversion");
+        Near(-force[2] * Math.Pow(3, 3) / (3 * section[2]) * 1000, -15, 1e-10, "vertical tip displacement from exported data");
+        var solution = new FCgSolver().Solve(model, 1e-10, 100, null);
+        Check(solution.Converged, "LIRA sample model converges in our solver");
+        Near(solution.U[8], -15, 1e-10, "our solver matches the exported cantilever displacement");
+
+        model.AddNode(3000, 2000, 0);
+        var added = model.AddBar(1, 2, 0);
+        added.E = bar.E;
+        added.G = bar.G;
+        added.A = bar.A;
+        added.Iy = bar.Iy;
+        added.Iz = bar.Iz;
+        added.J = bar.J;
+        var closing = model.AddBar(2, 0, 0);
+        closing.E = bar.E;
+        closing.G = bar.G;
+        closing.A = bar.A;
+        closing.Iy = bar.Iy;
+        closing.Iz = bar.Iz;
+        closing.J = bar.J;
+        using (var writer = new StringWriter { NewLine = "\r\n" })
+        {
+            AspLiraExport.Write(writer, model.Nodes, model.Bars, 1);
+            var damaged = writer.ToString();
+            Check(damaged.Contains("( 1/\r\n5 1 1 2 /\r\n5 1 3 1 /\r\n)"), "selected element omitted and stiffness reused");
+            Check(damaged.Contains("( 7/\r\n" + string.Join(" /\r\n", documents[7]) + " /\r\n)"),
+                "scenario preserves the same nodal loads");
+        }
+
+        bar.Iy *= 2;
+        Reject(() => AspLiraExport.Write(TextWriter.Null, model.Nodes, model.Bars), "unsupported section axis orientation");
+        if (!string.IsNullOrWhiteSpace(samplePath)) File.WriteAllText(samplePath, file, Encoding.ASCII);
+    }
+
+
+    public static void Main(string[] args)
+    {
+        LiraExport(args.Length > 0 ? args[0] : null);
         Geometry();
         LoadCases();
         Cantilever();

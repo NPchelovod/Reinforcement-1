@@ -9,16 +9,28 @@ namespace Reinforcement.Aspirant
 {
     internal static class AspArchiveFiles
     {
-        internal static void Save(string path, AspArchive archive, bool excel)
+        internal static void Save(string path, AspArchive archive, bool excel) =>
+            SaveAtomic(path, file =>
+            {
+                if (excel) AspArchiveExcel.Write(file, archive);
+                else WriteJson(file, archive, Formatting.Indented);
+            });
+
+        internal static void SaveLira(string path, IReadOnlyList<FNode> nodes, IReadOnlyList<FBar> bars, int excludedBar) =>
+            SaveAtomic(path, file =>
+            {
+                // Запись ASCII совместима с Windows-1251 и UTF-8 без BOM.
+                using (var writer = new StreamWriter(file, Encoding.ASCII, 32768, true) { NewLine = "\r\n" })
+                    AspLiraExport.Write(writer, nodes, bars, excludedBar);
+            });
+
+        private static void SaveAtomic(string path, Action<Stream> write)
         {
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    if (excel) AspArchiveExcel.Write(file, archive);
-                    else WriteJson(file, archive, Formatting.Indented);
-                }
+                    write(file);
                 if (File.Exists(path)) File.Replace(temporary, path, null);
                 else File.Move(temporary, path);
             }

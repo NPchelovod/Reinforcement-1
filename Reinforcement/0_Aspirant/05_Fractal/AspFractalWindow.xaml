@@ -38,6 +38,8 @@
             <Button x:Name="ResetButton" Style="{StaticResource CommandButton}" Content="Сброс геометрии" Click="Reset_Click"/>
             <Button x:Name="SupportButton" Style="{StaticResource CommandButton}" Content="Балки по опорам" Click="Support_Click"/>
             <Button x:Name="ExportJson" Style="{StaticResource CommandButton}" Content="Экспорт JSON" Click="Export_Click"/>
+            <Button x:Name="ExportLira" Style="{StaticResource CommandButton}" Content="Экспорт ЛИРА-САПР 2024"
+                    Click="ExportLira_Click" ToolTip="Записать исходную геометрию и нагрузки выбранного расчёта и сценария в текстовую задачу ВИЗОР-САПР"/>
             <Button x:Name="ImportJson" Style="{StaticResource CommandButton}" Content="Обновить по JSON" Click="Import_Click"/>
             <Button x:Name="ExportExcel" Style="{StaticResource CommandButton}" Content="Экспорт Excel" Click="Export_Click"/>
             <Button x:Name="ImportExcel" Style="{StaticResource CommandButton}" Content="Обновить по Excel" Click="Import_Click"/>

@@ -188,6 +188,7 @@
     <Compile Include="0_Aspirant\05_Fractal\13_AspArchiveFiles.cs" />
     <Compile Include="0_Aspirant\05_Fractal\14_AspArchiveExcel.cs" />
     <Compile Include="0_Aspirant\05_Fractal\15_AspArchiveStorage.cs" />
+    <Compile Include="0_Aspirant\05_Fractal\16_AspLiraExport.cs" />
     <Compile Include="2_Architecture\3_CalcAllWalls\00_BaseWallClasses.cs" />
     <Compile Include="2_Architecture\3_CalcAllWalls\00_BaseParameters.cs" />
     <Compile Include="2_Architecture\3_CalcAllWalls\01_CalcWalls.cs" />
@@ -856,6 +857,7 @@
     </Page>
   </ItemGroup>
   <ItemGroup>
+    <Folder Include="0_Aspirant\00_BEES\" />
     <Folder Include="0_Aspirant\01_Test\" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

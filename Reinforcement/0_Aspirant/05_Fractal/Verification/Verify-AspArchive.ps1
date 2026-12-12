@@ -24,7 +24,7 @@ $dependencies = @(
 $sources = @(
     '01_FractalGeometry.cs', '02_FractalModel.cs', '03_FractalElement.cs', '04_FractalSolver.cs',
     '05_FractalGridBuilder.cs', '06_AspFractalSettings.cs', '12_AspArchive.cs', '13_AspArchiveFiles.cs',
-    '14_AspArchiveExcel.cs'
+    '14_AspArchiveExcel.cs', '16_AspLiraExport.cs'
 ) | ForEach-Object { Join-Path $core $_ }
 $test = Join-Path $PSScriptRoot 'AspArchiveVerification.cs'
 $folder = Join-Path ([IO.Path]::GetTempPath()) ("AspArchiveVerification-" + [guid]::NewGuid().ToString('N'))
