@@ -36,13 +36,24 @@ namespace Reinforcement
             var doc = uidoc?.Document;
             if (doc == null) { message = "Нет активного документа."; return Result.Failed; }
 
-            var selIds = uidoc.Selection.GetElementIds();
-            if (selIds == null || selIds.Count == 0)
+            try
             {
-                TaskDialog.Show("Точки балок",
-                    "Выделите балки (адаптивные компоненты) и повторите.");
+                ShowPointsWindow("Адаптивные точки балок", ReadPoints(uidoc));
+                return Result.Succeeded;
+            }
+            catch (InvalidOperationException ex)
+            {
+                TaskDialog.Show("Точки балок", ex.Message);
                 return Result.Cancelled;
             }
+        }
+
+        internal static string ReadPoints(UIDocument uidoc)
+        {
+            var doc = uidoc.Document;
+            var selIds = uidoc.Selection.GetElementIds();
+            if (selIds == null || selIds.Count == 0)
+                throw new InvalidOperationException("Выделите адаптивные балки в модели и повторите команду.");
 
             var sb = new StringBuilder(4096);
             int adaptive = 0, nonAdaptive = 0, skipped = 0;
@@ -72,7 +83,7 @@ namespace Reinforcement
                     continue;
                 }
 
-                adaptive++;   // ← сначала инкремент
+                adaptive++;
 
                 // ── ДИАГНОСТИКА: что реально видит API ──
                 try
@@ -106,8 +117,6 @@ namespace Reinforcement
                     sb.AppendLine($"  ⚠ Ошибка диагностики: {ex.Message}");
                 }
 
-
-                adaptive++;
 
                 // ── 2. Placement points ──
                 var pts = new List<ElementId>();
@@ -214,19 +223,14 @@ namespace Reinforcement
             }
 
             if (sb.Length == 0)
-            {
-                TaskDialog.Show("Точки балок",
-                    "Среди выделенных нет FamilyInstance — ни адаптивных, ни обычных.");
-                return Result.Cancelled;
-            }
+                throw new InvalidOperationException("Среди выделенных элементов нет экземпляров семейств.");
 
             string header =
                 $"Адаптивных: {adaptive}    Не адаптивных: {nonAdaptive}    " +
                 $"Пропущено (не FamilyInstance): {skipped}\n" +
                 new string('─', 72) + "\n";
 
-            ShowPointsWindow("Адаптивные точки балок", header + sb);
-            return Result.Succeeded;
+            return header + sb.ToString();
         }
 
         private static void ShowPointsWindow(string title, string content)

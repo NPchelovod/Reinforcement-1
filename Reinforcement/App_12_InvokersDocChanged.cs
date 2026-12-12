@@ -60,7 +60,18 @@ namespace Reinforcement
             
             try
             {
-                
+                Document doc = e.GetDocument();
+                if (doc == null) return;
+
+                // DocumentChanged получает все добавления после фиксации, включая категории,
+                // для которых автозаполнение не подписано. Undo и Redo не считаем созданием.
+                if (AnyChangeClass.AllUpdater && doc.IsWorkshared && e.Operation == UndoOperation.TransactionCommitted)
+                {
+                    var added = e.GetAddedElementIds();
+                    if (added.Count > 0 && !InvokersHistory.IsCentralUpdateInProgress(doc))
+                        WorkNabor_Control.ControlWorkNabor(doc, added);
+                }
+
                 var txNames = e.GetTransactionNames();
                 if (txNames == null || txNames.Count == 0) return;
                 string comand = txNames.First();
@@ -74,9 +85,6 @@ namespace Reinforcement
                 //    n.StartsWith(App.TransactionName, StringComparison.OrdinalIgnoreCase));
                 //if (ours) return;
                
-
-                Document doc = e.GetDocument();
-                if (doc == null) return;
 
                 InvokersHistory.Add(doc, EDocStatsOptions.OnDocumentChanged);
 

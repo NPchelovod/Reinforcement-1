@@ -1,0 +1,123 @@
+﻿using System;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Threading;
+using System.Xml;
+using Reinforcement.Aspirant;
+
+internal static class AspArchiveVerification
+{
+    private static int _checks;
+    private static void Check(bool condition, string description)
+    {
+        if (!condition) throw new InvalidOperationException(description);
+        _checks++;
+    }
+
+    private static AspCalculation Calculate(AspArchive archive, AspFractalSettings settings, int number, int excluded)
+    {
+        var model = archive.CreateModel(settings);
+        var solution = new FCgSolver().Solve(model, 1e-8, 20000, null, excluded, CancellationToken.None);
+        Check(solution.Converged, "Control model must converge.");
+        return new AspCalculation
+        {
+            Number = number, Settings = settings.ToText(), Summary = "Нагрузка и перемещения",
+            Nodes = model.Nodes.ToArray(), Bars = model.Bars.ToArray(),
+            Cases = new[] { new AspResultCase("Сценарий", solution, excluded, null) { Scale = 2 } }
+        };
+    }
+
+    private static void RoundTrip(AspArchive expected, AspArchive actual)
+    {
+        actual.Validate();
+        Check(actual.SchemeId == expected.SchemeId && actual.Settings == expected.Settings, "Scheme identity and settings");
+        Check(actual.Beams[0].RevitId == expected.Beams[0].RevitId && actual.Beams[0].UniqueId == expected.Beams[0].UniqueId,
+            "Exact 64-bit Revit ID");
+        Check(actual.Nodes.Select(node => node.X).SequenceEqual(expected.Nodes.Select(node => node.X)), "Original coordinates");
+        Check(actual.LoadFaces.Length == expected.LoadFaces.Length, "Load faces");
+        Check(actual.Calculations.Select(run => run.Number).SequenceEqual(new[] { 1, 2 }), "Both calculation tabs");
+        Check(actual.Calculations[1].Cases[0].ExcludedBar == 0 && actual.Calculations[1].Cases[0].Scale == 2, "Exclusion and view scale");
+        Check(actual.Calculations[1].Cases[1].Solution.Residual == double.PositiveInfinity, "Nonconverged case");
+        Check(actual.Calculations[1].Bars[0].E == expected.Calculations[1].Bars[0].E, "Individual factor");
+        var u = actual.Calculations[1].Cases[0].Solution.U;
+        var original = expected.Calculations[1].Cases[0].Solution.U;
+        Check(u.Length == original.Length && u.Zip(original, (a, b) => Math.Abs(a - b) < 1e-10).All(ok => ok),
+            "Six displacement components per node");
+        Check(actual.Calculations[0].Cases[0].Solution.BendingMoments.Length == expected.Bars.Length, "Indexed bar forces");
+    }
+
+    private static void EditCell(string path, int sheet, string address, string value)
+    {
+        using (var file = File.Open(path, FileMode.Open, FileAccess.ReadWrite))
+        using (var book = new ZipArchive(file, ZipArchiveMode.Update))
+        {
+            string name = "xl/worksheets/sheet" + sheet + ".xml";
+            var entry = book.GetEntry(name);
+            var xml = new XmlDocument();
+            using (var input = entry.Open()) xml.Load(input);
+            var ns = new XmlNamespaceManager(xml.NameTable);
+            ns.AddNamespace("x", "http://schemas.openxmlformats.org/spreadsheetml/2006/main");
+            xml.SelectSingleNode("//x:c[@r='" + address + "']/x:v", ns).InnerText = value;
+            entry.Delete();
+            using (var output = book.CreateEntry(name).Open()) xml.Save(output);
+        }
+    }
+
+    public static void Main(string[] args)
+    {
+        var settings = new AspFractalSettings { Depth = 1, IncludeSelfWeight = false };
+        var corners = new[] { new FVec3(0, 0, 3000), new FVec3(6000, 0, 3000),
+            new FVec3(6000, 6000, 3000), new FVec3(0, 6000, 3000) };
+        var archive = AspArchive.Create(FractalGridBuilder.Build(corners, corners, settings), settings, "Два расчёта");
+        for (int i = 0; i < archive.Beams.Length; i++)
+            archive.Beams[i] = new AspBeamIdentity { RevitId = 9223372036854775000L + i, UniqueId = "beam-" + i };
+        var first = Calculate(archive, settings, 1, -1);
+        settings.AreaLoadKPa *= 2;
+        archive.Bars[0].MemberFactor = 1.5;
+        archive.Nodes[archive.Nodes.Length - 1].Fx = 125;
+        var second = Calculate(archive, settings, 2, 0);
+        second.Cases = second.Cases.Concat(new[]
+        {
+            new AspResultCase("Равновесие не найдено", new FSolverResult { Residual = double.PositiveInfinity }, 1, null)
+        }).ToArray();
+        archive.Calculations = new[] { first, second };
+        Check(second.Bars[0].E == first.Bars[0].E * 1.5, "Individual factor affects next solve.");
+        Check(second.Nodes.Sum(node => node.Fz) < first.Nodes.Sum(node => node.Fz), "New load applied without remeshing.");
+        Check(second.Nodes.Sum(node => node.Fx) == 125, "A manually entered nodal load survives a pressure change.");
+        Check(second.Nodes.Select(node => node.Z).SequenceEqual(first.Nodes.Select(node => node.Z)), "Coordinate consistency");
+        archive.Validate();
+
+        foreach (bool excel in new[] { false, true })
+        {
+            string path = Path.Combine(args[0], excel ? "archive.xlsx" : "archive.json");
+            AspArchiveFiles.Save(path, archive, excel);
+            AspArchiveFiles.Save(path, archive, excel);
+            RoundTrip(archive, AspArchiveFiles.Load(path, excel));
+            if (excel)
+            {
+                EditCell(path, 2, "B2", "25");
+                EditCell(path, 3, "F2", "2");
+                var edited = AspArchiveFiles.Load(path, true);
+                Check(edited.Nodes[0].X == 25 && edited.Calculations[0].Nodes[0].X == archive.Nodes[0].X,
+                    "Edited Excel input coordinates leave historic coordinates intact.");
+                var model = edited.CreateModel(AspFractalSettings.FromText(edited.Settings));
+                Check(model.Bars[0].E == edited.Bars[0].E * 2, "Edited Excel coefficient affects next solve.");
+            }
+        }
+        RoundTrip(archive, AspArchiveFiles.Unpack(AspArchiveFiles.Pack(archive)));
+
+        var broken = archive.Copy();
+        broken.Bars = (FBar[])archive.Bars.Clone();
+        broken.Bars[0] = archive.Bars[0].Copy();
+        broken.Bars[0].NodeA = broken.Nodes.Length;
+        try { broken.Validate(); }
+        catch (InvalidOperationException)
+        {
+            _checks++;
+            Console.WriteLine($"Passed {_checks} archive checks.");
+            return;
+        }
+        throw new InvalidOperationException("Invalid topology must be rejected.");
+    }
+}

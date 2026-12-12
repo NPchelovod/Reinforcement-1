@@ -43,12 +43,13 @@ namespace Reinforcement
         EL,
         SS,
         GP,
+        TX, // технология (технологические решения)
         PTO,
         Smetchik,
         Zakazchik,
         Buhgalter,
         IT,
-        TX, // технология (технологические решения)
+        
     }
 
     public enum EPanelSelf //все конфигурации в порядке инициализации
@@ -143,40 +144,6 @@ namespace Reinforcement
             { EPanels.Опции, "Опции" },
             { EPanels.Сюрприз, "Сюрприз" }
         };
-
-        //Отделы и префиксы рабочих наборов
-        //общие наборы: в своей модели на них не ругаемся, в чужой — предупреждаем
-        public static Dictionary<ETypeWorkNabor,string> GeneralWorkNaborsPrefix = new Dictionary<ETypeWorkNabor, string>() 
-        {
-            {ETypeWorkNabor.GeneralLevels, "Общие уровни" },
-            {ETypeWorkNabor.GeneralWorkNabor, "Рабочий набор 1" }
-        };
-
-        //отдел и префикс его рабочего набора, чтобы ругаться если он в чужом работает
-        public static readonly Dictionary<EUserOtdel, List<string>> DictOtdelAndPrefixWorkNabor = new Dictionary<EUserOtdel, List<string>>
-        {
-            { EUserOtdel.KR, new List<string> { "КР"} },
-            { EUserOtdel.AR, new List<string> { "АР"} },
-            { EUserOtdel.VK, new List<string> { "ВК"} },
-            { EUserOtdel.OV, new List<string> { "ОВ"} },
-            { EUserOtdel.EL, new List<string> { "ЭОМ", "ЭЛ"} },
-            { EUserOtdel.SS, new List<string> {"СС" } },
-            { EUserOtdel.GP, new List<string> {"ГП" } },
-            { EUserOtdel.TX, new List<string> {"ТХ" } },
-        };
-        //отдел и префикс имени файла, чтобы потом файлы с иными префиксами  и тп попали в неоднозначность.
-        public static readonly Dictionary<EUserOtdel, List<string>> DictOtdelAndPrefixNameFile = new Dictionary<EUserOtdel, List<string>>
-        {
-            { EUserOtdel.KR, new List<string> { "КР"} },
-            { EUserOtdel.AR, new List<string> { "АР"} },
-            { EUserOtdel.VK, new List<string> { "ВК"} },
-            { EUserOtdel.OV, new List<string> { "ОВ"} },
-            { EUserOtdel.EL, new List<string> { "ЭОМ", "ЭЛ"} },
-            { EUserOtdel.SS, new List<string> {"СС" } },
-            { EUserOtdel.GP, new List<string> {"ГП" } },
-            { EUserOtdel.TX, new List<string> {"ТХ" } },
-        };
-
 
         //все кнопки в порядке пребывания
         public static List<EPanels> EPanelsList { get; set; } = Enum.GetValues(typeof(EPanels))

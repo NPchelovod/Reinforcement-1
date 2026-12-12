@@ -96,6 +96,9 @@ namespace Reinforcement
             txtExtra25.Text = FormatNumber(PluginSettings.ShelfExtra25mm);
             txtExtra35.Text = FormatNumber(PluginSettings.ShelfExtra35mm);
 
+            chkAlwaysCheckWorksets.IsChecked = PluginSettings.AlwaysCheckWorksets;
+            chkCheckAllAddedElements.IsChecked = PluginSettings.CheckAllAddedElements;
+
             txtAlternativeUpdateRoot.Text = PluginSettings.AlternativeUpdateRoot;
             txtActiveUpdateRoot.Text = "Источник при запуске Revit: " + App_Folders.UpdateRoot;
             txtAlternativeMainFolder.Text = PluginSettings.AlternativeMainFolder;
@@ -361,12 +364,19 @@ namespace Reinforcement
                 App.EUserOtdel = otdelOption.Value;
             }
 
+            bool previousAlwaysCheckWorksets = PluginSettings.AlwaysCheckWorksets;
+            bool previousCheckAllAddedElements = PluginSettings.CheckAllAddedElements;
+            PluginSettings.AlwaysCheckWorksets = chkAlwaysCheckWorksets.IsChecked == true;
+            PluginSettings.CheckAllAddedElements = chkCheckAllAddedElements.IsChecked == true;
+
             string previousUpdateRoot = PluginSettings.AlternativeUpdateRoot;
             string previousMainFolder = PluginSettings.AlternativeMainFolder;
             PluginSettings.AlternativeUpdateRoot = updateRoot;
             PluginSettings.AlternativeMainFolder = mainFolder;
             if (!PluginSettings.Save())
             {
+                PluginSettings.AlwaysCheckWorksets = previousAlwaysCheckWorksets;
+                PluginSettings.CheckAllAddedElements = previousCheckAllAddedElements;
                 PluginSettings.AlternativeUpdateRoot = previousUpdateRoot;
                 PluginSettings.AlternativeMainFolder = previousMainFolder;
                 txtStatus.Foreground = System.Windows.Media.Brushes.Red;
@@ -389,7 +399,7 @@ namespace Reinforcement
                                 !string.Equals(previousMainFolder, mainFolder, StringComparison.OrdinalIgnoreCase);
             txtStatus.Text = $"Сохранено в {DateTime.Now:HH:mm:ss}. " +
                              (pathsChanged ? "Новые пути будут проверены при следующем запуске Revit."
-                                 : $"Рабочий набор: {UserOtdelInfo.GetName(PluginSettings.UserOtdel)}.");
+                                 : $"Отдел — {UserOtdelInfo.GetName(PluginSettings.UserOtdel)}.");
         }
 
         private void ResetFills_Click(object sender, RoutedEventArgs e)

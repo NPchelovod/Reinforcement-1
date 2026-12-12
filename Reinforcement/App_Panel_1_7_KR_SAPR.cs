@@ -36,60 +36,55 @@ namespace Reinforcement
         private static void FillPullDown(RibbonPanel ribbonPanel, PulldownButtonData data)
         {
             var item = ribbonPanel.AddItem(data) as PulldownButton;
-            Image OV1 = Properties.Resources.ES_PilesFromDwg;
-            Image OV2 = Properties.Resources.ES_PilesFromDwg;
 
             App_Helper_Button.AddMenuButton(item, "Свай номера", "Reinforcement.NumPiles",
-                "Нумерует сваи и расставляет условные обозначения. Откройте вид, на котором видны сваи.", OV2, text: "Нумерация\nсвай");
+                "Нумерует сваи и расставляет условные обозначения. Откройте вид, на котором видны сваи.", Properties.Resources.SaprPileNumber, text: "Нумерация\nсвай");
 
             App_Helper_Button.AddMenuButton(item, "Сваи по DWG", "Reinforcement.SetPilesByDWG",
-                "Расставляет сваи по точкам расчётной DWG-подложки на активном виде.", OV1);
+                "Расставляет сваи по точкам расчётной DWG-подложки на активном виде.", Properties.Resources.SaprPilesFromDwg);
 
             App_Helper_Button.AddMenuButton(item, "Оси перевести в 2D", "Reinforcement.Grid3To2D",
-                "Переводит границы осей на активном виде в режим 2D.", OV1, text: "Оси в 2D");
+                "Переводит границы осей на активном виде в режим 2D.", Properties.Resources.SaprGrids2D, text: "Оси в 2D");
 
             App_Helper_Button.AddMenuButton(item, "Осей размеры", "Reinforcement.GridSizes",
-                "Проставляет размеры между осями на активном виде.", OV1, text: "Размеры между осями");
+                "Проставляет размеры между осями на активном виде.", Properties.Resources.SaprGridDimensions, text: "Размеры между осями");
             App_Helper_Button.AddMenuButton(item, "ОкруглитьЭлементы", "Reinforcement.RoundElementPositions",
-                "Округляет координаты выделенных элементов.", OV1, text: "Округлить координаты");
+                "Округляет координаты выделенных элементов.", Properties.Resources.SaprRoundPositions, text: "Округлить координаты");
             App_Helper_Button.AddMenuButton(item, "ОшибкиСтенДж", "Reinforcement.CheckWallsMarkaJ",
-                "Выделяет стены ДЖ с различающимися габаритами в группе.", OV1, text: "Проверить стены ДЖ");
+                "Выделяет стены ДЖ с различающимися габаритами в группе.", Properties.Resources.SaprCheckWalls, text: "Проверить стены ДЖ");
 
             App_Helper_Button.AddMenuButton(item, "Дублирование геометрии", "Reinforcement.SeachDublicateOnView",
-                "Ищет совпадающие элементы на активном виде. Для проверки пилонов откройте 3D-вид.", OV1, text: "Найти дубли геометрии");
+                "Ищет совпадающие элементы на активном виде. Для проверки пилонов откройте 3D-вид.", Properties.Resources.SaprDuplicateGeometry, text: "Найти дубли геометрии");
 
             App_Helper_Button.AddMenuButton(item, "Арм погон", "Reinforcement.ArmLengthEquels",
-                "Записывает длину погонной арматуры в параметр длины стержня старых семейств.", OV1, text: "Длина погонной арматуры");
+                "Записывает длину погонной арматуры в параметр длины стержня старых семейств.", Properties.Resources.SaprRebarLength, text: "Длина погонной арматуры");
 
             App_Helper_Button.AddMenuButton(item, "!Дубли семейств", "Reinforcement.DeleteDublicateFamily",
-                "Заменяет дубли семейств на активном виде. Если есть выделение, обрабатывает только выделенные элементы.", OV1, text: "Заменить дубли на виде");
+                "Заменяет дубли семейств на активном виде. Если есть выделение, обрабатывает только выделенные элементы.", Properties.Resources.SaprReplaceOnView, text: "Заменить дубли на виде");
 
             App_Helper_Button.AddMenuButton(item, "!Дубли всех семейств", "Reinforcement.ReplaceDuplicatesAllViews",
-                "Заменяет дубли семейств во всём проекте. Если выделен дубль, обрабатывает дубли выбранных семейств.", OV1, text: "Заменить дубли в проекте");
+                "Заменяет дубли семейств во всём проекте. Если выделен дубль, обрабатывает дубли выбранных семейств.", Properties.Resources.SaprReplaceInProject, text: "Заменить дубли в проекте");
             App_Helper_Button.AddMenuButton(item, "Виды дублей всех\nсемейств", "Reinforcement.ListDuplicateFamiliesByView",
-                "Показывает виды и листы, на которых размещены дубли семейств.", OV1, text: "Где размещены дубли");
+                "Показывает виды и листы, на которых размещены дубли семейств.", Properties.Resources.SaprDuplicatesOnSheets, text: "Где размещены дубли");
             App_Helper_Button.AddMenuButton(item, "Префикс размера 200xn", "Reinforcement.App_Dimensions_MultipleOf200",
-               "Размерам кратным 200 добавляет префикс 200xn\nдля армирования полезно", OV1);
+               "Размерам кратным 200 добавляет префикс 200xn\nдля армирования полезно", Properties.Resources.SaprDimension200);
             App_Helper_Button.AddMenuButton(item, "Префикс размера 100xn", "Reinforcement.App_Dimensions_MultipleOf100",
-               "Размерам кратным 100 добавляет префикс 100xn\nдля армирования полезно", OV1);
+               "Размерам кратным 100 добавляет префикс 100xn\nдля армирования полезно", Properties.Resources.SaprDimension100);
 
             App_Helper_Button.AddMenuButton(item, "Найти семейство", "Reinforcement.SeachViewsFamily",
-                "Ищет виды и листы, на которых размещено семейство.", OV1, text: "Найти семейство на видах");
+                "Ищет виды и листы, на которых размещено семейство.", Properties.Resources.SaprFindFamily, text: "Найти семейство на видах");
 
             App_Helper_Button.AddMenuButton(item, "Грунт Колонка", "Reinforcement.Aspirant.CreateGroundColumn",
-                "Создаёт колонку грунта из адаптивного семейства «ЕС_Балка».", OV1, text: "Создать колонку грунта");
+                "Создаёт колонку грунта из адаптивного семейства «ЕС_Балка».", Properties.Resources.SaprSoilColumn, text: "Создать колонку грунта");
             App_Helper_Button.AddMenuButton(item, "Грунт Слои", "Reinforcement.Aspirant.ConnectGroundColumns2",
-                "Соединяет колонки грунта адаптивными элементами семейства «ЕС_Балка».", OV1, text: "Соединить колонки грунта");
+                "Соединяет колонки грунта адаптивными элементами семейства «ЕС_Балка».", Properties.Resources.SaprConnectSoil, text: "Соединить колонки грунта");
 
             App_Helper_Button.AddMenuButton(item, "Грунт Краска", "Reinforcement.Aspirant.ColorizeGroundBeams",
-                "Настраивает цвет элементов грунта на 3D-виде.", OV1, text: "Окрасить слои грунта");
+                "Настраивает цвет элементов грунта на 3D-виде.", Properties.Resources.SaprColorSoil, text: "Окрасить слои грунта");
             App_Helper_Button.AddMenuButton(item, "Балка дотяг", "Reinforcement.Aspirant.SnapBeamEndToBeam",
-                "Подтягивает конец балки к другой балке. Перед запуском выделите одну балку.", OV1, text: "Соединить балки");
+                "Подтягивает конец балки к другой балке. Перед запуском выделите одну балку.", Properties.Resources.SaprConnectBeams, text: "Соединить балки");
 
-            
-            // Устанавливаем иконку для самой PulldownButton
-            System.Windows.Media.ImageSource imageSource = App_Helper_Button.Convert(OV1);
-            item.LargeImage = imageSource;
+            item.LargeImage = App_Helper_Button.Convert(Properties.Resources.ES_PilesFromDwg);
         }
 
         /// <summary>

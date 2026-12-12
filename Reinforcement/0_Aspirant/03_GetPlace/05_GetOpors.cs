@@ -43,6 +43,7 @@ namespace Reinforcement.Aspirant
                 XYZListExtensions.DedupeInPlace(pd.OporsMm, MinDistanceBetweenOporsMM);//чистка от дублей колонных опор
                 
 
+                pd.ColumnSupportCount = pd.OporsMm.Count;
                 if (pd.OporsMm.Count< MinCountOpors)
                 {
                     if (pd.ColumnContourDatas.Count != 0)

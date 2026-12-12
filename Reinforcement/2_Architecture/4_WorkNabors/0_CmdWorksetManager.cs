@@ -1,4 +1,5 @@
-﻿using Autodesk.Revit.Attributes;
+﻿using System;
+using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 
@@ -7,18 +8,27 @@ namespace Reinforcement.Worksets
     [Transaction(TransactionMode.Manual)]
     public class CmdWorksetManager : IExternalCommand
     {
-        private static WorksetManagerWindow _window;
-
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
-            var handler = new WorksetAssignHandler();
-            var externalEvent = ExternalEvent.Create(handler);
+            try
+            {
+                var application = commandData.Application;
+                var document = application.ActiveUIDocument?.Document;
+                if (document == null || document.IsFamilyDocument)
+                {
+                    message = "Откройте проект Revit.";
+                    return Result.Failed;
+                }
 
-            var vm = new WorksetManagerViewModel(externalEvent, handler);
-            _window = new WorksetManagerWindow { DataContext = vm };
-            _window.Show(); // modeless
-
-            return Result.Succeeded;
+                RevitModelessWindow.Show(application, session => new WorksetManagerWindow(session));
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                message = ex.Message;
+                return Result.Failed;
+            }
         }
     }
 }

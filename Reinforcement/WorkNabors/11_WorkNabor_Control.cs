@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 
@@ -8,9 +9,11 @@ namespace Reinforcement
     public enum ETypeWorkNabor
     {
         None = 0,
-        Otdel,//конкретного отдела набор
+        Otdel,
         GeneralLevels,
         GeneralWorkNabor,
+        Connections,
+        SharedDepartments,
     }
 
     public struct ElementWorkNabor
@@ -18,35 +21,33 @@ namespace Reinforcement
         public string Name;
         public EUserOtdel OtdelWorkNabor;
         public ETypeWorkNabor ETypeWorkNabor;
-
+        internal HashSet<EUserOtdel> SharedDepartments;
     }
 
-
-    /// <summary>
-    /// Контроль рабочих наборов при создании элементов в совместных моделях.
-    /// Апдейтер собирает заявки, а ExternalEvent показывает окна после транзакции.
-    /// </summary>
+    /// <summary>Проверяет создание элементов в пользовательских рабочих наборах.</summary>
     public static class WorkNabor_Control
     {
+        private enum Violation
+        {
+            None,
+            ForeignDepartment,
+            DefaultWorksetInForeignModel,
+            OnlyLevelsAndGrids,
+            OnlyLinks,
+        }
+
         private sealed class PendingCheck
         {
             public Document Document { get; }
-            public EUserOtdel FileDepartment { get; }
-            public Dictionary<ElementId, string> CreatedElements { get; } = new Dictionary<ElementId, string>();
+            public List<List<KeyValuePair<ElementId, string>>> Transactions { get; } =
+                new List<List<KeyValuePair<ElementId, string>>>();
 
-            public PendingCheck(Document document, EUserOtdel fileDepartment)
-            {
-                Document = document;
-                FileDepartment = fileDepartment;
-            }
+            public PendingCheck(Document document) => Document = document;
         }
 
-        // Апдейтер и ExternalEvent выполняются в UI-потоке Revit.
-        // Ключ — документ + имя рабочего набора: на каждый чужой набор ругаемся
-        // один раз за сеанс, смена набора на другой чужой снова показывает окно.
-        private static readonly HashSet<string> _warnedWorksets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private static readonly Dictionary<string, PendingCheck> _pending =
-            new Dictionary<string, PendingCheck>(StringComparer.OrdinalIgnoreCase);
+        // Revit вызывает DocumentChanged и ExternalEvent в UI-потоке.
+        private static readonly Dictionary<DocumentInfo, PendingCheck> Pending = new Dictionary<DocumentInfo, PendingCheck>();
+        private static readonly HashSet<string> WarnedWorksets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         private static ExternalEvent _notificationEvent;
         private static bool _askOtdelRefused;
@@ -61,109 +62,79 @@ namespace Reinforcement
         {
             var notificationEvent = _notificationEvent;
             _notificationEvent = null;
-            ResetSessionState();
+            Pending.Clear();
+            ResetWarningMemory();
             notificationEvent?.Dispose();
         }
 
+        /// <summary>Запоминает кандидатов после фиксации изменений. Окна открывает ExternalEvent.</summary>
         public static void ControlWorkNabor(Document doc, ICollection<ElementId> addedIds)
         {
-            try
+            if (_notificationEvent == null || addedIds.Count == 0 || !CanCheck(doc)) return;
+
+            var info = RevitAPIDoc.GetDocumentInfo(doc);
+            if (info == null) return;
+
+            string documentKey = GetDocumentKey(info);
+            var userDepartment = App.EUserOtdel;
+            var fileDepartment = GetFileDepartment(info.FileName ?? info.Title);
+            bool askDepartment = UserOtdelInfo.IsUndefined(userDepartment) && !_askOtdelRefused;
+            var table = doc.GetWorksetTable();
+            var worksets = new Dictionary<WorksetId, ElementWorkNabor>();
+            bool checkAll = PluginSettings.CheckAllAddedElements;
+            List<KeyValuePair<ElementId, string>> candidates = null;
+
+            foreach (ElementId id in addedIds)
             {
-                if (_notificationEvent == null || addedIds.Count == 0 || !ExistPossibleViewsAndPastControl(doc))
-                    return;
+                var element = doc.GetElement(id);
+                var workset = GetElementWorkset(table, worksets, element);
+                if (workset.Name == null) continue;
 
-                EUserOtdel userDepartment = App.EUserOtdel;
-                bool needsDepartment = UserOtdelInfo.IsUndefined(userDepartment);
-                if (needsDepartment && _askOtdelRefused) return;
-
-                var info = RevitAPIDoc.GetDocumentInfo(doc);
-                string key = GetDocumentKey(info);
-                if (string.IsNullOrEmpty(key)) return;
-
-                // В своей модели не ругаемся. Если отдел файла не определён
-                // (например, «ИОС_Солнечный.rvt»), проверяем по рабочему набору:
-                // КР в наборе «Отверстие_ОВ» — это чужой набор, предупреждение нужно.
-                EUserOtdel fileDepartment = GetFileDepartment(info.FileName);
-                if (fileDepartment != EUserOtdel.None && fileDepartment == userDepartment) return;
-
-                var table = doc.GetWorksetTable();
-                if (table == null) return;
-
-                _pending.TryGetValue(key, out var pending);
-                if (pending != null && !doc.Equals(pending.Document)) pending = null;
-
-                var worksets = new Dictionary<WorksetId, Workset>();
-
-                foreach (ElementId id in addedIds)
+                if (askDepartment ||
+                    (!IsSuppressed(documentKey, workset.Name) &&
+                     GetViolation(element, workset, userDepartment, fileDepartment) != Violation.None))
                 {
-                    var element = doc.GetElement(id);
-                    var workset = GetUserWorkset(table, worksets, element);
-                    if (workset == null) continue;
+                    if (candidates == null) candidates = new List<KeyValuePair<ElementId, string>>();
+                    candidates.Add(new KeyValuePair<ElementId, string>(id, element.UniqueId));
 
-                    // Новые элементы одной транзакции практически всегда попадают
-                    // в один рабочий набор, поэтому проверяем только первый элемент,
-                    // у которого набор вообще есть, и дальше список не читаем.
-                    if (!needsDepartment)
-                    {
-                        if (!IsForeignWorkset(workset.Name, userDepartment, fileDepartment)) break;
-                        // за этот рабочий набор уже предупреждали в этой сессии
-                        if (IsWarnedWorkset(key, workset.Name)) break;
-                    }
-
-                    if (pending == null)
-                    {
-                        pending = new PendingCheck(doc, fileDepartment);
-                        _pending[key] = pending;
-                    }
-
-                    pending.CreatedElements[id] = element.UniqueId;
-                    break;
+                    // Если отдел ещё не выбран, проверим остальных после выбора в ExternalEvent.
+                    if (!askDepartment) break;
                 }
 
-                if (pending == null || _notificationEvent.IsPending) return;
-
-                ExternalEventRequest result = _notificationEvent.Raise();
-                if (result != ExternalEventRequest.Accepted && result != ExternalEventRequest.Pending)
-                    _pending.Clear();
+                if (!checkAll) break;
             }
-            catch (Exception ex)
+
+            if (candidates == null) return;
+
+            if (!Pending.TryGetValue(info, out var pending))
             {
-                AppErrors.LogError(ex);
+                pending = new PendingCheck(doc);
+                Pending.Add(info, pending);
             }
+
+            pending.Transactions.Add(candidates);
+            if (_notificationEvent.IsPending) return;
+
+            var result = _notificationEvent.Raise();
+            if (result != ExternalEventRequest.Accepted && result != ExternalEventRequest.Pending)
+                Pending.Clear();
         }
 
-        public static bool HasPendingFor(Document doc)
-        {
-            if (!ExistPossibleViewsAndPastControl(doc)) return false;
-            string key = GetDocumentKey(RevitAPIDoc.GetDocumentInfo(doc));
-            return key != null && _pending.ContainsKey(key);
-        }
-
-        public static void ResetSessionState()
-        {
-            _warnedWorksets.Clear();
-            _pending.Clear();
-            _askOtdelRefused = false;
-        }
-
-        /// <summary>
-        /// Забыть, по каким рабочим наборам уже предупреждали. Вызывается из окна
-        /// настроек при смене своего отдела: предупреждения снова работают как в первый раз.
-        /// </summary>
+        /// <summary>Позволяет показать предупреждения заново после смены отдела.</summary>
         public static void ResetWarningMemory()
         {
-            _warnedWorksets.Clear();
+            WarnedWorksets.Clear();
             _askOtdelRefused = false;
         }
 
         private sealed class NotificationHandler : IExternalEventHandler
         {
-            public string GetName() => "Контроль рабочих наборов ENS";
+            public string GetName() => "Контроль рабочих наборов ЕС BIM";
 
             public void Execute(UIApplication app)
             {
-                var requests = new List<KeyValuePair<string, PendingCheck>>(_pending);
-                _pending.Clear();
+                var requests = new List<KeyValuePair<DocumentInfo, PendingCheck>>(Pending);
+                Pending.Clear();
                 foreach (var request in requests)
                 {
                     try { ShowPending(request.Key, request.Value); }
@@ -172,303 +143,260 @@ namespace Reinforcement
             }
         }
 
-        private static void ShowPending(string key, PendingCheck request)
+        private static void ShowPending(DocumentInfo info, PendingCheck request)
         {
             var doc = request.Document;
-            if (!ExistPossibleViewsAndPastControl(doc))
-                return;
+            if (!CanCheck(doc)) return;
 
-            EUserOtdel userDepartment = App.EUserOtdel;
-            // Своя модель — не ругаемся. Неопределённый файл проверяем по набору.
-            if (request.FileDepartment != EUserOtdel.None && userDepartment == request.FileDepartment)
-                return;
-
+            var fileDepartment = GetFileDepartment(info.FileName ?? info.Title);
+            string documentKey = GetDocumentKey(info);
             var table = doc.GetWorksetTable();
-            if (table == null) return;
+            var worksets = new Dictionary<WorksetId, ElementWorkNabor>();
+            var violations = new Dictionary<string, Violation>(StringComparer.OrdinalIgnoreCase);
 
-            var worksets = new Dictionary<WorksetId, Workset>();
-            var foreignWorksets = new List<string>();
-
-            foreach (var candidate in request.CreatedElements)
+            foreach (var transaction in request.Transactions)
             {
-                var element = doc.GetElement(candidate.Key);
-                // После отката или удаления элемента предупреждение не требуется.
-                if (element == null || element.UniqueId != candidate.Value) continue;
-
-                var workset = GetUserWorkset(table, worksets, element);
-                if (workset == null) continue;
-
-                if (UserOtdelInfo.IsUndefined(userDepartment))
+                foreach (var candidate in transaction)
                 {
-                    if (_askOtdelRefused) return;
-                    if (!InitialOtdelWindow.TryAsk(out userDepartment))
-                    {
-                        _askOtdelRefused = true;
-                        return;
-                    }
+                    var element = doc.GetElement(candidate.Key);
+                    // Откат, удаление и повторное использование ElementId не должны показывать окно.
+                    if (element == null || element.UniqueId != candidate.Value) continue;
 
-                    App.EUserOtdel = userDepartment;
-                    PluginSettings.UserOtdel = userDepartment;
-                    PluginSettings.Save();
-                    if (userDepartment == request.FileDepartment) return;
-                }
+                    var workset = GetElementWorkset(table, worksets, element);
+                    if (workset.Name == null) continue;
 
-                if (!IsForeignWorkset(workset.Name, userDepartment, request.FileDepartment)) continue;
-                if (IsWarnedWorkset(key, workset.Name)) continue;
+                    AskDepartmentIfNeeded();
+                    if (IsSuppressed(documentKey, workset.Name)) continue;
 
-                bool alreadyListed = false;
-                foreach (string name in foreignWorksets)
-                {
-                    if (!string.Equals(name, workset.Name, StringComparison.OrdinalIgnoreCase)) continue;
-                    alreadyListed = true;
+                    var violation = GetViolation(element, workset, App.EUserOtdel, fileDepartment);
+                    if (violation == Violation.None) continue;
+
+                    violations[workset.Name] = violation;
                     break;
                 }
-
-                if (!alreadyListed) foreignWorksets.Add(workset.Name);
             }
 
-            if (foreignWorksets.Count == 0) return;
+            if (violations.Count == 0) return;
 
-            foreach (string name in foreignWorksets) MarkWarnedWorkset(key, name);
-            ShowErrorWorkNabor(foreignWorksets, doc.Title);
+            ShowWarning(doc.Title, App.EUserOtdel, violations);
+            foreach (string name in violations.Keys)
+                WarnedWorksets.Add(WarningKey(documentKey, name));
         }
 
-        private static Workset GetUserWorkset(WorksetTable table, Dictionary<WorksetId, Workset> cache, Element element)
+        private static void AskDepartmentIfNeeded()
         {
-            if (element == null || element is ElementType) return null;
+            if (!UserOtdelInfo.IsUndefined(App.EUserOtdel) || _askOtdelRefused) return;
 
-            WorksetId id = element.WorksetId;
-            if (id == null || id.Equals(WorksetId.InvalidWorksetId)) return null;
+            if (InitialOtdelWindow.TryAsk(out var selected))
+            {
+                App.EUserOtdel = selected;
+                PluginSettings.UserOtdel = selected;
+                PluginSettings.Save();
+            }
+            else
+            {
+                _askOtdelRefused = true;
+            }
+        }
+
+        private static bool IsSuppressed(string documentKey, string worksetName) =>
+            !PluginSettings.AlwaysCheckWorksets && WarnedWorksets.Contains(WarningKey(documentKey, worksetName));
+
+        private static bool CanCheck(Document doc) =>
+            doc != null && doc.IsValidObject && doc.IsWorkshared && !doc.IsLinked;
+
+        private static ElementWorkNabor GetElementWorkset(
+            WorksetTable table, Dictionary<WorksetId, ElementWorkNabor> cache, Element element)
+        {
+            if (element == null || element is ElementType) return default;
+
+            var id = element.WorksetId;
+            if (id == null || id.Equals(WorksetId.InvalidWorksetId)) return default;
+
             if (!cache.TryGetValue(id, out var workset))
             {
-                workset = table.GetWorkset(id);
-                cache[id] = workset;
+                var current = table.GetWorkset(id);
+                workset = current?.Kind == WorksetKind.UserWorkset ? ClassifyWorkset(current.Name) : default;
+                cache.Add(id, workset);
             }
 
-            return workset?.Kind == WorksetKind.UserWorkset ? workset : null;
+            return workset;
         }
 
-        private static bool IsForeignWorkset(string name, EUserOtdel userDepartment, EUserOtdel fileDepartment)
+        private static Violation GetViolation(
+            Element element, ElementWorkNabor workset, EUserOtdel userDepartment, EUserOtdel fileDepartment)
         {
-            ElementWorkNabor workset = ClassifyWorkset(name);
-
-            if (workset.ETypeWorkNabor == ETypeWorkNabor.Otdel)
-                return workset.OtdelWorkNabor != userDepartment;
-
-            // «Общие уровни…» и «Рабочий набор 1» в своей модели нормальны для всех.
-            // Но в чужой модели это тоже не набор своего отдела: ОВ в КР-файле должен
-            // работать в наборах ОВ, а не в общем «Рабочий набор 1».
-            if (workset.ETypeWorkNabor == ETypeWorkNabor.GeneralLevels ||
-                workset.ETypeWorkNabor == ETypeWorkNabor.GeneralWorkNabor)
+            // Назначение специальных наборов действует независимо от отдела модели и пользователя.
+            switch (workset.ETypeWorkNabor)
             {
-                return fileDepartment != EUserOtdel.None &&
-                       fileDepartment != userDepartment;
+                case ETypeWorkNabor.Connections:
+                    return IsRvtOrDwg(element) ? Violation.None : Violation.OnlyLinks;
+                case ETypeWorkNabor.GeneralLevels:
+                    return element is Level || element is Grid || element is MultiSegmentGrid
+                        ? Violation.None : Violation.OnlyLevelsAndGrids;
             }
 
-            return false;
+            if (UserOtdelInfo.IsUndefined(userDepartment) || userDepartment == fileDepartment)
+                return Violation.None;
+
+            switch (workset.ETypeWorkNabor)
+            {
+                case ETypeWorkNabor.Otdel:
+                    return workset.OtdelWorkNabor == userDepartment ? Violation.None : Violation.ForeignDepartment;
+                case ETypeWorkNabor.SharedDepartments:
+                    return workset.SharedDepartments.Contains(userDepartment) ? Violation.None : Violation.ForeignDepartment;
+                case ETypeWorkNabor.GeneralWorkNabor:
+                    return fileDepartment == EUserOtdel.None ? Violation.None : Violation.DefaultWorksetInForeignModel;
+                default:
+                    return Violation.None;
+            }
         }
 
-        public static void ShowErrorWorkNabor(IReadOnlyList<string> worksetNames, string documentTitle = null)
+        internal static bool AllowsWorksetContent(Element element, ElementWorkNabor workset) =>
+            GetViolation(element, workset, EUserOtdel.None, EUserOtdel.None) == Violation.None;
+
+        private static bool IsRvtOrDwg(Element element)
         {
-            if (worksetNames == null || worksetNames.Count == 0) return;
+            if (element is RevitLinkInstance) return true;
+            if (!(element is ImportInstance) ||
+                !(element.Document.GetElement(element.GetTypeId()) is CADLinkType type))
+                return false;
 
-            string ownOtdel = UserOtdelInfo.GetName(App.EUserOtdel);
-            string model = string.IsNullOrEmpty(documentTitle) ? "" : $"Модель: «{documentTitle}»\n";
-
-            string list = "";
-            for (int i = 0; i < worksetNames.Count; i++)
+            if (type.IsExternalFileReference())
             {
-                if (i > 0) list += ", ";
-                list += "«" + worksetNames[i] + "»";
+                using (var reference = type.GetExternalFileReference())
+                {
+                    var path = reference?.GetPath();
+                    if (path != null)
+                        return IsDwgName(ModelPathUtils.ConvertModelPathToUserVisiblePath(path));
+                }
             }
 
-            string worksetsLine = worksetNames.Count == 1
-                ? $"Рабочий набор элемента: {list}\n"
-                : $"Рабочие наборы элементов: {list}\n";
+            return IsDwgName(type.Name) || IsDwgName(element.Category?.Name);
+        }
 
-            var dialog = new TaskDialog("Внимание: не тот рабочий набор");
-            dialog.MainInstruction = "Элемент создан в рабочем наборе другого отдела";
-            dialog.MainContent =
-                "В чужой модели используйте рабочий набор своего отдела.\n\n" +
-                model +
-                $"Ваш отдел: {ownOtdel}\n" +
-                worksetsLine + "\n" +
-                "Предупреждение показывается один раз для каждого рабочего набора за сеанс Revit.";
-            dialog.CommonButtons = TaskDialogCommonButtons.Ok;
-            dialog.DefaultButton = TaskDialogResult.Ok;
+        private static bool IsDwgName(string name) =>
+            name != null && name.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase);
 
-            // Закрыть можно только кнопкой «Ок»: Esc и крестик не должны
-            // проглатывать предупреждение случайно.
-            dialog.AllowCancellation = false;
+        private static void ShowWarning(
+            string documentTitle, EUserOtdel userDepartment, Dictionary<string, Violation> violations)
+        {
+            string details = string.Join("\n", violations.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(pair => $"«{pair.Key}» — {GetWarningText(pair.Value)}"));
+
+            var dialog = new TaskDialog("Контроль рабочих наборов")
+            {
+                MainInstruction = "Проверьте рабочие наборы созданных элементов",
+                MainContent =
+                    $"Модель «{documentTitle}»\nВаш отдел — {UserOtdelInfo.GetName(userDepartment)}\n\n{details}\n\n" +
+                    "При необходимости перенесите созданные элементы в подходящий рабочий набор.",
+                CommonButtons = TaskDialogCommonButtons.Ok,
+                DefaultButton = TaskDialogResult.Ok,
+            };
 
             dialog.Show();
         }
 
-        public static void ShowErrorWorkNabor(string worksetName, string documentTitle = null)
-            => ShowErrorWorkNabor(new[] { worksetName }, documentTitle);
-
-        // ============================== чтение данных ==============================
-
-        /// <summary>
-        /// Можно ли вообще проверять этот документ: он валиден и в нём включена
-        /// совместная работа (иначе рабочих наборов нет и проверять нечего).
-        /// </summary>
-        public static bool ExistPossibleViewsAndPastControl(Document doc)
+        private static string GetWarningText(Violation reason)
         {
-            try
+            switch (reason)
             {
-                if (doc == null || !doc.IsValidObject) return false;
-                if (!doc.IsWorkshared) return false;
-                return true;
-            }
-            catch
-            {
-                return false;
+                case Violation.OnlyLinks:
+                    return "сюда можно добавлять только связи RVT и файлы DWG.";
+                case Violation.OnlyLevelsAndGrids:
+                    return "сюда можно добавлять только уровни и оси.";
+                case Violation.DefaultWorksetInForeignModel:
+                    return "в модели другого отдела используйте рабочий набор своего отдела.";
+                default:
+                    return "рабочий набор другого отдела.";
             }
         }
 
-        /// <summary>
-        /// Неизвестная конфигурация пользователя: отдел не выбран или «инженер, но какой — непонятно».
-        /// </summary>
-        public static bool UndefinedUser()
-        {
-            return UserOtdelInfo.IsUndefined(App.EUserOtdel);
-        }
-
-        /// <summary>
-        /// Возвращает специализацию самого файла: КР, АР и т.д. — по префиксу имени файла.
-        /// </summary>
         public static EUserOtdel GetOtdelFileName(Document doc)
         {
-            return GetFileDepartment(RevitAPIDoc.GetDocumentInfo(doc)?.FileName);
+            var info = RevitAPIDoc.GetDocumentInfo(doc);
+            return GetFileDepartment(info?.FileName ?? info?.Title);
         }
 
-        private static EUserOtdel GetFileDepartment(string fileName)
+        internal static EUserOtdel GetFileDepartment(string fileName)
         {
-            if (string.IsNullOrEmpty(fileName)) return EUserOtdel.None;
+            string firstWord = GetNameTokens(fileName).FirstOrDefault();
+            return UserOtdelInfo.GetDepartmentByMark(firstWord);
+        }
 
-            foreach (var fpd in App.DictOtdelAndPrefixNameFile)
+        public static ElementWorkNabor GetOtdelWorkNabor(Document doc) =>
+            ClassifyWorkset(GetActiveWorksetNameSafe(doc));
+
+        internal static ElementWorkNabor ClassifyWorkset(string name)
+        {
+            var result = new ElementWorkNabor { Name = name };
+            if (string.IsNullOrEmpty(name)) return result;
+
+            if (Contains(name, "связь") || Contains(name, "связи") || Contains(name, "связей"))
+                result.ETypeWorkNabor = ETypeWorkNabor.Connections;
+            else if (Contains(name, "уровни") && Contains(name, "сетки"))
+                result.ETypeWorkNabor = ETypeWorkNabor.GeneralLevels;
+            else if (Contains(name, "рабочий набор"))
+                result.ETypeWorkNabor = ETypeWorkNabor.GeneralWorkNabor;
+            else
             {
-                foreach (var prefix in fpd.Value)
+                foreach (var token in GetNameTokens(name))
                 {
-                    if (fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    var department = UserOtdelInfo.GetDepartmentByMark(token);
+                    if (department == EUserOtdel.None || department == result.OtdelWorkNabor) continue;
+
+                    if (result.OtdelWorkNabor == EUserOtdel.None)
                     {
-                        return fpd.Key;
+                        result.OtdelWorkNabor = department;
+                        result.ETypeWorkNabor = ETypeWorkNabor.Otdel;
+                    }
+                    else
+                    {
+                        if (result.SharedDepartments == null)
+                            result.SharedDepartments = new HashSet<EUserOtdel> { result.OtdelWorkNabor };
+
+                        result.SharedDepartments.Add(department);
+                        result.ETypeWorkNabor = ETypeWorkNabor.SharedDepartments;
                     }
                 }
+
+                if (result.ETypeWorkNabor == ETypeWorkNabor.SharedDepartments)
+                    result.OtdelWorkNabor = EUserOtdel.None;
             }
 
-            return EUserOtdel.None;
+            return result;
         }
 
-        /// <summary>
-        /// Разбирает имя активного рабочего набора: чей он и общий он или отдела.
-        /// </summary>
-        public static ElementWorkNabor GetOtdelWorkNabor(Document doc)
-            => ClassifyWorkset(GetActiveWorksetNameSafe(doc));
+        private static bool Contains(string value, string text) =>
+            value.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0;
 
-        private static ElementWorkNabor ClassifyWorkset(string name)
+        private static IEnumerable<string> GetNameTokens(string name)
         {
-            var answer = new ElementWorkNabor()
-            {
-                Name = name,
-                OtdelWorkNabor = EUserOtdel.None,
-                ETypeWorkNabor = ETypeWorkNabor.None,
-            };
+            if (string.IsNullOrEmpty(name)) yield break;
 
-            if (string.IsNullOrEmpty(answer.Name)) return answer;
-
-            // общий набор: в своей модели на него не ругаемся,
-            // в чужой — считаем чужим (см. IsForeignWorkset)
-            foreach (var general in App.GeneralWorkNaborsPrefix)
+            int start = 0;
+            while (start < name.Length)
             {
-                if (answer.Name.IndexOf(general.Value, StringComparison.OrdinalIgnoreCase) >= 0)
+                if (!char.IsLetterOrDigit(name[start]))
                 {
-                    answer.ETypeWorkNabor = general.Key;
-                    return answer;
-                }
-            }
-
-            // набор конкретного отдела
-            foreach (var fpd in App.DictOtdelAndPrefixWorkNabor)
-            {
-                foreach (var prefix in fpd.Value)
-                {
-                    if (HasOtdelMark(answer.Name, prefix))
-                    {
-                        answer.ETypeWorkNabor = ETypeWorkNabor.Otdel;
-                        answer.OtdelWorkNabor = fpd.Key;
-                        return answer;
-                    }
-                }
-            }
-
-            return answer;
-        }
-
-        /// <summary>
-        /// Есть ли в имени рабочего набора метка отдела отдельным словом.
-        /// Метка может стоять в начале, в конце или в середине: «КР_Армирование»,
-        /// «Отверстие_ОВ», «ЭОМ-1». Начало произвольного слова меткой не считается:
-        /// «Армирование» — это не АР, а «Кровля» — не КР.
-        /// </summary>
-        private static bool HasOtdelMark(string name, string prefix)
-        {
-            if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(prefix)) return false;
-
-            int index = 0;
-            while (index < name.Length)
-            {
-                if (!char.IsLetterOrDigit(name[index]))
-                {
-                    index++;
+                    start++;
                     continue;
                 }
 
-                int start = index;
-                while (index < name.Length && char.IsLetterOrDigit(name[index])) index++;
-
-                int length = index - start;
-                string token = name.Substring(start, length);
-
-                if (string.Equals(token, prefix, StringComparison.OrdinalIgnoreCase)) return true;
-
-                // «КР2», «ОВ1»: метка с цифровым хвостом
-                if (token.Length > prefix.Length &&
-                    token.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-                    char.IsDigit(token[prefix.Length]))
-                    return true;
+                int end = start + 1;
+                while (end < name.Length && char.IsLetterOrDigit(name[end])) end++;
+                yield return name.Substring(start, end - start);
+                start = end;
             }
-
-            return false;
         }
 
-        /// <summary>
-        /// Безопасно возвращает имя активного рабочего набора.
-        /// Возвращает null, если документ невалиден, доступ запрещён
-        /// или произошла любая другая ошибка.
-        /// </summary>
         public static string GetActiveWorksetNameSafe(Document doc)
         {
-            // 1. Проверка входного документа
-            if (doc == null || !doc.IsValidObject)
-                return null;
-
             try
             {
-                // 2. Получаем таблицу рабочих наборов
-                WorksetTable table = doc.GetWorksetTable();
-                if (table == null)
-                    return null; // крайне маловероятно, но защищаемся
-
-                // 3. Получаем Id активного набора
-                WorksetId activeId = table.GetActiveWorksetId();
-
-                // 4. Ищем сам набор по Id
-                Workset activeWorkset = table.GetWorkset(activeId);
-
-                // 5. Возвращаем имя или null, если набор не найден
-                return activeWorkset?.Name;
+                if (!CanCheck(doc)) return null;
+                var table = doc.GetWorksetTable();
+                return table.GetWorkset(table.GetActiveWorksetId())?.Name;
             }
             catch
             {
@@ -476,25 +404,13 @@ namespace Reinforcement
             }
         }
 
-        /// <summary>
-        /// Ключ документа для «ругаемся один раз». CreationGUID живёт вместе с файлом,
-        /// поэтому переоткрытие файла в той же сессии повторно не ругается.
-        /// Для несохранённого документа остаётся ключ из <see cref="RevitAPIDoc"/> (по объекту).
-        /// </summary>
         private static string GetDocumentKey(DocumentInfo info)
         {
-            if (info == null) return null;
+            if (!string.IsNullOrEmpty(info.FullPath)) return "p:" + info.FullPath;
             return string.IsNullOrEmpty(info.CreationGuid) ? info.Key : "g:" + info.CreationGuid;
         }
 
-        /// <summary>Ключ «документ + рабочий набор» для памяти предупреждений.</summary>
-        private static string GetWorksetWarningKey(string documentKey, string worksetName)
-            => (documentKey ?? "") + "\u0001" + (worksetName ?? "");
-
-        private static bool IsWarnedWorkset(string documentKey, string worksetName)
-            => _warnedWorksets.Contains(GetWorksetWarningKey(documentKey, worksetName));
-
-        private static void MarkWarnedWorkset(string documentKey, string worksetName)
-            => _warnedWorksets.Add(GetWorksetWarningKey(documentKey, worksetName));
+        private static string WarningKey(string documentKey, string worksetName) =>
+            documentKey + "\u0001" + worksetName;
     }
 }

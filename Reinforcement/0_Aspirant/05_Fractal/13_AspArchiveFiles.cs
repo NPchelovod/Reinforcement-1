@@ -1,0 +1,81 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using Newtonsoft.Json;
+
+namespace Reinforcement.Aspirant
+{
+    internal static class AspArchiveFiles
+    {
+        internal static void Save(string path, AspArchive archive, bool excel)
+        {
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    if (excel) AspArchiveExcel.Write(file, archive);
+                    else WriteJson(file, archive, Formatting.Indented);
+                }
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+            }
+            finally
+            {
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
+        }
+
+        internal static AspArchive Load(string path, bool excel)
+        {
+            using (var file = File.OpenRead(path))
+            {
+                var archive = excel ? AspArchiveExcel.Read(file) : ReadJson(file);
+                archive.Validate();
+                return archive;
+            }
+        }
+
+        internal static IList<string> Pack(AspArchive archive)
+        {
+            using (var buffer = new MemoryStream())
+            {
+                using (var compressed = new GZipStream(buffer, CompressionLevel.Fastest, true))
+                    WriteJson(compressed, archive, Formatting.None);
+                string encoded = Convert.ToBase64String(buffer.ToArray());
+                const int chunkSize = 48000;
+                var chunks = new List<string>((encoded.Length + chunkSize - 1) / chunkSize);
+                for (int i = 0; i < encoded.Length; i += chunkSize)
+                    chunks.Add(encoded.Substring(i, Math.Min(chunkSize, encoded.Length - i)));
+                return chunks;
+            }
+        }
+
+        internal static AspArchive Unpack(IList<string> chunks)
+        {
+            using (var buffer = new MemoryStream(Convert.FromBase64String(string.Concat(chunks))))
+            using (var compressed = new GZipStream(buffer, CompressionMode.Decompress))
+                return ReadJson(compressed);
+        }
+
+        private static void WriteJson(Stream output, AspArchive archive, Formatting formatting)
+        {
+            using (var text = new StreamWriter(output, new UTF8Encoding(false), 32768, true))
+            using (var writer = new JsonTextWriter(text) { Formatting = formatting })
+                AspArchive.CreateSerializer().Serialize(writer, archive);
+        }
+
+        private static AspArchive ReadJson(Stream input)
+        {
+            using (var text = new StreamReader(input, Encoding.UTF8, true, 32768, true))
+            using (var reader = new JsonTextReader(text) { MaxDepth = 32, DateParseHandling = DateParseHandling.None })
+            {
+                var archive = AspArchive.CreateSerializer().Deserialize<AspArchive>(reader);
+                AspArchive.Require(archive != null && !reader.Read(), "Файл не содержит целого архива схемы.");
+                return archive;
+            }
+        }
+    }
+}

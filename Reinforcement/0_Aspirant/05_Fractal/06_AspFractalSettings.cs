@@ -5,6 +5,8 @@ using System.Text;
 
 namespace Reinforcement.Aspirant
 {
+    public enum FractalGeometry { Flat, Dome }
+
     /// <summary>
     /// Параметры фрактальной схемы. Файл: %APPDATA%\Reinforcement\AspFractalSettings.txt
     /// </summary>
@@ -13,7 +15,10 @@ namespace Reinforcement.Aspirant
         /// <summary>Глубина дробления от 0 до 5. На каждом уровне треугольник делится на четыре.</summary>
         public int Depth = 2;
 
-        /// <summary>Стрела подъёма купола, мм; 0 — автоматически (~10 % размера).</summary>
+        public FractalGeometry Geometry = FractalGeometry.Flat;
+        public double StructuralDepthMm = 1000;
+
+        /// <summary>Стрела подъёма в режиме Dome. При 0 выбирается автоматически.</summary>
         public double RiseMm = 0;
 
         public double E_MPa = 206000;
@@ -22,7 +27,10 @@ namespace Reinforcement.Aspirant
         public double DiameterMm = 114;
         public double WallMm = 4;
 
+        public bool IncludeSelfWeight = true;
+        public double PermanentLoadKPa = 1.0;
         public double AreaLoadKPa = 1.5;
+        public int VariableLoadSector;
         public double NodeLoadN = 0;
 
         // 0 отключает автоматические сценарии. Выбранный в Revit стержень проверяется отдельно.
@@ -32,6 +40,65 @@ namespace Reinforcement.Aspirant
         public int Frames = 10;
         public bool AutoScale = true;
         public double MaxScale = 500;
+
+        private readonly double[] _levelFactors = { 1, 1, 1, 1, 1, 1 };
+        private readonly double[] _roleFactors = { 1, 1, 1, 1, 1 };
+
+        internal double GetLevelFactor(int level) => _levelFactors[level];
+        internal double GetRoleFactor(FBarRole role) => _roleFactors[(int)role];
+        internal void SetLevelFactor(int level, double factor) => _levelFactors[level] = ValidateFactor(factor);
+        internal void SetRoleFactor(FBarRole role, double factor) => _roleFactors[(int)role] = ValidateFactor(factor);
+        internal double GetStiffnessFactor(int level, FBarRole role) => GetLevelFactor(level) * GetRoleFactor(role);
+
+        internal static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+        private static double ValidateFactor(double factor)
+        {
+            if (!IsFinite(factor) || factor <= 0)
+                throw new InvalidOperationException("Коэффициенты жёсткости должны быть положительными конечными числами.");
+            return factor;
+        }
+
+        internal void ValidateStiffness()
+        {
+            if (!IsFinite(E_MPa) || E_MPa <= 1 || !IsFinite(PoissonRatio) || PoissonRatio <= -1 || PoissonRatio >= 0.5)
+                throw new InvalidOperationException("Для материала нужно задать E > 1 МПа и −1 < ν < 0,5.");
+            double shear = E_MPa / (2 * (1 + PoissonRatio));
+            foreach (var role in (FBarRole[])Enum.GetValues(typeof(FBarRole)))
+            {
+                for (int level = 0; level <= Depth; level++)
+                {
+                    double factor = ValidateFactor(GetStiffnessFactor(level, role));
+                    ValidateFactor(E_MPa * factor);
+                    ValidateFactor(shear * factor);
+                }
+            }
+        }
+
+        internal void SetBarStiffness(FBar bar)
+        {
+            bar.StiffnessFactor = GetStiffnessFactor(bar.Level, bar.Role) * bar.MemberFactor;
+            bar.E = E_MPa * bar.StiffnessFactor;
+            bar.G = E_MPa / (2 * (1 + PoissonRatio)) * bar.StiffnessFactor;
+        }
+
+        internal void ApplyStiffness(FModel model)
+        {
+            ValidateStiffness();
+            foreach (var bar in model.Bars)
+                SetBarStiffness(bar);
+        }
+
+        internal bool SameMeshAndLoads(AspFractalSettings other) => SameGeometry(other) && SameSection(other) && SameLoads(other);
+
+        internal bool SameGeometry(AspFractalSettings other) => Geometry == other.Geometry && Depth == other.Depth &&
+            (Geometry == FractalGeometry.Flat ? StructuralDepthMm == other.StructuralDepthMm : RiseMm == other.RiseMm);
+
+        internal bool SameSection(AspFractalSettings other) =>
+            DiameterMm == other.DiameterMm && WallMm == other.WallMm && DensityKgM3 == other.DensityKgM3;
+
+        internal bool SameLoads(AspFractalSettings other) => IncludeSelfWeight == other.IncludeSelfWeight &&
+            PermanentLoadKPa == other.PermanentLoadKPa && AreaLoadKPa == other.AreaLoadKPa &&
+            VariableLoadSector == other.VariableLoadSector && NodeLoadN == other.NodeLoadN;
 
         public static string SettingsPath
         {
@@ -44,28 +111,41 @@ namespace Reinforcement.Aspirant
             }
         }
 
-        public static AspFractalSettings Load()
+        public static AspFractalSettings Load() => LoadFrom(SettingsPath);
+
+        internal static AspFractalSettings LoadFrom(string path)
         {
             var settings = new AspFractalSettings();
             try
             {
-                if (!File.Exists(SettingsPath))
+                if (!File.Exists(path))
                 {
-                    settings.Save();
+                    settings.SaveTo(path);
                     return settings;
                 }
-                foreach (var line in File.ReadAllLines(SettingsPath, Encoding.UTF8))
+                return FromText(File.ReadAllText(path, Encoding.UTF8));
+            }
+            catch
+            {
+            }
+            return settings;
+        }
+
+        internal static AspFractalSettings FromText(string text)
+        {
+            // В старом файле AreaLoadKPa была единственной нагрузкой по площади.
+            var settings = new AspFractalSettings { PermanentLoadKPa = 0 };
+            using (var reader = new StringReader(text))
+            {
+                string line;
+                while ((line = reader.ReadLine()) != null)
                 {
                     var trimmed = line.Trim();
                     if (trimmed.Length == 0 || trimmed.StartsWith("#")) continue;
                     int eq = trimmed.IndexOf('=');
                     if (eq <= 0) continue;
-                    settings.Apply(trimmed.Substring(0, eq).Trim(),
-                                   trimmed.Substring(eq + 1).Trim());
+                    settings.Apply(trimmed.Substring(0, eq).Trim(), trimmed.Substring(eq + 1).Trim());
                 }
-            }
-            catch
-            {
             }
             return settings;
         }
@@ -75,16 +155,41 @@ namespace Reinforcement.Aspirant
             double d;
             int i;
             bool b;
+            const string levelPrefix = "LevelStiffness";
+            const string rolePrefix = "RoleStiffness";
+            if (key.StartsWith(levelPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                if (int.TryParse(key.Substring(levelPrefix.Length), out i) && i >= 0 && i < _levelFactors.Length &&
+                    TryReadDouble(value, out d) && d > 0) SetLevelFactor(i, d);
+                return;
+            }
+            if (key.StartsWith(rolePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                FBarRole role;
+                if (Enum.TryParse(key.Substring(rolePrefix.Length), true, out role) && Enum.IsDefined(typeof(FBarRole), role) &&
+                    TryReadDouble(value, out d) && d > 0) SetRoleFactor(role, d);
+                return;
+            }
             switch (key.ToLowerInvariant())
             {
                 case "depth":
                     if (int.TryParse(value, out i) && i >= 0 && i <= 5) Depth = i;
+                    break;
+                case "geometry":
+                    if (string.Equals(value, "Flat", StringComparison.OrdinalIgnoreCase)) Geometry = FractalGeometry.Flat;
+                    if (string.Equals(value, "Dome", StringComparison.OrdinalIgnoreCase)) Geometry = FractalGeometry.Dome;
+                    break;
+                case "structuraldepthmm":
+                    if (TryReadDouble(value, out d) && d > 0) StructuralDepthMm = d;
                     break;
                 case "risemm":
                     if (TryReadDouble(value, out d) && d >= 0) RiseMm = d;
                     break;
                 case "e_mpa":
                     if (TryReadDouble(value, out d) && d > 1) E_MPa = d;
+                    break;
+                case "poissonratio":
+                    if (TryReadDouble(value, out d) && d > -1 && d < 0.5) PoissonRatio = d;
                     break;
                 case "densitykgm3":
                     if (TryReadDouble(value, out d) && d > 0) DensityKgM3 = d;
@@ -94,6 +199,15 @@ namespace Reinforcement.Aspirant
                     break;
                 case "wallmm":
                     if (TryReadDouble(value, out d) && d > 0.5) WallMm = d;
+                    break;
+                case "includeselfweight":
+                    if (bool.TryParse(value, out b)) IncludeSelfWeight = b;
+                    break;
+                case "permanentloadkpa":
+                    if (TryReadDouble(value, out d) && d >= 0) PermanentLoadKPa = d;
+                    break;
+                case "variableloadsector":
+                    if (int.TryParse(value, out i) && i >= 0 && i <= 6) VariableLoadSector = i;
                     break;
                 case "arealoadkpa":
                     if (TryReadDouble(value, out d) && d >= 0) AreaLoadKPa = d;
@@ -125,31 +239,55 @@ namespace Reinforcement.Aspirant
                 && !double.IsNaN(number) && !double.IsInfinity(number);
         }
 
-        public void Save()
+        public void Save() => SaveTo(SettingsPath);
+
+        internal string ToText()
         {
+            var sb = new StringBuilder();
+            sb.AppendLine("# Фрактальная схема: параметры расчёта");
+            sb.AppendLine("Depth=" + Depth);
+            sb.AppendLine("# Flat: два параллельных пояса. Dome: однослойный купол.");
+            sb.AppendLine("Geometry=" + Geometry);
+            sb.AppendLine("StructuralDepthMm=" + StructuralDepthMm.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("# RiseMm используется только при Geometry=Dome.");
+            sb.AppendLine("RiseMm=" + RiseMm.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("E_MPa=" + E_MPa.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("DensityKgM3=" + DensityKgM3.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("DiameterMm=" + DiameterMm.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("WallMm=" + WallMm.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("IncludeSelfWeight=" + (IncludeSelfWeight ? "true" : "false"));
+            sb.AppendLine("PermanentLoadKPa=" + PermanentLoadKPa.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("# AreaLoadKPa — временная нагрузка. Сектор 0 — вся площадь.");
+            sb.AppendLine("AreaLoadKPa=" + AreaLoadKPa.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("VariableLoadSector=" + VariableLoadSector);
+            sb.AppendLine("NodeLoadN=" + NodeLoadN.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("FailureScenarioCount=" + FailureScenarioCount);
+            sb.AppendLine("IntervalSeconds=" + IntervalSeconds.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("Frames=" + Frames);
+            sb.AppendLine("AutoScale=" + (AutoScale ? "true" : "false"));
+            sb.AppendLine("MaxScale=" + MaxScale.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("PoissonRatio=" + PoissonRatio.ToString("G17", CultureInfo.InvariantCulture));
+            for (int level = 0; level < _levelFactors.Length; level++)
+                sb.AppendLine("LevelStiffness" + level + "=" + GetLevelFactor(level).ToString("G17", CultureInfo.InvariantCulture));
+            foreach (var role in (FBarRole[])Enum.GetValues(typeof(FBarRole)))
+                sb.AppendLine("RoleStiffness" + role + "=" + GetRoleFactor(role).ToString("G17", CultureInfo.InvariantCulture));
+
+            return sb.ToString();
+        }
+
+        internal void SaveTo(string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                string dir = Path.GetDirectoryName(SettingsPath);
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                var sb = new StringBuilder();
-                sb.AppendLine("# Фрактальная схема: параметры расчёта");
-                sb.AppendLine("Depth=" + Depth);
-                sb.AppendLine("RiseMm=" + RiseMm.ToString(CultureInfo.InvariantCulture));
-                sb.AppendLine("E_MPa=" + E_MPa.ToString(CultureInfo.InvariantCulture));
-                sb.AppendLine("DensityKgM3=" + DensityKgM3.ToString(CultureInfo.InvariantCulture));
-                sb.AppendLine("DiameterMm=" + DiameterMm.ToString(CultureInfo.InvariantCulture));
-                sb.AppendLine("WallMm=" + WallMm.ToString(CultureInfo.InvariantCulture));
-                sb.AppendLine("AreaLoadKPa=" + AreaLoadKPa.ToString(CultureInfo.InvariantCulture));
-                sb.AppendLine("NodeLoadN=" + NodeLoadN.ToString(CultureInfo.InvariantCulture));
-                sb.AppendLine("FailureScenarioCount=" + FailureScenarioCount);
-                sb.AppendLine("IntervalSeconds=" + IntervalSeconds.ToString(CultureInfo.InvariantCulture));
-                sb.AppendLine("Frames=" + Frames);
-                sb.AppendLine("AutoScale=" + (AutoScale ? "true" : "false"));
-                sb.AppendLine("MaxScale=" + MaxScale.ToString(CultureInfo.InvariantCulture));
-                File.WriteAllText(SettingsPath, sb.ToString(), Encoding.UTF8);
+                File.WriteAllText(temporary, ToText(), Encoding.UTF8);
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
             }
-            catch
+            finally
             {
+                if (File.Exists(temporary)) File.Delete(temporary);
             }
         }
 

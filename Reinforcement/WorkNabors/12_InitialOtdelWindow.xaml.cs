@@ -6,7 +6,7 @@ using System.Windows.Interop;
 namespace Reinforcement
 {
     /// <summary>
-    /// Окно «Начальная конфигурация»: спрашивает у человека его рабочий набор (отдел),
+    /// Окно «Начальная конфигурация»: предлагает выбрать свой отдел,
     /// когда отдел не удалось определить — в файле <see cref="EUserOtdel.None"/>,
     /// или стоит <see cref="EUserOtdel.Engineer"/> («инженер, но неизвестно какой»).
     ///
@@ -116,7 +116,7 @@ namespace Reinforcement
             var current = App.EUserOtdel;
             txtHint.Text = current == EUserOtdel.Engineer
                 ? "По логину видно, что вы инженер, но не ясно, какой именно. Выберите отдел из списка."
-                : "Выберите отдел из списка — без него плагин не может проверить рабочий набор.";
+                : "Выберите отдел из списка, чтобы проверять принадлежность рабочих наборов.";
         }
 
         private void Save_Click(object sender, RoutedEventArgs e)

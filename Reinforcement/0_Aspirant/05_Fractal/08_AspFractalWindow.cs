@@ -1,162 +1,558 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
-using System.Windows.Threading;
+using System.Windows.Data;
+using Document = Autodesk.Revit.DB.Document;
+using ElementId = Autodesk.Revit.DB.ElementId;
+using UIApplication = Autodesk.Revit.UI.UIApplication;
+using UIDocument = Autodesk.Revit.UI.UIDocument;
 
 namespace Reinforcement.Aspirant
 {
-    /// <summary>Немодальное окно хода фрактального расчёта.</summary>
-    public sealed class AspFractalWindow : Window
+    public sealed partial class AspFractalWindow : Window
     {
-        private readonly TextBlock _status;
-        private readonly TextBlock _detail;
-        private readonly ProgressBar _bar;
-        private readonly Action _onStop;
-        private bool _allowClose;
-        private bool _finished;
-
-        public bool StopRequested { get; private set; }
-
-        public AspFractalWindow(Action onStop)
+        private static readonly FBarRole[] Roles =
         {
-            _onStop = onStop;
-            Title = "Фрактальная схема — расчёт";
-            Width = 580;
-            Height = 420;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            ResizeMode = ResizeMode.CanResize;
-            Background = Brushes.White;
+            FBarRole.LowerChord, FBarRole.UpperChord, FBarRole.Vertical, FBarRole.Diagonal, FBarRole.Surface
+        };
 
-            var panel = new DockPanel { Margin = new Thickness(16) };
-            var title = new TextBlock
-            {
-                Text = "Фрактальная пространственная схема",
-                FontSize = 15,
-                FontWeight = FontWeights.SemiBold
-            };
-            _status = new TextBlock
-            {
-                Margin = new Thickness(0, 12, 0, 4),
-                FontSize = 13,
-                TextWrapping = TextWrapping.Wrap,
-                Text = "Подготовка…"
-            };
-            _detail = new TextBlock
-            {
-                FontSize = 11,
-                Foreground = Brushes.DimGray,
-                TextWrapping = TextWrapping.Wrap
-            };
-            _bar = new ProgressBar
-            {
-                Height = 14,
-                Margin = new Thickness(0, 12, 0, 12),
-                Minimum = 0,
-                Maximum = 1,
-                Value = 0
-            };
-            var stop = new Button
-            {
-                Content = "Остановить",
-                Width = 120,
-                HorizontalAlignment = HorizontalAlignment.Right
-            };
-            stop.Click += delegate { RequestStop(); };
+        private readonly RevitModelessWindow _revit;
+        private readonly List<Action<AspFractalSettings>> _readFields = new List<Action<AspFractalSettings>>();
+        private AspFractalSession.DocumentScheme _scheme;
+        private ListCollectionView _barView;
+        private int _barCount;
+        private bool _requestPending;
+        private bool _fileBusy;
+        private bool _changingRuns;
+        private bool _calculationActive;
+        private bool _closed;
 
-            DockPanel.SetDock(title, Dock.Top);
-            DockPanel.SetDock(_status, Dock.Top);
-            DockPanel.SetDock(_bar, Dock.Bottom);
-            DockPanel.SetDock(stop, Dock.Bottom);
-            panel.Children.Add(title);
-            panel.Children.Add(_status);
-
-
-            panel.Children.Add(stop);
-            panel.Children.Add(_bar);
-            panel.Children.Add(new ScrollViewer
+        private AspFractalWindow(RevitModelessWindow revit)
+        {
+            _revit = revit;
+            InitializeComponent();
+            var scheme = AspFractalSession.GetScheme(revit.Document);
+            if (scheme == null) InitSettings(AspFractalSettings.Load());
+            Groups.ItemsSource = new[] { "Без группировки", "Роль", "Уровень", "Роль → уровень",
+                "Сечение", "Коэффициент", "Статус" };
+            Groups.SelectedIndex = 3;
+            GeometryMode.ItemsSource = new[] { "Исходная схема", "Деформированная схема" };
+            GeometryMode.SelectedIndex = 0;
+            LoadScheme(scheme);
+            AspFractalSession.SchemeChanged += OnSchemeChanged;
+            Closing += (sender, args) =>
             {
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = _detail
+                if (!_calculationActive || !_revit.Document.IsValidObject) return;
+                args.Cancel = true;
+                AspFractalRunner.Stop(_revit.Document);
+                StatusText.Text = "Останавливаю расчёт. После остановки окно можно закрыть.";
+            };
+            Closed += (sender, args) =>
+            {
+                _closed = true;
+                AspFractalSession.SchemeChanged -= OnSchemeChanged;
+                AspFractalRunner.Stop(_revit.Document);
+            };
+        }
+
+        internal static AspFractalWindow Open(UIApplication app)
+        {
+            var scheme = AspFractalSession.Restore(app.ActiveUIDocument?.Document);
+            var window = RevitModelessWindow.Show(app, revit => new AspFractalWindow(revit));
+            if (window._scheme != scheme) window.LoadScheme(scheme);
+            return window;
+        }
+
+        private void InitSettings(AspFractalSettings settings)
+        {
+            _readFields.Clear();
+            foreach (var section in new[] { GeometryFields, LoadFields, MaterialFields, CalculationFields })
+                section.Children.Clear();
+            var geometry = new ComboBox { ItemsSource = new[] { "Плоская решётка", "Купол" }, SelectedIndex = (int)settings.Geometry };
+            AddField(GeometryFields, "Форма", geometry);
+            _readFields.Add(value => value.Geometry = (FractalGeometry)geometry.SelectedIndex);
+
+            AddInteger(GeometryFields, "Глубина дробления (0–5)", settings.Depth, 0, 5, (s, v) => s.Depth = v);
+            AddNumber(GeometryFields, "Строительная высота, мм", settings.StructuralDepthMm, 0, (s, v) => s.StructuralDepthMm = v);
+            AddNumber(GeometryFields, "Стрела купола, мм (0 — авто)", settings.RiseMm, 0, (s, v) => s.RiseMm = v, true);
+            AddNumber(GeometryFields, "Наружный диаметр, мм", settings.DiameterMm, 1, (s, v) => s.DiameterMm = v);
+            AddNumber(GeometryFields, "Толщина стенки, мм", settings.WallMm, 0.5, (s, v) => s.WallMm = v);
+            AddNumber(GeometryFields, "Плотность, кг/м³", settings.DensityKgM3, 0, (s, v) => s.DensityKgM3 = v);
+            AddCheck(LoadFields, "Учитывать собственный вес", settings.IncludeSelfWeight, (s, v) => s.IncludeSelfWeight = v);
+            AddNumber(LoadFields, "Постоянная, кПа", settings.PermanentLoadKPa, 0, (s, v) => s.PermanentLoadKPa = v, true);
+            AddNumber(LoadFields, "Временная, кПа", settings.AreaLoadKPa, 0, (s, v) => s.AreaLoadKPa = v, true);
+            AddInteger(LoadFields, "Сектор временной (0 — вся плита)", settings.VariableLoadSector, 0, 6, (s, v) => s.VariableLoadSector = v);
+            AddNumber(LoadFields, "Узловая добавка, Н", settings.NodeLoadN, 0, (s, v) => s.NodeLoadN = v, true);
+
+            AddNumber(MaterialFields, "Базовый E, МПа", settings.E_MPa, 1, (s, v) => s.E_MPa = v);
+            AddNumber(MaterialFields, "Коэффициент Пуассона ν", settings.PoissonRatio, -1,
+                (s, v) => s.PoissonRatio = v, maximum: 0.5);
+            var levels = Enumerable.Range(0, 6).Select(level => new FactorEntry("Уровень L" + level, settings.GetLevelFactor(level))).ToArray();
+            var roles = Roles.Select(role => new FactorEntry(AspBarRow.RoleName(role), settings.GetRoleFactor(role))).ToArray();
+            LevelFactors.ItemsSource = levels;
+            RoleFactors.ItemsSource = roles;
+            _readFields.Add(value =>
+            {
+                for (int i = 0; i < levels.Length; i++)
+                    value.SetLevelFactor(i, ReadNumber(levels[i].Name, levels[i].Text, 0, false, double.PositiveInfinity));
+                for (int i = 0; i < roles.Length; i++)
+                    value.SetRoleFactor(Roles[i], ReadNumber(roles[i].Name, roles[i].Text, 0, false, double.PositiveInfinity));
             });
-            Content = panel;
+            AddInteger(CalculationFields, "Автосценарии отказа (0–12)", settings.FailureScenarioCount, 0, 12, (s, v) => s.FailureScenarioCount = v);
+            AddInteger(CalculationFields, "Кадры (1–200)", settings.Frames, 1, 200, (s, v) => s.Frames = v);
+            AddNumber(CalculationFields, "Интервал кадров, с", settings.IntervalSeconds, 0.2, (s, v) => s.IntervalSeconds = v,
+                true, int.MaxValue / 1000.0);
+            AddCheck(CalculationFields, "Автомасштаб деформаций", settings.AutoScale, (s, v) => s.AutoScale = v);
+            AddNumber(CalculationFields, "Предел масштаба", settings.MaxScale, 0, (s, v) => s.MaxScale = v);
+        }
 
-            Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
+        private void AddNumber(Panel panel, string label, double initial, double minimum, Action<AspFractalSettings, double> apply,
+            bool includeMinimum = false, double maximum = double.PositiveInfinity)
+        {
+            var input = new TextBox { Text = initial.ToString("R", CultureInfo.CurrentCulture), Padding = new Thickness(4, 2, 4, 2) };
+            AddField(panel, label, input);
+            _readFields.Add(settings => apply(settings, ReadNumber(label, input.Text, minimum, includeMinimum, maximum)));
+        }
+
+        private void AddInteger(Panel panel, string label, int initial, int minimum, int maximum, Action<AspFractalSettings, int> apply)
+        {
+            var input = new TextBox { Text = initial.ToString(CultureInfo.CurrentCulture), Padding = new Thickness(4, 2, 4, 2) };
+            AddField(panel, label, input);
+            _readFields.Add(settings =>
             {
-                if (_allowClose || _finished) return;
-                if (StopRequested)
+                int number;
+                if (!int.TryParse(input.Text, out number) || number < minimum || number > maximum)
+                    throw new InvalidOperationException($"«{label}» требует целого числа от {minimum} до {maximum}.");
+                apply(settings, number);
+            });
+        }
+
+        private void AddCheck(Panel panel, string label, bool initial, Action<AspFractalSettings, bool> apply)
+        {
+            var input = new CheckBox { Content = label, IsChecked = initial, Margin = new Thickness(0, 3, 0, 5) };
+            panel.Children.Add(input);
+            _readFields.Add(settings => apply(settings, input.IsChecked == true));
+        }
+
+        private static void AddField(Panel panel, string label, Control input)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
+            input.Width = 122;
+            DockPanel.SetDock(input, Dock.Right);
+            row.Children.Add(input);
+            row.Children.Add(new Label { Content = label, Target = input, Padding = new Thickness(0, 2, 4, 2) });
+            panel.Children.Add(row);
+        }
+
+        private static double ReadNumber(string label, string input, double minimum, bool includeMinimum, double maximum)
+        {
+            double number;
+            if ((!double.TryParse(input, NumberStyles.Float, CultureInfo.CurrentCulture, out number) &&
+                 !double.TryParse(input, NumberStyles.Float, CultureInfo.InvariantCulture, out number)) ||
+                !AspFractalSettings.IsFinite(number) || (includeMinimum ? number < minimum : number <= minimum) || number >= maximum)
+            {
+                string range = (includeMinimum ? "не меньше " : "больше ") + minimum.ToString(CultureInfo.CurrentCulture);
+                if (!double.IsPositiveInfinity(maximum)) range += " и меньше " + maximum.ToString(CultureInfo.CurrentCulture);
+                throw new InvalidOperationException($"«{label}» требует числа {range}.");
+            }
+            return number;
+        }
+
+        internal AspFractalSettings ReadSettings()
+        {
+            var settings = new AspFractalSettings();
+            foreach (var read in _readFields) read(settings);
+            settings.GetSection(out _, out _, out _, out _);
+            settings.ValidateStiffness();
+            return settings;
+        }
+
+        private void UseSettings(Action<AspFractalSettings> action)
+        {
+            try
+            {
+                action(ReadSettings());
+            }
+            catch (Exception ex)
+            {
+                ShowError(ex.Message);
+            }
+        }
+
+        private void Save_Click(object sender, RoutedEventArgs args) => UseSettings(settings =>
+        {
+            settings.Save();
+            if (_scheme != null) _scheme.LastSettings = settings;
+            StatusText.Text = "Параметры сохранены.";
+        });
+
+        private void Build_Click(object sender, RoutedEventArgs args) => UseSettings(settings =>
+            Run(document => AspFractalBuildCommand.Build(document, settings), report =>
+            {
+                ReportText.Text = report;
+                Tabs.SelectedItem = BarsTab;
+                StatusText.Text = "Схема построена.";
+            }));
+
+        private void Solve_Click(object sender, RoutedEventArgs args) => UseSettings(settings =>
+            Run(document =>
+            {
+                StartCalculation(document, settings);
+                return true;
+            }, started => { }));
+
+        internal void StartCalculation(UIDocument document, AspFractalSettings settings)
+        {
+            if (_calculationActive)
+                throw new InvalidOperationException("Дождитесь завершения расчёта.");
+            AspFractalSession.CheckIdle();
+            var scheme = AspFractalSession.RequireScheme(document.Document);
+            var original = AspFractalSettings.FromText(scheme.Archive.Settings);
+            if (!settings.SameGeometry(original))
+                throw new InvalidOperationException("Изменились параметры геометрии. Сначала постройте новую сетку.");
+
+            var selected = new HashSet<ElementId>(document.Selection.GetElementIds());
+            var picked = scheme.Bindings.Where(binding => selected.Contains(binding.BeamId)).Take(2).ToList();
+            bool exclude = ExcludePicked.IsChecked == true;
+            if (picked.Count > 1 || (exclude && picked.Count != 1))
+                throw new InvalidOperationException("Для сценария со стержнем выделите одну балку схемы в Revit. Для автоподбора снимите выделение и отключите исключение.");
+            AspFractalRunner.Start(document.Document, scheme, settings, picked.Count == 1 ? picked[0].BarIndex : -1, exclude, this);
+            scheme.LastSettings = settings;
+            _calculationActive = true;
+            Progress.Value = 0;
+            Progress.IsIndeterminate = true;
+            StatusText.Text = "Расчёт запущен.";
+            Tabs.SelectedItem = ReportTab;
+            UpdateActions();
+        }
+
+        private void Stop_Click(object sender, RoutedEventArgs args)
+        {
+            if (AspFractalRunner.Stop(_revit.Document)) StatusText.Text = "Останавливаю расчёт…";
+        }
+
+        private void Reset_Click(object sender, RoutedEventArgs args) =>
+            Run(document => AspFractalSession.ResetGeometry(document.Document), skipped =>
+            {
+                GeometryMode.SelectedIndex = 0;
+                StatusText.Text = skipped == 0 ? "Исходная геометрия восстановлена."
+                    : $"Исходная геометрия восстановлена. Пропущено балок: {skipped}.";
+            });
+
+        private void ShowGeometry_Click(object sender, RoutedEventArgs args)
+        {
+            var scheme = _scheme;
+            var run = GeometryMode.SelectedIndex == 1 ? ActiveRun : null;
+            var entry = run == null ? null : Cases.SelectedItem as AspResultCase;
+            Run(document => AspFractalSession.ShowGeometry(document.Document, scheme, run, entry), skipped =>
+            {
+                string shown = run == null ? "Исходная схема." : $"{run.Title} / {entry.Name}. Показ ×{entry.Scale:G4}.";
+                StatusText.Text = skipped == 0 ? shown : shown + $" Пропущено балок: {skipped}.";
+            });
+        }
+
+        private void MemberFactor_Click(object sender, RoutedEventArgs args)
+        {
+            var indices = Bars.SelectedItems.Cast<AspBarRow>().Select(row => row.Number - 1).ToArray();
+            if (indices.Length == 0) return;
+            try
+            {
+                var factor = ReadNumber("Коэффициент стержня", MemberFactorText.Text, 0, false, double.PositiveInfinity);
+                var scheme = _scheme;
+                Run(document =>
                 {
-                    _allowClose = true;
-                    return;
-                }
-                e.Cancel = true;
-                RequestStop();
+                    AspFractalSession.SetMemberFactors(document.Document, scheme, indices, factor);
+                    return indices.Length;
+                }, count =>
+                {
+                    RenderBars();
+                    StatusText.Text = $"Коэффициент сохранён для {count} стержней. Применится при следующем расчёте.";
+                });
+            }
+            catch (InvalidOperationException ex) { ShowError(ex.Message); }
+        }
+
+        private async void Export_Click(object sender, RoutedEventArgs args)
+        {
+            bool excel = sender == ExportExcel;
+            var archive = _scheme?.Archive;
+            if (archive == null || _fileBusy) return;
+            var dialog = new SaveFileDialog
+            {
+                Filter = FileFilter(excel), AddExtension = true, DefaultExt = excel ? ".xlsx" : ".json",
+                FileName = "Фрактальная схема"
             };
+            if (dialog.ShowDialog(this) != true) return;
+            SetFileBusy(true);
+            StatusText.Text = "Экспорт архива…";
+            try
+            {
+                await Task.Run(() => AspArchiveFiles.Save(dialog.FileName, archive, excel));
+                if (!_closed) StatusText.Text = "Экспорт завершён. " + dialog.FileName;
+            }
+            catch (Exception ex) { if (!_closed) ShowError(ex.Message); }
+            finally { if (!_closed) SetFileBusy(false); }
         }
 
-        private void RequestStop()
+        private async void Import_Click(object sender, RoutedEventArgs args)
         {
-            if (StopRequested) return;
-            StopRequested = true;
-            if (_onStop != null)
+            bool excel = sender == ImportExcel;
+            if (_fileBusy) return;
+            var dialog = new OpenFileDialog { Filter = FileFilter(excel), CheckFileExists = true };
+            if (dialog.ShowDialog(this) != true) return;
+            SetFileBusy(true);
+            StatusText.Text = "Чтение и проверка архива…";
+            try
             {
-                try { _onStop(); }
-                catch (Exception ex) { AppErrors.LogError(ex); }
+                var archive = await Task.Run(() => AspArchiveFiles.Load(dialog.FileName, excel));
+                if (_closed) return;
+                Run(document => AspFractalSession.Import(document.Document, archive), result =>
+                {
+                    GeometryMode.SelectedIndex = 0;
+                    Tabs.SelectedItem = BarsTab;
+                    StatusText.Text = $"Импорт завершён. Обновлено балок: {result.Updated}, создано: {result.Created}.";
+                });
+            }
+            catch (Exception ex) { if (!_closed) ShowError(ex.Message); }
+            finally { if (!_closed) SetFileBusy(false); }
+        }
+
+        private void SetFileBusy(bool busy)
+        {
+            _fileBusy = busy;
+            Progress.IsIndeterminate = busy;
+            UpdateActions();
+        }
+
+        private static string FileFilter(bool excel) => excel ? "Книга Excel (*.xlsx)|*.xlsx" : "Архив JSON (*.json)|*.json";
+
+        private void Support_Click(object sender, RoutedEventArgs args) =>
+            Run(GetInitialData.CreateBeams, created => StatusText.Text = $"Создано балок по опорам: {created}.");
+
+        private void Points_Click(object sender, RoutedEventArgs args) =>
+            Run(ShowAdaptiveBeamPoints.ReadPoints, report =>
+            {
+                ReportText.Text = report;
+                Tabs.SelectedItem = ReportTab;
+                StatusText.Text = "Точки выбранных балок прочитаны.";
+            });
+
+        private void SelectModel_Click(object sender, RoutedEventArgs args)
+        {
+            var scheme = _scheme;
+            var selected = Bars.SelectedItems.Cast<AspBarRow>().Select(row => row.Number - 1).ToArray();
+            if (scheme == null || selected.Length == 0) return;
+            Run(document =>
+            {
+                var ids = AspFractalSession.ResolveSelection(document.Document, scheme, selected);
+                if (ids.Count > 0) document.Selection.SetElementIds(ids);
+                return ids.Count;
+            }, count => StatusText.Text = count == 0 ? "Выбранные балки больше недоступны в модели."
+                : count == selected.Length ? $"Выбрано балок в Revit: {count}."
+                : $"Выбрано балок в Revit: {count} из {selected.Length}. Остальные недоступны.");
+        }
+
+        private void Run<T>(Func<UIDocument, T> work, Action<T> complete) =>
+            _revit.Run(work, complete, busy => { _requestPending = busy; UpdateActions(); }, ShowError);
+
+        private void UpdateActions()
+        {
+            if (BuildButton == null || SelectModelButton == null || Bars == null) return;
+            bool running = _calculationActive;
+            bool ready = !_requestPending && !_fileBusy;
+            bool hasScheme = _scheme != null;
+            BuildButton.IsEnabled = ready && !running;
+            SolveButton.IsEnabled = ready && !running && hasScheme;
+            StopButton.IsEnabled = running;
+            ResetButton.IsEnabled = SolveButton.IsEnabled;
+            SupportButton.IsEnabled = BuildButton.IsEnabled;
+            PointsButton.IsEnabled = ready;
+            SelectModelButton.IsEnabled = ready && Bars.SelectedItems.Count > 0;
+            ExportJson.IsEnabled = ExportExcel.IsEnabled = ready && !running && hasScheme;
+            ImportJson.IsEnabled = ImportExcel.IsEnabled = ready && !running;
+            MemberFactorButton.IsEnabled = ready && !running && ActiveRun == null && Bars.SelectedItems.Count > 0;
+            ShowGeometryButton.IsEnabled = ready && !running && hasScheme &&
+                (GeometryMode.SelectedIndex == 0 || (ActiveRun != null && (Cases.SelectedItem as AspResultCase)?.Solution.Converged == true));
+        }
+
+        private void ShowError(string error)
+        {
+            StatusText.Text = error;
+        }
+
+        private void OnSchemeChanged(Document document)
+        {
+            if (_revit.Document.Equals(document)) LoadScheme(AspFractalSession.GetScheme(document));
+        }
+
+        private AspCalculation ActiveRun => (CalculationTabs.SelectedItem as TabItem)?.Tag as AspCalculation;
+
+        private void LoadScheme(AspFractalSession.DocumentScheme scheme)
+        {
+            _scheme = scheme;
+            if (scheme != null) InitSettings(scheme.LastSettings);
+            StatusText.Text = scheme == null ? "Выделите плиту в Revit и постройте схему или импортируйте архив." : "Схема открыта.";
+            RefreshRuns(null);
+        }
+
+        private void RefreshRuns(AspCalculation selected)
+        {
+            _changingRuns = true;
+            try
+            {
+                CalculationTabs.Items.Clear();
+                CalculationTabs.Items.Add(new TabItem { Header = "Исходные данные" });
+                if (_scheme != null)
+                    foreach (var run in _scheme.Archive.Calculations.OrderBy(run => run.Number))
+                        CalculationTabs.Items.Add(new TabItem { Header = run.Title, Tag = run });
+                CalculationTabs.SelectedItem = CalculationTabs.Items.Cast<TabItem>()
+                    .First(item => ReferenceEquals(item.Tag, selected));
+            }
+            finally { _changingRuns = false; }
+            RefreshCases();
+        }
+
+        private void Runs_Changed(object sender, SelectionChangedEventArgs args)
+        {
+            if (!_changingRuns && ReferenceEquals(args.OriginalSource, CalculationTabs)) RefreshCases();
+        }
+
+        private void RefreshCases()
+        {
+            if (Cases == null || ReportText == null) return;
+            var run = ActiveRun;
+            var cases = run?.Cases ?? new[] { new AspResultCase("Исходные данные", null, -1, null) };
+            Cases.SelectionChanged -= Case_Changed;
+            Cases.ItemsSource = cases;
+            Cases.SelectedIndex = 0;
+            Cases.SelectionChanged += Case_Changed;
+            RenderBars();
+            var build = _scheme?.Archive.Summary;
+            ReportText.Text = run == null ? build ?? "" : build + "\n\n" + run.Title + "\n" + run.Summary;
+            UpdateActions();
+        }
+
+        private void Case_Changed(object sender, SelectionChangedEventArgs args)
+        {
+            RenderBars();
+            UpdateActions();
+        }
+
+        private void Mode_Changed(object sender, SelectionChangedEventArgs args) => UpdateActions();
+
+        private void RenderBars()
+        {
+            if (Bars == null) return;
+            var rows = _scheme != null ? AspBarRow.Create(_scheme, ActiveRun, ActiveRun == null ? null : Cases.SelectedItem as AspResultCase) : new List<AspBarRow>();
+            _barCount = rows.Count;
+            var previousSort = _barView?.SortDescriptions.ToArray();
+            _barView = new ListCollectionView(rows);
+            using (_barView.DeferRefresh())
+            {
+                if (previousSort != null)
+                    foreach (var sort in previousSort) _barView.SortDescriptions.Add(sort);
+                _barView.Filter = MatchesSearch;
+                ApplyGrouping();
+            }
+            Bars.ItemsSource = _barView;
+            UpdateBarCount();
+        }
+
+        private bool MatchesSearch(object item)
+        {
+            string query = BarFilter.Text.Trim();
+            if (query.Length == 0) return true;
+            var row = (AspBarRow)item;
+            return row.Number.ToString() == query || row.ElementId.ToString() == query ||
+                ("L" + row.Level).Equals(query, StringComparison.OrdinalIgnoreCase) ||
+                row.Role.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0 ||
+                row.Section.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0 ||
+                row.Status.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0;
+        }
+
+        private void Filter_Changed(object sender, TextChangedEventArgs args)
+        {
+            _barView?.Refresh();
+            UpdateBarCount();
+        }
+
+        private void Group_Changed(object sender, SelectionChangedEventArgs args)
+        {
+            if (_barView == null) return;
+            using (_barView.DeferRefresh()) ApplyGrouping();
+            UpdateBarCount();
+        }
+
+        private void ApplyGrouping()
+        {
+            _barView.GroupDescriptions.Clear();
+            switch (Groups.SelectedIndex)
+            {
+                case 1: AddGroup(nameof(AspBarRow.Role)); break;
+                case 2: AddGroup(nameof(AspBarRow.Level)); break;
+                case 3: AddGroup(nameof(AspBarRow.Role)); AddGroup(nameof(AspBarRow.Level)); break;
+                case 4: AddGroup(nameof(AspBarRow.Section)); break;
+                case 5: AddGroup(nameof(AspBarRow.Factor)); break;
+                case 6: AddGroup(nameof(AspBarRow.Status)); break;
             }
         }
 
-        public void SetStatus(string text)
+        private void AddGroup(string property) => _barView.GroupDescriptions.Add(new PropertyGroupDescription(property));
+
+        private void Bars_SelectionChanged(object sender, SelectionChangedEventArgs args)
         {
-            if (!Dispatcher.CheckAccess())
-            {
-                Dispatcher.BeginInvoke(new Action<string>(SetStatus), DispatcherPriority.Background, text);
-                return;
-            }
-            _status.Text = text;
+            UpdateActions();
+            UpdateBarCount();
         }
 
-        public void SetDetail(string text)
+        private void UpdateBarCount()
         {
-            if (!Dispatcher.CheckAccess())
-            {
-                Dispatcher.BeginInvoke(new Action<string>(SetDetail), DispatcherPriority.Background, text);
-                return;
-            }
-            _detail.Text = text;
+            if (BarCount == null || _barView == null) return;
+            int selected = Bars.SelectedItems.Count;
+            BarCount.Text = $"Показано стержней: {_barView.Count} из {_barCount}. Выделено: {selected}.";
         }
 
-        public void SetProgress(double value)
+        private void UpdateOnUi(Action update) => Dispatcher.BeginInvoke(new Action(() =>
         {
-            if (!Dispatcher.CheckAccess())
-            {
-                Dispatcher.BeginInvoke(new Action<double>(SetProgress), DispatcherPriority.Background, value);
-                return;
-            }
-            if (value < 0) value = 0;
-            if (value > 1) value = 1;
-            _bar.Value = value;
-        }
+            if (!_closed) update();
+        }));
 
-        public void SetFinished()
+        internal void SetStatus(string status) => UpdateOnUi(() => StatusText.Text = status);
+        internal void SetDetail(string detail) => UpdateOnUi(() => ReportText.Text = detail);
+        internal void SetProgress(double fraction) => UpdateOnUi(() =>
         {
-            if (!Dispatcher.CheckAccess())
-            {
-                Dispatcher.BeginInvoke(new Action(SetFinished));
-                return;
-            }
-            _finished = true;
-        }
+            Progress.IsIndeterminate = false;
+            Progress.Value = fraction;
+        });
+        internal void SetFinished() => UpdateOnUi(() =>
+        {
+            _calculationActive = false;
+            Progress.IsIndeterminate = false;
+            UpdateActions();
+        });
 
-        public void CloseSafe()
-        {
-            if (!Dispatcher.CheckAccess())
+        internal void PublishCalculation(AspFractalSession.DocumentScheme scheme, AspCalculation run) =>
+            UpdateOnUi(() =>
             {
-                Dispatcher.BeginInvoke(new Action(CloseSafe));
-                return;
+                if (_scheme != scheme) return;
+                RefreshRuns(run);
+                if (run.Cases[0].Solution.Converged) GeometryMode.SelectedIndex = 1;
+            });
+
+        private sealed class FactorEntry
+        {
+            internal FactorEntry(string name, double value)
+            {
+                Name = name;
+                Text = value.ToString("R", CultureInfo.CurrentCulture);
             }
-            _allowClose = true;
-            Close();
+            public string Name { get; }
+            public string Text { get; set; }
         }
     }
 }
-

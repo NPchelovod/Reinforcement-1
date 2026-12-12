@@ -13,8 +13,12 @@ namespace Reinforcement.Aspirant
         public int Iterations;
         public double Residual;
         public double MaxTranslation;   // мм
+        public double MaxVerticalDisplacement; // мм
+        public double TotalAppliedLoadZ; // Н, со знаком
+        public double VerticalEquilibriumError; // Н
         public double MaxReaction;      // Н
         public double TotalReactionZ;   // Н
+        public double[] BendingMoments; // Н·мм, наибольший результирующий момент по двум концам
         public double[] AxialForces;  // Н, растяжение положительно, индекс в FModel.Bars
         public double MaxAxialForce;    // Н
         public double MaxBendingMoment; // Н·мм
@@ -242,13 +246,19 @@ namespace Reinforcement.Aspirant
         {
             var u = result.U;
             double maxU = 0;
+            double maxVertical = 0;
+            double sumFz = 0;
             for (int i = 0; i < _model.Nodes.Count; i++)
             {
                 double ux = u[i * 6], uy = u[i * 6 + 1], uz = u[i * 6 + 2];
                 double mag = Math.Sqrt(ux * ux + uy * uy + uz * uz);
                 if (mag > maxU) maxU = mag;
+                maxVertical = Math.Max(maxVertical, Math.Abs(uz));
+                sumFz += loadVector[i * 6 + 2];
             }
             result.MaxTranslation = maxU;
+            result.MaxVerticalDisplacement = maxVertical;
+            result.TotalAppliedLoadZ = sumFz;
 
             var full = new double[_model.DofCount];
             for (int e = 0; e < _elements.Count; e++)
@@ -273,18 +283,21 @@ namespace Reinforcement.Aspirant
             }
             result.MaxReaction = maxR;
             result.TotalReactionZ = sumRz;
+            result.VerticalEquilibriumError = Math.Abs(sumRz + sumFz);
 
             double maxN = 0, maxM = 0;
             result.AxialForces = new double[_model.Bars.Count];
+            result.BendingMoments = new double[_model.Bars.Count];
             for (int e = 0; e < _elements.Count; e++)
             {
                 double[] f = _elements[e].GetLocalEndForces(u);
                 result.AxialForces[_barIndices[e]] = f[6];
                 double n = Math.Abs(f[6]);
-                double my = Math.Max(Math.Abs(f[4]), Math.Abs(f[10]));
-                double mz = Math.Max(Math.Abs(f[5]), Math.Abs(f[11]));
                 if (n > maxN) maxN = n;
-                double m = Math.Max(my, mz);
+                double momentA = Math.Sqrt(f[4] * f[4] + f[5] * f[5]);
+                double momentB = Math.Sqrt(f[10] * f[10] + f[11] * f[11]);
+                double m = Math.Max(momentA, momentB);
+                result.BendingMoments[_barIndices[e]] = m;
                 if (m > maxM) maxM = m;
             }
             result.MaxAxialForce = maxN;
@@ -315,7 +328,7 @@ namespace Reinforcement.Aspirant
     public static class FFractalAnalysis
     {
         public static HashSet<int> FindLoadPaths(FModel model, double[] axialForces,
-                                                  CancellationToken token)
+                                                  CancellationToken token, int excludedBarIndex = -1)
         {
             if (axialForces == null || axialForces.Length != model.Bars.Count)
                 throw new ArgumentException("Нужны усилия исходной схемы по каждому стержню.", nameof(axialForces));
@@ -328,7 +341,7 @@ namespace Reinforcement.Aspirant
             if (!(maxForce > 0) || double.IsInfinity(maxForce)) return paths;
             double epsilon = Math.Max(1e-9, 0.01 * maxForce);
             var weights = new double[model.Bars.Count];
-            var incidence = BuildIncidence(model, -1);
+            var incidence = BuildIncidence(model, excludedBarIndex);
             for (int i = 0; i < weights.Length; i++)
             {
                 var bar = model.Bars[i];

@@ -20,6 +20,9 @@ namespace Reinforcement.Aspirant
         /// <summary>Опорные точки, бывает колонн нет тогда опорные точки= контуру плиты</summary>
         public List<XYZ> OporsMm = new List<XYZ>();
 
+        /// <summary>Число уникальных опор от колонн до добавления точек из контура.</summary>
+        public int ColumnSupportCount { get; set; }
+
         public List<AspBeam> AspBeams = new List<AspBeam>();//все балки
     }
 }

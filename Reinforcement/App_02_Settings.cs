@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Autodesk.Revit.DB;
@@ -13,7 +14,7 @@ namespace Reinforcement
     ///
     /// <para>
     /// В JSON-файл <c>%APPDATA%\Reinforcement\settings.json</c> сохраняются
-    /// параметры ширины полки, выбранный отдел и альтернативные пути.
+    /// параметры ширины полки, выбранный отдел, режимы контроля рабочих наборов и альтернативные пути.
     /// </para>
     /// <para>
     /// Галочки «Заполнять автора», «Заполнять согласование кубиков», «Заполнять № кубика
@@ -123,6 +124,12 @@ namespace Reinforcement
         /// </summary>
         public static EUserOtdel UserOtdel { get; set; } = EUserOtdel.None;
 
+        /// <summary>Показывать предупреждения и для наборов, о которых уже предупреждали.</summary>
+        public static bool AlwaysCheckWorksets { get; set; }
+
+        /// <summary>Проверять добавленные элементы до первого нарушения.</summary>
+        public static bool CheckAllAddedElements { get; set; }
+
         /// <summary>Общая папка апдейтера и плагина. Пусто — использовать обычный источник.</summary>
         public static string AlternativeUpdateRoot { get; set; } = string.Empty;
 
@@ -193,8 +200,7 @@ namespace Reinforcement
         }
 
         /// <summary>
-        /// Перечитать с диска сохранённые настройки: рабочий набор (отдел) и ЧИСЛОВЫЕ
-        /// параметры подбора (если файла нет — остаются значения по умолчанию).
+        /// Перечитать сохранённые настройки отдела, контроля, путей и числовых параметров.
         /// Галочки заполнения не читаются: они живут только в памяти.
         /// </summary>
         public static void Reload()
@@ -217,6 +223,8 @@ namespace Reinforcement
                     UserOtdel = UserOtdelInfo.IsKnown(data.UserOtdel)
                         ? data.UserOtdel
                         : EUserOtdel.None;
+                    AlwaysCheckWorksets = data.AlwaysCheckWorksets;
+                    CheckAllAddedElements = data.CheckAllAddedElements;
                     TryNormalizeFolderPath(data.AlternativeUpdateRoot, out string updateRoot);
                     AlternativeUpdateRoot = updateRoot;
                     TryNormalizeFolderPath(data.AlternativeMainFolder, out string mainFolder);
@@ -233,7 +241,7 @@ namespace Reinforcement
         }
 
         /// <summary>
-        /// Записать в файл отдел, путь обновления и числовые настройки подбора.
+        /// Записать в файл отдел, режимы контроля, пути и числовые настройки подбора.
         /// Галочки заполнения в файл не попадают — они сбрасываются при запуске Revit.
         /// </summary>
         public static bool Save()
@@ -255,6 +263,8 @@ namespace Reinforcement
                         UserOtdel = UserOtdelInfo.IsKnown(UserOtdel)
                             ? UserOtdel
                             : EUserOtdel.None,
+                        AlwaysCheckWorksets = AlwaysCheckWorksets,
+                        CheckAllAddedElements = CheckAllAddedElements,
                         // округляем, иначе в файле появляется 1,1499999999999999
                         IsoCpeurWidthCorrection = Math.Round(ClampCorrection(IsoCpeurWidthCorrection), 6),
                         ShelfExtra25mm = Math.Round(ClampExtra(ShelfExtra25mm), 3),
@@ -316,7 +326,7 @@ namespace Reinforcement
         };
 
         /// <summary>
-        /// Что лежит в файле настроек: рабочий набор (отдел) и числовые параметры подбора.
+        /// Сохранённые настройки отдела, контроля, путей и числовых параметров.
         /// Галочек заполнения здесь нет — они всегда берутся по умолчанию при старте Revit.
         /// Старые файлы с лишними полями читаются нормально: неизвестные поля игнорируются.
         /// </summary>
@@ -328,6 +338,9 @@ namespace Reinforcement
             /// </summary>
             public EUserOtdel UserOtdel { get; set; } = EUserOtdel.None;
 
+            public bool AlwaysCheckWorksets { get; set; }
+            public bool CheckAllAddedElements { get; set; }
+
             public string AlternativeUpdateRoot { get; set; } = string.Empty;
             public string AlternativeMainFolder { get; set; } = App_Folders.DefaultMainFolder;
 
@@ -337,132 +350,83 @@ namespace Reinforcement
         }
     }
 
-    /// <summary>
-    /// Подписи и подсказки для <see cref="EUserOtdel"/>. Список в настройках и в окне
-    /// «Начальная конфигурация» берёт названия отсюда, чтобы формулировки про отделы
-    /// не расходились по плагину.
-    /// </summary>
+    /// <summary>Единый список отделов и их обозначений в моделях и рабочих наборах.</summary>
     public static class UserOtdelInfo
     {
-        /// <summary>Один пункт выпадающего списка «рабочий набор».</summary>
         public sealed class Option
         {
-            public EUserOtdel Value { get; set; }
-            public string Name { get; set; }
-            public string Hint { get; set; }
-
-            // ComboBox без DisplayMemberPath тоже покажет нормальную подпись
-            public override string ToString() => Name;
-        }
-
-        /// <summary>
-        /// Варианты, которые можно выбрать.
-        ///
-        /// Здесь только отделы, у которых есть свой рабочий набор (префикс в
-        /// <see cref="App.DictOtdelAndPrefixWorkNabor"/>): иначе выбор ничего не менял бы.
-        /// <see cref="EUserOtdel.None"/> и <see cref="EUserOtdel.Engineer"/> в список
-        /// не входят намеренно: это «отдел ещё не известен», а не отдел.
-        /// </summary>
-        public static readonly IReadOnlyList<Option> All = new List<Option>
-        {
-            new Option
+            internal Option(EUserOtdel value, string name, string hint, params string[] marks)
             {
-                Value = EUserOtdel.KR,
-                Name = "КР — конструктив",
-                Hint = "Конструктивные решения: армирование, СПДС, чертежи КР."
-            },
-            new Option
-            {
-                Value = EUserOtdel.AR,
-                Name = "АР — архитектура",
-                Hint = "Архитектурные решения: панели и команды оформления АР."
-            },
-            new Option
-            {
-                Value = EUserOtdel.OV,
-                Name = "ОВ — отопление и вентиляция",
-                Hint = "Инженерные системы: отопление и вентиляция."
-            },
-            new Option
-            {
-                Value = EUserOtdel.VK,
-                Name = "ВК — водоснабжение и канализация",
-                Hint = "Инженерные системы: водоснабжение и канализация."
-            },
-            new Option
-            {
-                Value = EUserOtdel.EL,
-                Name = "ЭЛ — электрика",
-                Hint = "Инженерные системы: электрика и электроосвещение."
-            },
-            new Option
-            {
-                Value = EUserOtdel.SS,
-                Name = "СС — слаботочные системы",
-                Hint = "Инженерные системы: слаботочные системы."
-            },
-            new Option
-            {
-                Value = EUserOtdel.GP,
-                Name = "ГП — генплан",
-                Hint = "Генеральный план: благоустройство, проезды, площадки."
-            },
-            new Option
-            {
-                Value = EUserOtdel.TX,
-                Name = "ТХ — технология",
-                Hint = "Технологические решения: оборудование и технологические трубопроводы."
-            },
-        };
-
-        /// <summary>Можно ли это значение выбрать в списке, то есть это конкретный отдел.</summary>
-        public static bool IsSelectable(EUserOtdel value)
-        {
-            foreach (var option in All)
-            {
-                if (option.Value == value) return true;
+                Value = value;
+                Name = name;
+                Hint = hint;
+                Marks = marks;
             }
 
-            return false;
+            public EUserOtdel Value { get; }
+            public string Name { get; }
+            public string Hint { get; }
+            internal IReadOnlyList<string> Marks { get; }
         }
 
-        /// <summary>
-        /// Значение вообще относится к отделам (а не мусор из файла).
-        /// В отличие от <see cref="IsSelectable"/> сюда входит <see cref="EUserOtdel.Engineer"/>:
-        /// его нельзя выбрать руками, но в файле оно может лежать.
-        /// </summary>
-        public static bool IsKnown(EUserOtdel value)
+        private static readonly Dictionary<EUserOtdel, Option> Options = CreateOptions();
+        private static readonly Dictionary<string, EUserOtdel> DepartmentsByMark = Options.Values
+            .SelectMany(option => option.Marks.Select(mark => new { Mark = mark, option.Value }))
+            .ToDictionary(entry => entry.Mark, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
+
+        public static IReadOnlyList<Option> All { get; } = Options.Values.OrderBy(option => option.Value).ToList().AsReadOnly();
+
+        private static Dictionary<EUserOtdel, Option> CreateOptions()
         {
-            return value != EUserOtdel.None && Enum.IsDefined(typeof(EUserOtdel), value);
+            var options = new[]
+            {
+                new Option(EUserOtdel.KR, "КР — конструктив", "Конструктивные решения.", "КР"),
+                new Option(EUserOtdel.AR, "АР — архитектура", "Архитектурные решения.", "АР"),
+                new Option(EUserOtdel.OV, "ОВ — отопление и вентиляция", "Отопление и вентиляция.", "ОВ"),
+                new Option(EUserOtdel.VK, "ВК — водоснабжение и канализация", "Водоснабжение и канализация.", "ВК"),
+                new Option(EUserOtdel.EL, "ЭЛ — электрика", "Электроснабжение и электроосвещение. Учитываются оба обозначения — ЭЛ и ЭОМ.", "ЭЛ", "ЭОМ"),
+                new Option(EUserOtdel.SS, "СС — слаботочные системы", "Слаботочные системы.", "СС"),
+                new Option(EUserOtdel.GP, "ГП — генплан", "Генеральный план и благоустройство.", "ГП"),
+                new Option(EUserOtdel.TX, "ТХ — технология", "Технологические решения.", "ТХ"),
+                new Option(EUserOtdel.PTO, "ПТО — производственно-технический отдел", "Подготовка и сопровождение производства работ.", "ПТО"),
+                new Option(EUserOtdel.Smetchik, "Сметный отдел", "Сметная документация.", "СМЕТА", "СМЕТЫ", "СМЕТЧИК", "СМЕТНЫЙ"),
+                new Option(EUserOtdel.Zakazchik, "Заказчик", "Представитель заказчика.", "ЗАКАЗЧИК"),
+                new Option(EUserOtdel.Buhgalter, "Бухгалтерия", "Бухгалтерский учёт.", "БУХ", "БУХГАЛТЕР", "БУХГАЛТЕРИЯ"),
+                new Option(EUserOtdel.IT, "ИТ — информационные технологии", "Информационные технологии и поддержка.", "ИТ", "IT"),
+            }.ToDictionary(option => option.Value);
+
+            foreach (EUserOtdel value in Enum.GetValues(typeof(EUserOtdel)))
+            {
+                if (value == EUserOtdel.None || value == EUserOtdel.Engineer || options.ContainsKey(value)) continue;
+                options.Add(value, new Option(value, value.ToString(), "Отдел для контроля рабочих наборов.", value.ToString()));
+            }
+
+            return options;
         }
 
-        /// <summary>
-        /// Отдел не определён: не выбран или «инженер, но неизвестно какой».
-        /// Пока отдел не определён, правило рабочих наборов проверить нельзя —
-        /// надо спросить пользователя окном «Начальная конфигурация».
-        /// </summary>
-        public static bool IsUndefined(EUserOtdel value)
-        {
-            return value == EUserOtdel.None || value == EUserOtdel.Engineer;
-        }
+        public static bool IsSelectable(EUserOtdel value) => Options.ContainsKey(value);
 
-        /// <summary>Название отдела для подсказок и логов.</summary>
+        // Engineer может остаться в старых настройках и означает, что отдел нужно уточнить.
+        public static bool IsKnown(EUserOtdel value) => value == EUserOtdel.Engineer || IsSelectable(value);
+
+        public static bool IsUndefined(EUserOtdel value) => !IsSelectable(value);
+
         public static string GetName(EUserOtdel value)
         {
-            foreach (var option in All)
-            {
-                if (option.Value == value) return option.Name;
-            }
+            if (Options.TryGetValue(value, out var option)) return option.Name;
+            return value == EUserOtdel.Engineer ? "инженер (отдел не уточнён)" : "не выбран";
+        }
 
-            switch (value)
-            {
-                case EUserOtdel.None:
-                    return "не выбран";
-                case EUserOtdel.Engineer:
-                    return "инженер (отдел не уточнён)";
-                default:
-                    return value.ToString();
-            }
+        internal static EUserOtdel GetDepartmentByMark(string token)
+        {
+            if (string.IsNullOrEmpty(token)) return EUserOtdel.None;
+            if (DepartmentsByMark.TryGetValue(token, out var department)) return department;
+
+            // Цифровой индекс допустим, например «КР2» или «ОВ1».
+            int length = token.Length;
+            while (length > 0 && char.IsDigit(token[length - 1])) length--;
+            return length < token.Length && DepartmentsByMark.TryGetValue(token.Substring(0, length), out department)
+                ? department : EUserOtdel.None;
         }
     }
 }

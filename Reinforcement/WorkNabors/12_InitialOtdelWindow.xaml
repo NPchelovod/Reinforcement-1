@@ -11,12 +11,12 @@
 
     <StackPanel Margin="18,16,18,14">
 
-        <TextBlock Text="Выберите свой рабочий набор"
+        <TextBlock Text="Выберите свой отдел"
                    FontWeight="Bold"
                    FontSize="15"
                    Margin="0,0,0,6"/>
 
-        <TextBlock Text="Плагин пока не знает, в каком отделе вы работаете. Это нужно, чтобы предупреждать о работе в чужом рабочем наборе."
+        <TextBlock Text="Плагин учитывает отдел при проверке рабочих наборов, в которых создаются элементы."
                    Foreground="DimGray"
                    FontSize="11"
                    TextWrapping="Wrap"
@@ -26,6 +26,7 @@
                   Height="26"
                   VerticalContentAlignment="Center"
                   DisplayMemberPath="Name"
+                  MaxDropDownHeight="360"
                   SelectionChanged="Otdel_SelectionChanged"/>
 
         <TextBlock x:Name="txtHint"
@@ -34,7 +35,7 @@
                    TextWrapping="Wrap"
                    Margin="0,8,0,0"/>
 
-        <TextBlock Text="Выбор сохранится в файл настроек (settings.json) и больше не будет спрашиваться. Поменять его можно в «Настройки» → «Мой рабочий набор»."
+        <TextBlock Text="Выбор сохранится в файл настроек (settings.json) и больше не будет спрашиваться. Поменять его можно в «Настройки» → «Общие» → «Мой отдел»."
                    Foreground="DimGray"
                    FontSize="11"
                    TextWrapping="Wrap"

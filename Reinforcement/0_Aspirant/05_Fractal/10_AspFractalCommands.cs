@@ -1,9 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Text;
-using System.Windows.Interop;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -15,62 +13,13 @@ namespace Reinforcement.Aspirant
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
-            var uidoc = commandData.Application.ActiveUIDocument;
-            if (uidoc == null) return Result.Cancelled;
-            if (AspFractalRunner.IsRunning)
-            {
-                TaskDialog.Show("Фрактальная схема", "Остановите расчёт и дождитесь его завершения.");
-                return Result.Cancelled;
-            }
+            var uiDocument = commandData.Application.ActiveUIDocument;
+            if (uiDocument == null) return Result.Cancelled;
 
-            RevitAPI.Initialize(commandData);
             try
             {
-                var places = GetOpors.GetInitialPlaces();
-                if (places == null || places.Count == 0)
-                {
-                    TaskDialog.Show("Фрактальная схема", "На активном виде не найдены плиты с опорными точками.");
-                    return Result.Cancelled;
-                }
-
-                var selected = uidoc.Selection.GetElementIds();
-                var picked = places.Where(place => selected.Contains(place.FloorContourData.FloorId)).ToList();
-                var placeData = picked.Count == 1 ? picked[0] : places.Count == 1 ? places[0] : null;
-                if (placeData == null)
-                {
-                    TaskDialog.Show("Фрактальная схема", "Выберите одну плиту на активном виде и запустите «Фрактал».");
-                    return Result.Cancelled;
-                }
-
-                var contour = placeData.FloorContourData;
-                if (contour.InnerLoopsMm != null && contour.InnerLoopsMm.Count > 0)
-                {
-                    TaskDialog.Show("Фрактальная схема", "Для построения выберите плиту без внутренних проёмов.");
-                    return Result.Cancelled;
-                }
-                var built = FractalGridBuilder.Build(ToVectors(contour.OuterContourMm),
-                    ToVectors(placeData.OporsMm), AspFractalSettings.Load());
-                if (built.Supports == 0)
-                {
-                    TaskDialog.Show("Фрактальная схема", "В расчётной сетке не назначены опоры.");
-                    return Result.Cancelled;
-                }
-
-                AspFractalSession.Replace(uidoc.Document, built.Model);
-                AspFractalSession.CloseWindow();
-
-                var report = new StringBuilder();
-                report.AppendLine("Плита: " + contour.FloorName);
-                report.AppendFormat("Площадь в плане {0:F1} м². Треугольников {1}, глубина {2}.\n",
-                    built.AreaMm2 / 1e6, built.Triangles, built.MaxLevel);
-                report.AppendFormat("Узлов {0}, стержней {1}, опор {2}. Масса {3:F2} т.\n",
-                    built.Model.Nodes.Count, built.Model.Bars.Count, built.Supports,
-                    built.Model.GetMassKg() / 1000.0);
-                report.AppendLine("Стержни по уровням: " + string.Join(", ",
-                    built.BarsByLevel.Select((count, level) => "L" + level + ": " + count)) + ".");
-                foreach (string warning in built.Warnings.Take(4)) report.AppendLine(warning);
-
-                TaskDialog.Show("Фрактальная схема построена", report.ToString());
+                RevitAPI.Initialize(commandData);
+                TaskDialog.Show("Фрактальная схема построена", Build(uiDocument, AspFractalSettings.Load()));
                 return Result.Succeeded;
             }
             catch (Exception ex)
@@ -81,10 +30,61 @@ namespace Reinforcement.Aspirant
             }
         }
 
-        private static List<FVec3> ToVectors(IEnumerable<XYZ> points)
+        internal static string Build(UIDocument uiDocument, AspFractalSettings settings)
         {
-            return points?.Select(point => new FVec3(point.X, point.Y, point.Z)).ToList();
+            AspFractalSession.CheckIdle();
+            RevitAPI.Initialize(uiDocument.Application);
+            var floors = uiDocument.Selection.GetElementIds()
+                .Where(id => uiDocument.Document.GetElement(id) is Floor).ToList();
+            if (floors.Count > 1)
+                throw new InvalidOperationException("Для построения выделите одну плиту.");
+
+            var places = GetOpors.GetInitialPlaces();
+            if (places == null || places.Count == 0)
+                throw new InvalidOperationException("На активном виде не найдены плиты с опорными точками.");
+            var place = floors.Count == 1
+                ? places.FirstOrDefault(item => item.FloorContourData.FloorId.Equals(floors[0]))
+                : places.Count == 1 ? places[0] : null;
+            if (place == null)
+                throw new InvalidOperationException(floors.Count == 1
+                    ? "Для выбранной плиты на активном виде не удалось получить контур и опоры."
+                    : "Выделите одну подходящую плиту на активном виде.");
+
+            var contour = place.FloorContourData;
+            if (contour.InnerLoopsMm != null && contour.InnerLoopsMm.Count > 0)
+                throw new InvalidOperationException("Для построения выберите плиту без внутренних проёмов.");
+
+            var built = FractalGridBuilder.Build(ToVectors(contour.OuterContourMm), ToVectors(place.OporsMm), settings);
+            if (built.Supports == 0)
+                throw new InvalidOperationException("В расчётной сетке не назначены опоры.");
+
+            var report = new StringBuilder();
+            report.AppendLine("Плита: " + contour.FloorName);
+            report.AppendLine(built.Geometry == FractalGeometry.Flat
+                ? $"Плоская двухпоясная решётка, строительная высота {built.StructuralDepthMm:F0} мм."
+                : "Однослойный купол.");
+            report.AppendFormat("Площадь в плане {0:F1} м². Треугольников {1}, глубина {2}.\n",
+                built.AreaMm2 / 1e6, built.Triangles, built.MaxLevel);
+            report.AppendFormat("Узлов {0}, стержней {1}, закреплённых узлов {2}. Масса {3:F2} т.\n",
+                built.Model.Nodes.Count, built.Model.Bars.Count, built.Supports, built.Model.GetMassKg() / 1000);
+            report.AppendFormat("Опорных точек от колонн: {0}, подобрано по контуру: {1}.\n",
+                place.ColumnSupportCount, place.OporsMm.Count - place.ColumnSupportCount);
+            report.AppendFormat("Максимальное смещение опорного узла в плане: {0:F1} мм.\n", built.MaxSupportOffsetMm);
+            var coverage = settings.VariableLoadSector == 0 ? "вся плита" : $"сектор {settings.VariableLoadSector}";
+            report.AppendFormat("Нагрузки: собственный вес {0:F2} кН, постоянная {1:F2} кН, временная {2:F2} кН ({3}, {4:F1} м²).\n",
+                built.SelfWeightN / 1000, built.PermanentLoadN / 1000, built.VariableLoadN / 1000,
+                coverage, built.VariableLoadedAreaMm2 / 1e6);
+            report.AppendLine("Стержни по уровням: " + string.Join(", ",
+                built.BarsByLevel.Select((count, level) => "L" + level + ": " + count)) + ".");
+            foreach (string warning in built.Warnings.Take(4)) report.AppendLine(warning);
+
+            string summary = report.ToString().TrimEnd();
+            AspFractalSession.Replace(uiDocument.Document, built, settings, summary);
+            return summary;
         }
+
+        private static List<FVec3> ToVectors(IEnumerable<XYZ> points) =>
+            points?.Select(point => new FVec3(point.X, point.Y, point.Z)).ToList();
     }
 
     [Transaction(TransactionMode.Manual)]
@@ -92,51 +92,17 @@ namespace Reinforcement.Aspirant
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
-            var uidoc = commandData.Application.ActiveUIDocument;
-            var doc = uidoc?.Document;
-            var scheme = AspFractalSession.GetScheme(doc);
-            if (scheme == null)
-            {
-                TaskDialog.Show("Фрактальная схема", "Постройте схему в активном документе кнопкой «Фрактал».");
-                return Result.Cancelled;
-            }
-            if (AspFractalRunner.IsRunning)
-            {
-                TaskDialog.Show("Фрактальная схема", "Расчёт уже выполняется.");
-                return Result.Cancelled;
-            }
-
-            RevitAPI.Initialize(commandData);
-            var selected = uidoc.Selection.GetElementIds();
-            var picked = scheme.Bindings.Where(binding => selected.Contains(binding.BeamId)).ToList();
-            if (picked.Count > 1)
-            {
-                TaskDialog.Show("Фрактальная схема", "Для ручного сценария выберите один стержень решётки.");
-                return Result.Cancelled;
-            }
-
+            var uiDocument = commandData.Application.ActiveUIDocument;
+            if (uiDocument == null) return Result.Cancelled;
             try
             {
-                AspFractalSession.CloseWindow();
-                var model = scheme.Model;
-                var settings = AspFractalSettings.Load();
-                var beamIds = new long[model.Bars.Count];
-                foreach (var binding in scheme.Bindings)
-                    beamIds[binding.BarIndex] = binding.BeamId.Value;
-
-                var window = new AspFractalWindow(AspFractalRunner.Stop);
-                window.SetStatus("Подготовка расчёта…");
-                window.SetDetail(string.Format("Стержней {0}, узлов {1}.", model.Bars.Count, model.Nodes.Count));
-                new WindowInteropHelper(window).Owner = commandData.Application.MainWindowHandle;
-                AspFractalSession.Window = window;
-                window.Show();
-                AspFractalRunner.Start(doc, model, settings, picked.Count == 1 ? picked[0].BarIndex : -1,
-                    beamIds, window);
+                RevitAPI.Initialize(commandData);
+                var window = AspFractalWindow.Open(commandData.Application);
+                window.StartCalculation(uiDocument, window.ReadSettings());
                 return Result.Succeeded;
             }
             catch (Exception ex)
             {
-                AspFractalSession.CloseWindow();
                 AppErrors.LogError(ex);
                 message = ex.Message;
                 return Result.Failed;
@@ -147,13 +113,9 @@ namespace Reinforcement.Aspirant
     [Transaction(TransactionMode.Manual)]
     public class AspFractalStopCommand : IExternalCommand
     {
-        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
-        {
-            if (!AspFractalRunner.IsRunning) return Result.Cancelled;
-            AspFractalRunner.Stop();
-            AspFractalSession.Window?.SetStatus("Остановка…");
-            return Result.Succeeded;
-        }
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
+            AspFractalRunner.Stop(commandData.Application.ActiveUIDocument?.Document)
+                ? Result.Succeeded : Result.Cancelled;
     }
 
     [Transaction(TransactionMode.Manual)]
@@ -162,23 +124,12 @@ namespace Reinforcement.Aspirant
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             var doc = commandData.Application.ActiveUIDocument?.Document;
-            if (AspFractalSession.GetScheme(doc) == null)
-            {
-                TaskDialog.Show("Фрактальная схема", "В активном документе нет расчётной схемы.");
-                return Result.Cancelled;
-            }
-            if (AspFractalRunner.IsRunning)
-            {
-                TaskDialog.Show("Фрактальная схема", "Остановите расчёт и дождитесь его завершения.");
-                return Result.Cancelled;
-            }
-
+            if (doc == null) return Result.Cancelled;
             try
             {
                 int skipped = AspFractalSession.ResetGeometry(doc);
-                AspFractalSession.CloseWindow();
                 if (skipped > 0)
-                    TaskDialog.Show("Фрактальная схема", "Нет точек размещения у балок: " + skipped + ".");
+                    TaskDialog.Show("Фрактальная схема", $"Балок без доступных точек размещения: {skipped}.");
                 return Result.Succeeded;
             }
             catch (Exception ex)
@@ -195,17 +146,18 @@ namespace Reinforcement.Aspirant
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
-            AspFractalSettings.Load();
             try
             {
-                Process.Start(new ProcessStartInfo("notepad.exe",
-                    "\"" + AspFractalSettings.SettingsPath + "\"") { UseShellExecute = true });
+                RevitAPI.Initialize(commandData);
+                AspFractalWindow.Open(commandData.Application);
+                return Result.Succeeded;
             }
-            catch
+            catch (Exception ex)
             {
-                TaskDialog.Show("Фрактальная схема", "Файл настроек:\n" + AspFractalSettings.SettingsPath);
+                AppErrors.LogError(ex);
+                message = ex.Message;
+                return Result.Failed;
             }
-            return Result.Succeeded;
         }
     }
 }

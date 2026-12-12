@@ -1,108 +1,72 @@
-﻿using Autodesk.Revit.Attributes;
+﻿using System;
+using System.Linq;
+using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
-using Reinforcement.Aspirant;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-using System.Windows.Controls;
 
 namespace Reinforcement.Aspirant
 {
     [Transaction(TransactionMode.Manual)]
     public class GetInitialData : IExternalCommand
     {
-        /// <summary>
-        /// Формируем по плитам перекрытия и колоннам наше начальное приближение балочное
-
-        /// </summary>
-        public Result Execute(
-                ExternalCommandData commandData,
-                ref string message,
-                ElementSet elements)
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
-            InitialPlaceCreater(RevitAPI.Document);
-            return Result.Succeeded;
+            var uiDocument = commandData.Application.ActiveUIDocument;
+            if (uiDocument == null) return Result.Cancelled;
+            try
+            {
+                RevitAPI.Initialize(commandData);
+                CreateBeams(uiDocument);
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                message = ex.Message;
+                return Result.Failed;
+            }
         }
+
         public static Element BeamElement;
-        public void InitialPlaceCreater(Document doc)
+
+        internal static int CreateBeams(UIDocument uiDocument)
         {
-            //получили все перекрытия и опорные точки
+            AspFractalSession.CheckIdle();
+            RevitAPI.Initialize(uiDocument.Application);
+            var doc = uiDocument.Document;
             var floors = GetOpors.GetInitialPlaces();
             if (floors.Count == 0)
-            {
-                //ошибка
-                ErrorAnalyse.Error(null, "InitialPlaceCreater: нет плит");
-                return;
-            }
+                throw new InvalidOperationException("На активном виде нет плит с подходящими опорами.");
 
-            // 1. Собираем пары опор → AspBeam для каждой плиты
-            foreach (var floor in floors)
-            {
-                var opors = floor.OporsMm;
-                for (int i = 0; i < opors.Count; i++)
-                {
-                    var floorOp1 = opors[i];
-                    for (int j = i+1; j < opors.Count; j++)
-                    {
-                        var floorOp2 = opors[j];
-                        AspBeam aspBeam = new AspBeam(floorOp1, floorOp2);
-                        floor.AspBeams.Add(aspBeam);
-                    }
-                }
-            }
-            // 2. Находим типоразмер
-            Element beamEl = HelperSeach.SeachElement(
-         AspBeam.FamilyName, null, ElementTypeOrSymbol.Symbol, true);
-            FamilySymbol symbol = beamEl as FamilySymbol;
+            var symbol = new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
+                .Where(item => item.FamilyName == AspBeam.FamilyName).OrderBy(item => item.Id.Value).FirstOrDefault();
             if (symbol == null)
-            {
-                ErrorAnalyse.Error(null, $"Не найден FamilySymbol '{AspBeam.FamilyName}'");
-                return;
-            }
-            BeamElement = symbol;
-            // 3. Создаём балки в ОДНОЙ транзакции — быстрее и атомарно
+                throw new InvalidOperationException("Загрузите адаптивное семейство «" + AspBeam.FamilyName + "».");
+
             int created = 0;
-            using (Transaction t = new Transaction(doc, "Создание адаптивных балок"))
+            using (var transaction = new Transaction(doc, "Создание адаптивных балок"))
             {
-                t.Start();
-                //пытаемся построить
+                if (transaction.Start() != TransactionStatus.Started)
+                    throw new InvalidOperationException("Revit не открыл транзакцию.");
+
                 foreach (var floor in floors)
                 {
-                    foreach (var beam in floor.AspBeams)
+                    var supports = floor.OporsMm;
+                    for (int i = 0; i < supports.Count; i++)
                     {
-                        if (beam.ElementId != null) continue; // уже создан
-
-                        // ⚠️ Правильное извлечение точек через PairPoints
-                        var pair = beam[ETypeCalcXYZ.Initial];
-                        if (pair == null) continue;
-
-                        XYZ startMm = pair[ETypeXYZ.Start];
-                        XYZ endMm = pair[ETypeXYZ.End];
-                        if (startMm == null || endMm == null) continue;
-
-                        // Создаём
-                        FamilyInstance inst = AdaptiveBeamCreator.CreateAdaptiveBeam(
-                            doc, symbol, startMm, endMm);
-
-                        if (inst != null)
+                        for (int j = i + 1; j < supports.Count; j++)
                         {
-                            beam.ElementId = inst.Id;
-                            created++;
+                            if (AdaptiveBeamCreator.CreateAdaptiveBeam(doc, symbol, supports[i], supports[j]) != null)
+                                created++;
                         }
                     }
                 }
 
-                t.Commit();
+                if (transaction.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не подтвердил создание балок.");
             }
-                
-            
+            BeamElement = symbol;
+            return created;
         }
     }
-
-       
-
-
 }

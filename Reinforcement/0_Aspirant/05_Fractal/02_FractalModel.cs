@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace Reinforcement.Aspirant
@@ -13,19 +13,28 @@ namespace Reinforcement.Aspirant
         public bool Fixed;
         public double Fx, Fy, Fz;
 
+        internal FNode Copy() => (FNode)MemberwiseClone();
+
         public FVec3 Position
         {
             get { return new FVec3(X, Y, Z); }
         }
     }
 
-    /// <summary>Стержень фрактальной схемы; Level — уровень вложенности (0 — контур).</summary>
+    public enum FBarRole { Surface, LowerChord, UpperChord, Vertical, Diagonal }
+
+    /// <summary>Стержень фрактальной схемы. Level задаёт уровень вложенности.</summary>
     public sealed class FBar
     {
         public int Index;
         public int NodeA;
         public int NodeB;
         public int Level;
+        public FBarRole Role;
+        public double StiffnessFactor = 1.0;
+        public double MemberFactor = 1.0;
+
+        internal FBar Copy() => (FBar)MemberwiseClone();
 
         public double E;      // МПа (Н/мм²)
         public double G;      // МПа
@@ -34,6 +43,14 @@ namespace Reinforcement.Aspirant
         public double Iz;     // мм⁴
         public double J;      // мм⁴
         public double MassPerMm; // кг/мм
+    }
+
+    internal sealed class AspLoadFace
+    {
+        public int A;
+        public int B;
+        public int C;
+        public int Sector;
     }
 
     /// <summary>Фрактальная стержневая модель.</summary>

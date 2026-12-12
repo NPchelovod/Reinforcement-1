@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" ToolsVersion="14.0" DefaultTargets="Build">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -183,6 +183,11 @@
     <Compile Include="0_Aspirant\05_Fractal\08_AspFractalWindow.cs" />
     <Compile Include="0_Aspirant\05_Fractal\09_AspFractalRunner.cs" />
     <Compile Include="0_Aspirant\05_Fractal\10_AspFractalCommands.cs" />
+    <Compile Include="0_Aspirant\05_Fractal\11_AspFractalResults.cs" />
+    <Compile Include="0_Aspirant\05_Fractal\12_AspArchive.cs" />
+    <Compile Include="0_Aspirant\05_Fractal\13_AspArchiveFiles.cs" />
+    <Compile Include="0_Aspirant\05_Fractal\14_AspArchiveExcel.cs" />
+    <Compile Include="0_Aspirant\05_Fractal\15_AspArchiveStorage.cs" />
     <Compile Include="2_Architecture\3_CalcAllWalls\00_BaseWallClasses.cs" />
     <Compile Include="2_Architecture\3_CalcAllWalls\00_BaseParameters.cs" />
     <Compile Include="2_Architecture\3_CalcAllWalls\01_CalcWalls.cs" />
@@ -205,6 +210,10 @@
     <Compile Include="2_Architecture\4_WorkNabors\2_WorksetAssignService.cs" />
     <Compile Include="2_Architecture\4_WorkNabors\3_WorksetAssignHandler.cs" />
     <Compile Include="2_Architecture\4_WorkNabors\4_WorksetManagerViewModel.cs" />
+    <Compile Include="2_Architecture\4_WorkNabors\5_WorksetProfileStore.cs" />
+    <Compile Include="2_Architecture\4_WorkNabors\WorksetRuleEditor.xaml.cs">
+      <DependentUpon>WorksetRuleEditor.xaml</DependentUpon>
+    </Compile>
     <Compile Include="2_Architecture\4_WorkNabors\WorksetManager.xaml.cs">
       <DependentUpon>WorksetManager.xaml</DependentUpon>
     </Compile>
@@ -612,6 +621,7 @@
   <ItemGroup>
     <Content Include="OV_Construct\OV.py" />
     <Content Include="Reinforcement.addin" />
+    <None Include="0_Aspirant\AGENTS.md" />
     <None Include="0_Aspirant\05_Fractal\README.md" />
     <None Include="0_Aspirant\05_Fractal\ПОЛНЫЙ_КОД.md" />
     <None Include="app.config" />
@@ -623,6 +633,14 @@
     <None Include="Resources\EL_svetilnic.png" />
     <None Include="Resources\EL_panel\EL_svetilnic2.png" />
     <None Include="Resources\EL_panel\EL_svetilnic.png" />
+    <None Include="Resources\EL_panel\ElRibbonEntryEmbed.png" />
+    <None Include="Resources\EL_panel\ElRibbonFixture.png" />
+    <None Include="Resources\EL_panel\ElRibbonRoofGooseneck.png" />
+    <None Include="Resources\EL_panel\ElRibbonSlabCircle.png" />
+    <None Include="Resources\EL_panel\ElRibbonSlabEmbed.png" />
+    <None Include="Resources\EL_panel\ElRibbonSlabRectangle.png" />
+    <None Include="Resources\EL_panel\ElRibbonWallCircle.png" />
+    <None Include="Resources\EL_panel\ElRibbonWallRectangle.png" />
     <Content Include="Resources\ES_OV_for_KR.png" />
     <None Include="Resources\Hole.png" />
     <None Include="Resources\file_excel_icon_155407.png" />
@@ -641,6 +659,19 @@
     <Content Include="Resources\Panel_1_1_Configuration\VK_config.png" />
     <None Include="Resources\rashet_walls2.png" />
     <None Include="Resources\Properties.png" />
+    <None Include="Resources\Aspirant\AspRibbonBeamPoints.png" />
+    <None Include="Resources\Aspirant\AspRibbonBuild.png" />
+    <None Include="Resources\Aspirant\AspRibbonReset.png" />
+    <None Include="Resources\Aspirant\AspRibbonSettings.png" />
+    <None Include="Resources\Aspirant\AspRibbonSolve.png" />
+    <None Include="Resources\Aspirant\AspRibbonStop.png" />
+    <None Include="Resources\Aspirant\AspRibbonSupportBeams.png" />
+    <None Include="Resources\Options\OptionsRibbonExportLog.png" />
+    <None Include="Resources\Options\OptionsRibbonRedefineFamily.png" />
+    <None Include="Resources\Options\OptionsRibbonResetFamily.png" />
+    <None Include="Resources\Options\OptionsRibbonSharedParameters.png" />
+    <None Include="Resources\Options\OptionsRibbonSyncDiagnostics.png" />
+    <None Include="Resources\Options\OptionsRibbonWorksets.png" />
     <None Include="Resources\WaterProof.png" />
     <None Include="Resources\SoilBorder.png" />
     <None Include="Resources\ConcreteJoint.png" />
@@ -674,6 +705,7 @@
     <None Include="Resources\ES_OpColors.png" />
     <None Include="Resources\ES_SelectWithFilter.png" />
     <None Include="Resources\ЕС_Выбор.png" />
+    <None Include="Resources\KR_SAPR\*.png" />
     <None Include="Resources\ES_Wall.png" />
     <None Include="Resources\ES_Slab.png" />
     <None Include="Resources\ES_RColors.png" />
@@ -694,6 +726,10 @@
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
+    <Page Include="0_Aspirant\05_Fractal\AspFractalWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
     <Page Include="0_Aspirant\00_OtherProjects\GroundLayersWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
@@ -705,6 +741,10 @@
     <Page Include="2_Architecture\3_CalcAllWalls\20_CalculateArmWalls.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="2_Architecture\4_WorkNabors\WorksetRuleEditor.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
     </Page>
     <Page Include="2_Architecture\4_WorkNabors\WorksetManager.xaml">
       <SubType>Designer</SubType>

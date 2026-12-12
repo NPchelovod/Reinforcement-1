@@ -7,19 +7,27 @@ namespace Reinforcement.Aspirant
     public sealed class FractalBuildResult
     {
         public FModel Model;
+        internal readonly List<AspLoadFace> LoadFaces = new List<AspLoadFace>();
         public int Supports;
         public double AreaMm2;
         public int Triangles;
         public int MaxLevel;
         public readonly List<string> Warnings = new List<string>();
         public int[] BarsByLevel;
+        public FractalGeometry Geometry;
+        public double StructuralDepthMm;
+        public double VariableLoadedAreaMm2;
+        public double PermanentLoadN;
+        public double VariableLoadN;
+        public double SelfWeightN;
+        public double MaxSupportOffsetMm;
     }
 
     /// <summary>
     /// Перекрытие → пространственная фрактальная решётка:
     /// триангуляция контура, рекурсивное дробление треугольников (1 → 4),
-    /// подъём поверхности и маркировка стержней по уровням,
-    /// опоры в ближайших узлах и нагрузки по грузовым площадям.
+    /// параллельные пояса с решёткой или однослойный купол,
+    /// ближайшие опорные узлы и нагрузки по грузовым площадям.
     /// </summary>
     public static class FractalGridBuilder
     {
@@ -31,7 +39,20 @@ namespace Reinforcement.Aspirant
             if (contourMm == null || contourMm.Count < 3)
                 throw new InvalidOperationException("Контур перекрытия содержит меньше трёх точек.");
 
-            var result = new FractalBuildResult();
+            if (settings == null) throw new ArgumentNullException(nameof(settings));
+            bool flat = settings.Geometry == FractalGeometry.Flat;
+            if (!flat && settings.Geometry != FractalGeometry.Dome)
+                throw new InvalidOperationException("Неизвестная форма фрактальной схемы.");
+            if (flat && (!(settings.StructuralDepthMm > 0) || double.IsInfinity(settings.StructuralDepthMm)))
+                throw new InvalidOperationException("Задайте положительную строительную высоту.");
+            if (settings.VariableLoadSector < 0 || settings.VariableLoadSector > 6)
+                throw new InvalidOperationException("Укажите номер сектора временной нагрузки от 0 до 6.");
+
+            var result = new FractalBuildResult
+            {
+                Geometry = settings.Geometry,
+                StructuralDepthMm = flat ? settings.StructuralDepthMm : 0
+            };
             var polygon = CleanPolygon(contourMm);
             if (polygon.Count < 3)
                 throw new InvalidOperationException("Не удалось построить корректный контур перекрытия.");
@@ -43,6 +64,7 @@ namespace Reinforcement.Aspirant
                 throw new InvalidOperationException("Площадь контура в плане должна быть положительной.");
             result.AreaMm2 = areaMm2;
 
+            if (flat) FlattenContour(polygon);
             var center = ContourCenter(polygon);
             double maxR = 0;
             for (int i = 0; i < polygon.Count; i++)
@@ -52,15 +74,23 @@ namespace Reinforcement.Aspirant
                 maxR = Math.Max(maxR, Math.Sqrt(dx * dx + dy * dy));
             }
 
-            // 2. Начальные узлы и треугольники.
+            bool regularHexagon = IsRegularHexagon(polygon, center, maxR);
+            if (settings.VariableLoadSector != 0 && !regularHexagon)
+                throw new InvalidOperationException("Нагрузка на один сектор сейчас доступна для правильного шестиугольника.");
+            if (regularHexagon)
+            {
+                StartAtEastVertex(polygon);
+                center = ContourCenter(polygon);
+            }
+
             var model = new FModel();
             for (int i = 0; i < polygon.Count; i++)
-                model.AddNode(polygon[i].X, polygon[i].Y, 0);
+                model.AddNode(polygon[i].X, polygon[i].Y, polygon[i].Z);
 
             List<int[]> triangles;
-            if (IsRegularHexagon(polygon, center, maxR))
+            if (regularHexagon)
             {
-                int centerIndex = model.AddNode(center.X, center.Y, 0).Index;
+                int centerIndex = model.AddNode(center.X, center.Y, center.Z).Index;
                 triangles = new List<int[]>(polygon.Count);
                 for (int i = 0; i < polygon.Count; i++)
                     triangles.Add(new[] { centerIndex, i, (i + 1) % polygon.Count });
@@ -111,45 +141,30 @@ namespace Reinforcement.Aspirant
             result.Triangles = current.Count;
             result.MaxLevel = depth;
 
-            // 4. Подъём поверхности: купол над центром контура.
-            if (maxR < 1e-6) maxR = 1;
+            if (!flat) RaiseDome(model, center, maxR, settings.RiseMm, areaMm2);
 
-            double rise = settings.RiseMm;
-            if (rise <= 0)
+            int baseNodeCount = model.Nodes.Count;
+            if (flat)
             {
-                // по умолчанию стрела подъёма ~10 % характерного размера
-                rise = 0.1 * Math.Sqrt(areaMm2);
+                for (int i = 0; i < baseNodeCount; i++)
+                {
+                    var node = model.Nodes[i];
+                    model.AddNode(node.X, node.Y, node.Z + settings.StructuralDepthMm);
+                }
             }
 
-            for (int i = 0; i < model.Nodes.Count; i++)
-            {
-                var node = model.Nodes[i];
-                double dx = node.X - center.X;
-                double dy = node.Y - center.Y;
-                double r = Math.Sqrt(dx * dx + dy * dy) / maxR;
-                if (r > 1) r = 1;
-                node.Z = center.Z + rise * (1.0 - r * r);
-            }
-
-            // 5. Физические стержни: только конечные рёбра, с наследованием уровня.
-            double e0 = settings.E_MPa;
-            double g0 = e0 / (2.0 * (1.0 + settings.PoissonRatio));
-            double area, iy, iz, j;
-            settings.GetSection(out area, out iy, out iz, out j);
+            settings.GetSection(out double area, out double iy, out double iz, out double j);
+            settings.ValidateStiffness();
             double massPerMm = settings.DensityKgM3 * area * 1e-9;
-
             var barsByLevel = new int[depth + 1];
-            for (int i = 0; i < edgeOrder.Count; i++)
-            {
-                long key = edgeOrder[i];
-                if (midpointCache.ContainsKey(key)) continue;
-                int level = edgeLevel[key];
-                int a = (int)(key >> 32);
-                int b = (int)(key & uint.MaxValue);
+            var nodesByLevel = new int[baseNodeCount];
+            for (int i = 0; i < nodesByLevel.Length; i++) nodesByLevel[i] = depth;
 
+            void AddMember(int a, int b, int level, FBarRole role)
+            {
                 var bar = model.AddBar(a, b, level);
-                bar.E = e0;
-                bar.G = g0;
+                bar.Role = role;
+                settings.SetBarStiffness(bar);
                 bar.A = area;
                 bar.Iy = iy;
                 bar.Iz = iz;
@@ -157,39 +172,94 @@ namespace Reinforcement.Aspirant
                 bar.MassPerMm = massPerMm;
                 barsByLevel[level]++;
             }
+
+            // Конечные рёбра задают оба пояса. На каждое ребро приходится один раскос.
+            foreach (long key in edgeOrder)
+            {
+                if (midpointCache.ContainsKey(key)) continue;
+                int level = edgeLevel[key];
+                int a = (int)(key >> 32);
+                int b = (int)(key & uint.MaxValue);
+                AddMember(a, b, level, flat ? FBarRole.LowerChord : FBarRole.Surface);
+                if (!flat) continue;
+                AddMember(a + baseNodeCount, b + baseNodeCount, level, FBarRole.UpperChord);
+
+                var first = model.Nodes[a];
+                var second = model.Nodes[b];
+                if (first.X < second.X || (first.X == second.X && first.Y <= second.Y))
+                    AddMember(a, b + baseNodeCount, level, FBarRole.Diagonal);
+                else
+                    AddMember(b, a + baseNodeCount, level, FBarRole.Diagonal);
+
+                nodesByLevel[a] = Math.Min(nodesByLevel[a], level);
+                nodesByLevel[b] = Math.Min(nodesByLevel[b], level);
+            }
+            if (flat)
+                for (int i = 0; i < baseNodeCount; i++)
+                    AddMember(i, i + baseNodeCount, nodesByLevel[i], FBarRole.Vertical);
             result.BarsByLevel = barsByLevel;
 
-            // 6. Опоры: узлы, ближайшие к опорным точкам.
-            result.Supports = AssignSupports(model, supportsMm, result.Warnings);
-
-            // 7. Нагрузки: собственный вес + равномерная по площади.
-            model.ClearLoads();
-            for (int i = 0; i < model.Bars.Count; i++)
-            {
-                var bar = model.Bars[i];
-                double length = (model.Nodes[bar.NodeB].Position - model.Nodes[bar.NodeA].Position).Length;
-                double weight = bar.MassPerMm * length * G;
-                model.Nodes[bar.NodeA].Fz -= weight * 0.5;
-                model.Nodes[bar.NodeB].Fz -= weight * 0.5;
-            }
-
-            double sumArea = 0;
+            // Плоскость исходной плиты задаёт нижний пояс и отметки закреплений.
+            result.Supports = AssignSupports(model, baseNodeCount, supportsMm, result);
+            int trianglesPerSector = regularHexagon ? current.Count / 6 : 1;
+            int loadOffset = flat ? baseNodeCount : 0;
             for (int i = 0; i < current.Count; i++)
             {
                 var triangle = current[i];
-                var a = model.Nodes[triangle[0]];
-                var b = model.Nodes[triangle[1]];
-                var c = model.Nodes[triangle[2]];
+                result.LoadFaces.Add(new AspLoadFace
+                {
+                    A = triangle[0] + loadOffset, B = triangle[1] + loadOffset, C = triangle[2] + loadOffset,
+                    Sector = regularHexagon ? i / trianglesPerSector + 1 : 0
+                });
+            }
+            AssignLoads(model, result.LoadFaces, settings, result);
+            result.Model = model;
+            return result;
+        }
+
+        internal static void AssignLoads(FModel model, IReadOnlyList<AspLoadFace> faces,
+            AspFractalSettings settings, FractalBuildResult result)
+        {
+            if (faces.Count == 0 && (settings.PermanentLoadKPa > 0 || settings.AreaLoadKPa > 0))
+                throw new InvalidOperationException("В схеме отсутствуют грузовые грани для нагрузки по площади.");
+            if (settings.VariableLoadSector != 0 && !System.Linq.Enumerable.Any(faces, face => face.Sector == settings.VariableLoadSector))
+                throw new InvalidOperationException("В схеме отсутствует заданный сектор временной нагрузки.");
+
+            model.ClearLoads();
+            if (settings.IncludeSelfWeight)
+            {
+                foreach (var bar in model.Bars)
+                {
+                    double length = (model.Nodes[bar.NodeB].Position - model.Nodes[bar.NodeA].Position).Length;
+                    double weight = bar.MassPerMm * length * G;
+                    model.Nodes[bar.NodeA].Fz -= weight * 0.5;
+                    model.Nodes[bar.NodeB].Fz -= weight * 0.5;
+                    result.SelfWeightN += weight;
+                }
+            }
+
+            double sumArea = 0;
+            foreach (var triangle in faces)
+            {
+                var a = model.Nodes[triangle.A];
+                var b = model.Nodes[triangle.B];
+                var c = model.Nodes[triangle.C];
                 double triangleArea = 0.5 * Sign(a.Position, b.Position, c.Position);
                 if (!(triangleArea > 0))
                     throw new InvalidOperationException("В расчётной сетке найден вырожденный треугольник.");
                 sumArea += triangleArea;
-                double force = settings.AreaLoadKPa * 1e-3 * triangleArea / 3.0;
-                a.Fz -= force;
-                b.Fz -= force;
-                c.Fz -= force;
+                bool variableLoadApplies = settings.VariableLoadSector == 0 || triangle.Sector == settings.VariableLoadSector;
+                double permanentForce = settings.PermanentLoadKPa * 1e-3 * triangleArea;
+                double variableForce = variableLoadApplies ? settings.AreaLoadKPa * 1e-3 * triangleArea : 0;
+                result.PermanentLoadN += permanentForce;
+                result.VariableLoadN += variableForce;
+                if (variableLoadApplies) result.VariableLoadedAreaMm2 += triangleArea;
+                double forcePerNode = (permanentForce + variableForce) / 3.0;
+                a.Fz -= forcePerNode;
+                b.Fz -= forcePerNode;
+                c.Fz -= forcePerNode;
             }
-            if (Math.Abs(sumArea - areaMm2) > 1e-8 * areaMm2)
+            if (result.AreaMm2 > 0 && Math.Abs(sumArea - result.AreaMm2) > 1e-8 * result.AreaMm2)
                 throw new InvalidOperationException("Площади расчётной сетки и контура не совпадают.");
 
             if (settings.NodeLoadN > 0)
@@ -198,8 +268,6 @@ namespace Reinforcement.Aspirant
                     if (!model.Nodes[i].Fixed) model.Nodes[i].Fz -= settings.NodeLoadN;
             }
 
-            result.Model = model;
-            return result;
         }
 
         private static void AddEdges(int[] triangle, int level,
@@ -252,8 +320,9 @@ namespace Reinforcement.Aspirant
             return index;
         }
 
-        private static int AssignSupports(FModel model, IList<FVec3> supportsMm, List<string> warnings)
+        private static int AssignSupports(FModel model, int supportNodeLimit, IList<FVec3> supportsMm, FractalBuildResult result)
         {
+            var warnings = result.Warnings;
             if (supportsMm == null || supportsMm.Count == 0)
             {
                 warnings.Add("Опорные точки не найдены — все узлы свободны.");
@@ -274,7 +343,7 @@ namespace Reinforcement.Aspirant
                 var support = supportsMm[s];
                 int nearest = -1;
                 double best = double.MaxValue;
-                for (int i = 0; i < model.Nodes.Count; i++)
+                for (int i = 0; i < supportNodeLimit; i++)
                 {
                     var node = model.Nodes[i];
                     // опоры ищем в плане: узлы подняты на купол, отметка не должна влиять
@@ -289,6 +358,7 @@ namespace Reinforcement.Aspirant
                 }
                 if (nearest >= 0)
                 {
+                    result.MaxSupportOffsetMm = Math.Max(result.MaxSupportOffsetMm, best);
                     if (!model.Nodes[nearest].Fixed)
                     {
                         model.Nodes[nearest].Fixed = true;
@@ -302,10 +372,62 @@ namespace Reinforcement.Aspirant
                     }
                 }
             }
+            if (count < supportsMm.Count)
+                warnings.Add("Некоторые опорные точки попали в один узел сетки.");
             return count;
         }
 
         // ----------------------------- геометрия -----------------------------
+
+        private static void RaiseDome(FModel model, FVec3 center, double radius, double rise, double area)
+        {
+            radius = Math.Max(radius, 1e-6);
+            if (rise <= 0) rise = 0.1 * Math.Sqrt(area);
+            foreach (var node in model.Nodes)
+            {
+                double dx = node.X - center.X;
+                double dy = node.Y - center.Y;
+                double radiusSquared = (dx * dx + dy * dy) / (radius * radius);
+                node.Z = center.Z + rise * (1.0 - Math.Min(1.0, radiusSquared));
+            }
+        }
+
+        private static void FlattenContour(List<FVec3> polygon)
+        {
+            var origin = polygon[0];
+            var direction = polygon[1] - origin;
+            for (int i = 2; i < polygon.Count; i++)
+            {
+                var normal = direction.Cross(polygon[i] - origin);
+                if (Math.Abs(normal.Z) <= 1e-6) continue;
+                var unit = normal.Normalized();
+                for (int j = 0; j < polygon.Count; j++)
+                {
+                    var point = polygon[j];
+                    double verticalOffset = (point - origin).Dot(unit) / unit.Z;
+                    if (Math.Abs(verticalOffset) > 1.0)
+                        throw new InvalidOperationException("Для плоской решётки контур должен лежать в одной плоскости с допуском 1 мм по высоте.");
+                    polygon[j] = new FVec3(point.X, point.Y, point.Z - verticalOffset);
+                }
+                return;
+            }
+            throw new InvalidOperationException("Не удалось определить плоскость перекрытия.");
+        }
+
+        private static void StartAtEastVertex(List<FVec3> polygon)
+        {
+            int index = 0;
+            for (int i = 1; i < polygon.Count; i++)
+            {
+                double dx = polygon[i].X - polygon[index].X;
+                if (dx > 1e-6 || (Math.Abs(dx) <= 1e-6 && polygon[i].Y < polygon[index].Y))
+                    index = i;
+            }
+            if (index == 0) return;
+            var first = polygon.GetRange(0, index);
+            polygon.RemoveRange(0, index);
+            polygon.AddRange(first);
+        }
 
         private static List<FVec3> CleanPolygon(IList<FVec3> contourMm)
         {
