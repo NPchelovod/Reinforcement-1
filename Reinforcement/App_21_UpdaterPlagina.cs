@@ -2,15 +2,13 @@
 using Autodesk.Revit.UI;
 
 using System;
-using System.Collections.Generic;
 using System.Configuration;
 using System.Diagnostics;
 
 using System.IO;
-using System.Linq;
 using System.Reflection;
-
-using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 namespace Reinforcement
 {
     public static partial class UpdaterPlagina
@@ -30,57 +28,52 @@ namespace Reinforcement
                 if (!AutomaticUpdatesEnabled || App_Folders.IsExistProcessCurent(App_Folders.UpdaterNameProcess))
                     return;
 
-                // --- 1. Выбираем папку-источник САМОГО апдейтера ---
-                // --- выбор апдейтера оставляем здесь: exe нужно СКОПИРОВАТЬ и ЗАПУСТИТЬ,
-                //     а «пока работает плагин» свежесть апдейтера уже не проверить. ---
-                // Не-автор: только основной источник.
-                // Автор:   свежайший из (main, admin), при равенстве — admin.
-                string updaterSource = ChooseSource(
-                    mainDir: App_Folders.UpdaterSourceDir,
-                    adminDir: App_Folders.UpdaterSourceDirAvtor,
-                    isAuthor: App_Folders.UserIsAvtor);
-
-                if (updaterSource == null ||
-                    (!File.Exists(Path.Combine(App_Folders.SourcePluginDir, "Reinforcement.dll")) &&
-                     !(App_Folders.UserIsAvtor && File.Exists(Path.Combine(App_Folders.SourcePluginDirAvtor, "Reinforcement.dll")))))
-                {
+                var pluginSource = App_Folders.PluginSourceAtStartup;
+                string updaterSource = App_Folders.UpdaterSourceDirectoryAtStartup;
+                if (pluginSource.Directory == null || updaterSource == null)
                     return;
-                }
 
-                // При недоступном источнике запуск Revit не зависит от обновлятора.
-                App_Folders.CleanupTargetFolder(App_Folders.TargetPluginDir);
-                CopyDirectory(updaterSource, App_Folders.TempUpdaterDir);
-
-               
+                // Разные источники EXE не используют общую копию зависимостей.
+                string workingDirectory = GetUpdaterCacheDirectory(updaterSource);
+                CopyDirectory(updaterSource, workingDirectory);
+                App_Folders.TempUpdaterExe = Path.Combine(workingDirectory, App_Folders.UpdaterFileName);
                 if (!File.Exists(App_Folders.TempUpdaterExe))
-                {
-                    TaskDialog.Show("Ошибка обновления", "Не найден исполняемый файл обновления.");
-                    return;
-                }
+                    throw new FileNotFoundException("Не удалось подготовить исполняемый файл обновления.", App_Folders.TempUpdaterExe);
 
-                App_Folders.CleanupTargetFolder(App_Folders.TempUpdaterDir);
+                App_Folders.CleanupTargetFolder(App_Folders.TargetPluginDir);
+                App_Folders.CleanupTargetFolder(workingDirectory);
 
-                int pid = Process.GetCurrentProcess().Id;
-                
+                var corporate = App_Folders.CorporatePluginDirectories;
+                var alternative = App_Folders.AlternativePluginDirectories;
+                var current = pluginSource.Corporate ? corporate : alternative;
+                string backupDirectory = pluginSource.Corporate
+                    ? Path.Combine(App_Folders.CorporateUpdateRoot, "RezervCopy")
+                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "Reinforcement", "RezervCopy");
+                string logFile = Path.Combine(backupDirectory, App_Folders.UserName_MachineName + "_log.txt");
 
+                int pid;
+                using (var process = Process.GetCurrentProcess())
+                    pid = process.Id;
                 // Первые семь аргументов работают и со старым UpdaterENS.exe.
                 // Дальше передаём обе пары, чтобы перепроверить доступность после закрытия Revit.
                 string arguments = string.Join(" ",
                     Quote(pid.ToString()),
-                    Quote(App_Folders.SourcePluginDir),        // main
-                    Quote(App_Folders.SourcePluginDirAvtor),   // admin (используется только если isAuthor=1)
+                    Quote(current.Main),
+                    Quote(current.Admin),
                     Quote(App_Folders.TargetPluginDir),
-                    Quote(App_Folders.BackupDir),
-                    Quote(App_Folders.LogUpdaterFile),
+                    Quote(backupDirectory),
+                    Quote(logFile),
                     Quote(App_Folders.UserIsAvtor ? "1" : "0"),
-                    Quote(App_Folders.GetPluginSourceDirectory(App_Folders.CorporateUpdateRoot, isAdmin: false)),
-                    Quote(App_Folders.GetPluginSourceDirectory(App_Folders.CorporateUpdateRoot, isAdmin: true)),
-                    Quote(App_Folders.GetPluginSourceDirectory(App_Folders.AlternativeUpdateRoot, isAdmin: false)),
-                    Quote(App_Folders.GetPluginSourceDirectory(App_Folders.AlternativeUpdateRoot, isAdmin: true)));
+                    Quote(corporate.Main),
+                    Quote(corporate.Admin),
+                    Quote(alternative.Main),
+                    Quote(alternative.Admin));
 
                 using (var updater = Process.Start(new ProcessStartInfo
                 {
                     FileName = App_Folders.TempUpdaterExe,
+                    WorkingDirectory = workingDirectory,
                     Arguments = arguments,
                     WindowStyle = ProcessWindowStyle.Hidden,
                     CreateNoWindow = true,
@@ -120,37 +113,33 @@ namespace Reinforcement
 
 
 
-        private static string Quote(string s) => "\"" + s + "\"";
-        /// <summary>
-        /// Выбирает папку-источник.
-        /// Не-автор  → только mainDir.
-        /// Автор     → более свежая из mainDir / adminDir; при равных датах приоритет adminDir.
-        /// Возвращает null, если ни одна из доступных папок не существует.
-        /// </summary>
-        private static string ChooseSource(string mainDir, string adminDir, bool isAuthor)
+        private static string Quote(string value)
         {
-            const string updaterName = "UpdaterENS.exe";
-            bool mainOk = !string.IsNullOrWhiteSpace(mainDir) && File.Exists(Path.Combine(mainDir, updaterName));
-            bool adminOk = isAuthor
-                           && !string.IsNullOrWhiteSpace(adminDir)
-                           && File.Exists(Path.Combine(adminDir, updaterName));
+            value = value ?? string.Empty;
+            int endingSlashes = value.Length - value.TrimEnd('\\').Length;
+            return "\"" + value + new string('\\', endingSlashes) + "\"";
+        }
 
-            if (!mainOk && !adminOk) return null;
-            if (!adminOk) return mainDir;
-            if (!mainOk) return adminDir;
-
-            return File.GetLastWriteTimeUtc(Path.Combine(adminDir, updaterName)) >=
-                   File.GetLastWriteTimeUtc(Path.Combine(mainDir, updaterName))
-                ? adminDir
-                : mainDir;
+        private static string GetUpdaterCacheDirectory(string source)
+        {
+            string fullPath = Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar).ToUpperInvariant();
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(fullPath));
+                return Path.Combine(App_Folders.TempUpdaterDir, BitConverter.ToString(hash, 0, 12).Replace("-", ""));
+            }
         }
         
 
         // Рекурсивное копирование директории с учётом дат изменения
         private static void CopyDirectory(string sourceDir, string targetDir)
         {
-            if (!Directory.Exists(sourceDir))
-                return;
+            string sourcePrefix = Path.GetFullPath(sourceDir).TrimEnd(Path.DirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            string targetPrefix = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            if (targetPrefix.StartsWith(sourcePrefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Выберите папку с UpdaterENS.exe вне общей папки временного кэша.");
 
             Directory.CreateDirectory(targetDir);
 

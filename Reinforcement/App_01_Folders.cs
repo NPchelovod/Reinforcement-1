@@ -33,45 +33,87 @@ namespace Reinforcement
         public static string TargetPluginDir;// текущая папка плагина)
 
         internal const string CorporateUpdateRoot = @"Y:\Revit\_ЕС BIM_Плагин\0_Разработчику";
-        internal static string AlternativeUpdateRoot { get; private set; } = string.Empty;
-        public static string UpdateRoot { get; private set; } = CorporateUpdateRoot;
-        public static string UpdaterSourceDir => Path.Combine(UpdateRoot, "UpdaterENS");
-        public static string UpdaterSourceDirAvtor => Path.Combine(UpdateRoot, "UpdaterENS_Admin");
-
-        public static string SourcePluginDir => GetPluginSourceDirectory(UpdateRoot, isAdmin: false);
-        public static string SourcePluginDirAvtor => GetPluginSourceDirectory(UpdateRoot, isAdmin: true);
-
-        public static string BackupDir => Path.Combine(UpdateRoot, "RezervCopy");
-        public static string LogUpdaterFile;
+        internal const string PluginFolderName = "ES_BIM_Плагин";
+        internal const string UpdaterFolderName = "UpdaterENS";
+        internal const string PluginFileName = "Reinforcement.dll";
+        internal const string UpdaterFileName = "UpdaterENS.exe";
+        internal static string AlternativePluginDirectory { get; private set; } = string.Empty;
+        internal static string AlternativeUpdaterDirectory { get; private set; } = string.Empty;
+        internal static (string Directory, DateTime DateUtc, bool FromAdmin, bool Corporate) PluginSourceAtStartup { get; private set; }
+        internal static string UpdaterSourceDirectoryAtStartup { get; private set; }
         public static string UpdaterNameProcess = "UpdaterENS";
 
-        private static string GetAlternativeUpdateRoot()
-        {
-            string savedRoot = PluginSettings.AlternativeUpdateRoot;
-            if (!string.IsNullOrEmpty(savedRoot)) return savedRoot;
+        internal static (string Main, string Admin) CorporatePluginDirectories =>
+            GetReleaseDirectories(CorporateUpdateRoot, PluginFolderName);
 
-            string configured = Environment.GetEnvironmentVariable("ENS_UPDATE_ROOT");
-            return PluginSettings.TryNormalizeFolderPath(configured, out string envRoot) ? envRoot : string.Empty;
+        internal static (string Main, string Admin) AlternativePluginDirectories =>
+            GetAlternativeDirectories(AlternativePluginDirectory, PluginFolderName);
+
+        internal static string GetUpdateSubfolder(string root, string name)
+            => string.IsNullOrEmpty(root) ? string.Empty : Path.Combine(root, name);
+
+        private static (string Main, string Admin) GetReleaseDirectories(string root, string folderName)
+            => (GetUpdateSubfolder(root, folderName), GetUpdateSubfolder(root, folderName + "_Admin"));
+
+        private static (string Main, string Admin) GetAlternativeDirectories(string directory, string folderName)
+        {
+            // Для прежней структуры публикации сохраняем административную сборку рядом с основной.
+            string trimmed = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string admin = string.Equals(Path.GetFileName(trimmed), folderName, StringComparison.OrdinalIgnoreCase)
+                ? trimmed + "_Admin" : string.Empty;
+            return (directory, admin);
         }
 
-        internal static string ResolveUpdateRoot(string corporateRoot, string alternativeRoot, bool isAuthor)
-        {
-            if (string.IsNullOrEmpty(alternativeRoot) ||
-                GetPluginDllTimeUtc(GetPluginSourceDirectory(corporateRoot, isAdmin: false)) != DateTime.MinValue ||
-                (isAuthor && GetPluginDllTimeUtc(GetPluginSourceDirectory(corporateRoot, isAdmin: true)) != DateTime.MinValue))
-                return corporateRoot;
+        internal static (string Directory, DateTime DateUtc, bool FromAdmin, bool Corporate) ResolvePluginSource()
+            => ResolveUpdateSource(CorporatePluginDirectories, AlternativePluginDirectories, PluginFileName, UserIsAvtor);
 
-            return alternativeRoot;
+        private static string ResolveUpdaterSource() => ResolveUpdateSource(
+            GetReleaseDirectories(CorporateUpdateRoot, UpdaterFolderName),
+            GetAlternativeDirectories(AlternativeUpdaterDirectory, UpdaterFolderName),
+            UpdaterFileName, UserIsAvtor).Directory;
+
+        internal static (string Directory, DateTime DateUtc, bool FromAdmin, bool Corporate) ResolveUpdateSource(
+            (string Main, string Admin) corporate, (string Main, string Admin) alternative,
+            string fileName, bool isAuthor)
+        {
+            var preferred = FindNewestSource(corporate, fileName, isAuthor);
+            if (preferred.Directory != null)
+                return (preferred.Directory, preferred.DateUtc, preferred.FromAdmin, true);
+
+            var fallback = FindNewestSource(alternative, fileName, isAuthor);
+            return (fallback.Directory, fallback.DateUtc, fallback.FromAdmin, false);
         }
 
-        internal static string GetPluginSourceDirectory(string root, bool isAdmin)
-            => string.IsNullOrEmpty(root) ? string.Empty : Path.Combine(root, isAdmin ? "ES_BIM_Плагин_Admin" : "ES_BIM_Плагин");
+        private static (string Directory, DateTime DateUtc, bool FromAdmin) FindNewestSource(
+            (string Main, string Admin) directories, string fileName, bool isAuthor)
+        {
+            DateTime main = GetUpdateFileTimeUtc(directories.Main, fileName);
+            DateTime admin = isAuthor ? GetUpdateFileTimeUtc(directories.Admin, fileName) : DateTime.MinValue;
+            if (main == DateTime.MinValue && admin == DateTime.MinValue)
+                return (null, DateTime.MinValue, false);
+            return admin >= main ? (directories.Admin, admin, true) : (directories.Main, main, false);
+        }
 
-        internal static DateTime GetPluginDllTimeUtc(string directory)
+        internal static string GetUpdateHistoryDirectory(string sourceDirectory, bool corporate)
+        {
+            if (corporate || string.IsNullOrEmpty(sourceDirectory))
+                return CorporateUpdateRoot;
+
+            string trimmed = sourceDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string name = Path.GetFileName(trimmed);
+            return string.Equals(name, PluginFolderName, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, PluginFolderName + "_Admin", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetDirectoryName(trimmed) ?? sourceDirectory
+                : sourceDirectory;
+        }
+
+        internal static DateTime GetPluginDllTimeUtc(string directory) => GetUpdateFileTimeUtc(directory, PluginFileName);
+
+        private static DateTime GetUpdateFileTimeUtc(string directory, string fileName)
         {
             if (string.IsNullOrEmpty(directory)) return DateTime.MinValue;
 
-            var file = new FileInfo(Path.Combine(directory, "Reinforcement.dll"));
+            var file = new FileInfo(Path.Combine(directory, fileName));
             return file.Exists ? file.LastWriteTimeUtc : DateTime.MinValue;
         }
 
@@ -190,13 +232,15 @@ namespace Reinforcement
             // 2. Пути temp / updater
             try
             {
-                AlternativeUpdateRoot = GetAlternativeUpdateRoot();
-                UpdateRoot = ResolveUpdateRoot(CorporateUpdateRoot, AlternativeUpdateRoot, UserIsAvtor);
                 TempFolder = Path.GetTempPath();
                 TempUpdaterDir = Path.Combine(TempFolder, "ENS_Updater");
-                TempUpdaterExe = Path.Combine(TempUpdaterDir, "UpdaterENS.exe");
-                LogUpdaterFile = Path.Combine(BackupDir,
-                    $"{Environment.UserName}_{Environment.MachineName}_log.txt");
+                PluginSettings.TryNormalizeFolderPath(Environment.GetEnvironmentVariable("ENS_UPDATE_ROOT"), out string envRoot);
+                AlternativePluginDirectory = string.IsNullOrEmpty(PluginSettings.AlternativePluginFolder)
+                    ? GetUpdateSubfolder(envRoot, PluginFolderName) : PluginSettings.AlternativePluginFolder;
+                AlternativeUpdaterDirectory = string.IsNullOrEmpty(PluginSettings.AlternativeUpdaterFolder)
+                    ? GetUpdateSubfolder(envRoot, UpdaterFolderName) : PluginSettings.AlternativeUpdaterFolder;
+                PluginSourceAtStartup = ResolvePluginSource();
+                UpdaterSourceDirectoryAtStartup = ResolveUpdaterSource();
             }
             catch (Exception ex) { AppErrors.LogError(ex); }
 

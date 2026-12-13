@@ -130,8 +130,11 @@ namespace Reinforcement
         /// <summary>Проверять добавленные элементы до первого нарушения.</summary>
         public static bool CheckAllAddedElements { get; set; }
 
-        /// <summary>Общая папка апдейтера и плагина. Пусто — использовать обычный источник.</summary>
-        public static string AlternativeUpdateRoot { get; set; } = string.Empty;
+        /// <summary>Папка, в которой непосредственно лежит Reinforcement.dll.</summary>
+        public static string AlternativePluginFolder { get; set; } = string.Empty;
+
+        /// <summary>Папка, в которой непосредственно лежит UpdaterENS.exe.</summary>
+        public static string AlternativeUpdaterFolder { get; set; } = string.Empty;
 
         /// <summary>Запасная общая папка для данных плагина.</summary>
         public static string AlternativeMainFolder { get; set; } = App_Folders.DefaultMainFolder;
@@ -226,7 +229,12 @@ namespace Reinforcement
                     AlwaysCheckWorksets = data.AlwaysCheckWorksets;
                     CheckAllAddedElements = data.CheckAllAddedElements;
                     TryNormalizeFolderPath(data.AlternativeUpdateRoot, out string updateRoot);
-                    AlternativeUpdateRoot = updateRoot;
+                    TryNormalizeFolderPath(data.AlternativePluginFolder ??
+                        App_Folders.GetUpdateSubfolder(updateRoot, App_Folders.PluginFolderName), out string pluginFolder);
+                    TryNormalizeFolderPath(data.AlternativeUpdaterFolder ??
+                        App_Folders.GetUpdateSubfolder(updateRoot, App_Folders.UpdaterFolderName), out string updaterFolder);
+                    AlternativePluginFolder = pluginFolder;
+                    AlternativeUpdaterFolder = updaterFolder;
                     TryNormalizeFolderPath(data.AlternativeMainFolder, out string mainFolder);
                     AlternativeMainFolder = mainFolder.Length == 0 ? App_Folders.DefaultMainFolder : mainFolder;
                     IsoCpeurWidthCorrection = ClampCorrection(data.IsoCpeurWidthCorrection);
@@ -269,7 +277,8 @@ namespace Reinforcement
                         IsoCpeurWidthCorrection = Math.Round(ClampCorrection(IsoCpeurWidthCorrection), 6),
                         ShelfExtra25mm = Math.Round(ClampExtra(ShelfExtra25mm), 3),
                         ShelfExtra35mm = Math.Round(ClampExtra(ShelfExtra35mm), 3),
-                        AlternativeUpdateRoot = AlternativeUpdateRoot,
+                        AlternativePluginFolder = AlternativePluginFolder,
+                        AlternativeUpdaterFolder = AlternativeUpdaterFolder,
                         AlternativeMainFolder = AlternativeMainFolder
                     };
 
@@ -341,7 +350,10 @@ namespace Reinforcement
             public bool AlwaysCheckWorksets { get; set; }
             public bool CheckAllAddedElements { get; set; }
 
-            public string AlternativeUpdateRoot { get; set; } = string.Empty;
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public string AlternativeUpdateRoot { get; set; } // Старый формат файла.
+            public string AlternativePluginFolder { get; set; }
+            public string AlternativeUpdaterFolder { get; set; }
             public string AlternativeMainFolder { get; set; } = App_Folders.DefaultMainFolder;
 
             public double IsoCpeurWidthCorrection { get; set; } = DefaultIsoCpeurWidthCorrection;

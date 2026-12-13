@@ -323,21 +323,35 @@
             <TabItem x:Name="tabPaths" Header="Пути">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="15,10,15,15">
-                        <Label Content="Альтернативная папка обновления плагина"
-                               Target="{Binding ElementName=txtAlternativeUpdateRoot}"
+                        <Label Content="Альтернативная папка плагина с DLL"
+                               Target="{Binding ElementName=txtAlternativePluginFolder}"
                                FontWeight="Bold" Padding="0" Margin="0,0,0,6"/>
 
                         <DockPanel Margin="0,0,0,8">
                             <Button DockPanel.Dock="Right" Content="Обзор…" Width="90"
-                                    Margin="8,0,0,0" Click="BrowseUpdateRoot_Click"/>
-                            <TextBox x:Name="txtAlternativeUpdateRoot"
+                                    Margin="8,0,0,0" Click="BrowsePluginFolder_Click"/>
+                            <TextBox x:Name="txtAlternativePluginFolder"
                                      Height="25" VerticalContentAlignment="Center"/>
                         </DockPanel>
 
-                        <TextBlock Text="Сначала проверяется корпоративный источник на Y:. Если оттуда недоступна Reinforcement.dll, используется запасная папка с UpdaterENS и ES_BIM_Плагин. Новый путь применяется при следующем запуске Revit."
+                        <TextBlock Text="Укажите папку, в которой лежит Reinforcement.dll и остальные файлы обновления плагина."
                                    Foreground="DimGray" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                        <TextBlock x:Name="txtActivePluginFolder" TextWrapping="Wrap" Margin="0,0,0,12"/>
 
-                        <TextBlock x:Name="txtActiveUpdateRoot" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <Label Content="Альтернативная папка апдейтера с EXE"
+                               Target="{Binding ElementName=txtAlternativeUpdaterFolder}"
+                               FontWeight="Bold" Padding="0" Margin="0,0,0,6"/>
+
+                        <DockPanel Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right" Content="Обзор…" Width="90"
+                                    Margin="8,0,0,0" Click="BrowseUpdaterFolder_Click"/>
+                            <TextBox x:Name="txtAlternativeUpdaterFolder"
+                                     Height="25" VerticalContentAlignment="Center"/>
+                        </DockPanel>
+
+                        <TextBlock Text="Укажите папку, в которой лежит UpdaterENS.exe. Revit проверяет корпоративные папки на Y: отдельно для DLL и EXE. Запасные пути применяются при следующем запуске."
+                                   Foreground="DimGray" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                        <TextBlock x:Name="txtActiveUpdaterFolder" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
                         <Separator Margin="0,8,0,12"/>
                         <Label Content="Запасная общая папка (FolderMain) (сбор ошибок и др.)"

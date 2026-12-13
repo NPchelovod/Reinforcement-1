@@ -1,7 +1,5 @@
 ﻿using Autodesk.Revit.UI;
 using System;
-using System.IO;
-using System.Linq;
 
 namespace Reinforcement
 {
@@ -41,43 +39,19 @@ namespace Reinforcement
             if (!App_Folders.isInitialize)
                 App_Folders.Initializator();
 
-            string root = App_Folders.ResolveUpdateRoot(App_Folders.CorporateUpdateRoot,
-                App_Folders.AlternativeUpdateRoot, App_Folders.UserIsAvtor);
+            var source = App_Folders.ResolvePluginSource();
             var r = new CheckResult
             {
-                SourceRoot = root,
+                SourceRoot = App_Folders.GetUpdateHistoryDirectory(source.Directory, source.Corporate),
                 CurrentDateUtc = App_Folders.GetPluginDllTimeUtc(App_Folders.TargetPluginDir),
-                FromAdminFolder=false,
-                NewestSourcePath = null
+                FromAdminFolder = source.FromAdmin,
+                NewestSourcePath = source.Directory,
+                NewestSourceDateUtc = source.DateUtc
             };
-
-            TryEvaluateSource(App_Folders.GetPluginSourceDirectory(root, isAdmin: false), ref r, false);
-
-            if (App_Folders.UserIsAvtor)
-            {
-                TryEvaluateSource(App_Folders.GetPluginSourceDirectory(root, isAdmin: true), ref r, true);
-
-            }
 
             NewVersionData = r;
 
             return r;
-        }
-
-        private static void TryEvaluateSource(string sourceDir, ref CheckResult r, bool fromAdminFolder)
-        {
-            try
-            {
-                DateTime d = App_Folders.GetPluginDllTimeUtc(sourceDir);
-                if (d == DateTime.MinValue) return;
-                if (d > r.NewestSourceDateUtc || (fromAdminFolder && d == r.NewestSourceDateUtc))
-                {
-                    r.NewestSourceDateUtc = d;
-                    r.NewestSourcePath = sourceDir;
-                    r.FromAdminFolder = fromAdminFolder;
-                }
-            }
-            catch (Exception ex) { AppErrors.LogError(ex); }
         }
 
         /// <summary>

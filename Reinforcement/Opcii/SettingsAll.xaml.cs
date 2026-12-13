@@ -99,8 +99,10 @@ namespace Reinforcement
             chkAlwaysCheckWorksets.IsChecked = PluginSettings.AlwaysCheckWorksets;
             chkCheckAllAddedElements.IsChecked = PluginSettings.CheckAllAddedElements;
 
-            txtAlternativeUpdateRoot.Text = PluginSettings.AlternativeUpdateRoot;
-            txtActiveUpdateRoot.Text = "Источник при запуске Revit: " + App_Folders.UpdateRoot;
+            txtAlternativePluginFolder.Text = PluginSettings.AlternativePluginFolder;
+            txtAlternativeUpdaterFolder.Text = PluginSettings.AlternativeUpdaterFolder;
+            txtActivePluginFolder.Text = "Источник DLL при запуске Revit: " + (App_Folders.PluginSourceAtStartup.Directory ?? "недоступен");
+            txtActiveUpdaterFolder.Text = "Источник EXE при запуске Revit: " + (App_Folders.UpdaterSourceDirectoryAtStartup ?? "недоступен");
             txtAlternativeMainFolder.Text = PluginSettings.AlternativeMainFolder;
             txtActiveMainFolder.Text = App_Folders.IsTempFolders
                 ? "Общая папка недоступна. Статистика сохраняется локально."
@@ -278,8 +280,11 @@ namespace Reinforcement
         //  СОХРАНЕНИЕ
         // ====================================================================
 
-        private void BrowseUpdateRoot_Click(object sender, RoutedEventArgs e)
-            => BrowseFolder(txtAlternativeUpdateRoot, "Выберите общую папку обновления ENS BIM.");
+        private void BrowsePluginFolder_Click(object sender, RoutedEventArgs e)
+            => BrowseFolder(txtAlternativePluginFolder, "Выберите папку с Reinforcement.dll.");
+
+        private void BrowseUpdaterFolder_Click(object sender, RoutedEventArgs e)
+            => BrowseFolder(txtAlternativeUpdaterFolder, "Выберите папку с UpdaterENS.exe.");
 
         private void BrowseMainFolder_Click(object sender, RoutedEventArgs e)
             => BrowseFolder(txtAlternativeMainFolder, "Выберите запасную общую папку ENS BIM.");
@@ -317,7 +322,8 @@ namespace Reinforcement
             if (!TryReadNumbers(out double correction, out double extra25, out double extra35))
                 return;
 
-            if (!TryReadFolder(txtAlternativeUpdateRoot, "папке обновления", out string updateRoot) ||
+            if (!TryReadFolder(txtAlternativePluginFolder, "папке с Reinforcement.dll", out string pluginFolder) ||
+                !TryReadFolder(txtAlternativeUpdaterFolder, "папке с UpdaterENS.exe", out string updaterFolder) ||
                 !TryReadFolder(txtAlternativeMainFolder, "запасной общей папке", out string mainFolder))
                 return;
 
@@ -369,21 +375,25 @@ namespace Reinforcement
             PluginSettings.AlwaysCheckWorksets = chkAlwaysCheckWorksets.IsChecked == true;
             PluginSettings.CheckAllAddedElements = chkCheckAllAddedElements.IsChecked == true;
 
-            string previousUpdateRoot = PluginSettings.AlternativeUpdateRoot;
+            string previousPluginFolder = PluginSettings.AlternativePluginFolder;
+            string previousUpdaterFolder = PluginSettings.AlternativeUpdaterFolder;
             string previousMainFolder = PluginSettings.AlternativeMainFolder;
-            PluginSettings.AlternativeUpdateRoot = updateRoot;
+            PluginSettings.AlternativePluginFolder = pluginFolder;
+            PluginSettings.AlternativeUpdaterFolder = updaterFolder;
             PluginSettings.AlternativeMainFolder = mainFolder;
             if (!PluginSettings.Save())
             {
                 PluginSettings.AlwaysCheckWorksets = previousAlwaysCheckWorksets;
                 PluginSettings.CheckAllAddedElements = previousCheckAllAddedElements;
-                PluginSettings.AlternativeUpdateRoot = previousUpdateRoot;
+                PluginSettings.AlternativePluginFolder = previousPluginFolder;
+                PluginSettings.AlternativeUpdaterFolder = previousUpdaterFolder;
                 PluginSettings.AlternativeMainFolder = previousMainFolder;
                 txtStatus.Foreground = System.Windows.Media.Brushes.Red;
                 txtStatus.Text = "Не удалось записать файл настроек.";
                 return;
             }
-            txtAlternativeUpdateRoot.Text = updateRoot;
+            txtAlternativePluginFolder.Text = pluginFolder;
+            txtAlternativeUpdaterFolder.Text = updaterFolder;
             txtAlternativeMainFolder.Text = mainFolder;
 
             // показываем нормализованные значения (например, если ввели 1,5 вместо 1,092)
@@ -395,7 +405,8 @@ namespace Reinforcement
             UpdateUserOtdelHint();
 
             txtStatus.Foreground = System.Windows.Media.Brushes.Green;
-            bool pathsChanged = !string.Equals(previousUpdateRoot, updateRoot, StringComparison.OrdinalIgnoreCase) ||
+            bool pathsChanged = !string.Equals(previousPluginFolder, pluginFolder, StringComparison.OrdinalIgnoreCase) ||
+                                !string.Equals(previousUpdaterFolder, updaterFolder, StringComparison.OrdinalIgnoreCase) ||
                                 !string.Equals(previousMainFolder, mainFolder, StringComparison.OrdinalIgnoreCase);
             txtStatus.Text = $"Сохранено в {DateTime.Now:HH:mm:ss}. " +
                              (pathsChanged ? "Новые пути будут проверены при следующем запуске Revit."
