@@ -76,6 +76,7 @@
     <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="KR_SAPR\92_App_Dimensions_MultipleOfX.cs" />
     <Compile Include="WorkNabors\11_WorkNabor_Control.cs" />
     <Compile Include="WorkNabors\12_InitialOtdelWindow.xaml.cs">
       <DependentUpon>12_InitialOtdelWindow.xaml</DependentUpon>

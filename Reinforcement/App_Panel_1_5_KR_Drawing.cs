@@ -27,14 +27,14 @@ namespace Reinforcement
             btnOpenColors.Size = AW.RibbonItemSize.Large;
             btnOpenColors.ShowText = false;
 
-            App_Helper_Button.CreateButton("Оформить\nплан", "Оформить\nплан", "Reinforcement.DecorViewPlan", Properties.Resources.Auto_plan,
-            "Команда передвигает оси, наносит размеры между ними и образмеривает Дж",
-            "На плане должны быть стены Дж и плита пола.\n" +
-           "В будущем планируется добавить больше функциональности для полуавтоматического получения чертежей",
+            App_Helper_Button.CreateButton("Оформить\nплан", "Оформить\nплан", "Reinforcement.DecorViewPlan", Properties.Resources.SaprDecorPlan,
+            "Наносит размеры между осями и образмеривает стены Дж.",
+            "На плане должны быть плита, стены и как минимум по две прямые оси вдоль X и Y проекта.",
             panelDrawing);
 
-            App_Helper_Button.CreateButton("Оформить\nразрез", "Оформить\nразрез", "Reinforcement.DecorWallReinfViewSection", Properties.Resources.Auto_razrez,
-            "Команда образмеривает стены, подрезает вид, наносит линии обрыва", "В будущем планируется добавить больше функциональности для полуавтоматического получения чертежей",
+            App_Helper_Button.CreateButton("Оформить\nразрез", "Оформить\nразрез", "Reinforcement.DecorWallReinfViewSection", Properties.Resources.SaprDecorSection,
+            "Наносит размеры между осями, делит область обрезки между участками стен и добавляет линии обрыва.",
+            "На разрезе нужны стены Стм или Дж, плита, прямые вертикальные оси и семейство «Линейный обрыв».",
             panelDrawing);
         }
     }

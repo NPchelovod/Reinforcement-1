@@ -409,4 +409,31 @@
   <data name="AspRibbonSupportBeams" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\Aspirant\AspRibbonSupportBeams.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
+  <data name="SaprDimensionCustom" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\KR_SAPR\SaprDimensionCustom.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="SaprCopySchedules" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\KR_SAPR\SaprCopySchedules.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="SaprGroupSchedules" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\KR_SAPR\SaprGroupSchedules.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="SaprDecorPlan" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\KR_SAPR\SaprDecorPlan.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="SaprDecorSection" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\KR_SAPR\SaprDecorSection.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="SaprExportReports" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\KR_SAPR\SaprExportReports.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="SaprScheduleExcelExchange" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\KR_SAPR\SaprScheduleExcelExchange.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="SaprSteelConsumptionCheck" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\KR_SAPR\SaprSteelConsumptionCheck.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="SaprGenerateRebarSchedule" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\KR_SAPR\SaprGenerateRebarSchedule.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
 </root>

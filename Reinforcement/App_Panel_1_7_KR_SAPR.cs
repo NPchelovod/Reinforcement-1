@@ -70,6 +70,8 @@ namespace Reinforcement
                "Размерам кратным 200 добавляет префикс 200xn\nдля армирования полезно", Properties.Resources.SaprDimension200);
             App_Helper_Button.AddMenuButton(item, "Префикс размера 100xn", "Reinforcement.App_Dimensions_MultipleOf100",
                "Размерам кратным 100 добавляет префикс 100xn\nдля армирования полезно", Properties.Resources.SaprDimension100);
+            App_Helper_Button.AddMenuButton(item, "Префикс по заданному шагу", "Reinforcement.App_Dimensions_MultipleOfX",
+               "Добавляет префикс X×N к линейным размерам. Введите шаг в мм. Последнее значение сохраняется до закрытия Revit.", Properties.Resources.SaprDimensionCustom);
 
             App_Helper_Button.AddMenuButton(item, "Найти семейство", "Reinforcement.SeachViewsFamily",
                 "Ищет виды и листы, на которых размещено семейство.", Properties.Resources.SaprFindFamily, text: "Найти семейство на видах");
@@ -95,17 +97,15 @@ namespace Reinforcement
         private static void FillPullDown2(RibbonPanel ribbonPanel, PulldownButtonData data)
         {
             var item = ribbonPanel.AddItem(data) as PulldownButton;
-            Image OV1 = Properties.Resources.ES_Specification;
-            Image OV2 = Properties.Resources.ES_Specification;
-
+            
             App_Helper_Button.AddMenuButton(item, "Копирование\nспецификаций", "Reinforcement.CopySelectedSchedules.CommandCopySelectedSchedules",
-                "Копирует спецификации с заменой марки конструкции. Сначала выделите нужные спецификации.", OV1, text: "Copy\n спецификации");
+                "Копирует выбранные спецификации и меняет назначение вида и фильтры марки конструкции. Можно выбрать ведомости в диспетчере, на листе или открыть нужную ведомость.", Properties.Resources.SaprCopySchedules, text: "Копировать\nспецификации");
 
-            App_Helper_Button.AddMenuButton(item, "Групповая\nспецификация", "Reinforcement.GroupSpecification",
-                "Открывает редактор групповой спецификации ДЖ и ПМ.", OV2, text: "Групповая\nспецификация");
+            App_Helper_Button.AddMenuButton(item, "Групповая правка\nспецификаций", "Reinforcement.GroupSpecification",
+                "Задаёт общее назначение выбранным спецификациям. При вводе марки обновляет их существующие фильтры марки конструкции.", Properties.Resources.SaprGroupSchedules, text: "Правка\nспецификаций");
 
             // Устанавливаем иконку для самой PulldownButton
-            System.Windows.Media.ImageSource imageSource = App_Helper_Button.Convert(OV1);
+            System.Windows.Media.ImageSource imageSource = App_Helper_Button.Convert(Properties.Resources.ES_Specification);
             item.LargeImage = imageSource;
         }
 

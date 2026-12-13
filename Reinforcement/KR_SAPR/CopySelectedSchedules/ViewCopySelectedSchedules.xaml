@@ -1,27 +1,22 @@
-﻿<Window x:Class="Reinforcement.CopySelectedSchedules.ViewCopySelectedSchedules"
-             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
-             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
-             xmlns:local="clr-namespace:Reinforcement.CopySelectedSchedules"
-             mc:Ignorable="d" d:DesignWidth="323.75" WindowStartupLocation="CenterScreen"
-             d:DataContext="{d:DesignInstance local:ViewModelCopySelectedSchedules}" Width="330" Height="140" MinWidth="350" MinHeight="140" MaxWidth="350" MaxHeight="140">
-    <StackPanel Width="330" Height="100" MinWidth="330" MinHeight="140">
-        <StackPanel Orientation="Horizontal" Margin="2">
-            <TextBlock Margin="5" Text= "Марка конструкции: "/>
-            <TextBox Text="{Binding ConstrMark, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="5" Width="184" 
-                     HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"/>
-        </StackPanel>
-        <StackPanel Orientation="Horizontal" Margin="2,2,2,2">
-            <TextBlock Margin="5" Text="ADSK_Назначение вида: "/>
-            <TextBox Text="{Binding ViewDestination, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="5" 
-                     HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Width="163" 
-                     ToolTip="Например: 21_Дж, 21_Плм, 22_Ядж и т.д." ToolTipService.InitialShowDelay="100" />
-        </StackPanel>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-            <Button Command="{Binding CopySchedulesCommand}" Margin="5" Padding="5" Content="Создать" Width="80" />
-            <Button Click="Click_Cancel" Margin="5" Padding="5" Content="Отмена" Width="80" />
-
+<Window x:Class="Reinforcement.CopySelectedSchedules.ViewCopySelectedSchedules"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{Binding Title}" Width="510" MinWidth="470" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="NoResize">
+    <StackPanel Margin="16">
+        <TextBlock Text="Спецификации" Margin="0,0,0,5" />
+        <ListBox ItemsSource="{Binding SourceNames}" MinHeight="55" MaxHeight="155"
+                 Focusable="False" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+        <TextBlock Text="ADSK_Назначение вида" Margin="0,12,0,5" />
+        <ComboBox ItemsSource="{Binding Destinations}" IsEditable="True" MinHeight="25"
+                  Text="{Binding ViewDestination, UpdateSourceTrigger=PropertyChanged}" />
+        <TextBlock Text="Марка конструкции" Margin="0,12,0,5" />
+        <TextBox MinHeight="25" Text="{Binding ConstrMark, UpdateSourceTrigger=PropertyChanged}" />
+        <TextBlock Text="{Binding MarkHint}" TextWrapping="Wrap" Margin="0,6,0,12" />
+        <TextBlock x:Name="ErrorText" Foreground="Firebrick" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,12" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="{Binding ApplyLabel}" IsDefault="True" Click="Apply" Padding="12,4" />
+            <Button Content="Отмена" IsCancel="True" Margin="8,0,0,0" Padding="12,4" />
         </StackPanel>
     </StackPanel>
 </Window>

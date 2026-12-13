@@ -30,7 +30,11 @@ namespace Reinforcement
 
             RevitAPI.Initialize(commandData);
             Document doc = RevitAPI.Document;
-            UIDocument uidoc = RevitAPI.UiDocument;
+            if (!(doc?.ActiveView is ViewPlan plan) || plan.GenLevel == null)
+            {
+                TaskDialog.Show("Оформление плана", "Откройте план, связанный с уровнем.");
+                return Result.Cancelled;
+            }
 
             try
             {
@@ -52,14 +56,12 @@ namespace Reinforcement
                 List<Line> gridLinesListX = new List<Line>();
                 List<Line> gridLinesListY = new List<Line>(); //to create dims
 
-                List<Floor> floorList = new FilteredElementCollector(doc, activeView.Id)
+                bool hasFloor = new FilteredElementCollector(doc, activeView.Id)
                     .OfClass(typeof(Floor))
-                    .ToElements()
-                    .Cast<Floor>()
-                    .OrderByDescending(x => x.get_Geometry(opt).Select(n => n as Solid).First().Volume) //the biggest floor will be firsst in list
-                    .ToList(); //get all floors on activeView
+                    .WhereElementIsNotElementType()
+                    .Any();
 
-                if (floorList.Count == 0)
+                if (!hasFloor)
                 {
                     form.MessageBox.Show("На виде должна быть плита!");
                     return Result.Failed;
@@ -80,29 +82,15 @@ namespace Reinforcement
                 wallList = wallList
                 .Where(x =>
                 {
-                    Parameter param = x.LookupParameter("Марка");
+                    Parameter param = x.get_Parameter(BuiltInParameter.ALL_MODEL_MARK);
                     if (param == null) return false;
 
                     string paramValue = param.AsString();
-                    return paramValue != null && paramValue.Contains("Дж");
+                    return paramValue != null && paramValue.IndexOf("Дж", StringComparison.OrdinalIgnoreCase) >= 0
+                        && x.get_BoundingBox(activeView) != null;
                 })
                 .ToList();  //get all walls on activeView
 
-                //wallList = wallList
-                //.Where(x => x.LookupParameter("Марка").AsString().Contains("Дж"))
-                //    .ToList();  //get all walls on active
-                List<XYZ> minPtWall = wallList
-                    .Select(w => w.get_BoundingBox(activeView).Min)
-                    .ToList();
-                List<XYZ> maxPtWall = wallList
-                    .Select(w => w.get_BoundingBox(activeView).Max)
-                    .ToList();
-                List<XYZ> minPtFloor = floorList
-                    .Select(w => w.get_BoundingBox(activeView).Min)
-                    .ToList();
-                List<XYZ> maxPtFloor = floorList
-                    .Select(w => w.get_BoundingBox(activeView).Max)
-                    .ToList();
                 List<Grid> gridList = new FilteredElementCollector(doc, activeView.Id)
                     .OfClass(typeof(Grid))
                     .ToElements()
@@ -116,12 +104,19 @@ namespace Reinforcement
                 }
 
 
-                List<Grid> XGridList = gridList
-                    .Where(x => Math.Abs(x.get_Geometry(opt).Select(n => n as Line).First().Direction.X) == 1)
-                    .ToList();
-                List<Grid> YGridList = gridList
-                    .Where(x => Math.Abs(x.get_Geometry(opt).Select(n => n as Line).First().Direction.Y) == 1)
-                    .ToList();
+                var gridGeometry = gridList.Select(grid => new
+                {
+                    Grid = grid,
+                    Line = grid.get_Geometry(opt)?.OfType<Line>().FirstOrDefault(line => line.Reference != null)
+                }).Where(item => item.Line != null).ToList();
+                List<Grid> XGridList = gridGeometry.Where(item => IsParallel(item.Line.Direction.X)).Select(item => item.Grid).ToList();
+                List<Grid> YGridList = gridGeometry.Where(item => IsParallel(item.Line.Direction.Y)).Select(item => item.Grid).ToList();
+                if (XGridList.Count < 2 || YGridList.Count < 2)
+                {
+                    TaskDialog.Show("Оформление плана", "Для размеров нужны по две прямые оси вдоль X и Y проекта.");
+                    return Result.Cancelled;
+                }
+                gridList = XGridList.Concat(YGridList).ToList();
 
 
                 try //ловим ошибкуs
@@ -145,57 +140,20 @@ namespace Reinforcement
                                     grid.SetDatumExtentType(DatumEnds.End1, activeView, DatumExtentType.ViewSpecific);
                                 }
                                 IList<Curve> curveList = grid.GetCurvesInView(DatumExtentType.ViewSpecific, activeView);
-                                Curve curve = curveList.First();
-                                Line line = curve as Line;
-                                XYZ directionView = activeView.ViewDirection;
-                                double[] X = new double[] { curve.GetEndPoint(0).X, curve.GetEndPoint(1).X };
-                                double[] Y = new double[] { curve.GetEndPoint(0).Y, curve.GetEndPoint(1).Y };
-                                double[] Z = new double[] { curve.GetEndPoint(0).Z, curve.GetEndPoint(1).Z };//create arrays and then get min or max
-
-                                double startXPtGrid = X.Min();
-                                double startYPtGrid = Y.Min();
-                                double startZPtGrid = Z.Min();
-                                double endXPtGrid = X.Max();
-                                double endYPtGrid = Y.Max();
-                                double endZPtGrid = Z.Max();
-
-                                //изменение направления осей
-                                //if (Math.Abs(line.Direction.Y) == 1)
-                                //{
-                                //    var endpoint1Y = minPtFloor.First().Y - RevitAPI.ToFoot(30*viewScale); //calcualte offset from floor
-                                //    var endpoint2Y = maxPtFloor.First().Y + RevitAPI.ToFoot(7*viewScale); //calcualte offset from floor
-
-                                //    XYZ endpoint1 = new XYZ(startXPtGrid, endpoint1Y, startZPtGrid);
-                                //    XYZ endpoint2 = new XYZ(endXPtGrid, endpoint2Y, endZPtGrid);
-                                //    Line newGridCurve = Line.CreateBound(endpoint1, endpoint2);
-                                //    gridLinesListY.Add(newGridCurve);
-                                //    // Закомментируйте эту строку чтобы не менять оси
-                                //    //grid.SetCurveInView(DatumExtentType.ViewSpecific, activeView, newGridCurve);//change grids line
-                                //}
-                                //else if (Math.Abs(line.Direction.X) == 1)
-                                //{
-                                //    var endpoint1X = minPtFloor.First().X - RevitAPI.ToFoot(30*viewScale); //calcualte offset from floor
-                                //    var endpoint2X = maxPtFloor.First().X + RevitAPI.ToFoot(7*viewScale); //calcualte offset from floor
-
-                                //    XYZ endpoint1 = new XYZ(endpoint1X, startYPtGrid, startZPtGrid);
-                                //    XYZ endpoint2 = new XYZ(endpoint2X, endYPtGrid, endZPtGrid);
-                                //    Line newGridCurve = Line.CreateBound(endpoint1, endpoint2);
-                                //    gridLinesListX.Add(newGridCurve);
-                                //    // Закомментируйте эту строку чтобы не менять оси
-                                //    //grid.SetCurveInView(DatumExtentType.ViewSpecific, activeView, newGridCurve);//change grids line
-                                //}
-
-                                // Вместо создания новых линий, используйте существующие
-                                if (Math.Abs(line.Direction.Y) == 1)
+                                Line line = curveList.OfType<Line>().FirstOrDefault();
+                                if (line == null)
+                                    throw new InvalidOperationException($"На плане отсутствует прямая линия оси «{grid.Name}».");
+                                if (IsParallel(line.Direction.Y))
                                 {
                                     gridLinesListY.Add(line); // Используем исходную линию
                                 }
-                                else if (Math.Abs(line.Direction.X) == 1)
+                                else if (IsParallel(line.Direction.X))
                                 {
                                     gridLinesListX.Add(line); // Используем исходную линию
                                 }
                             }
-                            t1.Commit();
+                            if (t1.Commit() != TransactionStatus.Committed)
+                                return Result.Failed;
                         }
                         using (Transaction t2 = new Transaction(doc, "Добавление размерных линий"))
                         {
@@ -211,7 +169,7 @@ namespace Reinforcement
 
                             foreach (Grid grid in XGridList)
                             {
-                                Line line = grid.get_Geometry(opt).First() as Line;
+                                Line line = grid.get_Geometry(opt).OfType<Line>().First(item => item.Reference != null);
                                 ptYArray = ptYArray.Append(line.GetEndPoint(0).Y).ToArray();
 
                                 Reference refLine = line.Reference;
@@ -221,7 +179,7 @@ namespace Reinforcement
 
                             foreach (Grid grid in YGridList)
                             {
-                                Line line = grid.get_Geometry(opt).First() as Line;
+                                Line line = grid.get_Geometry(opt).OfType<Line>().First(item => item.Reference != null);
                                 ptXArray = ptXArray.Append(line.GetEndPoint(0).X).ToArray();
 
                                 Reference refLine = line.Reference;
@@ -269,20 +227,26 @@ namespace Reinforcement
                             if (wallList.Count == 0)
                             {
                                 form.MessageBox.Show("Не найдено стен с параметром Марка = Дж!");
-                                t2.Commit();
-                                tg.Assimilate();
+                                if (t2.Commit() != TransactionStatus.Committed || tg.Assimilate() != TransactionStatus.Committed)
+                                    return Result.Failed;
                                 return Result.Succeeded;
                             }
 
                             //creating dims for walls
                             //List<Wall> wallListDiafragm = wallList.Where(x => x.LookupParameter("• Тип элемента").AsString() == "Дж").ToList();
 
+                            int skippedWalls = 0;
                             foreach (var wall in wallList)
                             {
                                 try
                                 {
                                     List<Dimension> dimensions = new List<Dimension>();//create list of dimensions
-                                    EdgeArray edges = wall.get_Geometry(optFloor).OfType<Solid>().Last().Edges; //get wall edges
+                                    EdgeArray edges = wall.get_Geometry(optFloor)?.OfType<Solid>().LastOrDefault(solid => solid.Edges.Size > 0)?.Edges;
+                                    if (edges == null)
+                                    {
+                                        skippedWalls++;
+                                        continue;
+                                    }
 
 
 
@@ -294,9 +258,11 @@ namespace Reinforcement
                                     foreach (Edge edge in edges)
                                     {
                                         Line edgeLine = edge.AsCurve() as Line;
+                                        if (edgeLine == null || edge.Reference == null)
+                                            continue;
                                         var directionY = Math.Abs(edgeLine.Direction.Y);
                                         var directionX = Math.Abs(edgeLine.Direction.X);
-                                        if (edge.Reference.ElementReferenceType == ElementReferenceType.REFERENCE_TYPE_CUT_EDGE && directionY == 1)
+                                        if (edge.Reference.ElementReferenceType == ElementReferenceType.REFERENCE_TYPE_CUT_EDGE && IsParallel(directionY))
                                         {
                                             edgeLinesY.Add(edgeLine);
                                             wallEdgesY.Add(edge);
@@ -306,13 +272,14 @@ namespace Reinforcement
                                             var newStableReference = Reference.ParseFromStableRepresentation(doc, stableReference);
                                             referenceArray.Insert(newStableReference, referenceArray.Size);
                                         }
-                                        else if (edge.Reference.ElementReferenceType == ElementReferenceType.REFERENCE_TYPE_CUT_EDGE && directionX == 1)
+                                        else if (edge.Reference.ElementReferenceType == ElementReferenceType.REFERENCE_TYPE_CUT_EDGE && IsParallel(directionX))
                                         {
                                             edgeLineX = edgeLine;
                                         }
                                     }
-                                    if (referenceArray.Size == 0)
+                                    if (referenceArray.Size == 0 || edgeLineX == null)
                                     {
+                                        skippedWalls++;
                                         continue;
                                     }
                                     bool isAllDisjoint = YGridList.TrueForAll(x => x.get_Geometry(opt).OfType<Line>().First().Intersect(edgeLineX, out var res) == SetComparisonResult.Disjoint);
@@ -372,9 +339,11 @@ namespace Reinforcement
                                     foreach (Edge edge in edges)
                                     {
                                         Line edgeLine = edge.AsCurve() as Line;
+                                        if (edgeLine == null || edge.Reference == null)
+                                            continue;
                                         var directionY = Math.Abs(edgeLine.Direction.Y);
                                         var directionX = Math.Abs(edgeLine.Direction.X);
-                                        if (edge.Reference.ElementReferenceType == ElementReferenceType.REFERENCE_TYPE_CUT_EDGE && directionX == 1)
+                                        if (edge.Reference.ElementReferenceType == ElementReferenceType.REFERENCE_TYPE_CUT_EDGE && IsParallel(directionX))
                                         {
                                             edgeLinesX.Add(edgeLine);
                                             wallEdgesX.Add(edge);
@@ -384,13 +353,14 @@ namespace Reinforcement
                                             var newStableReference = Reference.ParseFromStableRepresentation(doc, stableReference);
                                             referenceArray.Insert(newStableReference, referenceArray.Size);
                                         }
-                                        else if (edge.Reference.ElementReferenceType == ElementReferenceType.REFERENCE_TYPE_CUT_EDGE && directionY == 1)
+                                        else if (edge.Reference.ElementReferenceType == ElementReferenceType.REFERENCE_TYPE_CUT_EDGE && IsParallel(directionY))
                                         {
                                             edgeLineY = edgeLine;
                                         }
                                     }
-                                    if (referenceArray.Size == 0)
+                                    if (referenceArray.Size == 0 || edgeLineY == null)
                                     {
+                                        skippedWalls++;
                                         continue;
                                     }
 
@@ -444,15 +414,20 @@ namespace Reinforcement
                                     dimensions.Clear();
 
                                 }
-                                catch
+                                catch (Exception ex)
                                 {
-                                    //скорее стена Дж не отдельно стоит а вместе с кем-то углом)!
+                                    AppErrors.LogError(ex);
+                                    skippedWalls++;
                                 }
                             }
 
-                            t2.Commit();
+                            if (t2.Commit() != TransactionStatus.Committed)
+                                return Result.Failed;
+                            if (skippedWalls > 0)
+                                TaskDialog.Show("Оформление плана", $"Не удалось полностью образмерить стен Дж: {skippedWalls}.");
                         }
-                        tg.Assimilate();
+                        if (tg.Assimilate() != TransactionStatus.Committed)
+                            return Result.Failed;
                     }
                 }
                 catch (Exception ex)
@@ -467,8 +442,14 @@ namespace Reinforcement
             catch (Exception ex)
             {
                AppErrors.LogError(ex);
+                message = ex.Message;
                 return Result.Failed;
             }
+        }
+
+        private static bool IsParallel(double directionComponent)
+        {
+            return Math.Abs(Math.Abs(directionComponent) - 1) < 1e-8;
         }
     }
 }

@@ -1029,5 +1029,68 @@ namespace Reinforcement.Properties {
                 return ((System.Drawing.Bitmap)(obj));
             }
         }
+
+        internal static System.Drawing.Bitmap SaprDimensionCustom {
+            get {
+                object obj = ResourceManager.GetObject("SaprDimensionCustom", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap SaprCopySchedules {
+            get {
+                object obj = ResourceManager.GetObject("SaprCopySchedules", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap SaprGroupSchedules {
+            get {
+                object obj = ResourceManager.GetObject("SaprGroupSchedules", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap SaprDecorPlan {
+            get {
+                object obj = ResourceManager.GetObject("SaprDecorPlan", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap SaprDecorSection {
+            get {
+                object obj = ResourceManager.GetObject("SaprDecorSection", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap SaprExportReports {
+            get {
+                object obj = ResourceManager.GetObject("SaprExportReports", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap SaprScheduleExcelExchange {
+            get {
+                object obj = ResourceManager.GetObject("SaprScheduleExcelExchange", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap SaprSteelConsumptionCheck {
+            get {
+                object obj = ResourceManager.GetObject("SaprSteelConsumptionCheck", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap SaprGenerateRebarSchedule {
+            get {
+                object obj = ResourceManager.GetObject("SaprGenerateRebarSchedule", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
     }
 }

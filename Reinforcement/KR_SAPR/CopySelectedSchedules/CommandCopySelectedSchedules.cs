@@ -1,51 +1,51 @@
-﻿using Autodesk.Revit.Attributes;
-using Autodesk.Revit.DB;
-using Autodesk.Revit.UI;
-using Autodesk.Revit.UI.Selection;
-using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.NetworkInformation;
-using System.Security.Cryptography.X509Certificates;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading.Tasks;
-using System.Windows.Forms;
+using System.Windows.Interop;
+using Autodesk.Revit.Attributes;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
 
 namespace Reinforcement.CopySelectedSchedules
 {
     [Transaction(TransactionMode.Manual)]
-
     public class CommandCopySelectedSchedules : IExternalCommand
     {
-        public Result Execute(
-            ExternalCommandData commandData,
-            ref string message,
-            ElementSet elements)
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
-            RevitAPI.Initialize(commandData);
-            UIApplication uiapp = commandData.Application;
-            UIDocument uidoc = uiapp.ActiveUIDocument;
-            Document doc = uidoc.Document;
+            return ShowEditor(commandData.Application, copy: true);
+        }
 
+        internal static Result ShowEditor(UIApplication application, bool copy)
+        {
+            UIDocument uiDocument = application.ActiveUIDocument;
+            if (uiDocument == null)
+                return Result.Cancelled;
 
-            var viewModel = new ViewModelCopySelectedSchedules();
-            var window = new ViewCopySelectedSchedules(viewModel);
+            Document document = uiDocument.Document;
+            ICollection<ElementId> selection = uiDocument.Selection.GetElementIds();
+            var sourceIds = selection.Select(id => document.GetElement(id))
+                .Select(element => element is ViewSchedule ? element.Id : (element as ScheduleSheetInstance)?.ScheduleId)
+                .Where(id => id != null)
+                .Distinct()
+                .ToList();
+            if (selection.Count == 0 && uiDocument.ActiveView is ViewSchedule activeSchedule)
+                sourceIds.Add(activeSchedule.Id);
 
-            viewModel.CloseRequest += (s, e) => window.Close();
-            window.ShowDialog();
-
-            if (viewModel.DialogResult == true)
+            var schedules = sourceIds.Select(id => document.GetElement(id)).OfType<ViewSchedule>()
+                .Where(schedule => !schedule.IsTemplate && !schedule.IsTitleblockRevisionSchedule &&
+                    !schedule.IsInternalKeynoteSchedule && (!copy || schedule.CanViewBeDuplicated(ViewDuplicateOption.Duplicate)))
+                .OrderBy(schedule => schedule.Name)
+                .ToList();
+            if (schedules.Count == 0)
             {
-                return Result.Succeeded;
-            }
-            else
-            {
+                TaskDialog.Show("ЕС BIM", "Выделите спецификации в диспетчере проекта или на листе либо откройте нужную спецификацию.");
                 return Result.Cancelled;
             }
 
+            var viewModel = new ViewModelCopySelectedSchedules(document, schedules, copy);
+            var window = new ViewCopySelectedSchedules(viewModel);
+            new WindowInteropHelper(window) { Owner = application.MainWindowHandle };
+            return window.ShowDialog() == true ? Result.Succeeded : Result.Cancelled;
         }
-
     }
 }
