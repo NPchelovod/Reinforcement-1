@@ -74,7 +74,7 @@
                                     <StackPanel>
                                         <StackPanel x:Name="MaterialFields"/>
                                         <TextBlock Margin="0,5,0,8" TextWrapping="Wrap"
-                                                   Text="E и G умножаются на коэффициент уровня и коэффициент роли. Для применения запустите расчёт."/>
+                                                   Text="Множитель равен произведению коэффициентов уровня, роли и стержня. По сортаменту он задаёт целевое EI. При снятой галочке применяется прежнее масштабирование E и G."/>
                                         <TextBlock FontWeight="SemiBold" Text="По уровням"/>
                                         <ItemsControl x:Name="LevelFactors" ItemTemplate="{StaticResource FactorInput}"/>
                                         <TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="По ролям"/>
@@ -99,6 +99,10 @@
                                   SelectionChanged="Mode_Changed"/>
                         <Button x:Name="ShowGeometryButton" Style="{StaticResource CommandButton}" Content="Показать в Revit"
                                 Click="ShowGeometry_Click" ToolTip="Деформация берётся с выбранной вкладки расчёта и сценария"/>
+                        <Button x:Name="ColorByForceButton" Style="{StaticResource CommandButton}" Content="Раскрасить по усилиям"
+                                Click="ColorByForce_Click" ToolTip="Продольное усилие N в выбранном сценарии. Синий — сжатие, красный — растяжение."/>
+                        <Button x:Name="ColorBySectionButton" Style="{StaticResource CommandButton}" Content="Раскрасить по сечениям"
+                                Click="ColorBySection_Click" ToolTip="Каждый типоразмер трубы на выбранной вкладке получает цвет на активном виде."/>
                     </WrapPanel>
                     <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,7">
                         <Label Content="Сценарий" Target="{Binding ElementName=Cases}"/>
@@ -113,6 +117,25 @@
                         <Button x:Name="SelectModelButton" Style="{StaticResource CommandButton}" Content="Выбрать в модели"
                                 IsEnabled="False" Click="SelectModel_Click"/>
                     </WrapPanel>
+                    <Expander x:Name="ColorLegend" DockPanel.Dock="Top" Visibility="Collapsed" IsExpanded="True"
+                              Margin="0,0,0,8">
+                        <ScrollViewer MaxHeight="78" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl x:Name="ColorLegendItems" Margin="0,4,0,0">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,14,4">
+                                            <Border Width="12" Height="12" CornerRadius="2" Background="{Binding Brush}"
+                                                    Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Expander>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
                         <WrapPanel>
                             <Label Content="Коэффициент выбранных стержней" Target="{Binding ElementName=MemberFactorText}"/>

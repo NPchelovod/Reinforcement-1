@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -26,6 +27,7 @@ namespace Reinforcement.Aspirant
         public double DensityKgM3 = 7850;
         public double DiameterMm = 114;
         public double WallMm = 4;
+        public bool UsePipeCatalog = true;
 
         public bool IncludeSelfWeight = true;
         public double PermanentLoadKPa = 1.0;
@@ -49,6 +51,10 @@ namespace Reinforcement.Aspirant
         internal void SetLevelFactor(int level, double factor) => _levelFactors[level] = ValidateFactor(factor);
         internal void SetRoleFactor(FBarRole role, double factor) => _roleFactors[(int)role] = ValidateFactor(factor);
         internal double GetStiffnessFactor(int level, FBarRole role) => GetLevelFactor(level) * GetRoleFactor(role);
+
+        // Для геометрически подобных сечений момент инерции пропорционален четвёртой степени стороны.
+        internal static double VisualSectionSideMm(double diameterMm, double stiffnessFactor)
+            => diameterMm * Math.Sqrt(Math.Sqrt(stiffnessFactor));
 
         internal static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
         private static double ValidateFactor(double factor)
@@ -74,18 +80,32 @@ namespace Reinforcement.Aspirant
             }
         }
 
-        internal void SetBarStiffness(FBar bar)
+        internal void SetBarSectionAndStiffness(FBar bar, double area, double inertia)
         {
             bar.StiffnessFactor = GetStiffnessFactor(bar.Level, bar.Role) * bar.MemberFactor;
-            bar.E = E_MPa * bar.StiffnessFactor;
-            bar.G = E_MPa / (2 * (1 + PoissonRatio)) * bar.StiffnessFactor;
+            if (UsePipeCatalog)
+            {
+                // При общем E поиск по EI эквивалентен поиску по I.
+                var selected = FindNearestPipe(ValidateFactor(inertia * bar.StiffnessFactor));
+                area = selected.Area;
+                inertia = selected.Inertia;
+            }
+            double materialFactor = UsePipeCatalog ? 1 : bar.StiffnessFactor;
+            bar.E = E_MPa * materialFactor;
+            bar.G = E_MPa / (2 * (1 + PoissonRatio)) * materialFactor;
+            bar.A = area;
+            bar.Iy = inertia;
+            bar.Iz = inertia;
+            bar.J = 2 * inertia;
+            bar.MassPerMm = DensityKgM3 * area * 1e-9;
         }
 
         internal void ApplyStiffness(FModel model)
         {
             ValidateStiffness();
+            GetSection(out double area, out double inertia, out _, out _);
             foreach (var bar in model.Bars)
-                SetBarStiffness(bar);
+                SetBarSectionAndStiffness(bar, area, inertia);
         }
 
         internal bool SameMeshAndLoads(AspFractalSettings other) => SameGeometry(other) && SameSection(other) && SameLoads(other);
@@ -94,7 +114,8 @@ namespace Reinforcement.Aspirant
             (Geometry == FractalGeometry.Flat ? StructuralDepthMm == other.StructuralDepthMm : RiseMm == other.RiseMm);
 
         internal bool SameSection(AspFractalSettings other) =>
-            DiameterMm == other.DiameterMm && WallMm == other.WallMm && DensityKgM3 == other.DensityKgM3;
+            DiameterMm == other.DiameterMm && WallMm == other.WallMm && DensityKgM3 == other.DensityKgM3 &&
+            UsePipeCatalog == other.UsePipeCatalog;
 
         internal bool SameLoads(AspFractalSettings other) => IncludeSelfWeight == other.IncludeSelfWeight &&
             PermanentLoadKPa == other.PermanentLoadKPa && AreaLoadKPa == other.AreaLoadKPa &&
@@ -123,7 +144,7 @@ namespace Reinforcement.Aspirant
                     settings.SaveTo(path);
                     return settings;
                 }
-                return FromText(File.ReadAllText(path, Encoding.UTF8));
+                return FromText(File.ReadAllText(path, Encoding.UTF8), defaultPipeCatalog: true);
             }
             catch
             {
@@ -131,10 +152,10 @@ namespace Reinforcement.Aspirant
             return settings;
         }
 
-        internal static AspFractalSettings FromText(string text)
+        internal static AspFractalSettings FromText(string text, bool defaultPipeCatalog = false)
         {
             // В старом файле AreaLoadKPa была единственной нагрузкой по площади.
-            var settings = new AspFractalSettings { PermanentLoadKPa = 0 };
+            var settings = new AspFractalSettings { PermanentLoadKPa = 0, UsePipeCatalog = defaultPipeCatalog };
             using (var reader = new StringReader(text))
             {
                 string line;
@@ -200,6 +221,9 @@ namespace Reinforcement.Aspirant
                 case "wallmm":
                     if (TryReadDouble(value, out d) && d > 0.5) WallMm = d;
                     break;
+                case "usepipecatalog":
+                    if (bool.TryParse(value, out b)) UsePipeCatalog = b;
+                    break;
                 case "includeselfweight":
                     if (bool.TryParse(value, out b)) IncludeSelfWeight = b;
                     break;
@@ -255,6 +279,7 @@ namespace Reinforcement.Aspirant
             sb.AppendLine("DensityKgM3=" + DensityKgM3.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("DiameterMm=" + DiameterMm.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("WallMm=" + WallMm.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("UsePipeCatalog=" + (UsePipeCatalog ? "true" : "false"));
             sb.AppendLine("IncludeSelfWeight=" + (IncludeSelfWeight ? "true" : "false"));
             sb.AppendLine("PermanentLoadKPa=" + PermanentLoadKPa.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("# AreaLoadKPa — временная нагрузка. Сектор 0 — вся площадь.");
@@ -298,12 +323,90 @@ namespace Reinforcement.Aspirant
             double t = WallMm;
             if (!(d > 0 && t > 0 && 2 * t < d) || double.IsInfinity(d))
                 throw new InvalidOperationException("Диаметр и стенка трубы должны удовлетворять условию 0 < 2·WallMm < DiameterMm.");
-            double inner = d - 2 * t;
-            area = Math.PI / 4.0 * (d * d - inner * inner);
-            double inertia = Math.PI / 64.0 * (Math.Pow(d, 4) - Math.Pow(inner, 4));
+            var pipe = PipeProperties(d, t);
+            area = pipe.Area;
+            double inertia = pipe.Inertia;
             iy = inertia;
             iz = inertia;
             j = 2.0 * inertia;
+        }
+
+        internal (double Diameter, double Wall) DisplayPipe(FBar bar)
+        {
+            if (!UsePipeCatalog) return (DiameterMm, WallMm);
+            // В JSON/XLSX уже сохраняются A и Iy каждого стержня.
+            double outerSquared = 8 * bar.Iy / bar.A + 2 * bar.A / Math.PI;
+            double outer = Math.Sqrt(outerSquared);
+            double inner = Math.Sqrt(Math.Max(0, outerSquared - 4 * bar.A / Math.PI));
+            return (Math.Round(outer, 3), Math.Round((outer - inner) / 2, 3));
+        }
+
+        private static (double Area, double Inertia) PipeProperties(double diameter, double wall)
+        {
+            double inner = diameter - 2 * wall;
+            double area = Math.PI * (diameter - wall) * wall;
+            return (area, area * (diameter * diameter + inner * inner) / 16);
+        }
+
+        // Рабочая выборка D×t из таблицы 1 ГОСТ 10704-91.
+        private static readonly (double Area, double Inertia)[] PipeCatalog = CreatePipeCatalog();
+
+        private static (double Area, double Inertia)[] CreatePipeCatalog()
+        {
+            var pipes = new List<(double Area, double Inertia)>();
+            void Add(double diameter, params double[] walls)
+            {
+                foreach (double wall in walls) pipes.Add(PipeProperties(diameter, wall));
+            }
+
+            Add(20, 1.5, 2, 2.5);
+            Add(25, 1.5, 2, 2.5, 3);
+            Add(32, 1.5, 2, 2.5, 3);
+            Add(42, 2, 2.5, 3, 4);
+            Add(48.3, 2, 2.5, 3, 3.5);
+            Add(57, 2, 2.5, 3, 3.5);
+            Add(60, 2, 2.5, 3, 3.5);
+            Add(63.5, 2, 2.5, 3, 3.5);
+            Add(70, 2, 2.5, 3, 3.5);
+            Add(73, 2, 2.5, 3, 3.5);
+            Add(76, 2, 2.5, 3, 3.5);
+            Add(83, 2.5, 3, 3.5);
+            Add(89, 2.5, 3, 3.5);
+            Add(102, 3, 3.5, 4, 5, 6);
+            Add(108, 3, 3.5, 4, 5, 6);
+            Add(114, 3, 3.5, 4, 4.5, 5, 6, 8);
+            Add(127, 3, 3.5, 4, 5, 6, 8);
+            Add(133, 3, 3.5, 4, 5, 6, 8);
+            Add(140, 3, 3.5, 4, 5, 6, 8);
+            Add(152, 3, 4, 5, 6, 8);
+            Add(159, 3, 4, 5, 6, 8);
+            Add(168, 3, 4, 5, 6, 8);
+            Add(193.7, 4, 5, 6, 8);
+            Add(219, 4, 5, 6, 8, 9);
+            Add(244.5, 4, 5, 6, 8, 9);
+            Add(273, 4, 5, 6, 8, 9);
+            Add(325, 4, 5, 6, 8, 9);
+            Add(377, 4, 5, 6, 8, 9);
+            Add(426, 4, 5, 6, 8, 9);
+            pipes.Sort((left, right) => left.Inertia.CompareTo(right.Inertia));
+            return pipes.ToArray();
+        }
+
+        private static (double Area, double Inertia) FindNearestPipe(double target)
+        {
+            int low = 0, high = PipeCatalog.Length - 1;
+            while (high - low > 1)
+            {
+                int mid = low + (high - low) / 2;
+                if (PipeCatalog[mid].Inertia < target) low = mid;
+                else high = mid;
+            }
+            var smaller = PipeCatalog[low];
+            var larger = PipeCatalog[high];
+            double deltaSmall = target - smaller.Inertia;
+            double deltaLarge = larger.Inertia - target;
+            if (deltaSmall == deltaLarge) return smaller.Area <= larger.Area ? smaller : larger;
+            return deltaSmall < deltaLarge ? smaller : larger;
         }
     }
 }

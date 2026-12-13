@@ -436,4 +436,13 @@
   <data name="SaprGenerateRebarSchedule" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\KR_SAPR\SaprGenerateRebarSchedule.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
+  <data name="AdminRibbonStatistics" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\Admin\AdminRibbonStatistics.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="AdminRibbonErrorTest" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\Admin\AdminRibbonErrorTest.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="AdminRibbonFlushStatistics" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\Admin\AdminRibbonFlushStatistics.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
 </root>

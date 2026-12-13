@@ -1092,5 +1092,23 @@ namespace Reinforcement.Properties {
                 return ((System.Drawing.Bitmap)(obj));
             }
         }
+
+        internal static System.Drawing.Bitmap AdminRibbonStatistics {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("AdminRibbonStatistics", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap AdminRibbonErrorTest {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("AdminRibbonErrorTest", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap AdminRibbonFlushStatistics {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("AdminRibbonFlushStatistics", resourceCulture);
+            }
+        }
     }
 }

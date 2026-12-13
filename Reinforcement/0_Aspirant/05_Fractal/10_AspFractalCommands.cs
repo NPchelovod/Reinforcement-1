@@ -79,7 +79,9 @@ namespace Reinforcement.Aspirant
             foreach (string warning in built.Warnings.Take(4)) report.AppendLine(warning);
 
             string summary = report.ToString().TrimEnd();
-            AspFractalSession.Replace(uiDocument.Document, built, settings, summary);
+            int missingSections = AspFractalSession.Replace(uiDocument.Document, built, settings, summary);
+            if (missingSections > 0)
+                summary += $"\nУ {missingSections} стержней не удалось заполнить стороны сечения. Проверьте параметры экземпляра семейства.";
             return summary;
         }
 

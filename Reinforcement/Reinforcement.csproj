@@ -185,6 +185,7 @@
     <Compile Include="0_Aspirant\05_Fractal\09_AspFractalRunner.cs" />
     <Compile Include="0_Aspirant\05_Fractal\10_AspFractalCommands.cs" />
     <Compile Include="0_Aspirant\05_Fractal\11_AspFractalResults.cs" />
+    <Compile Include="0_Aspirant\05_Fractal\17_AspViewColors.cs" />
     <Compile Include="0_Aspirant\05_Fractal\12_AspArchive.cs" />
     <Compile Include="0_Aspirant\05_Fractal\13_AspArchiveFiles.cs" />
     <Compile Include="0_Aspirant\05_Fractal\14_AspArchiveExcel.cs" />
@@ -661,6 +662,7 @@
     <Content Include="Resources\Panel_1_1_Configuration\VK_config.png" />
     <None Include="Resources\rashet_walls2.png" />
     <None Include="Resources\Properties.png" />
+    <None Include="Resources\Admin\*.png" />
     <None Include="Resources\Aspirant\AspRibbonBeamPoints.png" />
     <None Include="Resources\Aspirant\AspRibbonBuild.png" />
     <None Include="Resources\Aspirant\AspRibbonReset.png" />

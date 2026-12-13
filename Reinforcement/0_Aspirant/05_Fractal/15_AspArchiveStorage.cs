@@ -99,21 +99,25 @@ namespace Reinforcement.Aspirant
 
     internal static class AspBeamParameters
     {
+        internal const string SectionSideA = "СтерженьСечениеСторонаА";
+        internal const string SectionSideB = "СтерженьСечениеСторонаБ";
+
         internal static void WriteMemberFactor(Element element, double value) =>
             Set(element, "ЕС_Расчёт_КоэффициентСтержня", value);
 
-        internal static void Write(Element element, Guid schemeId, FBar bar, AspCalculation run, AspResultCase scenario,
-            double? inputFactor = null)
+        internal static bool Write(Element element, Guid schemeId, FBar bar, AspFractalSettings settings, AspCalculation run,
+            AspResultCase scenario, double? inputFactor = null)
         {
             Set(element, "ЕС_Расчёт_Схема", schemeId.ToString("D"));
             Set(element, "ЕС_Расчёт_Стержень", bar.Index + 1);
             Set(element, "ЕС_Расчёт_Уровень", bar.Level);
             Set(element, "ЕС_Расчёт_Роль", AspBarRow.RoleName(bar.Role));
             double factor = run == null ? bar.MemberFactor : 1.0;
-            Set(element, "ЕС_Расчёт_Коэффициент", bar.StiffnessFactor * factor);
+            double stiffnessFactor = bar.StiffnessFactor * factor;
+            Set(element, "ЕС_Расчёт_Коэффициент", stiffnessFactor);
             WriteMemberFactor(element, inputFactor ?? bar.MemberFactor);
-            Set(element, "ЕС_Расчёт_E_МПа", bar.E * factor);
-            Set(element, "ЕС_Расчёт_G_МПа", bar.G * factor);
+            Set(element, "ЕС_Расчёт_E_МПа", bar.E * (settings.UsePipeCatalog ? 1 : factor));
+            Set(element, "ЕС_Расчёт_G_МПа", bar.G * (settings.UsePipeCatalog ? 1 : factor));
             Set(element, "ЕС_Расчёт_A_мм2", bar.A);
             Set(element, "ЕС_Расчёт_Iy_мм4", bar.Iy);
             Set(element, "ЕС_Расчёт_Iz_мм4", bar.Iz);
@@ -125,7 +129,33 @@ namespace Reinforcement.Aspirant
             Set(element, "ЕС_Расчёт_N_кН", hasForces ? (double?)(scenario.Solution.AxialForces[bar.Index] / 1000) : null);
             Set(element, "ЕС_Расчёт_M_кНм", hasForces ? (double?)(scenario.Solution.BendingMoments[bar.Index] / 1e6) : null);
             Set(element, "ЕС_Расчёт_ЕстьУсилия", hasForces ? 1 : 0);
+
+            var pipe = settings.DisplayPipe(bar);
+            Set(element, "ЕС_Расчёт_Сечение", AspBarRow.PipeName(pipe.Diameter, pipe.Wall));
+            double sideMm = settings.UsePipeCatalog ? pipe.Diameter :
+                AspFractalSettings.VisualSectionSideMm(pipe.Diameter, stiffnessFactor);
+            if (!(sideMm > 0) || !AspFractalSettings.IsFinite(sideMm)) return false;
+            var sideA = Find(element, SectionSideA, StorageType.Double);
+            var sideB = Find(element, SectionSideB, StorageType.Double);
+            if (!TryConvertSide(sideA, sideMm, out double a) || !TryConvertSide(sideB, sideMm, out double b))
+                return false;
+            return SetSide(sideA, a) && SetSide(sideB, b);
         }
+
+        private static bool TryConvertSide(Parameter parameter, double sideMm, out double value)
+        {
+            value = sideMm;
+            if (parameter == null) return false;
+            var spec = parameter.Definition.GetDataType();
+            if (spec.Equals(SpecTypeId.Number)) return true;
+            if (!spec.Equals(SpecTypeId.Length)) return false;
+            value = UnitUtils.ConvertToInternalUnits(sideMm, UnitTypeId.Millimeters);
+            return true;
+        }
+
+        private static bool SetSide(Parameter parameter, double value) =>
+            (parameter.HasValue && Math.Abs(parameter.AsDouble() - value) <= Math.Abs(value) * 1e-10) ||
+            parameter.Set(value);
 
         private static Parameter Find(Element element, string name, StorageType storage)
         {

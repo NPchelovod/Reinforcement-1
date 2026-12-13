@@ -38,7 +38,9 @@ namespace Reinforcement.Aspirant
             model.Nodes.AddRange(Nodes.Select(node => node.Copy()));
             model.Bars.AddRange(Bars.Select(bar => bar.Copy()));
             bool sameSection = settings.SameSection(original);
-            bool recalculateLoads = !settings.SameLoads(original) || (!sameSection && settings.IncludeSelfWeight);
+            bool rebuildSections = settings.UsePipeCatalog || original.UsePipeCatalog;
+            bool recalculateLoads = !settings.SameLoads(original) ||
+                (settings.IncludeSelfWeight && (!sameSection || rebuildSections));
             double[] additionalLoads = null;
             if (recalculateLoads)
             {
@@ -51,6 +53,12 @@ namespace Reinforcement.Aspirant
             settings.GetSection(out double area, out double iy, out double iz, out double j);
             foreach (var bar in model.Bars)
             {
+                if (rebuildSections)
+                {
+                    settings.SetBarSectionAndStiffness(bar, area, iy);
+                    CheckBar(bar, model.Nodes.Count);
+                    continue;
+                }
                 double factorRatio = settings.GetStiffnessFactor(bar.Level, bar.Role) /
                     original.GetStiffnessFactor(bar.Level, bar.Role);
                 double factor = factorRatio * bar.MemberFactor;

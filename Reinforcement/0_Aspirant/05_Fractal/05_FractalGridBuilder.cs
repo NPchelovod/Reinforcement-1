@@ -153,9 +153,8 @@ namespace Reinforcement.Aspirant
                 }
             }
 
-            settings.GetSection(out double area, out double iy, out double iz, out double j);
+            settings.GetSection(out double area, out double inertia, out _, out _);
             settings.ValidateStiffness();
-            double massPerMm = settings.DensityKgM3 * area * 1e-9;
             var barsByLevel = new int[depth + 1];
             var nodesByLevel = new int[baseNodeCount];
             for (int i = 0; i < nodesByLevel.Length; i++) nodesByLevel[i] = depth;
@@ -164,12 +163,7 @@ namespace Reinforcement.Aspirant
             {
                 var bar = model.AddBar(a, b, level);
                 bar.Role = role;
-                settings.SetBarStiffness(bar);
-                bar.A = area;
-                bar.Iy = iy;
-                bar.Iz = iz;
-                bar.J = j;
-                bar.MassPerMm = massPerMm;
+                settings.SetBarSectionAndStiffness(bar, area, inertia);
                 barsByLevel[level]++;
             }
 

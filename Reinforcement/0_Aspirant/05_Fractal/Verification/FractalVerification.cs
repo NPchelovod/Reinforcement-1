@@ -147,6 +147,9 @@ internal static class FractalVerification
             var path = Path.Combine(folder, "settings.txt");
             File.WriteAllText(path, "E_MPa=210000");
             var settings = AspFractalSettings.LoadFrom(path);
+            Check(settings.UsePipeCatalog, "old standalone settings enable pipe selection for new calculations");
+            Check(!AspFractalSettings.FromText("E_MPa=210000").UsePipeCatalog, "old snapshots retain their stiffness model");
+            settings.UsePipeCatalog = false;
             Near(settings.GetStiffnessFactor(0, FBarRole.LowerChord), 1, 0, "legacy stiffness");
             settings.Depth = 0;
             settings.SetLevelFactor(0, 2);
@@ -180,6 +183,25 @@ internal static class FractalVerification
         {
             Directory.Delete(folder, true);
         }
+    }
+
+    private static void CatalogSections()
+    {
+        var settings = new AspFractalSettings { Depth = 0 };
+        settings.GetSection(out double area, out double inertia, out _, out _);
+        var target = new AspFractalSettings { DiameterMm = 76, WallMm = 3 };
+        target.GetSection(out double pipeArea, out double pipeInertia, out _, out _);
+        var bar = new FBar { MemberFactor = pipeInertia / inertia };
+        settings.SetBarSectionAndStiffness(bar, area, inertia);
+        var pipe = settings.DisplayPipe(bar);
+        Near(pipe.Diameter, 76, 0, "catalog diameter");
+        Near(pipe.Wall, 3, 0, "catalog wall");
+        Near(bar.E, settings.E_MPa, 0, "catalog tube retains the steel modulus");
+        Near(bar.A, pipeArea, 0, "catalog area");
+        Near(bar.Iy, pipeInertia, 0, "catalog inertia");
+        Near(bar.J, pipeInertia * 2, 0, "catalog torsional constant");
+        Near(bar.MassPerMm, pipeArea * settings.DensityKgM3 * 1e-9, 0, "catalog mass per length");
+        Check(AspFractalSettings.FromText(settings.ToText()).UsePipeCatalog, "catalog mode persisted");
     }
 
     private static void LiraExport(string samplePath)
@@ -266,6 +288,7 @@ internal static class FractalVerification
         LoadCases();
         Cantilever();
         RelativeStiffness();
+        CatalogSections();
         Console.WriteLine($"Passed {_passed} checks.");
     }
 }

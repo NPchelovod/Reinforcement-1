@@ -7,6 +7,7 @@ using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Media;
 using Document = Autodesk.Revit.DB.Document;
 using ElementId = Autodesk.Revit.DB.ElementId;
 using UIApplication = Autodesk.Revit.UI.UIApplication;
@@ -80,8 +81,9 @@ namespace Reinforcement.Aspirant
             AddInteger(GeometryFields, "Глубина дробления (0–5)", settings.Depth, 0, 5, (s, v) => s.Depth = v);
             AddNumber(GeometryFields, "Строительная высота, мм", settings.StructuralDepthMm, 0, (s, v) => s.StructuralDepthMm = v);
             AddNumber(GeometryFields, "Стрела купола, мм (0 — авто)", settings.RiseMm, 0, (s, v) => s.RiseMm = v, true);
-            AddNumber(GeometryFields, "Наружный диаметр, мм", settings.DiameterMm, 1, (s, v) => s.DiameterMm = v);
-            AddNumber(GeometryFields, "Толщина стенки, мм", settings.WallMm, 0.5, (s, v) => s.WallMm = v);
+            AddCheck(GeometryFields, "Подбирать трубу по сортаменту", settings.UsePipeCatalog, (s, v) => s.UsePipeCatalog = v);
+            AddNumber(GeometryFields, "Базовый диаметр, мм", settings.DiameterMm, 1, (s, v) => s.DiameterMm = v);
+            AddNumber(GeometryFields, "Базовая стенка, мм", settings.WallMm, 0.5, (s, v) => s.WallMm = v);
             AddNumber(GeometryFields, "Плотность, кг/м³", settings.DensityKgM3, 0, (s, v) => s.DensityKgM3 = v);
             AddCheck(LoadFields, "Учитывать собственный вес", settings.IncludeSelfWeight, (s, v) => s.IncludeSelfWeight = v);
             AddNumber(LoadFields, "Постоянная, кПа", settings.PermanentLoadKPa, 0, (s, v) => s.PermanentLoadKPa = v, true);
@@ -256,6 +258,31 @@ namespace Reinforcement.Aspirant
             });
         }
 
+        private void ColorByForce_Click(object sender, RoutedEventArgs args) => ColorizeView(byForce: true);
+
+        private void ColorBySection_Click(object sender, RoutedEventArgs args) => ColorizeView(byForce: false);
+
+        private void ColorizeView(bool byForce)
+        {
+            var scheme = _scheme;
+            if (scheme == null) return;
+            var run = ActiveRun;
+            var scenario = Cases.SelectedItem as AspResultCase;
+            Run(document => AspFractalSession.ColorizeView(document.Document, document.ActiveView, scheme, run, scenario, byForce),
+                result =>
+                {
+                    string basis = byForce ? $"{run.Title} / {scenario.Name}, шкала N" : $"{run?.Title ?? "Исходные данные"}, сечения";
+                    ColorLegend.Header = $"Вид «{result.ViewName}». {basis}";
+                    ColorLegendItems.ItemsSource = result.Colors.Legend.Select(entry => new
+                    {
+                        entry.Label,
+                        Brush = new SolidColorBrush(Color.FromRgb(entry.Color.Red, entry.Color.Green, entry.Color.Blue))
+                    }).ToArray();
+                    ColorLegend.Visibility = Visibility.Visible;
+                    StatusText.Text = $"На виде «{result.ViewName}» раскрашено стержней: {result.Count}.";
+                });
+        }
+
         private void MemberFactor_Click(object sender, RoutedEventArgs args)
         {
             var indices = Bars.SelectedItems.Cast<AspBarRow>().Select(row => row.Number - 1).ToArray();
@@ -348,6 +375,8 @@ namespace Reinforcement.Aspirant
                     GeometryMode.SelectedIndex = 0;
                     Tabs.SelectedItem = BarsTab;
                     StatusText.Text = $"Импорт завершён. Обновлено балок: {result.Updated}, создано: {result.Created}.";
+                    if (result.MissingSections > 0)
+                        StatusText.Text += $" У {result.MissingSections} балок не удалось заполнить стороны сечения.";
                 });
             }
             catch (Exception ex) { if (!_closed) ShowError(ex.Message); }
@@ -410,6 +439,9 @@ namespace Reinforcement.Aspirant
             MemberFactorButton.IsEnabled = ready && !running && ActiveRun == null && Bars.SelectedItems.Count > 0;
             ShowGeometryButton.IsEnabled = ready && !running && hasScheme &&
                 (GeometryMode.SelectedIndex == 0 || (ActiveRun != null && (Cases.SelectedItem as AspResultCase)?.Solution.Converged == true));
+            ColorBySectionButton.IsEnabled = ready && !running && hasScheme;
+            ColorByForceButton.IsEnabled = ColorBySectionButton.IsEnabled && ActiveRun != null &&
+                (Cases.SelectedItem as AspResultCase)?.Solution?.Converged == true;
         }
 
         private void ShowError(string error)
@@ -427,6 +459,7 @@ namespace Reinforcement.Aspirant
         private void LoadScheme(AspFractalSession.DocumentScheme scheme)
         {
             _scheme = scheme;
+            ColorLegend.Visibility = Visibility.Collapsed;
             if (scheme != null) InitSettings(scheme.LastSettings);
             StatusText.Text = scheme == null ? "Выделите плиту в Revit и постройте схему или импортируйте архив." : "Схема открыта.";
             RefreshRuns(null);

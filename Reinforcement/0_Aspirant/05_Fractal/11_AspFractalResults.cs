@@ -28,11 +28,11 @@ namespace Reinforcement.Aspirant
             var settings = AspFractalSettings.FromText(run?.Settings ?? scheme.Archive.Settings);
             var bars = run?.Bars ?? scheme.Archive.Bars;
             var nodes = run?.Nodes ?? scheme.Archive.Nodes;
-            string section = string.Format(CultureInfo.CurrentCulture, "Ø{0:G} × {1:G}", settings.DiameterMm, settings.WallMm);
             var solution = result?.Solution;
             foreach (var binding in scheme.Bindings)
             {
                 var bar = bars[binding.BarIndex];
+                var pipe = settings.DisplayPipe(bar);
                 var length = (nodes[bar.NodeB].Position - nodes[bar.NodeA].Position).Length;
                 bool excluded = result != null && result.ExcludedBar == bar.Index;
                 bool converged = solution != null && solution.Converged;
@@ -44,9 +44,9 @@ namespace Reinforcement.Aspirant
                     Role = RoleName(bar.Role),
                     Level = bar.Level,
                     LengthMm = length,
-                    Section = section,
+                    Section = PipeName(pipe.Diameter, pipe.Wall),
                     Factor = bar.StiffnessFactor * (run == null ? bar.MemberFactor : 1.0),
-                    Modulus = bar.E * (run == null ? bar.MemberFactor : 1.0),
+                    Modulus = bar.E * (run == null && !settings.UsePipeCatalog ? bar.MemberFactor : 1.0),
                     MemberFactor = bar.MemberFactor,
                     MassKg = length * bar.MassPerMm,
                     AxialKn = hasForces ? (double?)(solution.AxialForces[bar.Index] / 1000) : null,
@@ -59,6 +59,9 @@ namespace Reinforcement.Aspirant
             }
             return rows;
         }
+
+        internal static string PipeName(double diameter, double wall) =>
+            string.Format(CultureInfo.CurrentCulture, "Ø{0:G} × {1:G}", diameter, wall);
 
         internal static string RoleName(FBarRole role)
         {

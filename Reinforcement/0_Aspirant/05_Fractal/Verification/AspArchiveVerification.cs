@@ -66,7 +66,7 @@ internal static class AspArchiveVerification
 
     public static void Main(string[] args)
     {
-        var settings = new AspFractalSettings { Depth = 1, IncludeSelfWeight = false };
+        var settings = new AspFractalSettings { Depth = 1, IncludeSelfWeight = false, UsePipeCatalog = false };
         var corners = new[] { new FVec3(0, 0, 3000), new FVec3(6000, 0, 3000),
             new FVec3(6000, 6000, 3000), new FVec3(0, 6000, 3000) };
         var archive = AspArchive.Create(FractalGridBuilder.Build(corners, corners, settings), settings, "Два расчёта");
@@ -106,6 +106,30 @@ internal static class AspArchiveVerification
             }
         }
         RoundTrip(archive, AspArchiveFiles.Unpack(AspArchiveFiles.Pack(archive)));
+
+        var catalogSettings = AspFractalSettings.FromText(archive.Settings);
+        catalogSettings.UsePipeCatalog = true;
+        catalogSettings.IncludeSelfWeight = true;
+        catalogSettings.PermanentLoadKPa = 0;
+        catalogSettings.AreaLoadKPa = 0;
+        var catalogModel = archive.CreateModel(catalogSettings);
+        Check(catalogModel.Bars[0].E == catalogSettings.E_MPa && catalogModel.Bars[0].A != archive.Bars[0].A,
+            "Catalog reevaluation changes the pipe instead of the modulus.");
+        Check(Math.Abs(catalogModel.Nodes.Sum(node => node.Fz) + catalogModel.GetMassKg() * 9.80665) < 1e-6,
+            "Catalog pipe mass sets the new self-weight.");
+        Check(catalogModel.Nodes.Sum(node => node.Fx) == 125, "Catalog reevaluation preserves additional loads.");
+        var catalogRun = Calculate(archive, catalogSettings, 3, -1);
+        archive.Calculations = archive.Calculations.Concat(new[] { catalogRun }).ToArray();
+        foreach (bool excel in new[] { false, true })
+        {
+            string path = Path.Combine(args[0], excel ? "catalog.xlsx" : "catalog.json");
+            AspArchiveFiles.Save(path, archive, excel);
+            var recovered = AspArchiveFiles.Load(path, excel).Calculations[2];
+            var settingsFromArchive = AspFractalSettings.FromText(recovered.Settings);
+            var pipe = settingsFromArchive.DisplayPipe(recovered.Bars[0]);
+            var expected = catalogSettings.DisplayPipe(catalogRun.Bars[0]);
+            Check(settingsFromArchive.UsePipeCatalog && pipe == expected, "Catalog pipe survives archive round trip.");
+        }
 
         var broken = archive.Copy();
         broken.Bars = (FBar[])archive.Bars.Clone();

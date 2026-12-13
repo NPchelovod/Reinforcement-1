@@ -61,13 +61,13 @@ namespace Reinforcement.Aspirant
             return scheme;
         }
 
-        internal static void Replace(Document doc, FractalBuildResult built, AspFractalSettings settings, string summary)
+        internal static int Replace(Document doc, FractalBuildResult built, AspFractalSettings settings, string summary)
         {
             CheckIdle();
-            Install(doc, AspArchive.Create(built, settings, summary), Restore(doc), null);
+            return Install(doc, AspArchive.Create(built, settings, summary), Restore(doc), null).MissingSections;
         }
 
-        internal static (int Updated, int Created) Import(Document doc, AspArchive archive)
+        internal static (int Updated, int Created, int MissingSections) Import(Document doc, AspArchive archive)
         {
             CheckIdle();
             string id = archive.SchemeId.ToString("D");
@@ -75,7 +75,7 @@ namespace Reinforcement.Aspirant
             return Install(doc, archive, null, storage);
         }
 
-        private static (int Updated, int Created) Install(Document doc, AspArchive input, DocumentScheme previous, DataStorage storage)
+        private static (int Updated, int Created, int MissingSections) Install(Document doc, AspArchive input, DocumentScheme previous, DataStorage storage)
         {
             var archive = input.Copy();
             var local = storage == null ? null : AspArchiveStorage.Load(storage);
@@ -92,6 +92,8 @@ namespace Reinforcement.Aspirant
             archive.Beams = new AspBeamIdentity[archive.Bars.Length];
             var bindings = new List<FBeamBinding>(archive.Bars.Length);
             int created = 0;
+            int missingSections = 0;
+            var settings = AspFractalSettings.FromText(archive.Settings);
             FamilySymbol symbol = null;
             using (var transaction = new Transaction(doc, "Фрактальная схема: геометрия и архив"))
             {
@@ -124,7 +126,8 @@ namespace Reinforcement.Aspirant
                     if (binding.PointA == ElementId.InvalidElementId)
                         throw new InvalidOperationException("Стержень №" + (i + 1) + " должен иметь две адаптивные точки.");
                     Position(doc, binding, a, b);
-                    AspBeamParameters.Write(beam, archive.SchemeId, bar, null, null);
+                    if (!AspBeamParameters.Write(beam, archive.SchemeId, bar, settings, null, null))
+                        missingSections++;
                     bindings.Add(binding);
                     archive.Beams[i] = new AspBeamIdentity { RevitId = beam.Id.Value, UniqueId = beam.UniqueId };
                 }
@@ -135,7 +138,7 @@ namespace Reinforcement.Aspirant
                 Schemes[doc] = new DocumentScheme(archive, bindings, storage.Id, revision);
             }
             SchemeChanged?.Invoke(doc);
-            return (bindings.Count - created, created);
+            return (bindings.Count - created, created, missingSections);
         }
 
         private static FamilySymbol FindSymbol(Document doc) =>
@@ -311,6 +314,65 @@ namespace Reinforcement.Aspirant
                 .Where(id => id != null).ToList();
         }
 
+        internal static (int Count, string ViewName, AspViewColors Colors) ColorizeView(Document doc, View view,
+            DocumentScheme scheme, AspCalculation run, AspResultCase scenario, bool byForce)
+        {
+            CheckIdle();
+            CheckCurrent(doc, scheme);
+            if (view == null || !view.AreGraphicsOverridesAllowed() ||
+                !FilteredElementCollector.IsViewValidForElementIteration(doc, view.Id))
+                throw new InvalidOperationException("Откройте графический вид со стержнями схемы.");
+
+            var bars = run?.Bars ?? scheme.Archive.Bars;
+            var colors = byForce
+                ? AspViewColors.ByForce(scenario, bars.Length)
+                : AspViewColors.BySection(bars, AspFractalSettings.FromText(run?.Settings ?? scheme.Archive.Settings));
+
+            var visible = new HashSet<ElementId>(new FilteredElementCollector(doc, view.Id)
+                .OfClass(typeof(FamilyInstance)).ToElementIds());
+            var targets = scheme.Archive.Beams.Select((identity, index) => new
+            {
+                Index = index,
+                Beam = FindBeam(doc, scheme.Archive.SchemeId, index, identity)
+            }).Where(item => item.Beam != null && visible.Contains(item.Beam.Id)).ToList();
+            if (targets.Count == 0)
+                throw new InvalidOperationException("На активном виде нет доступных стержней схемы.");
+
+            ElementId solidFill = new FilteredElementCollector(doc).OfClass(typeof(FillPatternElement))
+                .Cast<FillPatternElement>()
+                .FirstOrDefault(element =>
+                {
+                    var pattern = element.GetFillPattern();
+                    return pattern.Target == FillPatternTarget.Drafting && pattern.IsSolidFill;
+                })?.Id;
+
+            using (var transaction = new Transaction(doc, byForce ? "Стержни: цвет по усилиям" : "Стержни: цвет по сечениям"))
+            {
+                Start(transaction);
+                foreach (var item in targets)
+                {
+                    Color color = colors.Bars[item.Index];
+                    using (var overrides = view.GetElementOverrides(item.Beam.Id))
+                    {
+                        overrides.SetProjectionLineColor(color);
+                        overrides.SetCutLineColor(color);
+                        if (solidFill != null)
+                        {
+                            overrides.SetSurfaceForegroundPatternId(solidFill);
+                            overrides.SetSurfaceForegroundPatternColor(color);
+                            overrides.SetSurfaceForegroundPatternVisible(true);
+                            overrides.SetCutForegroundPatternId(solidFill);
+                            overrides.SetCutForegroundPatternColor(color);
+                            overrides.SetCutForegroundPatternVisible(true);
+                        }
+                        view.SetElementOverrides(item.Beam.Id, overrides);
+                    }
+                }
+                Commit(transaction);
+            }
+            return (targets.Count, view.Name, colors);
+        }
+
         private static void Save(Document doc, DocumentScheme scheme, AspArchive updated, Transaction transaction, IList<string> payload = null)
         {
             var storage = doc.GetElement(scheme.StorageId) as DataStorage;
@@ -327,6 +389,7 @@ namespace Reinforcement.Aspirant
             var nodes = run?.Nodes ?? scheme.Archive.Nodes;
             var bars = run?.Bars ?? scheme.Archive.Bars;
             var u = scenario?.Solution.U;
+            var settings = publish ? AspFractalSettings.FromText(run?.Settings ?? scheme.Archive.Settings) : null;
             int skipped = 0;
             using (var transaction = new Transaction(doc, "Фрактальная схема: положение стержней"))
             {
@@ -344,7 +407,7 @@ namespace Reinforcement.Aspirant
                         continue;
                     }
                     if (publish)
-                        AspBeamParameters.Write(beam, scheme.Archive.SchemeId, bar, run, scenario,
+                        AspBeamParameters.Write(beam, scheme.Archive.SchemeId, bar, settings, run, scenario,
                             scheme.Archive.Bars[bar.Index].MemberFactor);
                 }
                 token.ThrowIfCancellationRequested();
@@ -401,7 +464,7 @@ namespace Reinforcement.Aspirant
                 StorageId = storageId;
                 Revision = revision;
                 LastSettings = AspFractalSettings.FromText(archive.Calculations.OrderByDescending(run => run.Number)
-                    .Select(run => run.Settings).FirstOrDefault() ?? archive.Settings);
+                    .Select(run => run.Settings).FirstOrDefault() ?? archive.Settings, defaultPipeCatalog: true);
             }
         }
 
