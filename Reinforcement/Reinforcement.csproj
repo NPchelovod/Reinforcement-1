@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" ToolsVersion="14.0" DefaultTargets="Build">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -275,6 +275,9 @@
     <Compile Include="General\2_2_Memory3D.cs" />
     <Compile Include="General\2_Memory.cs" />
     <Compile Include="General\2_MemoryOnList.cs" />
+    <Compile Include="General\MemoryViewsWindow.xaml.cs">
+      <DependentUpon>MemoryViewsWindow.xaml</DependentUpon>
+    </Compile>
     <Compile Include="General\3_HighOtm.cs" />
     <Compile Include="General\4_HorVert3DView.cs" />
     <Compile Include="General\51_ViewPositionTime.cs" />
@@ -669,6 +672,7 @@
     <None Include="Resources\rashet_walls2.png" />
     <None Include="Resources\Properties.png" />
     <None Include="Resources\Admin\*.png" />
+    <None Include="Resources\General\*.png" />
     <None Include="Resources\Aspirant\AspRibbonBeamPoints.png" />
     <None Include="Resources\Aspirant\AspRibbonBuild.png" />
     <None Include="Resources\Aspirant\AspRibbonReset.png" />
@@ -736,6 +740,10 @@
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
+    <Page Include="General\MemoryViewsWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
     <Page Include="0_Aspirant\05_Fractal\AspFractalWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>

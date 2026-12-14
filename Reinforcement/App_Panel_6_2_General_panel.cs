@@ -7,19 +7,19 @@ namespace Reinforcement
     {
         public static void AddSplitButton(RibbonPanel ribbonPanel, string name)
         {
-            Image noteIcon = Properties.Resources.ES_NoteLine;
-            Image elevationIcon = Properties.Resources.Elevation;
-            Image arrowIcon = Properties.Resources.Arrow_of_view;
-            Image copyIcon = Properties.Resources.SaprDuplicateGeometry;
-            Image applyIcon = Properties.Resources.ES_SelectWithFilter;
+            Image noteIcon = Properties.Resources.GeneralRibbonPipeAxisElevation;
+            Image elevationIcon = Properties.Resources.GeneralRibbonFitSectionBoxVertical;
+            Image arrowIcon = Properties.Resources.GeneralRibbonFitSectionBoxHorizontal;
+            Image copyIcon = Properties.Resources.GeneralRibbonCopyViewPosition;
+            Image applyIcon = Properties.Resources.GeneralRibbonApplyViewPosition;
 
-            Image memorySaveIcon = Properties.Resources.MemorySave;
-            Image memoryRestoreIcon = Properties.Resources.MemoryRestoreView;
-            Image memorySheetIcon = Properties.Resources.MemoryRestoreSheet;
-            Image memoryProjectIcon = Properties.Resources.MemoryRestoreProject;
+            Image memorySaveIcon = Properties.Resources.GeneralRibbonSaveView;
+            Image memoryRestoreIcon = Properties.Resources.GeneralRibbonRestoreView;
+            Image memorySheetIcon = Properties.Resources.GeneralRibbonRestoreSheet;
+            Image memoryProjectIcon = Properties.Resources.GeneralRibbonRestoreProject;
 
-            Image sectionSaveIcon = Properties.Resources.SectionBoxSave;
-            Image sectionRestoreIcon = Properties.Resources.SectionBoxRestore;
+            Image sectionSaveIcon = Properties.Resources.GeneralRibbonSaveSectionBox;
+            Image sectionRestoreIcon = Properties.Resources.GeneralRibbonRestoreSectionBox;
 
             var tools = App_Helper_Button.CreateSplitButton(
                 ribbonPanel, "ES_Instruments", "Инструменты", noteIcon);
@@ -43,6 +43,12 @@ namespace Reinforcement
                 App_Helper_Button.AddMenuButton(viewMemory, "ВосстанВидыПроект", "Reinforcement.MemoryViewCorrectProject",
                     "Восстанавливает видимость элементов по снимкам для выбранных листов проекта.", memoryProjectIcon, text: "Восстановить виды в проекте");
             }
+
+            App_Helper_Button.CreateButton("ES_MemoryViewsWindow", "Слепки\nвидов",
+                "Reinforcement.MemoryViewsWindowCommand", memoryRestoreIcon,
+                "Открывает окно сохранения и восстановления видимости.",
+                "Сохраняет текущий вид или графические виды листа. Слепки можно найти по виду, листу или проекту.",
+                ribbonPanel);
 
             var sectionBox = App_Helper_Button.CreateSplitButton(ribbonPanel,
                     "ES_SectionBoxPulldown", "Память границ 3D-вида", sectionSaveIcon);

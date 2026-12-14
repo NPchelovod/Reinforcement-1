@@ -74,7 +74,7 @@ namespace Reinforcement
                         continue;
                     }
 
-                    int vid = (int)view.Id.Value;
+                    long vid = view.Id.Value;
                     ElementMemory em = MemoryViewSave.GetElementMemory(doc, vid);
                     if (em.Snapshots == null || em.Snapshots.Count == 0)
                     {
@@ -87,55 +87,10 @@ namespace Reinforcement
                         .OrderByDescending(s => s.Date)
                         .First();
 
-                    if (snapshot.ElementIds == null)
-                        snapshot.ElementIds = new HashSet<int>();
-                    HashSet<int> keepIds = snapshot.ElementIds;
-
                     try
                     {
-                        var allElements = new FilteredElementCollector(doc, view.Id)
-                            .WhereElementIsNotElementType()
-                            .ToElements();
-
-                        // Скрыть «лишние» 3D-элементы. 2D (аннотации, размеры,
-                        // теги, линии детализации) не трогаем: они принадлежат
-                        // только этому виду и не должны исчезать при восстановлении.
-                        int hiddenHere = 0;
-                        foreach (var el in allElements)
-                        {
-                            if (MemoryViewRestore.IsTwoD(el)) continue;
-                            int idCur = (int)el.Id.Value;
-                            if (keepIds.Contains(idCur)) continue;
-                            if (el.IsHidden(view)) continue;
-
-                            try
-                            {
-                                view.HideElements(new List<ElementId> { el.Id });
-                                hiddenHere++;
-                            }
-                            catch { /* элемент не скрывается на этом виде */ }
-                        }
-
-                        // Вернуть видимость тем 3D-элементам, кто был в снимке.
-                        // 2D-элементы не трогаем.
-                        int unhiddenHere = 0;
-                        foreach (int idInt in keepIds)
-                        {
-                            ElementId eid = new ElementId(idInt);
-                            Element el = doc.GetElement(eid);
-                            if (el == null) continue; // был удалён
-                            if (MemoryViewRestore.IsTwoD(el)) continue;
-
-                            try
-                            {
-                                if (el.IsHidden(view))
-                                {
-                                    view.UnhideElements(new List<ElementId> { eid });
-                                    unhiddenHere++;
-                                }
-                            }
-                            catch { /* скрыт категорией/фильтром/РГ */ }
-                        }
+                        var plan = MemoryViewService.PlanRestore(doc, view, snapshot);
+                        var (hiddenHere, unhiddenHere) = MemoryViewService.ApplyRestore(view, plan, true);
 
                         if (hiddenHere == 0 && unhiddenHere == 0)
                             skippedNoChange++;
@@ -201,7 +156,7 @@ namespace Reinforcement
         {
             if (view == null) return false;
 
-            ElementMemory em = MemoryViewSave.GetElementMemory(doc, (int)view.Id.Value);
+            ElementMemory em = MemoryViewSave.GetElementMemory(doc, view.Id.Value);
             return em.Snapshots != null && em.Snapshots.Count > 0;
         }
 
@@ -218,50 +173,15 @@ namespace Reinforcement
 
             try
             {
-                ElementMemory em = MemoryViewSave.GetElementMemory(doc, (int)view.Id.Value);
+                ElementMemory em = MemoryViewSave.GetElementMemory(doc, view.Id.Value);
                 if (em.Snapshots == null || em.Snapshots.Count == 0) return;
 
                 MemorySnapshot snapshot = em.Snapshots
                     .OrderByDescending(s => s.Date)
                     .First();
 
-                HashSet<int> keepIds = snapshot.ElementIds ?? new HashSet<int>();
-
-                var allElements = new FilteredElementCollector(doc, view.Id)
-                    .WhereElementIsNotElementType()
-                    .ToElements();
-
-                foreach (Element el in allElements)
-                {
-                    if (IsTwoD(el)) continue;
-
-                    int idCur = (int)el.Id.Value;
-                    if (keepIds.Contains(idCur)) continue;
-                    if (el.IsHidden(view)) continue;
-
-                    try
-                    {
-                        view.HideElements(new List<ElementId> { el.Id });
-                        hidden++;
-                    }
-                    catch { }
-                }
-
-                foreach (int idInt in keepIds)
-                {
-                    Element el = doc.GetElement(new ElementId(idInt));
-                    if (el == null || IsTwoD(el)) continue;
-
-                    try
-                    {
-                        if (el.IsHidden(view))
-                        {
-                            view.UnhideElements(new List<ElementId> { el.Id });
-                            unhidden++;
-                        }
-                    }
-                    catch { }
-                }
+                var plan = MemoryViewService.PlanRestore(doc, view, snapshot);
+                (hidden, unhidden) = MemoryViewService.ApplyRestore(view, plan, true);
             }
             catch (Exception ex)
             {

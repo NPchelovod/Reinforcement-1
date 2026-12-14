@@ -19,7 +19,7 @@ namespace Reinforcement
         public string UserName { get; set; }
         public string NameDocument { get; set; } = string.Empty;
         public string Label { get; set; } = string.Empty;
-        public HashSet<int> ElementIds { get; set; } = new HashSet<int>();
+        public HashSet<long> ElementIds { get; set; } = new HashSet<long>();
 
         public override string ToString()
         {
@@ -37,7 +37,8 @@ namespace Reinforcement
 
         public static string FolderName = "MemoryViews";
 
-        public int ViewId { get; set; }
+        public long ViewId { get; set; }
+        public string ViewUniqueId { get; set; }
         public string NameSheet { get; set; }
         public string NameDocument { get; set; }
         public DateTime DateLastSave { get; set; }
@@ -65,7 +66,7 @@ namespace Reinforcement
         }
 
         /// <summary>Старый путь: {viewId}.json — только чтение/совместимость.</summary>
-        public static string LegacyFilePath(int viewId)
+        public static string LegacyFilePath(long viewId)
         {
             string dir = GetPath();
             if (string.IsNullOrEmpty(dir))
@@ -79,7 +80,7 @@ namespace Reinforcement
         /// Имя документа нужно, чтобы одинаковые ElementId из разных проектов
         /// не перекрывали друг друга.
         /// </summary>
-        public static string FilePath(Document doc, int viewId)
+        public static string FilePath(Document doc, long viewId)
         {
             string dir = GetPath();
             if (string.IsNullOrEmpty(dir))
@@ -89,13 +90,13 @@ namespace Reinforcement
         }
 
         /// <summary>Совместимость со старым кодом: путь прежнего формата.</summary>
-        public static string FilePath(int viewId) => LegacyFilePath(viewId);
+        public static string FilePath(long viewId) => LegacyFilePath(viewId);
 
         /// <summary>
         /// Ищет существующий файл памяти: сначала новый формат, затем старый
         /// {viewId}.json (только если в нём записан тот же документ).
         /// </summary>
-        public static string FindExistingPath(Document doc, int viewId)
+        public static string FindExistingPath(Document doc, long viewId)
         {
             string newPath = FilePath(doc, viewId);
             if (!string.IsNullOrEmpty(newPath) && File.Exists(newPath))
@@ -197,7 +198,7 @@ namespace Reinforcement
             return name ?? string.Empty;
         }
 
-        private static string GetDocumentKey(Document doc)
+        internal static string GetDocumentKey(Document doc)
         {
             return SanitizeFileName(GetDocumentName(doc));
         }
@@ -233,20 +234,15 @@ namespace Reinforcement
             View view = doc.ActiveView;
             if (view == null) return Result.Succeeded;
 
-            int viewIdValue = (int)view.Id.Value;
+            long viewIdValue = view.Id.Value;
             if (viewIdValue <= 0) return Result.Succeeded;
 
-            var allElements = new FilteredElementCollector(doc, view.Id)
-                .WhereElementIsNotElementType()
-                .ToElements();
-
-            if (allElements.Count == 0) return Result.Succeeded;
-
-            var currentIds = new HashSet<int>();
-            foreach (var el in allElements)
+            if (!MemoryViewService.Supports(view))
             {
-                if (el != null) currentIds.Add((int)el.Id.Value);
+                TaskDialog.Show("Сохранение вида", "Откройте графический вид или сохраните виды листа через «Слепки видов».");
+                return Result.Cancelled;
             }
+            var currentIds = MemoryViewService.CollectVisibleIds(doc, view);
 
             ElementMemory em = GetElementMemory(doc, viewIdValue);
 
@@ -268,47 +264,21 @@ namespace Reinforcement
 
             string label = labelResult.Label;
 
-            em.ViewId = viewIdValue;
-            em.NameSheet = view.Name;
-            em.NameDocument = ElementMemory.GetDocumentName(doc);
-            em.DateLastSave = DateTime.Now;
-            em.Snapshots.Add(new MemorySnapshot
-            {
-                Date = DateTime.Now,
-                UserName = App_Folders.UserName,
-                NameDocument = ElementMemory.GetDocumentName(doc),
-                Label = label,
-                ElementIds = currentIds
-            });
-
-            string filePath = ElementMemory.FilePath(doc, viewIdValue);
-            if (string.IsNullOrEmpty(filePath))
-            {
-                message = "Не удалось определить путь для файла памяти вида.";
-                return Result.Failed;
-            }
-
             try
             {
-                string json = JsonSerializer.Serialize(em, ElementMemory.Options);
-                string tmp = filePath + ".tmp";
-                File.WriteAllText(tmp, json);
-
-                if (File.Exists(filePath))
-                    File.Replace(tmp, filePath, destinationBackupFileName: null,
-                                 ignoreMetadataErrors: true);
-                else
-                    File.Move(tmp, filePath);
+                if (!MemoryViewService.SaveSnapshot(doc, view, label, currentIds))
+                {
+                    TaskDialog.Show("Сохранение вида", "Последний снимок уже соответствует состоянию вида.");
+                    return Result.Succeeded;
+                }
+                em = GetElementMemory(doc, viewIdValue);
             }
             catch (Exception ex)
             {
                 message = ex.Message;
-                TaskDialog.Show("Сохранение вида",
-                    $"Не удалось сохранить состояние вида:\n{ex.Message}");
                 return Result.Failed;
             }
 
-            string pathInfo = filePath;
             TaskDialog dialog = new TaskDialog("Сохранение вида")
             {
                 MainInstruction = "Состояние вида сохранено",
@@ -330,7 +300,7 @@ namespace Reinforcement
             return Result.Succeeded;
         }
 
-        public static ElementMemory GetElementMemory(Document doc, int viewId)
+        public static ElementMemory GetElementMemory(Document doc, long viewId)
         {
             string target = ElementMemory.FindExistingPath(doc, viewId);
             if (string.IsNullOrEmpty(target) || !File.Exists(target))
@@ -351,7 +321,7 @@ namespace Reinforcement
         }
 
         /// <summary>Старый вход без документа: читает только {viewId}.json.</summary>
-        public static ElementMemory GetElementMemory(int viewId)
+        public static ElementMemory GetElementMemory(long viewId)
         {
             string target = ElementMemory.LegacyFilePath(viewId);
             if (string.IsNullOrEmpty(target) || !File.Exists(target))
@@ -360,7 +330,7 @@ namespace Reinforcement
             return ReadMemoryFile(target, viewId);
         }
 
-        private static ElementMemory ReadMemoryFile(string target, int viewId)
+        internal static ElementMemory ReadMemoryFile(string target, long viewId)
         {
             try
             {
@@ -371,12 +341,373 @@ namespace Reinforcement
                 var data = JsonSerializer.Deserialize<ElementMemory>(json, ElementMemory.Options);
                 if (data == null) return new ElementMemory { ViewId = viewId };
                 if (data.Snapshots == null) data.Snapshots = new List<MemorySnapshot>();
+                data.Snapshots.RemoveAll(snapshot => snapshot == null);
+                foreach (var snapshot in data.Snapshots)
+                    if (snapshot.ElementIds == null) snapshot.ElementIds = new HashSet<long>();
                 return data;
             }
             catch
             {
                 return new ElementMemory { ViewId = viewId };
             }
+        }
+    }
+
+    internal static class MemoryViewService
+    {
+        internal static bool Supports(View view) => view != null && !view.IsTemplate &&
+            !(view is ViewSheet) && !(view is ViewSchedule) && view.AreGraphicsOverridesAllowed() &&
+            FilteredElementCollector.IsViewValidForElementIteration(view.Document, view.Id);
+
+        internal static HashSet<long> CollectVisibleIds(Document doc, View view)
+        {
+            bool temporary = view.IsTemporaryHideIsolateActive();
+            return new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType()
+                .Where(element => !element.IsHidden(view) && (!temporary ||
+                    view.IsElementVisibleInTemporaryViewMode(TemporaryViewMode.TemporaryHideIsolate, element.Id)))
+                .Select(element => element.Id.Value).ToHashSet();
+        }
+
+        internal static bool SaveSnapshot(Document doc, View view, string label, HashSet<long> ids = null,
+            DateTime? date = null)
+        {
+            if (!Supports(view)) throw new InvalidOperationException("Этот вид не поддерживает сохранение видимости.");
+            ids = ids ?? CollectVisibleIds(doc, view);
+            long viewId = view.Id.Value;
+            string path = ElementMemory.FilePath(doc, viewId);
+            if (string.IsNullOrEmpty(path)) throw new IOException("Папка слепков недоступна.");
+
+            // Два сеанса Revit могут сохранять в один сетевой архив.
+            using (LockFile(path))
+            {
+                string previousPath = ElementMemory.FindExistingPath(doc, viewId);
+                var memory = previousPath == null ? new ElementMemory { ViewId = viewId } :
+                    JsonSerializer.Deserialize<ElementMemory>(File.ReadAllText(previousPath), ElementMemory.Options);
+                if (memory == null || !MatchesView(memory, view))
+                    throw new InvalidOperationException("Файл памяти относится к другому виду или повреждён.");
+
+                if (memory.Snapshots == null) memory.Snapshots = new List<MemorySnapshot>();
+                memory.Snapshots.RemoveAll(snapshot => snapshot == null);
+                var previous = memory.Snapshots.OrderByDescending(snapshot => snapshot.Date).FirstOrDefault();
+                if (previous?.ElementIds?.SetEquals(ids) == true) return false;
+
+                memory.ViewId = viewId;
+                memory.ViewUniqueId = view.UniqueId;
+                memory.NameSheet = view.Name;
+                memory.NameDocument = ElementMemory.GetDocumentName(doc);
+                memory.DateLastSave = date ?? DateTime.Now;
+                memory.Snapshots.Add(new MemorySnapshot
+                {
+                    Date = memory.DateLastSave, UserName = App_Folders.UserName, NameDocument = memory.NameDocument,
+                    Label = label?.Trim(), ElementIds = ids
+                });
+                WriteFile(path, memory);
+                return true;
+            }
+        }
+
+        internal static FileStream LockFile(string path) =>
+            new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
+        internal static void WriteFile(string path, ElementMemory memory)
+        {
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(tmp, JsonSerializer.Serialize(memory, ElementMemory.Options));
+                if (File.Exists(path)) File.Replace(tmp, path, null, true);
+                else File.Move(tmp, path);
+            }
+            finally
+            {
+                if (File.Exists(tmp)) File.Delete(tmp);
+            }
+        }
+
+        internal static bool MatchesView(ElementMemory memory, View view) =>
+            (memory.ViewId <= 0 || memory.ViewId == view.Id.Value) &&
+            (string.IsNullOrEmpty(memory.ViewUniqueId) || memory.ViewUniqueId == view.UniqueId);
+
+        internal static (List<ElementId> Hide, List<ElementId> Unhide) PlanRestore(
+            Document doc, View view, MemorySnapshot snapshot, HashSet<long> selected = null)
+        {
+            if (!Supports(view)) throw new InvalidOperationException("Этот вид не поддерживает восстановление видимости.");
+            if (snapshot?.ElementIds == null) throw new InvalidOperationException("В слепке отсутствует список элементов.");
+            var keep = snapshot.ElementIds;
+            var hide = new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType()
+                .Where(el => !keep.Contains(el.Id.Value) && selected?.Contains(el.Id.Value) != true &&
+                    !MemoryViewRestore.IsTwoD(el) && el.CanBeHidden(view) && !el.IsHidden(view))
+                .Select(el => el.Id).ToList();
+            var unhide = keep.Where(id => selected?.Contains(id) != true)
+                .Select(id => doc.GetElement(new ElementId(id)))
+                .Where(el => el != null && !MemoryViewRestore.IsTwoD(el) && el.IsHidden(view))
+                .Select(el => el.Id).ToList();
+            return (hide, unhide);
+        }
+
+        internal static (int Hidden, int Unhidden) ApplyRestore(View view,
+            (List<ElementId> Hide, List<ElementId> Unhide) plan, bool unhide) =>
+            (ApplyVisibility(plan.Hide, view.HideElements), unhide ? ApplyVisibility(plan.Unhide, view.UnhideElements) : 0);
+
+        private static int ApplyVisibility(List<ElementId> ids, Action<ICollection<ElementId>> apply)
+        {
+            if (ids.Count == 0) return 0;
+            try
+            {
+                apply(ids);
+                return ids.Count;
+            }
+            catch (Autodesk.Revit.Exceptions.ArgumentException) { }
+            catch (Autodesk.Revit.Exceptions.InvalidOperationException) { }
+
+            int applied = 0;
+            foreach (var id in ids)
+            {
+                try { apply(new[] { id }); applied++; }
+                catch (Autodesk.Revit.Exceptions.ArgumentException) { }
+                catch (Autodesk.Revit.Exceptions.InvalidOperationException) { }
+            }
+            return applied;
+        }
+
+        internal static MemoryCatalog LoadCatalog(Document doc)
+        {
+            var views = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
+                .Where(Supports).ToDictionary(view => view.Id.Value);
+            var sheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
+                .Where(sheet => !sheet.IsPlaceholder)
+                .OrderBy(sheet => sheet.SheetNumber, StringComparer.CurrentCultureIgnoreCase)
+                .Select(sheet => new MemorySheetRow(sheet, views)).ToArray();
+            var placements = sheets.SelectMany(sheet => sheet.ViewIds.Select(id => new { id, sheet }))
+                .ToLookup(item => item.id, item => item.sheet);
+            var files = new Dictionary<long, (string Path, bool Legacy)>();
+            string folder = ElementMemory.GetPath();
+            string prefix = ElementMemory.GetDocumentKey(doc) + "_";
+            if (folder != null)
+            {
+                foreach (string path in Directory.EnumerateFiles(folder, "*.json"))
+                {
+                    string name = Path.GetFileNameWithoutExtension(path);
+                    bool legacy = !name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+                    if (!long.TryParse(legacy ? name : name.Substring(prefix.Length), out long id) || !views.ContainsKey(id))
+                        continue;
+                    if (!legacy || !files.ContainsKey(id)) files[id] = (path, legacy);
+                }
+            }
+            var rows = new List<MemorySnapshotRow>();
+            foreach (var file in files)
+            {
+                long id = file.Key;
+                var view = views[id];
+                if (file.Value.Legacy && !ElementMemory.IsLegacyForDocument(doc, file.Value.Path)) continue;
+                var memory = MemoryViewSave.ReadMemoryFile(file.Value.Path, id);
+                if (!MatchesView(memory, view)) continue;
+                string placementsText = string.Join(", ", placements[id].Select(sheet => sheet.Number));
+                rows.AddRange(memory.Snapshots.Select(snapshot => new MemorySnapshotRow(view, placementsText, snapshot)));
+            }
+            return new MemoryCatalog(folder, sheets, rows.OrderByDescending(row => row.Date).ThenBy(row => row.ViewName).ToArray());
+        }
+
+        internal static (int Saved, int Unchanged, string[] Errors) SaveViews(Document doc, IEnumerable<View> views, string label)
+        {
+            int saved = 0, unchanged = 0;
+            var errors = new List<string>();
+            DateTime date = DateTime.Now;
+            foreach (var view in views)
+            {
+                try
+                {
+                    if (SaveSnapshot(doc, view, label, date: date)) saved++;
+                    else unchanged++;
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException ||
+                    ex is InvalidOperationException || ex is Autodesk.Revit.Exceptions.ApplicationException)
+                {
+                    errors.Add($"«{view.Name}»: {ex.Message}");
+                }
+            }
+            return (saved, unchanged, errors.ToArray());
+        }
+
+        internal static (int Deleted, int Missing, string[] Errors) DeleteRows(
+            Document doc, string archiveFolder, MemorySnapshotRow[] rows)
+        {
+            CheckArchiveFolder(archiveFolder);
+            int deleted = 0, missing = 0;
+            var errors = new List<string>();
+            foreach (var group in rows.GroupBy(row => row.ViewId))
+            {
+                var row = group.First();
+                try
+                {
+                    int removed = EditViewArchive(doc, archiveFolder, row, memory =>
+                    {
+                        int count = 0;
+                        foreach (var selected in group)
+                        {
+                            int index = FindSnapshotIndex(memory, selected.Snapshot);
+                            if (index < 0) continue;
+                            memory.Snapshots.RemoveAt(index);
+                            count++;
+                        }
+                        if (count > 0)
+                            memory.DateLastSave = memory.Snapshots.Where(snapshot => snapshot != null)
+                                .Select(snapshot => snapshot.Date).DefaultIfEmpty().Max();
+                        return count;
+                    });
+                    deleted += removed;
+                    missing += group.Count() - removed;
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException ||
+                    ex is InvalidOperationException || ex is Autodesk.Revit.Exceptions.ApplicationException)
+                {
+                    errors.Add($"«{row.ViewName}»: {ex.Message}");
+                }
+            }
+            return (deleted, missing, errors.ToArray());
+        }
+
+        internal static bool RenameSnapshot(Document doc, string archiveFolder, MemorySnapshotRow row, string label)
+        {
+            CheckArchiveFolder(archiveFolder);
+            return EditViewArchive(doc, archiveFolder, row, memory =>
+            {
+                int index = FindSnapshotIndex(memory, row.Snapshot);
+                if (index < 0) return 0;
+                memory.Snapshots[index].Label = label;
+                return 1;
+            }) == 1;
+        }
+
+        private static void CheckArchiveFolder(string archiveFolder)
+        {
+            if (string.IsNullOrEmpty(archiveFolder) ||
+                !string.Equals(archiveFolder, ElementMemory.GetPath(), StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Папка архива изменилась или недоступна. Обновите список слепков.");
+        }
+
+        private static int EditViewArchive(Document doc, string archiveFolder, MemorySnapshotRow row,
+            Func<ElementMemory, int> edit)
+        {
+            long viewId = row.ViewId;
+            var view = doc.GetElement(new ElementId(viewId)) as View;
+            if (view == null || view.UniqueId != row.ViewUniqueId)
+                throw new InvalidOperationException("Вид больше недоступен. Обновите список.");
+
+            string path = Path.Combine(archiveFolder, ElementMemory.GetDocumentKey(doc) + "_" + viewId + ".json");
+            using (LockFile(path))
+            {
+                string source = path;
+                if (!File.Exists(source))
+                {
+                    source = Path.Combine(archiveFolder, viewId + ".json");
+                    if (!File.Exists(source) || !ElementMemory.IsLegacyForDocument(doc, source)) return 0;
+                }
+
+                var memory = JsonSerializer.Deserialize<ElementMemory>(File.ReadAllText(source), ElementMemory.Options);
+                if (memory == null || !MatchesView(memory, view))
+                    throw new InvalidOperationException("Файл памяти относится к другому виду или повреждён.");
+
+                int changed = edit(memory);
+                if (changed > 0)
+                {
+                    memory.ViewId = viewId;
+                    memory.ViewUniqueId = view.UniqueId;
+                    // Пустой архив нового формата предотвращает возврат записей из старого файла.
+                    WriteFile(path, memory);
+                }
+                return changed;
+            }
+        }
+
+        private static int FindSnapshotIndex(ElementMemory memory, MemorySnapshot snapshot) =>
+            memory.Snapshots?.FindIndex(candidate => candidate != null &&
+                candidate.Date == snapshot.Date && candidate.UserName == snapshot.UserName &&
+                candidate.NameDocument == snapshot.NameDocument && candidate.Label == snapshot.Label &&
+                (candidate.ElementIds?.SetEquals(snapshot.ElementIds) ?? snapshot.ElementIds.Count == 0)) ?? -1;
+
+        internal static (int Views, int Hidden, int Unhidden, int Skipped) RestoreRows(Document doc, MemorySnapshotRow[] rows)
+        {
+            if (rows.GroupBy(row => row.ViewId).Any(group => group.Count() > 1))
+                throw new InvalidOperationException("Выберите по одному слепку для каждого вида.");
+            var plans = rows.Select(row =>
+            {
+                var view = doc.GetElement(new ElementId(row.ViewId)) as View;
+                if (view?.UniqueId != row.ViewUniqueId)
+                    throw new InvalidOperationException($"Вид «{row.ViewName}» больше недоступен. Обновите список.");
+                return (View: view, Plan: PlanRestore(doc, view, row.Snapshot));
+            }).ToArray();
+            int changed = 0, hidden = 0, unhidden = 0, skipped = 0;
+            if (plans.All(item => item.Plan.Hide.Count == 0 && item.Plan.Unhide.Count == 0))
+                return (0, 0, 0, 0);
+            using (var transaction = new Transaction(doc, "Память видов: восстановить слепки"))
+            {
+                if (transaction.Start() != TransactionStatus.Started)
+                    throw new InvalidOperationException("Не удалось начать восстановление.");
+                foreach (var item in plans)
+                {
+                    var counts = ApplyRestore(item.View, item.Plan, true);
+                    hidden += counts.Hidden;
+                    unhidden += counts.Unhidden;
+                    skipped += item.Plan.Hide.Count + item.Plan.Unhide.Count - counts.Hidden - counts.Unhidden;
+                    if (counts.Hidden + counts.Unhidden > 0) changed++;
+                }
+                if (transaction.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не сохранил изменения видимости.");
+            }
+            return (changed, hidden, unhidden, skipped);
+        }
+    }
+
+    internal sealed class MemoryCatalog
+    {
+        internal readonly string ArchiveFolder;
+        internal readonly MemorySheetRow[] Sheets;
+        internal readonly MemorySnapshotRow[] Rows;
+
+        internal MemoryCatalog(string archiveFolder, MemorySheetRow[] sheets, MemorySnapshotRow[] rows)
+        {
+            ArchiveFolder = archiveFolder;
+            Sheets = sheets;
+            Rows = rows;
+        }
+    }
+
+    internal sealed class MemorySheetRow
+    {
+        internal readonly long Id;
+        internal readonly string Number;
+        internal readonly HashSet<long> ViewIds;
+        public string Title { get; }
+
+        internal MemorySheetRow(ViewSheet sheet, Dictionary<long, View> supportedViews)
+        {
+            Id = sheet.Id.Value;
+            Number = sheet.SheetNumber;
+            Title = $"{Number} — {sheet.Name}";
+            ViewIds = sheet.GetAllPlacedViews().Select(id => id.Value).Where(supportedViews.ContainsKey).ToHashSet();
+        }
+    }
+
+    internal sealed class MemorySnapshotRow
+    {
+        internal readonly long ViewId;
+        internal readonly string ViewUniqueId;
+        internal readonly MemorySnapshot Snapshot;
+        public string ViewName { get; }
+        public string Sheets { get; }
+        public DateTime Date => Snapshot.Date;
+        public string User => Snapshot.UserName;
+        public string Label => Snapshot.Label;
+        public int Count => Snapshot.ElementIds.Count;
+
+        internal MemorySnapshotRow(View view, string sheets, MemorySnapshot snapshot)
+        {
+            ViewId = view.Id.Value;
+            ViewUniqueId = view.UniqueId;
+            ViewName = view.Name;
+            Sheets = sheets;
+            Snapshot = snapshot;
         }
     }
 
@@ -399,7 +730,7 @@ namespace Reinforcement
             View view = doc.ActiveView;
             if (view == null) return Result.Succeeded;
 
-            int viewIdValue = (int)view.Id.Value;
+            long viewIdValue = view.Id.Value;
             if (viewIdValue <= 0) return Result.Succeeded;
 
             if (view is ViewSheet || view is ViewSchedule)
@@ -417,12 +748,8 @@ namespace Reinforcement
                 return Result.Succeeded;
             }
 
-            var selectedIdsInt = uidoc.Selection.GetElementIds()
-                .Select(i => (int)i.Value).ToHashSet();
-
-            var allElements = new FilteredElementCollector(doc, view.Id)
-                .WhereElementIsNotElementType()
-                .ToElements();
+            var selectedIds = uidoc.Selection.GetElementIds()
+                .Select(i => i.Value).ToHashSet();
 
             MemorySnapshot snapshot;
             if (em.Snapshots.Count == 1)
@@ -436,12 +763,12 @@ namespace Reinforcement
             }
 
             if (snapshot.ElementIds == null)
-                snapshot.ElementIds = new HashSet<int>();
-            HashSet<int> keepIds = snapshot.ElementIds;
+                snapshot.ElementIds = new HashSet<long>();
+            HashSet<long> keepIds = snapshot.ElementIds;
 
             // ---- NEW: предложить добавить выделенные элементы в память снимка ----
             int addedToMemory = 0;
-            var selectedNotInSnapshot = selectedIdsInt
+            var selectedNotInSnapshot = selectedIds
                 .Where(id => !keepIds.Contains(id))
                 .ToList();
 
@@ -462,7 +789,7 @@ namespace Reinforcement
 
                 if (addDialog.Show() == TaskDialogResult.Yes)
                 {
-                    foreach (int id in selectedNotInSnapshot)
+                    foreach (long id in selectedNotInSnapshot)
                         keepIds.Add(id);
 
                     SnapshotChooser.SaveMemory(em, doc, viewIdValue);
@@ -471,38 +798,9 @@ namespace Reinforcement
             }
             // ---- /NEW ----
 
-            // ---- 1. Что скрыть ----
-            List<ElementId> toHide = new List<ElementId>();
-            foreach (var el in allElements)
-            {
-                int idCur = (int)el.Id.Value;
-                if (keepIds.Contains(idCur)) continue;
-                if (selectedIdsInt.Contains(idCur)) continue;
-                if (MemoryViewRestore.IsTwoD(el)) continue;
-                if (el.IsHidden(view)) continue;
-                toHide.Add(el.Id);
-            }
-
-            // ---- 2. Что показать ----
-            List<ElementId> toUnhide = new List<ElementId>();
-            foreach (int idInt in keepIds)
-            {
-                if (selectedIdsInt.Contains(idInt)) continue;
-
-                ElementId eid = new ElementId(idInt);
-                Element el = doc.GetElement(eid);
-                if (el == null) continue;
-                if (MemoryViewRestore.IsTwoD(el)) continue;
-
-                try
-                {
-                    if (el.IsHidden(view))
-                        toUnhide.Add(eid);
-                }
-                catch
-                {
-                }
-            }
+            var plan = MemoryViewService.PlanRestore(doc, view, snapshot, selectedIds);
+            var toHide = plan.Hide;
+            var toUnhide = plan.Unhide;
 
             if (toHide.Count == 0 && toUnhide.Count == 0)
             {
@@ -556,21 +854,7 @@ namespace Reinforcement
                 t.Start();
                 try
                 {
-                    foreach (var id in toHide)
-                    {
-                        try { view.HideElements(new List<ElementId> { id }); hiddenCount++; }
-                        catch { }
-                    }
-
-                    if (doUnhide && toUnhide.Count > 0)
-                    {
-                        foreach (var id in toUnhide)
-                        {
-                            try { view.UnhideElements(new List<ElementId> { id }); unhiddenCount++; }
-                            catch { }
-                        }
-                    }
-
+                    (hiddenCount, unhiddenCount) = MemoryViewService.ApplyRestore(view, plan, doUnhide);
                     t.Commit();
                 }
                 catch (Exception ex)
@@ -612,7 +896,7 @@ namespace Reinforcement
     // ---------------------------------------------------------------------
     internal static class SnapshotChooser
     {
-        public static MemorySnapshot Choose(ElementMemory memory, Document doc, int viewId)
+        public static MemorySnapshot Choose(ElementMemory memory, Document doc, long viewId)
         {
             MemorySnapshot result = null;
             var snapshots = memory.Snapshots ?? new List<MemorySnapshot>();
@@ -750,7 +1034,7 @@ namespace Reinforcement
         /// Сделан public, чтобы MemoryViewCorrect мог сохранять изменения после
         /// добавления в память выделенных элементов.
         /// </summary>
-        public static void SaveMemory(ElementMemory memory, Document doc, int viewId)
+        public static void SaveMemory(ElementMemory memory, Document doc, long viewId)
         {
             string path = ElementMemory.FilePath(doc, viewId);
             if (string.IsNullOrEmpty(path)) return;
@@ -774,15 +1058,8 @@ namespace Reinforcement
                     return;
                 }
 
-                string json = JsonSerializer.Serialize(memory, ElementMemory.Options);
-                string tmp = path + ".tmp";
-                File.WriteAllText(tmp, json);
-
-                if (File.Exists(path))
-                    File.Replace(tmp, path, destinationBackupFileName: null,
-                                 ignoreMetadataErrors: true);
-                else
-                    File.Move(tmp, path);
+                using (MemoryViewService.LockFile(path))
+                    MemoryViewService.WriteFile(path, memory);
             }
             catch (Exception ex)
             {
@@ -811,19 +1088,21 @@ namespace Reinforcement
     internal static class SnapshotLabelDialog
     {
         public static SnapshotLabelResult Ask(
-            string viewName, string docTitle, int elementCount)
+            string viewName, string docTitle, int elementCount, Window owner = null, string initialLabel = null)
         {
             SnapshotLabelResult result = SnapshotLabelResult.Cancel();
 
             var window = new Window
             {
-                Title = "Название снимка",
+                Title = "Название слепка",
                 Width = 480,
                 Height = 220,
-                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner,
                 ResizeMode = ResizeMode.NoResize,
                 ShowInTaskbar = false
             };
+
+            if (owner != null) window.Owner = owner;
 
             var grid = new System.Windows.Controls.Grid();
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -856,7 +1135,8 @@ namespace Reinforcement
                 Margin = new Thickness(10, 0, 10, 8),
                 VerticalAlignment = VerticalAlignment.Top,
                 AcceptsReturn = false,
-                MaxLength = 120
+                MaxLength = 120,
+                Text = initialLabel ?? string.Empty
             };
             System.Windows.Controls.Grid.SetRow(textBox, 2);
             grid.Children.Add(textBox);
@@ -915,7 +1195,11 @@ namespace Reinforcement
             };
 
             window.Content = grid;
-            window.Loaded += (s, e) => textBox.Focus();
+            window.Loaded += (s, e) =>
+            {
+                textBox.Focus();
+                textBox.SelectAll();
+            };
             window.ShowDialog();
 
             return result;

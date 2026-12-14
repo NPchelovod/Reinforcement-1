@@ -463,4 +463,37 @@
   <data name="SectionBoxRestore" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\MemoryIcons\SectionBoxRestore.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
+  <data name="GeneralRibbonPipeAxisElevation" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\General\GeneralRibbonPipeAxisElevation.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="GeneralRibbonSaveView" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\General\GeneralRibbonSaveView.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="GeneralRibbonRestoreView" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\General\GeneralRibbonRestoreView.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="GeneralRibbonRestoreSheet" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\General\GeneralRibbonRestoreSheet.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="GeneralRibbonRestoreProject" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\General\GeneralRibbonRestoreProject.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="GeneralRibbonSaveSectionBox" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\General\GeneralRibbonSaveSectionBox.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="GeneralRibbonRestoreSectionBox" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\General\GeneralRibbonRestoreSectionBox.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="GeneralRibbonFitSectionBoxHorizontal" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\General\GeneralRibbonFitSectionBoxHorizontal.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="GeneralRibbonFitSectionBoxVertical" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\General\GeneralRibbonFitSectionBoxVertical.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="GeneralRibbonCopyViewPosition" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\General\GeneralRibbonCopyViewPosition.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="GeneralRibbonApplyViewPosition" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\General\GeneralRibbonApplyViewPosition.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
 </root>

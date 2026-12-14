@@ -283,6 +283,7 @@ namespace Reinforcement
         private void OnViewActivated(object sender, ViewActivatedEventArgs e)
         {
             if (e == null) return;
+            MemoryViewsWindow.NotifyViewActivated(e.CurrentActiveView);
             InvokersHistory.Add(e.Document, EDocStatsOptions.OnViewActivated);
             StatUsers.OnViewActivated(e.Document, e.CurrentActiveView);
         }

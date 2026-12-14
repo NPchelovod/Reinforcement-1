@@ -1,0 +1,73 @@
+<Window x:Class="Reinforcement.MemoryViewsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Слепки видов" Width="900" Height="575" MinWidth="650" MinHeight="430"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="Margin" Value="0,0,8,4"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Margin="0,0,0,10">
+            <TextBlock x:Name="ContextText" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <WrapPanel>
+                <Label Content="Название слепка" Target="{Binding ElementName=SnapshotName}" Padding="0,5,6,0"/>
+                <TextBox x:Name="SnapshotName" Width="190" Padding="4,2" Margin="0,0,8,4"
+                         ToolTip="Необязательное название для новых слепков"/>
+                <Button x:Name="SaveViewButton" Content="Сохранить текущий вид" Click="SaveView_Click"/>
+                <Button x:Name="SaveSheetButton" Content="Сохранить виды листа" Click="SaveSheet_Click"
+                        ToolTip="Сохраняет графические виды активного листа или листа, выбранного ниже."/>
+            </WrapPanel>
+        </StackPanel>
+        <Separator Grid.Row="1" Margin="0,0,0,8"/>
+        <WrapPanel Grid.Row="2" Margin="0,0,0,8">
+            <Label Content="Показать" Target="{Binding ElementName=Scope}" Padding="0,5,6,0"/>
+            <ComboBox x:Name="Scope" Width="150" SelectedIndex="0" Margin="0,0,8,4"
+                      SelectionChanged="Scope_Changed">
+                <ComboBoxItem Content="Текущий вид"/>
+                <ComboBoxItem Content="Виды листа"/>
+                <ComboBoxItem Content="Весь проект"/>
+            </ComboBox>
+            <ComboBox x:Name="SheetChoice" DisplayMemberPath="Title" Width="245" Margin="0,0,8,4"
+                      Visibility="Collapsed" SelectionChanged="Sheet_Changed"/>
+            <Label Content="Поиск" Target="{Binding ElementName=Search}" Padding="0,5,6,0"/>
+            <TextBox x:Name="Search" Width="155" Padding="4,2" Margin="0,0,8,4" TextChanged="Search_Changed"
+                     ToolTip="Вид, номер листа, название слепка или автор"/>
+            <Button x:Name="RefreshButton" Content="Обновить" Click="Refresh_Click"/>
+        </WrapPanel>
+        <DataGrid x:Name="History" Grid.Row="3" AutoGenerateColumns="False" IsReadOnly="True"
+                  CanUserAddRows="False" SelectionMode="Extended" SelectionUnit="FullRow"
+                  AlternatingRowBackground="#FFF1F6F8" GridLinesVisibility="Horizontal"
+                  HeadersVisibility="Column" SelectionChanged="History_Changed">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Дата" Binding="{Binding Date, StringFormat=dd.MM.yyyy HH:mm:ss}" Width="142"/>
+                <DataGridTextColumn Header="Вид" Binding="{Binding ViewName}" Width="2*" MinWidth="140"/>
+                <DataGridTextColumn Header="Лист" Binding="{Binding Sheets}" Width="100"/>
+                <DataGridTextColumn Header="Название слепка" Binding="{Binding Label}" Width="*" MinWidth="100"/>
+                <DataGridTextColumn Header="Автор" Binding="{Binding User}" Width="110"/>
+                <DataGridTextColumn Header="Элементов" Binding="{Binding Count}" Width="83"/>
+            </DataGrid.Columns>
+        </DataGrid>
+        <DockPanel Grid.Row="4" Margin="0,8,0,0">
+            <WrapPanel DockPanel.Dock="Right" Margin="10,0,0,0">
+                <Button x:Name="OpenViewButton" Content="Открыть вид" Click="OpenView_Click"/>
+                <Button x:Name="RestoreButton" Content="Восстановить выбранное" Click="Restore_Click"
+                        ToolTip="Восстанавливает видимость на видах выбранных строк. Можно выбрать по одному слепку на вид."/>
+                <Button x:Name="RenameButton" Content="Переименовать" Click="Rename_Click"
+                        ToolTip="Меняет название одного выбранного слепка."/>
+                <Button x:Name="DeleteButton" Content="Удалить выбранное" Click="Delete_Click"
+                        ToolTip="Удаляет выбранные слепки из архива. Видимость на видах сохраняется."/>
+            </WrapPanel>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,0,4"/>
+        </DockPanel>
+    </Grid>
+</Window>

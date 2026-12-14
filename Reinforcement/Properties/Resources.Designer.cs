@@ -1152,5 +1152,71 @@ namespace Reinforcement.Properties {
                 return (System.Drawing.Bitmap)ResourceManager.GetObject("AdminRibbonFlushStatistics", resourceCulture);
             }
         }
+
+        internal static System.Drawing.Bitmap GeneralRibbonPipeAxisElevation {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("GeneralRibbonPipeAxisElevation", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap GeneralRibbonSaveView {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("GeneralRibbonSaveView", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap GeneralRibbonRestoreView {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("GeneralRibbonRestoreView", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap GeneralRibbonRestoreSheet {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("GeneralRibbonRestoreSheet", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap GeneralRibbonRestoreProject {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("GeneralRibbonRestoreProject", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap GeneralRibbonSaveSectionBox {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("GeneralRibbonSaveSectionBox", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap GeneralRibbonRestoreSectionBox {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("GeneralRibbonRestoreSectionBox", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap GeneralRibbonFitSectionBoxHorizontal {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("GeneralRibbonFitSectionBoxHorizontal", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap GeneralRibbonFitSectionBoxVertical {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("GeneralRibbonFitSectionBoxVertical", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap GeneralRibbonCopyViewPosition {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("GeneralRibbonCopyViewPosition", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap GeneralRibbonApplyViewPosition {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("GeneralRibbonApplyViewPosition", resourceCulture);
+            }
+        }
     }
 }
