@@ -64,13 +64,156 @@ namespace Reinforcement
             return path;
         }
 
-        public static string FilePath(int viewId)
+        /// <summary>Старый путь: {viewId}.json — только чтение/совместимость.</summary>
+        public static string LegacyFilePath(int viewId)
         {
             string dir = GetPath();
             if (string.IsNullOrEmpty(dir))
                 return null;
 
             return Path.Combine(dir, viewId + ".json");
+        }
+
+        /// <summary>
+        /// Новый путь: {имя документа}_{viewId}.json.
+        /// Имя документа нужно, чтобы одинаковые ElementId из разных проектов
+        /// не перекрывали друг друга.
+        /// </summary>
+        public static string FilePath(Document doc, int viewId)
+        {
+            string dir = GetPath();
+            if (string.IsNullOrEmpty(dir))
+                return null;
+
+            return Path.Combine(dir, GetDocumentKey(doc) + "_" + viewId + ".json");
+        }
+
+        /// <summary>Совместимость со старым кодом: путь прежнего формата.</summary>
+        public static string FilePath(int viewId) => LegacyFilePath(viewId);
+
+        /// <summary>
+        /// Ищет существующий файл памяти: сначала новый формат, затем старый
+        /// {viewId}.json (только если в нём записан тот же документ).
+        /// </summary>
+        public static string FindExistingPath(Document doc, int viewId)
+        {
+            string newPath = FilePath(doc, viewId);
+            if (!string.IsNullOrEmpty(newPath) && File.Exists(newPath))
+                return newPath;
+
+            string legacy = LegacyFilePath(viewId);
+            if (string.IsNullOrEmpty(legacy) || !File.Exists(legacy))
+                return null;
+
+            if (!IsLegacyForDocument(doc, legacy))
+                return null;
+
+            return legacy;
+        }
+
+        /// <summary>Относится ли старый {viewId}.json к текущему документу.</summary>
+        public static bool IsLegacyForDocument(Document doc, string path)
+        {
+            try
+            {
+                string currentTitle = doc?.Title ?? string.Empty;
+                string currentName = GetDocumentName(doc);
+
+                if (string.IsNullOrWhiteSpace(currentTitle) && string.IsNullOrWhiteSpace(currentName))
+                    return true;
+
+                string json = File.ReadAllText(path);
+                if (string.IsNullOrWhiteSpace(json)) return false;
+
+                ElementMemory data = JsonSerializer.Deserialize<ElementMemory>(json, Options);
+                if (data == null) return false;
+
+                string name = data.NameDocument;
+                if (string.IsNullOrWhiteSpace(name) && data.Snapshots != null)
+                {
+                    MemorySnapshot last = data.Snapshots.LastOrDefault();
+                    if (last != null) name = last.NameDocument;
+                }
+
+                // Совсем старые файлы могли не хранить имя документа — их не отбрасываем.
+                if (string.IsNullOrWhiteSpace(name)) return true;
+
+                name = name.Trim();
+
+                // Старые записи хранили doc.Title (иногда с суффиксом _Пользователь),
+                // новые — чистое имя файла из пути. Принимаем оба варианта.
+                return string.Equals(name, currentTitle.Trim(), StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, currentName.Trim(), StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Копирует старый файл в новый формат, не удаляя старый.</summary>
+        public static void TryMigrateLegacy(string legacyPath, string newPath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(legacyPath) || string.IsNullOrEmpty(newPath)) return;
+                if (!File.Exists(legacyPath) || File.Exists(newPath)) return;
+                File.Copy(legacyPath, newPath, overwrite: false);
+            }
+            catch
+            {
+                // миграция не критична: старый файл всё равно читается
+            }
+        }
+
+        /// <summary>
+        /// Имя документа для файла памяти: берём из пути (DocInfo.Name —
+        /// имя файла без расширения и без суффикса «_Пользователь»), а не doc.Title.
+        /// </summary>
+        public static string GetDocumentName(Document doc)
+        {
+            string name = null;
+
+            try
+            {
+                DocumentInfo info = RevitAPIDoc.GetDocumentInfo(doc);
+                if (info != null)
+                {
+                    name = info.Name;
+                    if (string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(info.FileName))
+                        name = Path.GetFileNameWithoutExtension(info.FileName);
+                }
+            }
+            catch
+            {
+            }
+
+            if (string.IsNullOrWhiteSpace(name))
+                name = doc?.Title;
+
+            if (string.IsNullOrWhiteSpace(name))
+                name = Path.GetFileNameWithoutExtension(doc?.PathName ?? string.Empty);
+
+            return name ?? string.Empty;
+        }
+
+        private static string GetDocumentKey(Document doc)
+        {
+            return SanitizeFileName(GetDocumentName(doc));
+        }
+
+        private static string SanitizeFileName(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return "document";
+
+            char[] invalid = Path.GetInvalidFileNameChars();
+            char[] chars = value.Select(c => invalid.Contains(c) ? '_' : c).ToArray();
+            string result = new string(chars).Trim();
+
+            if (result.Length > 80)
+                result = result.Substring(0, 80).Trim();
+
+            return result.Length == 0 ? "document" : result;
         }
     }
 
@@ -105,7 +248,7 @@ namespace Reinforcement
                 if (el != null) currentIds.Add((int)el.Id.Value);
             }
 
-            ElementMemory em = GetElementMemory(viewIdValue);
+            ElementMemory em = GetElementMemory(doc, viewIdValue);
 
             var last = em.Snapshots.LastOrDefault();
             if (last != null && last.ElementIds.SetEquals(currentIds))
@@ -118,7 +261,7 @@ namespace Reinforcement
             }
 
             SnapshotLabelResult labelResult = SnapshotLabelDialog.Ask(
-                view.Name, doc.Title, currentIds.Count);
+                view.Name, ElementMemory.GetDocumentName(doc), currentIds.Count);
 
             if (labelResult.IsCancelled)
                 return Result.Cancelled;
@@ -127,18 +270,18 @@ namespace Reinforcement
 
             em.ViewId = viewIdValue;
             em.NameSheet = view.Name;
-            em.NameDocument = doc.Title;
+            em.NameDocument = ElementMemory.GetDocumentName(doc);
             em.DateLastSave = DateTime.Now;
             em.Snapshots.Add(new MemorySnapshot
             {
                 Date = DateTime.Now,
                 UserName = App_Folders.UserName,
-                NameDocument = doc.Title,
+                NameDocument = ElementMemory.GetDocumentName(doc),
                 Label = label,
                 ElementIds = currentIds
             });
 
-            string filePath = ElementMemory.FilePath(viewIdValue);
+            string filePath = ElementMemory.FilePath(doc, viewIdValue);
             if (string.IsNullOrEmpty(filePath))
             {
                 message = "Не удалось определить путь для файла памяти вида.";
@@ -171,7 +314,7 @@ namespace Reinforcement
                 MainInstruction = "Состояние вида сохранено",
                 MainContent =
                     $"Вид: {view.Name}\n" +
-                    $"Документ: {doc.Title}\n" +
+                    $"Документ: {ElementMemory.GetDocumentName(doc)}\n" +
                     (string.IsNullOrWhiteSpace(label) ? "" : $"Название: {label}\n") +
                     $"Элементов сохранено: {currentIds.Count}\n" +
                     $"Снимок № {em.Snapshots.Count} от {DateTime.Now:yyyy-MM-dd HH:mm}\n",
@@ -187,12 +330,38 @@ namespace Reinforcement
             return Result.Succeeded;
         }
 
-        public static ElementMemory GetElementMemory(int viewId)
+        public static ElementMemory GetElementMemory(Document doc, int viewId)
         {
-            string target = ElementMemory.FilePath(viewId);
+            string target = ElementMemory.FindExistingPath(doc, viewId);
             if (string.IsNullOrEmpty(target) || !File.Exists(target))
                 return new ElementMemory { ViewId = viewId };
 
+            ElementMemory data = ReadMemoryFile(target, viewId);
+
+            // Старый {viewId}.json прочитан — копируем в новый формат,
+            // чтобы в следующий раз не зависеть от совпадения имён.
+            string legacy = ElementMemory.LegacyFilePath(viewId);
+            if (!string.IsNullOrEmpty(legacy)
+                && string.Equals(target, legacy, StringComparison.OrdinalIgnoreCase))
+            {
+                ElementMemory.TryMigrateLegacy(legacy, ElementMemory.FilePath(doc, viewId));
+            }
+
+            return data;
+        }
+
+        /// <summary>Старый вход без документа: читает только {viewId}.json.</summary>
+        public static ElementMemory GetElementMemory(int viewId)
+        {
+            string target = ElementMemory.LegacyFilePath(viewId);
+            if (string.IsNullOrEmpty(target) || !File.Exists(target))
+                return new ElementMemory { ViewId = viewId };
+
+            return ReadMemoryFile(target, viewId);
+        }
+
+        private static ElementMemory ReadMemoryFile(string target, int viewId)
+        {
             try
             {
                 string json = File.ReadAllText(target);
@@ -240,7 +409,7 @@ namespace Reinforcement
                 return Result.Succeeded;
             }
 
-            ElementMemory em = MemoryViewSave.GetElementMemory(viewIdValue);
+            ElementMemory em = MemoryViewSave.GetElementMemory(doc, viewIdValue);
             if (em.Snapshots == null || em.Snapshots.Count == 0)
             {
                 TaskDialog.Show("Восстановление вида",
@@ -262,7 +431,7 @@ namespace Reinforcement
             }
             else
             {
-                snapshot = SnapshotChooser.Choose(em, viewIdValue);
+                snapshot = SnapshotChooser.Choose(em, doc, viewIdValue);
                 if (snapshot == null) return Result.Cancelled;
             }
 
@@ -296,7 +465,7 @@ namespace Reinforcement
                     foreach (int id in selectedNotInSnapshot)
                         keepIds.Add(id);
 
-                    SnapshotChooser.SaveMemory(em, viewIdValue);
+                    SnapshotChooser.SaveMemory(em, doc, viewIdValue);
                     addedToMemory = selectedNotInSnapshot.Count;
                 }
             }
@@ -309,6 +478,7 @@ namespace Reinforcement
                 int idCur = (int)el.Id.Value;
                 if (keepIds.Contains(idCur)) continue;
                 if (selectedIdsInt.Contains(idCur)) continue;
+                if (MemoryViewRestore.IsTwoD(el)) continue;
                 if (el.IsHidden(view)) continue;
                 toHide.Add(el.Id);
             }
@@ -322,6 +492,7 @@ namespace Reinforcement
                 ElementId eid = new ElementId(idInt);
                 Element el = doc.GetElement(eid);
                 if (el == null) continue;
+                if (MemoryViewRestore.IsTwoD(el)) continue;
 
                 try
                 {
@@ -441,7 +612,7 @@ namespace Reinforcement
     // ---------------------------------------------------------------------
     internal static class SnapshotChooser
     {
-        public static MemorySnapshot Choose(ElementMemory memory, int viewId)
+        public static MemorySnapshot Choose(ElementMemory memory, Document doc, int viewId)
         {
             MemorySnapshot result = null;
             var snapshots = memory.Snapshots ?? new List<MemorySnapshot>();
@@ -541,7 +712,7 @@ namespace Reinforcement
 
                 snapshots.RemoveAt(idx);
                 memory.Snapshots = snapshots;
-                SaveMemory(memory, viewId);
+                SaveMemory(memory, doc, viewId);
                 RefreshList();
 
                 if (snapshots.Count == 0)
@@ -579,9 +750,9 @@ namespace Reinforcement
         /// Сделан public, чтобы MemoryViewCorrect мог сохранять изменения после
         /// добавления в память выделенных элементов.
         /// </summary>
-        public static void SaveMemory(ElementMemory memory, int viewId)
+        public static void SaveMemory(ElementMemory memory, Document doc, int viewId)
         {
-            string path = ElementMemory.FilePath(viewId);
+            string path = ElementMemory.FilePath(doc, viewId);
             if (string.IsNullOrEmpty(path)) return;
 
             try
@@ -589,6 +760,17 @@ namespace Reinforcement
                 if (memory.Snapshots == null || memory.Snapshots.Count == 0)
                 {
                     if (File.Exists(path)) File.Delete(path);
+
+                    // Если снимки удалены из старого файла — убираем и его,
+                    // но только когда он относится к текущему документу.
+                    string legacy = ElementMemory.LegacyFilePath(viewId);
+                    if (!string.IsNullOrEmpty(legacy)
+                        && File.Exists(legacy)
+                        && ElementMemory.IsLegacyForDocument(doc, legacy))
+                    {
+                        try { File.Delete(legacy); } catch { }
+                    }
+
                     return;
                 }
 

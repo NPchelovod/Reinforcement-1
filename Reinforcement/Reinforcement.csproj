@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" ToolsVersion="14.0" DefaultTargets="Build">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -630,6 +630,12 @@
     <None Include="app.config" />
     <None Include="packages.config" />
     <None Include="Resources\Instruction.png" />
+    <None Include="Resources\MemoryIcons\MemorySave.png" />
+    <None Include="Resources\MemoryIcons\MemoryRestoreView.png" />
+    <None Include="Resources\MemoryIcons\MemoryRestoreSheet.png" />
+    <None Include="Resources\MemoryIcons\MemoryRestoreProject.png" />
+    <None Include="Resources\MemoryIcons\SectionBoxSave.png" />
+    <None Include="Resources\MemoryIcons\SectionBoxRestore.png" />
     <None Include="Resources\Снимок.PNG" />
     <None Include="Resources\CopyTaskFromElectric.png" />
     <None Include="Resources\AR_panel\rashet_walls2.png" />

@@ -445,4 +445,22 @@
   <data name="AdminRibbonFlushStatistics" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\Admin\AdminRibbonFlushStatistics.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
+  <data name="MemorySave" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\MemoryIcons\MemorySave.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="MemoryRestoreView" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\MemoryIcons\MemoryRestoreView.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="MemoryRestoreSheet" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\MemoryIcons\MemoryRestoreSheet.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="MemoryRestoreProject" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\MemoryIcons\MemoryRestoreProject.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="SectionBoxSave" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\MemoryIcons\SectionBoxSave.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="SectionBoxRestore" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\MemoryIcons\SectionBoxRestore.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
 </root>

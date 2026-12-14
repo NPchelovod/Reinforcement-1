@@ -739,6 +739,48 @@ namespace Reinforcement.Properties {
                 return ((System.Drawing.Bitmap)(obj));
             }
         }
+
+        internal static System.Drawing.Bitmap MemorySave {
+            get {
+                object obj = ResourceManager.GetObject("MemorySave", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap MemoryRestoreView {
+            get {
+                object obj = ResourceManager.GetObject("MemoryRestoreView", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap MemoryRestoreSheet {
+            get {
+                object obj = ResourceManager.GetObject("MemoryRestoreSheet", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap MemoryRestoreProject {
+            get {
+                object obj = ResourceManager.GetObject("MemoryRestoreProject", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap SectionBoxSave {
+            get {
+                object obj = ResourceManager.GetObject("SectionBoxSave", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        internal static System.Drawing.Bitmap SectionBoxRestore {
+            get {
+                object obj = ResourceManager.GetObject("SectionBoxRestore", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
         
         /// <summary>
         ///   Поиск локализованного ресурса типа System.Drawing.Bitmap.
