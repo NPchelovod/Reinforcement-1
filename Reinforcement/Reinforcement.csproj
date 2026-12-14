@@ -262,7 +262,7 @@
     <Compile Include="CopyTask\RoundOpeningsSettingsWindow.xaml.cs">
       <DependentUpon>RoundOpeningsSettingsWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="CreateReinfTag.cs" />
+    <Compile Include="TestAndVadim\CreateReinfTag.cs" />
     <Compile Include="CubicsControls\1_ApprovalAudit.cs" />
     <Compile Include="CubicsControls\2_AuditLog.cs" />
     <Compile Include="CubicsControls\3_CubeChanges.cs" />
@@ -462,13 +462,13 @@
     <Compile Include="App_Panel_92_2_Asp_Utilit.cs" />
     <Compile Include="App_Panel_9_2_AdminPanel.cs" />
     <Compile Include="2_Architecture\1_CalculateReinforcementArchitectureWalls\1_Command\CalculateReinforcementArchitectureWallsCommand.cs" />
-    <Compile Include="ChangeTextFontInSchedule.cs" />
-    <Compile Include="CheckReinfTag.cs" />
+    <Compile Include="TestAndVadim\ChangeTextFontInSchedule.cs" />
+    <Compile Include="TestAndVadim\CheckReinfTag.cs" />
     <Compile Include="3_Electric\EL_panel_Light_without_boxes.cs" />
     <Compile Include="CopyTask\12_CopyTaskFromElectricV2_0.cs" />
     <Compile Include="CopyTask\11_CopyTaskFromElectric.cs" />
     <Compile Include="CopyTask\_Past_Copy.cs" />
-    <Compile Include="CreateToposolidFromExcel.cs" />
+    <Compile Include="TestAndVadim\CreateToposolidFromExcel.cs" />
     <Compile Include="3_Electric\EL_panel_step1_connected_model.cs" />
     <Compile Include="3_Electric\EL_panel_step2_one_element_sopostav_family.cs" />
     <Compile Include="3_Electric\EL_panel_step3_all_elements_family_connect_models.cs" />
@@ -507,22 +507,22 @@
       <DependentUpon>MainViewReinforcementList.xaml</DependentUpon>
     </Compile>
     <Compile Include="ReinforcementList\ReinforcementList.cs" />
-    <Compile Include="CreateNewProjectBySchedule.cs" />
-    <Compile Include="OpenFamiliesFolder.cs" />
-    <Compile Include="SetDotRebarsByDWG.cs" />
-    <Compile Include="SetLeaderEndToCenter.cs" />
+    <Compile Include="TestAndVadim\CreateNewProjectBySchedule.cs" />
+    <Compile Include="TestAndVadim\OpenFamiliesFolder.cs" />
+    <Compile Include="TestAndVadim\SetDotRebarsByDWG.cs" />
+    <Compile Include="TestAndVadim\SetLeaderEndToCenter.cs" />
     <Compile Include="SPDS&amp;PS\NoteLineCommand25mm.cs" />
     <Compile Include="SPDS&amp;PS\Utilit_Helper.cs" />
     <Compile Include="SPDS&amp;PS\Utilit_1_1_Depth_Seach.cs" />
-    <Compile Include="Test\ChangeReinfFamily.cs" />
-    <Compile Include="Test\AddParameterToFamily.cs" />
-    <Compile Include="Test\SetParamReinfByElementMark.cs" />
-    <Compile Include="Test\GetAllAnnotationTagBounds.cs" />
-    <Compile Include="Test\TagPlacer.cs" />
-    <Compile Include="ToposolidCreate.cs" />
-    <Compile Include="SetIndependentTagToReinforcement.cs" />
+    <Compile Include="TestAndVadim\ChangeReinfFamily.cs" />
+    <Compile Include="TestAndVadim\AddParameterToFamily.cs" />
+    <Compile Include="TestAndVadim\SetParamReinfByElementMark.cs" />
+    <Compile Include="TestAndVadim\GetAllAnnotationTagBounds.cs" />
+    <Compile Include="TestAndVadim\TagPlacer.cs" />
+    <Compile Include="TestAndVadim\ToposolidCreate.cs" />
+    <Compile Include="TestAndVadim\SetIndependentTagToReinforcement.cs" />
     <Compile Include="KR_SAPR\CopySelectedSchedules\CommandCopySelectedSchedules.cs" />
-    <Compile Include="RelayCommand.cs" />
+    <Compile Include="TestAndVadim\RelayCommand.cs" />
     <Compile Include="KR_SAPR\CopySelectedSchedules\ViewCopySelectedSchedules.xaml.cs">
       <DependentUpon>ViewCopySelectedSchedules.xaml</DependentUpon>
     </Compile>
@@ -552,8 +552,8 @@
     <Compile Include="LinearCopy\MainViewLinearCopyElement.xaml.cs">
       <DependentUpon>MainViewLinearCopyElement.xaml</DependentUpon>
     </Compile>
-    <Compile Include="PastePerforationToWall.cs" />
-    <Compile Include="PastePerforationToSlab.cs" />
+    <Compile Include="TestAndVadim\PastePerforationToWall.cs" />
+    <Compile Include="TestAndVadim\PastePerforationToSlab.cs" />
     <Compile Include="PickFilter\CommandPickWithFilter.cs" />
     <Compile Include="PickFilter\MainViewPickWithFilter.xaml.cs">
       <DependentUpon>MainViewPickWithFilter.xaml</DependentUpon>
@@ -561,20 +561,20 @@
     <Compile Include="FilteredsColors\3_OpeningsColors.cs" />
     <Compile Include="ReinforceBasementWalls\DecorWallReinfViewSection.cs" />
     <Compile Include="ReinforceBasementWalls\ReinforceWall.cs" />
-    <Compile Include="RenameLevels.cs" />
+    <Compile Include="TestAndVadim\RenameLevels.cs" />
     <Compile Include="SelectAllElementsByFamilyName\MainViewSelectAllElementsByFamilyName.xaml.cs">
       <DependentUpon>MainViewSelectAllElementsByFamilyName.xaml</DependentUpon>
     </Compile>
     <Compile Include="KR_SAPR\SetPilesByDWG.cs" />
     <Compile Include="DecorViewPlan\DecorViewPlan.cs" />
     <Compile Include="DecorViewPlan\MoveTextInDimension.cs" />
-    <Compile Include="Test\CheckGridsDirection.cs" />
-    <Compile Include="Test\ChangeFamilyType.cs" />
-    <Compile Include="Test\FindHatchesWithColor.cs" />
-    <Compile Include="Test\FileName.cs" />
-    <Compile Include="Test\ReinforceWallSection.cs" />
-    <Compile Include="CreateSchedulesWall.cs" />
-    <Compile Include="MainViewWall.xaml.cs">
+    <Compile Include="TestAndVadim\CheckGridsDirection.cs" />
+    <Compile Include="TestAndVadim\ChangeFamilyType.cs" />
+    <Compile Include="TestAndVadim\FindHatchesWithColor.cs" />
+    <Compile Include="TestAndVadim\FileName.cs" />
+    <Compile Include="TestAndVadim\ReinforceWallSection.cs" />
+    <Compile Include="TestAndVadim\CreateSchedulesWall.cs" />
+    <Compile Include="TestAndVadim\MainViewWall.xaml.cs">
       <DependentUpon>MainViewWall.xaml</DependentUpon>
     </Compile>
     <Compile Include="KR_Seach\SelectParentElement.cs" />
@@ -592,11 +592,12 @@
       <DependentUpon>MainView.xaml</DependentUpon>
     </Compile>
     <Compile Include="SPDS&amp;PS\RcAddCommand.cs" />
-    <Compile Include="SetFilterValue.cs" />
-    <Compile Include="Test\SetDimensionTextPosition.cs" />
+    <Compile Include="TestAndVadim\SetFilterValue.cs" />
+    <Compile Include="TestAndVadim\SetDimensionTextPosition.cs" />
     <Compile Include="SelectAllElementsByFamilyName\CommandSelectAllElementsByFamilyName.cs" />
-    <Compile Include="Test\TEST.cs" />
-    <Compile Include="Test\TestmoveDims.cs" />
+    <Compile Include="TestAndVadim\TEST.cs" />
+    <None Include="TestAndVadim\Перспективные функции.md" />
+    <Compile Include="TestAndVadim\TestmoveDims.cs" />
     <Compile Include="UpdatersInvoke\03_NotPeriodic_Process.cs" />
     <Compile Include="UpdatersInvoke\04_PeriodicHandler_Process.cs" />
     <Compile Include="UpdatersInvoke\05_PeriodicHandler_Avtor.cs" />
@@ -615,7 +616,7 @@
     <Compile Include="UpdatersInvoke\3_ZacladRegisterUpdater.cs" />
     <Compile Include="UpdatersInvoke\01_AnyChange_Reg.cs" />
     <Compile Include="UpdatersInvoke\02_AnyChange_Invoke.cs" />
-    <Compile Include="WallSchedulesCommand.cs" />
+    <Compile Include="TestAndVadim\WallSchedulesCommand.cs" />
     <Compile Include="Trash\CommandSlabSchedules.cs" />
     <Compile Include="SPDS&amp;PS\RcFonCommand.cs" />
     <Compile Include="SPDS&amp;PS\RcHomutCommand.cs" />
@@ -820,7 +821,7 @@
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="MainViewWall.xaml">
+    <Page Include="TestAndVadim\MainViewWall.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>

@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Autodesk.Revit.Creation;
 using Autodesk.Revit.DB;
+using Document = Autodesk.Revit.DB.Document;
 using Autodesk.Revit.DB.ExtensibleStorage;
 using Autodesk.Revit.UI;
 
@@ -19,6 +21,7 @@ namespace Reinforcement.Aspirant
 
     public static class AspFractalSession
     {
+        private const int PlacementBatchSize = 128;
         private static readonly Dictionary<Document, DocumentScheme> Schemes = new Dictionary<Document, DocumentScheme>();
         private static readonly object RequestLock = new object();
         private static ExternalEvent _externalEvent;
@@ -28,7 +31,7 @@ namespace Reinforcement.Aspirant
         internal static void CheckIdle()
         {
             if (AspFractalRunner.IsRunning)
-                throw new InvalidOperationException("Дождитесь завершения расчёта или остановите его.");
+                throw new InvalidOperationException("Дождитесь завершения построения или расчёта либо остановите операцию.");
         }
 
         internal static DocumentScheme GetScheme(Document doc) =>
@@ -61,11 +64,9 @@ namespace Reinforcement.Aspirant
             return scheme;
         }
 
-        internal static int Replace(Document doc, FractalBuildResult built, AspFractalSettings settings, string summary)
-        {
-            CheckIdle();
-            return Install(doc, AspArchive.Create(built, settings, summary), Restore(doc), null).MissingSections;
-        }
+        internal static Task<int> ReplaceAsync(Document document, AspArchive archive,
+            Action<int> progress, CancellationToken token) =>
+            RunAsync(document, doc => Install(doc, archive, Restore(doc), null, token, progress).MissingSections, token);
 
         internal static (int Updated, int Created, int MissingSections) Import(Document doc, AspArchive archive)
         {
@@ -75,7 +76,9 @@ namespace Reinforcement.Aspirant
             return Install(doc, archive, null, storage);
         }
 
-        private static (int Updated, int Created, int MissingSections) Install(Document doc, AspArchive input, DocumentScheme previous, DataStorage storage)
+        private static (int Updated, int Created, int MissingSections) Install(Document doc,
+            AspArchive input, DocumentScheme previous, DataStorage storage,
+            CancellationToken token = default, Action<int> progress = null)
         {
             var archive = input.Copy();
             var local = storage == null ? null : AspArchiveStorage.Load(storage);
@@ -94,7 +97,12 @@ namespace Reinforcement.Aspirant
             int created = 0;
             int missingSections = 0;
             var settings = AspFractalSettings.FromText(archive.Settings);
+            var positions = archive.Nodes.Select(node => ToRevitPosition(node.Position)).ToArray();
+            token.ThrowIfCancellationRequested();
             FamilySymbol symbol = null;
+            bool batchPlacement = storage == null && input.Beams.All(identity => identity == null);
+            (FamilyInstance Beam, FBeamBinding Binding)[] batch = null;
+            int batchStart = 0;
             using (var transaction = new Transaction(doc, "Фрактальная схема: геометрия и архив"))
             {
                 Start(transaction);
@@ -109,36 +117,142 @@ namespace Reinforcement.Aspirant
 
                 for (int i = 0; i < archive.Bars.Length; i++)
                 {
+                    token.ThrowIfCancellationRequested();
                     var bar = archive.Bars[i];
-                    var a = archive.Nodes[bar.NodeA].Position;
-                    var b = archive.Nodes[bar.NodeB].Position;
-                    var beam = FindBeam(doc, archive.SchemeId, i, local?.Beams[i]) ??
-                        FindBeam(doc, archive.SchemeId, i, input.Beams[i]);
-                    if (beam == null)
+                    if (batchPlacement && (batch == null || i == batchStart + batch.Length))
                     {
-                        if (symbol == null) symbol = FindSymbol(doc);
-                        beam = AdaptiveBeamCreator.CreateAdaptiveBeam(doc, symbol, new XYZ(a.X, a.Y, a.Z), new XYZ(b.X, b.Y, b.Z));
-                        if (beam == null) throw new InvalidOperationException("Не удалось создать стержень №" + (i + 1) + ".");
+                        if (symbol == null) symbol = ActivateSymbol(doc);
+                        batchStart = i;
+                        int count = Math.Min(PlacementBatchSize, archive.Bars.Length - i);
+                        batch = TryPlaceBatch(doc, symbol, archive, positions, i, count, token);
+                        batchPlacement = batch != null;
+                    }
+
+                    FamilyInstance beam;
+                    FBeamBinding binding;
+                    if (batch != null)
+                    {
+                        (beam, binding) = batch[i - batchStart];
                         AspArchiveStorage.Bind(beam, archive.SchemeId, i);
                         created++;
                     }
-                    var binding = ReadBinding(doc, beam, i);
-                    if (binding.PointA == ElementId.InvalidElementId)
-                        throw new InvalidOperationException("Стержень №" + (i + 1) + " должен иметь две адаптивные точки.");
-                    Position(doc, binding, a, b);
+                    else
+                    {
+                        beam = FindBeam(doc, archive.SchemeId, i, local?.Beams[i]) ??
+                            FindBeam(doc, archive.SchemeId, i, input.Beams[i]);
+                        bool newBeam = beam == null;
+                        if (newBeam)
+                        {
+                            if (symbol == null) symbol = ActivateSymbol(doc);
+                            beam = AdaptiveComponentInstanceUtils.CreateAdaptiveComponentInstance(doc, symbol);
+                            if (beam == null)
+                                throw new InvalidOperationException("Не удалось создать стержень №" + (i + 1) + ".");
+                            AspArchiveStorage.Bind(beam, archive.SchemeId, i);
+                            created++;
+                        }
+                        binding = ReadBinding(doc, beam, i, out var first, out var last);
+                        if (binding.PointA == ElementId.InvalidElementId)
+                            throw new InvalidOperationException("Стержень №" + (i + 1) + " должен иметь две адаптивные точки.");
+                        var a = positions[bar.NodeA];
+                        var b = positions[bar.NodeB];
+                        if (newBeam)
+                        {
+                            first.Position = a;
+                            last.Position = b;
+                        }
+                        else
+                        {
+                            SetPosition(first, a);
+                            SetPosition(last, b);
+                        }
+                    }
                     if (!AspBeamParameters.Write(beam, archive.SchemeId, bar, settings, null, null))
                         missingSections++;
                     bindings.Add(binding);
                     archive.Beams[i] = new AspBeamIdentity { RevitId = beam.Id.Value, UniqueId = beam.UniqueId };
+                    progress?.Invoke(i + 1);
                 }
 
                 if (storage == null) storage = DataStorage.Create(doc);
+                token.ThrowIfCancellationRequested();
                 var revision = AspArchiveStorage.Save(storage, archive);
+                token.ThrowIfCancellationRequested();
                 Commit(transaction);
                 Schemes[doc] = new DocumentScheme(archive, bindings, storage.Id, revision);
             }
             SchemeChanged?.Invoke(doc);
             return (bindings.Count - created, created, missingSections);
+        }
+
+        private static (FamilyInstance Beam, FBeamBinding Binding)[] TryPlaceBatch(
+            Document doc, FamilySymbol symbol, AspArchive archive, XYZ[] positions,
+            int start, int count, CancellationToken token)
+        {
+            if (count == 1 || AdaptiveComponentFamilyUtils.GetNumberOfPlacementPoints(symbol.Family) != 2)
+                return null;
+
+            var requests = new List<FamilyInstanceCreationData>(count);
+            for (int i = start; i < start + count; i++)
+            {
+                var bar = archive.Bars[i];
+                requests.Add(new FamilyInstanceCreationData(symbol, new[] { positions[bar.NodeA], positions[bar.NodeB] }));
+            }
+
+            using (var batch = new SubTransaction(doc))
+            {
+                if (batch.Start() != TransactionStatus.Started)
+                    throw new InvalidOperationException("Revit не открыл пакет размещения стержней.");
+
+                ICollection<ElementId> ids;
+                try { ids = doc.Create.NewFamilyInstances2(requests); }
+                catch (Autodesk.Revit.Exceptions.ArgumentException) { return null; }
+                catch (System.ArgumentException) { return null; }
+                token.ThrowIfCancellationRequested();
+                if (ids == null || ids.Count != count) return null;
+
+                var result = new (FamilyInstance Beam, FBeamBinding Binding)[count];
+                foreach (var id in ids)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var beam = doc.GetElement(id) as FamilyInstance;
+                    var binding = ReadBinding(doc, beam, -1, out var first, out var last);
+                    if (binding.PointA == ElementId.InvalidElementId) return null;
+
+                    // Порядок идентификаторов API не используется как номер стержня.
+                    var a = ToMillimeters(first.Position);
+                    var b = ToMillimeters(last.Position);
+                    int offset = 0;
+                    for (; offset < count; offset++)
+                    {
+                        if (result[offset].Beam != null) continue;
+                        var expected = archive.Bars[start + offset];
+                        if ((a - archive.Nodes[expected.NodeA].Position).Length > 1e-5 ||
+                            (b - archive.Nodes[expected.NodeB].Position).Length > 1e-5) continue;
+                        break;
+                    }
+                    if (offset == count) return null;
+                    binding.BarIndex = start + offset;
+                    result[offset] = (beam, binding);
+                }
+
+                if (batch.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не подтвердил пакет размещения.");
+                return result;
+            }
+        }
+
+        private static FVec3 ToMillimeters(XYZ point) =>
+            new FVec3(point.X * 304.8, point.Y * 304.8, point.Z * 304.8);
+
+        private static FamilySymbol ActivateSymbol(Document doc)
+        {
+            var symbol = FindSymbol(doc);
+            if (!symbol.IsActive)
+            {
+                symbol.Activate();
+                doc.Regenerate();
+            }
+            return symbol;
         }
 
         private static FamilySymbol FindSymbol(Document doc) =>
@@ -155,16 +269,27 @@ namespace Reinforcement.Aspirant
             return AspArchiveStorage.Matches(beam, scheme, bar) ? beam : null;
         }
 
-        private static FBeamBinding ReadBinding(Document doc, FamilyInstance beam, int index)
+        private static FBeamBinding ReadBinding(Document doc, FamilyInstance beam, int index) =>
+            ReadBinding(doc, beam, index, out _, out _);
+
+        private static FBeamBinding ReadBinding(Document doc, FamilyInstance beam, int index,
+            out ReferencePoint first, out ReferencePoint last)
         {
+            first = null;
+            last = null;
             var binding = new FBeamBinding { BarIndex = index };
             if (beam == null) return binding;
             binding.BeamId = beam.Id;
             var points = AdaptiveComponentInstanceUtils.GetInstancePlacementPointElementRefIds(beam);
-            if (points?.Count == 2 && doc.GetElement(points[0]) is ReferencePoint && doc.GetElement(points[1]) is ReferencePoint)
+            if (points?.Count == 2)
             {
-                binding.PointA = points[0];
-                binding.PointB = points[1];
+                first = doc.GetElement(points[0]) as ReferencePoint;
+                last = doc.GetElement(points[1]) as ReferencePoint;
+                if (first != null && last != null)
+                {
+                    binding.PointA = points[0];
+                    binding.PointB = points[1];
+                }
             }
             return binding;
         }
@@ -200,7 +325,7 @@ namespace Reinforcement.Aspirant
             using (var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
                 requestCancellation.CancelAfter(TimeSpan.FromSeconds(30));
-                var request = new RevitRequest(document, work, requestCancellation.Token);
+                var request = new RevitRequest(document, work, token);
                 using (requestCancellation.Token.Register(() =>
                 {
                     lock (RequestLock)
@@ -216,7 +341,7 @@ namespace Reinforcement.Aspirant
                     lock (RequestLock)
                     {
                         token.ThrowIfCancellationRequested();
-                        request.Token.ThrowIfCancellationRequested();
+                        requestCancellation.Token.ThrowIfCancellationRequested();
                         _pending = request;
                     }
                     try
@@ -389,6 +514,12 @@ namespace Reinforcement.Aspirant
             var nodes = run?.Nodes ?? scheme.Archive.Nodes;
             var bars = run?.Bars ?? scheme.Archive.Bars;
             var u = scenario?.Solution.U;
+            var positions = new XYZ[nodes.Length];
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                if ((i & 255) == 0) token.ThrowIfCancellationRequested();
+                positions[i] = ToRevitPosition(Point(nodes, i, u, scale));
+            }
             var settings = publish ? AspFractalSettings.FromText(run?.Settings ?? scheme.Archive.Settings) : null;
             int skipped = 0;
             using (var transaction = new Transaction(doc, "Фрактальная схема: положение стержней"))
@@ -401,7 +532,7 @@ namespace Reinforcement.Aspirant
                     var beam = doc.GetElement(binding.BeamId) as FamilyInstance;
                     var id = scheme.Archive.Beams[binding.BarIndex];
                     if (beam?.UniqueId != id.UniqueId ||
-                        !Position(doc, binding, Point(nodes, bar.NodeA, u, scale), Point(nodes, bar.NodeB, u, scale)))
+                        !Position(doc, binding, positions[bar.NodeA], positions[bar.NodeB]))
                     {
                         skipped++;
                         continue;
@@ -423,13 +554,18 @@ namespace Reinforcement.Aspirant
             return u == null ? position : position + new FVec3(u[d], u[d + 1], u[d + 2]) * scale;
         }
 
-        private static bool Position(Document doc, FBeamBinding binding, FVec3 a, FVec3 b)
+        private static bool Position(Document doc, FBeamBinding binding, XYZ a, XYZ b)
         {
             if (!(doc.GetElement(binding.PointA) is ReferencePoint first) || !(doc.GetElement(binding.PointB) is ReferencePoint last))
                 return false;
-            first.Position = ToRevitPosition(a);
-            last.Position = ToRevitPosition(b);
+            SetPosition(first, a);
+            SetPosition(last, b);
             return true;
+        }
+
+        private static void SetPosition(ReferencePoint point, XYZ position)
+        {
+            if (point.Position.DistanceTo(position) > 1e-9) point.Position = position;
         }
 
         private static XYZ ToRevitPosition(FVec3 position) => new XYZ(

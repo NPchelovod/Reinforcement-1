@@ -31,6 +31,7 @@ namespace Reinforcement.Aspirant
         private bool _fileBusy;
         private bool _changingRuns;
         private bool _calculationActive;
+        private bool _buildActive;
         private bool _closed;
 
         private AspFractalWindow(RevitModelessWindow revit)
@@ -48,10 +49,10 @@ namespace Reinforcement.Aspirant
             AspFractalSession.SchemeChanged += OnSchemeChanged;
             Closing += (sender, args) =>
             {
-                if (!_calculationActive || !_revit.Document.IsValidObject) return;
+                if ((!_calculationActive && !_buildActive) || !_revit.Document.IsValidObject) return;
                 args.Cancel = true;
                 AspFractalRunner.Stop(_revit.Document);
-                StatusText.Text = "Останавливаю расчёт. После остановки окно можно закрыть.";
+                StatusText.Text = "Остановка операции. После остановки окно можно закрыть.";
             };
             Closed += (sender, args) =>
             {
@@ -106,7 +107,8 @@ namespace Reinforcement.Aspirant
                     value.SetRoleFactor(Roles[i], ReadNumber(roles[i].Name, roles[i].Text, 0, false, double.PositiveInfinity));
             });
             AddInteger(CalculationFields, "Автосценарии отказа (0–12)", settings.FailureScenarioCount, 0, 12, (s, v) => s.FailureScenarioCount = v);
-            AddInteger(CalculationFields, "Кадры (1–200)", settings.Frames, 1, 200, (s, v) => s.Frames = v);
+            AddCheck(CalculationFields, "Покадровая анимация деформации", settings.AnimateDeformation, (s, v) => s.AnimateDeformation = v);
+            AddInteger(CalculationFields, "Кадры (0 — без показа)", settings.Frames, 0, 200, (s, v) => s.Frames = v);
             AddNumber(CalculationFields, "Интервал кадров, с", settings.IntervalSeconds, 0.2, (s, v) => s.IntervalSeconds = v,
                 true, int.MaxValue / 1000.0);
             AddCheck(CalculationFields, "Автомасштаб деформаций", settings.AutoScale, (s, v) => s.AutoScale = v);
@@ -194,12 +196,23 @@ namespace Reinforcement.Aspirant
         });
 
         private void Build_Click(object sender, RoutedEventArgs args) => UseSettings(settings =>
-            Run(document => AspFractalBuildCommand.Build(document, settings), report =>
+            Run(document =>
             {
-                ReportText.Text = report;
-                Tabs.SelectedItem = BarsTab;
-                StatusText.Text = "Схема построена.";
-            }));
+                StartBuild(document, settings);
+                return true;
+            }, started => { }));
+
+        internal void StartBuild(UIDocument document, AspFractalSettings settings)
+        {
+            AspFractalSession.CheckIdle();
+            AspFractalRunner.StartBuild(document, settings, this);
+            _buildActive = true;
+            Progress.Value = 0;
+            Progress.IsIndeterminate = true;
+            StatusText.Text = "Построение запущено.";
+            Tabs.SelectedItem = ReportTab;
+            UpdateActions();
+        }
 
         private void Solve_Click(object sender, RoutedEventArgs args) => UseSettings(settings =>
             Run(document =>
@@ -235,7 +248,8 @@ namespace Reinforcement.Aspirant
 
         private void Stop_Click(object sender, RoutedEventArgs args)
         {
-            if (AspFractalRunner.Stop(_revit.Document)) StatusText.Text = "Останавливаю расчёт…";
+            if (AspFractalRunner.Stop(_revit.Document))
+                StatusText.Text = _buildActive ? "Останавливаю построение…" : "Останавливаю расчёт…";
         }
 
         private void Reset_Click(object sender, RoutedEventArgs args) =>
@@ -424,7 +438,7 @@ namespace Reinforcement.Aspirant
         private void UpdateActions()
         {
             if (BuildButton == null || SelectModelButton == null || Bars == null) return;
-            bool running = _calculationActive;
+            bool running = _calculationActive || _buildActive;
             bool ready = !_requestPending && !_fileBusy;
             bool hasScheme = _scheme != null;
             BuildButton.IsEnabled = ready && !running;
@@ -432,8 +446,8 @@ namespace Reinforcement.Aspirant
             StopButton.IsEnabled = running;
             ResetButton.IsEnabled = SolveButton.IsEnabled;
             SupportButton.IsEnabled = BuildButton.IsEnabled;
-            PointsButton.IsEnabled = ready;
-            SelectModelButton.IsEnabled = ready && Bars.SelectedItems.Count > 0;
+            PointsButton.IsEnabled = ready && !_buildActive;
+            SelectModelButton.IsEnabled = ready && !_buildActive && Bars.SelectedItems.Count > 0;
             ExportJson.IsEnabled = ExportExcel.IsEnabled = ExportLira.IsEnabled = ready && !running && hasScheme;
             ImportJson.IsEnabled = ImportExcel.IsEnabled = ready && !running;
             MemberFactorButton.IsEnabled = ready && !running && ActiveRun == null && Bars.SelectedItems.Count > 0;
@@ -597,8 +611,17 @@ namespace Reinforcement.Aspirant
         internal void SetFinished() => UpdateOnUi(() =>
         {
             _calculationActive = false;
+            _buildActive = false;
             Progress.IsIndeterminate = false;
             UpdateActions();
+        });
+
+        internal void PublishBuild(string report) => UpdateOnUi(() =>
+        {
+            ReportText.Text = report;
+            Progress.IsIndeterminate = false;
+            Progress.Value = 1;
+            StatusText.Text = "Схема построена.";
         });
 
         internal void PublishCalculation(AspFractalSession.DocumentScheme scheme, AspCalculation run) =>

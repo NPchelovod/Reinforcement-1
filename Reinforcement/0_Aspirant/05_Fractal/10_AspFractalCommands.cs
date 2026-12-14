@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
 using System.Linq;
 using System.Text;
 using Autodesk.Revit.Attributes;
@@ -19,7 +21,8 @@ namespace Reinforcement.Aspirant
             try
             {
                 RevitAPI.Initialize(commandData);
-                TaskDialog.Show("Фрактальная схема построена", Build(uiDocument, AspFractalSettings.Load()));
+                var window = AspFractalWindow.Open(commandData.Application);
+                window.StartBuild(uiDocument, window.ReadSettings());
                 return Result.Succeeded;
             }
             catch (Exception ex)
@@ -30,16 +33,16 @@ namespace Reinforcement.Aspirant
             }
         }
 
-        internal static string Build(UIDocument uiDocument, AspFractalSettings settings)
+        internal static FractalInput ReadInput(UIDocument uiDocument)
         {
-            AspFractalSession.CheckIdle();
-            RevitAPI.Initialize(uiDocument.Application);
+            var watch = Stopwatch.StartNew();
             var floors = uiDocument.Selection.GetElementIds()
                 .Where(id => uiDocument.Document.GetElement(id) is Floor).ToList();
             if (floors.Count > 1)
                 throw new InvalidOperationException("Для построения выделите одну плиту.");
 
-            var places = GetOpors.GetInitialPlaces();
+            var places = GetOpors.GetInitialPlaces(uiDocument.Document, uiDocument.ActiveView,
+                floors.Count == 1 ? floors[0] : null);
             if (places == null || places.Count == 0)
                 throw new InvalidOperationException("На активном виде не найдены плиты с опорными точками.");
             var place = floors.Count == 1
@@ -54,12 +57,25 @@ namespace Reinforcement.Aspirant
             if (contour.InnerLoopsMm != null && contour.InnerLoopsMm.Count > 0)
                 throw new InvalidOperationException("Для построения выберите плиту без внутренних проёмов.");
 
-            var built = FractalGridBuilder.Build(ToVectors(contour.OuterContourMm), ToVectors(place.OporsMm), settings);
+            return new FractalInput
+            {
+                FloorName = contour.FloorName,
+                Contour = ToVectors(contour.OuterContourMm),
+                Supports = ToVectors(place.OporsMm),
+                ColumnSupports = place.ColumnSupportCount,
+                ReadTime = watch.Elapsed
+            };
+        }
+
+        internal static AspArchive Prepare(FractalInput input, AspFractalSettings settings, CancellationToken token)
+        {
+            var watch = Stopwatch.StartNew();
+            var built = FractalGridBuilder.Build(input.Contour, input.Supports, settings, token);
             if (built.Supports == 0)
                 throw new InvalidOperationException("В расчётной сетке не назначены опоры.");
 
             var report = new StringBuilder();
-            report.AppendLine("Плита: " + contour.FloorName);
+            report.AppendLine("Плита: " + input.FloorName);
             report.AppendLine(built.Geometry == FractalGeometry.Flat
                 ? $"Плоская двухпоясная решётка, строительная высота {built.StructuralDepthMm:F0} мм."
                 : "Однослойный купол.");
@@ -68,7 +84,7 @@ namespace Reinforcement.Aspirant
             report.AppendFormat("Узлов {0}, стержней {1}, закреплённых узлов {2}. Масса {3:F2} т.\n",
                 built.Model.Nodes.Count, built.Model.Bars.Count, built.Supports, built.Model.GetMassKg() / 1000);
             report.AppendFormat("Опорных точек от колонн: {0}, подобрано по контуру: {1}.\n",
-                place.ColumnSupportCount, place.OporsMm.Count - place.ColumnSupportCount);
+                input.ColumnSupports, input.Supports.Count - input.ColumnSupports);
             report.AppendFormat("Максимальное смещение опорного узла в плане: {0:F1} мм.\n", built.MaxSupportOffsetMm);
             var coverage = settings.VariableLoadSector == 0 ? "вся плита" : $"сектор {settings.VariableLoadSector}";
             report.AppendFormat("Нагрузки: собственный вес {0:F2} кН, постоянная {1:F2} кН, временная {2:F2} кН ({3}, {4:F1} м²).\n",
@@ -78,11 +94,19 @@ namespace Reinforcement.Aspirant
                 built.BarsByLevel.Select((count, level) => "L" + level + ": " + count)) + ".");
             foreach (string warning in built.Warnings.Take(4)) report.AppendLine(warning);
 
-            string summary = report.ToString().TrimEnd();
-            int missingSections = AspFractalSession.Replace(uiDocument.Document, built, settings, summary);
-            if (missingSections > 0)
-                summary += $"\nУ {missingSections} стержней не удалось заполнить стороны сечения. Проверьте параметры экземпляра семейства.";
-            return summary;
+            report.AppendFormat("Контур и опоры: {0:F3} с. Генерация КЭ-сетки: {1:F3} с.",
+                input.ReadTime.TotalSeconds, watch.Elapsed.TotalSeconds);
+            token.ThrowIfCancellationRequested();
+            return AspArchive.Create(built, settings, report.ToString());
+        }
+
+        internal sealed class FractalInput
+        {
+            internal string FloorName;
+            internal List<FVec3> Contour;
+            internal List<FVec3> Supports;
+            internal int ColumnSupports;
+            internal TimeSpan ReadTime;
         }
 
         private static List<FVec3> ToVectors(IEnumerable<XYZ> points) =>

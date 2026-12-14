@@ -58,7 +58,7 @@ namespace Reinforcement.Aspirant
 
 
         //методы для получения контуров плит с вида
-        public static List<FloorContourData> GetAllFloorsContoursInView(Document doc, View view)
+        public static List<FloorContourData> GetAllFloorsContoursInView(Document doc, View view, ElementId selectedFloor = null)
     {
         var result = new List<FloorContourData>();
         if (doc == null || view == null) return result;
@@ -72,6 +72,7 @@ namespace Reinforcement.Aspirant
 
         foreach (Floor floor in floors)
         {
+            if (selectedFloor != null && floor.Id != selectedFloor) continue;
             var data = new FloorContourData
             {
                 FloorId = floor.Id,

@@ -16,13 +16,14 @@ namespace Reinforcement.Aspirant
     {
         public static double MinDistanceBetweenOporsMM = 500;//мм
         public static int MinCountOpors = 3;//минимальное кол-во опор
-        public static List<PlaceData> GetInitialPlaces()
+        public static List<PlaceData> GetInitialPlaces() =>
+            GetInitialPlaces(RevitAPI.Document, RevitAPI.GetActiveView());
+
+        internal static List<PlaceData> GetInitialPlaces(Document doc, View view, ElementId selectedFloor = null)
         {
-            //получение начальных 
-            Document doc = RevitAPI.Document;
-            View view= RevitAPI.GetActiveView();
-            //получаем контуры плит
-            var dataFloors=FloorContourData.GetAllFloorsContoursInView(doc, view);
+            var dataFloors = FloorContourData.GetAllFloorsContoursInView(doc, view, selectedFloor);
+            if (dataFloors.Count == 0) return new List<PlaceData>();
+
             //получаем все колонны
             var dataColumns=ColumnContourData.GetAllColumns(doc, view);
 

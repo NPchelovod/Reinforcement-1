@@ -40,6 +40,8 @@ namespace Reinforcement.Aspirant
 
         public double IntervalSeconds = 10;
         public int Frames = 10;
+        public bool AnimateDeformation;
+        internal int DisplayFrames => AnimateDeformation ? Frames : Math.Min(Frames, 1);
         public bool AutoScale = true;
         public double MaxScale = 500;
 
@@ -246,7 +248,10 @@ namespace Reinforcement.Aspirant
                     if (TryReadDouble(value, out d) && d >= 0.2) IntervalSeconds = d;
                     break;
                 case "frames":
-                    if (int.TryParse(value, out i) && i >= 1 && i <= 200) Frames = i;
+                    if (int.TryParse(value, out i) && i >= 0 && i <= 200) Frames = i;
+                    break;
+                case "animatedeformation":
+                    if (bool.TryParse(value, out b)) AnimateDeformation = b;
                     break;
                 case "autoscale":
                     if (bool.TryParse(value, out b)) AutoScale = b;
@@ -289,6 +294,7 @@ namespace Reinforcement.Aspirant
             sb.AppendLine("FailureScenarioCount=" + FailureScenarioCount);
             sb.AppendLine("IntervalSeconds=" + IntervalSeconds.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("Frames=" + Frames);
+            sb.AppendLine("AnimateDeformation=" + (AnimateDeformation ? "true" : "false"));
             sb.AppendLine("AutoScale=" + (AutoScale ? "true" : "false"));
             sb.AppendLine("MaxScale=" + MaxScale.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("PoissonRatio=" + PoissonRatio.ToString("G17", CultureInfo.InvariantCulture));

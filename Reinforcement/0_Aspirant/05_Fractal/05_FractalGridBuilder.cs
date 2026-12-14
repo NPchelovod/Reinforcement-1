@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Reinforcement.Aspirant
 {
@@ -34,8 +35,13 @@ namespace Reinforcement.Aspirant
         private const double G = 9.80665;
 
         public static FractalBuildResult Build(IList<FVec3> contourMm, IList<FVec3> supportsMm,
-                                               AspFractalSettings settings)
+                                               AspFractalSettings settings) =>
+            Build(contourMm, supportsMm, settings, CancellationToken.None);
+
+        internal static FractalBuildResult Build(IList<FVec3> contourMm, IList<FVec3> supportsMm,
+                                                  AspFractalSettings settings, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             if (contourMm == null || contourMm.Count < 3)
                 throw new InvalidOperationException("Контур перекрытия содержит меньше трёх точек.");
 
@@ -87,17 +93,17 @@ namespace Reinforcement.Aspirant
             for (int i = 0; i < polygon.Count; i++)
                 model.AddNode(polygon[i].X, polygon[i].Y, polygon[i].Z);
 
-            List<int[]> triangles;
+            List<GridTriangle> triangles;
             if (regularHexagon)
             {
                 int centerIndex = model.AddNode(center.X, center.Y, center.Z).Index;
-                triangles = new List<int[]>(polygon.Count);
+                triangles = new List<GridTriangle>(polygon.Count);
                 for (int i = 0; i < polygon.Count; i++)
-                    triangles.Add(new[] { centerIndex, i, (i + 1) % polygon.Count });
+                    triangles.Add(new GridTriangle(centerIndex, i, (i + 1) % polygon.Count));
             }
             else
             {
-                triangles = Triangulate(polygon);
+                triangles = Triangulate(polygon, token);
                 if (triangles.Count != polygon.Count - 2)
                     throw new InvalidOperationException("Не удалось полностью триангулировать контур плиты.");
             }
@@ -116,18 +122,20 @@ namespace Reinforcement.Aspirant
             var current = triangles;
             for (int level = 1; level <= depth; level++)
             {
-                var next = new List<int[]>(current.Count * 4);
+                var next = new List<GridTriangle>(current.Count * 4);
                 for (int t = 0; t < current.Count; t++)
                 {
-                    int a = current[t][0], b = current[t][1], c = current[t][2];
+                    if ((t & 255) == 0) token.ThrowIfCancellationRequested();
+                    var triangle = current[t];
+                    int a = triangle.A, b = triangle.B, c = triangle.C;
                     int ab = SplitEdge(model, midpointCache, edgeLevel, edgeOrder, a, b);
                     int bc = SplitEdge(model, midpointCache, edgeLevel, edgeOrder, b, c);
                     int ca = SplitEdge(model, midpointCache, edgeLevel, edgeOrder, c, a);
 
-                    var t1 = new[] { a, ab, ca };
-                    var t2 = new[] { ab, b, bc };
-                    var t3 = new[] { ca, bc, c };
-                    var t4 = new[] { ab, bc, ca };
+                    var t1 = new GridTriangle(a, ab, ca);
+                    var t2 = new GridTriangle(ab, b, bc);
+                    var t3 = new GridTriangle(ca, bc, c);
+                    var t4 = new GridTriangle(ab, bc, ca);
                     next.Add(t1); next.Add(t2); next.Add(t3); next.Add(t4);
 
                     AddEdges(t1, level, edgeLevel, edgeOrder);
@@ -168,8 +176,10 @@ namespace Reinforcement.Aspirant
             }
 
             // Конечные рёбра задают оба пояса. На каждое ребро приходится один раскос.
+            int processedEdges = 0;
             foreach (long key in edgeOrder)
             {
+                if ((processedEdges++ & 255) == 0) token.ThrowIfCancellationRequested();
                 if (midpointCache.ContainsKey(key)) continue;
                 int level = edgeLevel[key];
                 int a = (int)(key >> 32);
@@ -194,7 +204,7 @@ namespace Reinforcement.Aspirant
             result.BarsByLevel = barsByLevel;
 
             // Плоскость исходной плиты задаёт нижний пояс и отметки закреплений.
-            result.Supports = AssignSupports(model, baseNodeCount, supportsMm, result);
+            result.Supports = AssignSupports(model, baseNodeCount, supportsMm, result, token);
             int trianglesPerSector = regularHexagon ? current.Count / 6 : 1;
             int loadOffset = flat ? baseNodeCount : 0;
             for (int i = 0; i < current.Count; i++)
@@ -202,17 +212,17 @@ namespace Reinforcement.Aspirant
                 var triangle = current[i];
                 result.LoadFaces.Add(new AspLoadFace
                 {
-                    A = triangle[0] + loadOffset, B = triangle[1] + loadOffset, C = triangle[2] + loadOffset,
+                    A = triangle.A + loadOffset, B = triangle.B + loadOffset, C = triangle.C + loadOffset,
                     Sector = regularHexagon ? i / trianglesPerSector + 1 : 0
                 });
             }
-            AssignLoads(model, result.LoadFaces, settings, result);
+            AssignLoads(model, result.LoadFaces, settings, result, token);
             result.Model = model;
             return result;
         }
 
         internal static void AssignLoads(FModel model, IReadOnlyList<AspLoadFace> faces,
-            AspFractalSettings settings, FractalBuildResult result)
+            AspFractalSettings settings, FractalBuildResult result, CancellationToken token = default)
         {
             if (faces.Count == 0 && (settings.PermanentLoadKPa > 0 || settings.AreaLoadKPa > 0))
                 throw new InvalidOperationException("В схеме отсутствуют грузовые грани для нагрузки по площади.");
@@ -224,6 +234,7 @@ namespace Reinforcement.Aspirant
             {
                 foreach (var bar in model.Bars)
                 {
+                    if ((bar.Index & 255) == 0) token.ThrowIfCancellationRequested();
                     double length = (model.Nodes[bar.NodeB].Position - model.Nodes[bar.NodeA].Position).Length;
                     double weight = bar.MassPerMm * length * G;
                     model.Nodes[bar.NodeA].Fz -= weight * 0.5;
@@ -233,8 +244,10 @@ namespace Reinforcement.Aspirant
             }
 
             double sumArea = 0;
-            foreach (var triangle in faces)
+            for (int i = 0; i < faces.Count; i++)
             {
+                if ((i & 255) == 0) token.ThrowIfCancellationRequested();
+                var triangle = faces[i];
                 var a = model.Nodes[triangle.A];
                 var b = model.Nodes[triangle.B];
                 var c = model.Nodes[triangle.C];
@@ -264,13 +277,13 @@ namespace Reinforcement.Aspirant
 
         }
 
-        private static void AddEdges(int[] triangle, int level,
+        private static void AddEdges(GridTriangle triangle, int level,
                                      Dictionary<long, int> edgeLevelCount,
                                      List<long> order)
         {
-            AddEdge(triangle[0], triangle[1], level, edgeLevelCount, order);
-            AddEdge(triangle[1], triangle[2], level, edgeLevelCount, order);
-            AddEdge(triangle[2], triangle[0], level, edgeLevelCount, order);
+            AddEdge(triangle.A, triangle.B, level, edgeLevelCount, order);
+            AddEdge(triangle.B, triangle.C, level, edgeLevelCount, order);
+            AddEdge(triangle.C, triangle.A, level, edgeLevelCount, order);
         }
 
         private static void AddEdge(int a, int b, int level,
@@ -314,7 +327,7 @@ namespace Reinforcement.Aspirant
             return index;
         }
 
-        private static int AssignSupports(FModel model, int supportNodeLimit, IList<FVec3> supportsMm, FractalBuildResult result)
+        private static int AssignSupports(FModel model, int supportNodeLimit, IList<FVec3> supportsMm, FractalBuildResult result, CancellationToken token)
         {
             var warnings = result.Warnings;
             if (supportsMm == null || supportsMm.Count == 0)
@@ -334,6 +347,7 @@ namespace Reinforcement.Aspirant
             int count = 0;
             for (int s = 0; s < supportsMm.Count; s++)
             {
+                token.ThrowIfCancellationRequested();
                 var support = supportsMm[s];
                 int nearest = -1;
                 double best = double.MaxValue;
@@ -486,16 +500,17 @@ namespace Reinforcement.Aspirant
             return true;
         }
 
-        private static List<int[]> Triangulate(List<FVec3> polygon)
+        private static List<GridTriangle> Triangulate(List<FVec3> polygon, CancellationToken token)
         {
             int n = polygon.Count;
-            var result = new List<int[]>();
+            var result = new List<GridTriangle>();
             var indices = new List<int>();
             for (int i = 0; i < n; i++) indices.Add(i);
 
             int guard = 0;
             while (indices.Count > 3 && guard++ < 4 * n + 100)
             {
+                token.ThrowIfCancellationRequested();
                 bool earFound = false;
                 for (int i = 0; i < indices.Count; i++)
                 {
@@ -515,7 +530,7 @@ namespace Reinforcement.Aspirant
                     }
                     if (contains) continue;
 
-                    result.Add(new[] { i0, i1, i2 });
+                    result.Add(new GridTriangle(i0, i1, i2));
                     indices.RemoveAt(i);
                     earFound = true;
                     break;
@@ -524,9 +539,21 @@ namespace Reinforcement.Aspirant
             }
 
             if (indices.Count == 3)
-                result.Add(new[] { indices[0], indices[1], indices[2] });
+                result.Add(new GridTriangle(indices[0], indices[1], indices[2]));
 
             return result;
+        }
+
+        private readonly struct GridTriangle
+        {
+            internal readonly int A, B, C;
+
+            internal GridTriangle(int a, int b, int c)
+            {
+                A = a;
+                B = b;
+                C = c;
+            }
         }
 
         private static bool IsConvex(FVec3 a, FVec3 b, FVec3 c)

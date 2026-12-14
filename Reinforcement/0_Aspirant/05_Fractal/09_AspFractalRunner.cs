@@ -5,7 +5,11 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
 using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
 
 namespace Reinforcement.Aspirant
 {
@@ -23,15 +27,28 @@ namespace Reinforcement.Aspirant
         internal static void Start(Document document, AspFractalSession.DocumentScheme scheme, AspFractalSettings settings,
             int selectedBar, bool exclude, AspFractalWindow window)
         {
-            AspFractalSession.EnsureEvent();
+            var archive = scheme.Archive;
+            var cancellation = Begin(document);
+            Task.Run(() => RunAsync(document, scheme, archive, settings, selectedBar, exclude, window, cancellation));
+        }
+
+        internal static void StartBuild(UIDocument uiDocument, AspFractalSettings settings, AspFractalWindow window)
+        {
+            var input = AspFractalBuildCommand.ReadInput(uiDocument);
+            var document = uiDocument.Document;
+            var cancellation = Begin(document);
+            Task.Run(() => BuildAsync(document, input, settings, window, cancellation));
+        }
+
+        private static CancellationTokenSource Begin(Document document)
+        {
             lock (RunLock)
             {
-                if (_running != null) throw new InvalidOperationException("Расчёт уже выполняется.");
-                var archive = scheme.Archive;
-                var cancellation = new CancellationTokenSource();
-                _running = cancellation;
+                if (_running != null) throw new InvalidOperationException("Построение или расчёт уже выполняется.");
+                AspFractalSession.EnsureEvent();
+                _running = new CancellationTokenSource();
                 _runningDocument = document;
-                Task.Run(() => RunAsync(document, scheme, archive, settings, selectedBar, exclude, window, cancellation));
+                return _running;
             }
         }
 
@@ -45,6 +62,59 @@ namespace Reinforcement.Aspirant
             }
         }
 
+        private static async Task BuildAsync(Document document, AspFractalBuildCommand.FractalInput input,
+            AspFractalSettings settings, AspFractalWindow window, CancellationTokenSource cancellation)
+        {
+            var token = cancellation.Token;
+            try
+            {
+                window.SetStatus("Генерация расчётной сетки…");
+                var archive = AspFractalBuildCommand.Prepare(input, settings, token);
+                window.SetStatus($"Размещение в Revit. Стержней: {archive.Bars.Length}.");
+                window.SetDetail(archive.Summary);
+                var watch = Stopwatch.StartNew();
+                int missingSections;
+                using (var placement = new PlacementProgress(archive.Bars.Length, () => Cancel(cancellation)))
+                    missingSections = await AspFractalSession.ReplaceAsync(document, archive, placement.Report, token)
+                        .ConfigureAwait(false);
+
+                string report = archive.Summary + $"\nРазмещение и запись в Revit: {watch.Elapsed.TotalSeconds:F2} с.";
+                if (missingSections > 0)
+                    report += $"\nУ {missingSections} стержней не удалось заполнить стороны сечения. Проверьте параметры экземпляра семейства.";
+                window.PublishBuild(report);
+            }
+            catch (OperationCanceledException)
+            {
+                window.SetStatus("Построение остановлено. Изменения в модели отменены.");
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                window.SetStatus("Ошибка построения: " + ex.Message);
+            }
+            finally
+            {
+                Finish(window, cancellation);
+            }
+        }
+
+        private static void Cancel(CancellationTokenSource expected)
+        {
+            lock (RunLock)
+                if (ReferenceEquals(_running, expected)) expected.Cancel();
+        }
+
+        private static void Finish(AspFractalWindow window, CancellationTokenSource cancellation)
+        {
+            lock (RunLock)
+            {
+                _running = null;
+                _runningDocument = null;
+                cancellation.Dispose();
+            }
+            window.SetFinished();
+        }
+
         private static async Task RunAsync(Document document, AspFractalSession.DocumentScheme scheme, AspArchive archive,
             AspFractalSettings settings, int selectedBar, bool exclude, AspFractalWindow window, CancellationTokenSource cancellation)
         {
@@ -52,6 +122,7 @@ namespace Reinforcement.Aspirant
             bool saved = false;
             try
             {
+                var calculationWatch = Stopwatch.StartNew();
                 var model = archive.CreateModel(settings);
                 int excluded = exclude ? selectedBar : -1;
                 window.SetStatus(exclude ? "МКЭ. Расчёт с исключённым стержнем…" : "МКЭ. Расчёт исходной схемы…");
@@ -87,38 +158,48 @@ namespace Reinforcement.Aspirant
                     Nodes = model.Nodes.ToArray(),
                     Bars = model.Bars.ToArray(),
                     Cases = cases.ToArray(),
-                    Summary = BuildSummary(model, cases[0], scenarios, archive.Beams)
+                    Summary = BuildSummary(model, cases[0], scenarios, archive.Beams) +
+                        $"\nМКЭ и сценарии: {calculationWatch.Elapsed.TotalSeconds:F2} с."
                 };
                 var updated = archive.Copy();
                 updated.Calculations = archive.Calculations.Concat(new[] { run }).ToArray();
                 updated.Validate();
+                var saveWatch = Stopwatch.StartNew();
                 var payload = AspArchiveFiles.Pack(updated);
                 await AspFractalSession.StoreCalculationAsync(document, scheme, updated, payload, token).ConfigureAwait(false);
                 saved = true;
                 window.PublishCalculation(scheme, run);
 
+                string saveTime = $" Запись: {saveWatch.Elapsed.TotalSeconds:F2} с.";
                 if (!baseline.Converged)
                 {
-                    window.SetStatus(run.Title + " сохранён. Равновесие не подтверждено.");
+                    window.SetStatus(run.Title + " сохранён. Равновесие не подтверждено." + saveTime);
+                    return;
+                }
+                int frames = settings.DisplayFrames;
+                if (frames == 0)
+                {
+                    window.SetStatus(run.Title + " сохранён. Показ доступен на вкладке «Стержни»." + saveTime);
                     return;
                 }
 
+                var displayWatch = Stopwatch.StartNew();
                 int skipped = 0;
-                for (int frame = 1; frame <= settings.Frames; frame++)
+                for (int frame = 1; frame <= frames; frame++)
                 {
                     token.ThrowIfCancellationRequested();
                     var watch = Stopwatch.StartNew();
-                    double fraction = (double)frame / settings.Frames;
+                    double fraction = (double)frame / frames;
                     skipped = await AspFractalSession.ApplyFrameAsync(document, scheme, run, cases[0],
-                            fraction * cases[0].Scale, frame == settings.Frames, token).ConfigureAwait(false);
+                            fraction * cases[0].Scale, frame == frames, token).ConfigureAwait(false);
                     window.SetProgress(fraction);
-                    window.SetStatus($"{run.Title}. Кадр {frame} из {settings.Frames}.");
+                    window.SetStatus($"{run.Title}. Кадр {frame} из {frames}.");
                     var remaining = TimeSpan.FromSeconds(settings.IntervalSeconds) - watch.Elapsed;
-                    if (remaining > TimeSpan.Zero && frame < settings.Frames)
+                    if (remaining > TimeSpan.Zero && frame < frames)
                         await Task.Delay(remaining, token).ConfigureAwait(false);
                 }
-                window.SetStatus(skipped == 0 ? run.Title + " сохранён."
-                    : $"{run.Title} сохранён. Балок без доступных точек: {skipped}.");
+                string skippedText = skipped > 0 ? $" Балок без доступных точек: {skipped}." : "";
+                window.SetStatus($"{run.Title} сохранён.{saveTime} Показ: {displayWatch.Elapsed.TotalSeconds:F2} с.{skippedText}");
             }
             catch (OperationCanceledException)
             {
@@ -131,13 +212,7 @@ namespace Reinforcement.Aspirant
             }
             finally
             {
-                lock (RunLock)
-                {
-                    _running = null;
-                    _runningDocument = null;
-                    cancellation.Dispose();
-                }
-                window.SetFinished();
+                Finish(window, cancellation);
             }
         }
 
@@ -182,6 +257,97 @@ namespace Reinforcement.Aspirant
                 output.AppendLine();
             }
             return output.ToString().TrimEnd();
+        }
+
+        // Revit занимает основной UI-поток во время транзакции. Здесь доступны только
+        // показ прогресса и сигнал отмены, без обращений к модели.
+        private sealed class PlacementProgress : IDisposable
+        {
+            private readonly object _gate = new object();
+            private readonly int _total;
+            private readonly Action _cancel;
+            private Dispatcher _dispatcher;
+            private volatile bool _finished;
+            private int _count;
+
+            internal PlacementProgress(int total, Action cancel)
+            {
+                _total = total;
+                _cancel = cancel;
+                var thread = new Thread(Show) { IsBackground = true, Name = "Фрактальная схема: прогресс Revit" };
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Start();
+            }
+
+            internal void Report(int count) => Volatile.Write(ref _count, count);
+
+            private void Show()
+            {
+                try
+                {
+                    lock (_gate)
+                    {
+                        if (_finished) return;
+                        _dispatcher = Dispatcher.CurrentDispatcher;
+                    }
+
+                    var text = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                    var progress = new ProgressBar { Maximum = _total, Height = 12, Margin = new Thickness(0, 10, 0, 10) };
+                    var stop = new Button { Content = "Стоп", HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 90 };
+                    var content = new StackPanel { Margin = new Thickness(14) };
+                    content.Children.Add(text);
+                    content.Children.Add(progress);
+                    content.Children.Add(stop);
+                    var dialog = new Window
+                    {
+                        Title = "Размещение стержней в Revit", SizeToContent = SizeToContent.Height,
+                        Width = 345, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                        ShowInTaskbar = false, Topmost = true, Content = content
+                    };
+
+                    void RequestStop()
+                    {
+                        if (!stop.IsEnabled) return;
+                        stop.IsEnabled = false;
+                        _cancel();
+                        text.Text = "Остановка и откат транзакции…";
+                    }
+
+                    stop.Click += (sender, args) => RequestStop();
+                    dialog.Closing += (sender, args) =>
+                    {
+                        if (_finished) return;
+                        args.Cancel = true;
+                        RequestStop();
+                    };
+
+                    var started = Stopwatch.StartNew();
+                    var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
+                    timer.Tick += (sender, args) =>
+                    {
+                        if (_finished) return;
+                        int count = Volatile.Read(ref _count);
+                        progress.Value = count;
+                        if (stop.IsEnabled)
+                            text.Text = count == _total ? "Revit записывает схему…" : $"Размещено {count} из {_total}.";
+                        if (!dialog.IsVisible && started.ElapsedMilliseconds >= 400) dialog.Show();
+                    };
+                    timer.Start();
+                    Dispatcher.Run();
+                    timer.Stop();
+                    if (dialog.IsVisible) dialog.Close();
+                }
+                catch (Exception ex) { AppErrors.LogError(ex); }
+            }
+
+            public void Dispose()
+            {
+                lock (_gate)
+                {
+                    _finished = true;
+                    _dispatcher?.BeginInvokeShutdown(DispatcherPriority.Normal);
+                }
+            }
         }
     }
 }
