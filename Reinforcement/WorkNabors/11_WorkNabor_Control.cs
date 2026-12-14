@@ -292,6 +292,9 @@ namespace Reinforcement
                     "При необходимости перенесите созданные элементы в подходящий рабочий набор.",
                 CommonButtons = TaskDialogCommonButtons.Ok,
                 DefaultButton = TaskDialogResult.Ok,
+
+                // Только «Ок»: Esc и крестик не должны закрывать предупреждение.
+                AllowCancellation = false,
             };
 
             dialog.Show();

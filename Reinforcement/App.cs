@@ -107,7 +107,7 @@ namespace Reinforcement
             { EPanelSelf.AR,      ("АР",     "Reinforcement.App_Panel_2_1_Configuration_AR",  "Архитектура",            Properties.Resources.AR_config) },
             { EPanelSelf.OV,      ("ОВ",     "Reinforcement.App_Panel_3_1_Configuration_OV",  "Отопление и Вентиляция", Properties.Resources.OV_config) },
             { EPanelSelf.VK,      ("ВК",     "Reinforcement.App_Panel_4_1_Configuration_VK",  "Водснаб и Канализация",  Properties.Resources.VK_config) },
-            { EPanelSelf.EL,      ("ЭЛ",     "Reinforcement.App_Panel_5_1_Configuration_EL",  "Электрика",              Properties.Resources.EL_config) },
+            { EPanelSelf.EL,      ("ЭЛ",     "Reinforcement.App_Panel_5_1_Configuration_EL",  "Электроснабжение",       Properties.Resources.EL_config) },
             { EPanelSelf.General, ("Общее",  "Reinforcement.App_Panel_6_1_Configuration_General",           "Общее",                  Properties.Resources.KR_config) },
             { EPanelSelf.Test,    ("Тест1",   "Reinforcement.App_Panel_8_1_Configuration_Test","не трогать",             Properties.Resources.Test_config) },
             { EPanelSelf.Asper,   ("Тест2", "Reinforcement.App_Panel_92_1_Configuration_Asp","не трогать",             Properties.Resources.Test_config) },

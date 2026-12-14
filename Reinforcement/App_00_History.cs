@@ -9,7 +9,7 @@ namespace Reinforcement
     public static class App_History
     {
         // Описание выпуска, которое записывается при запуске новой сборки у автора.
-        private const string CurrentVersion = "Добавилась цифровая подпись не только к плагину, но и к обновлятору, возможно решит проблему что у некоторых не обновляется";
+        private const string CurrentVersion = "Контроль рабочих наборов";
         private const string UnknownChanges = "Отличия новой версии от вашей неизвестны";
         private const string VersionFileName = "Отличия версий.json";
 

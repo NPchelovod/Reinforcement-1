@@ -203,6 +203,8 @@ namespace Reinforcement
                 int movedCount = 0;
                 int rotatedCount = 0;
                 int sizedCount = 0;
+                int mirroredCount = 0;
+                int unchangedCount = 0;
 
                 foreach (Element element in selectedCubes)
                 {
@@ -266,19 +268,90 @@ namespace Reinforcement
                     row.DistanceMm = ToMm(newPosition.DistanceTo(currentPosition));
 
                     // ===== Ориентация кубика =====
-                    // Требование: длина — по вертикали плана (ось Y), ширина — по горизонтали (ось X).
-                    // FacingOrientation — это локальная ось Y (длина), поэтому цель — +Y.
-                    // Поворот можно отключить галочкой «Поворачивать кубики».
-                    XYZ facing = cube.FacingOrientation;
-                    double angle = 0;
+                    // Цель: длина — вдоль Y, ширина — вдоль X, кубик не вверх ногами
+                    // и не зеркальный. «Перевёрнутый» кубик (local Z смотрит вниз)
+                    // поднимаем поворотом на 180° вокруг горизонтальной оси Y.
+                    // Зеркальные экземпляры (FacingFlipped/HandFlipped) отражаем
+                    // обратно штатными flipFacing()/flipHand().
+                    bool uprightFixed = false;
+                    bool mirroredFixed = false;
                     if (RoundOpeningsSettings.RotateCubes)
                     {
-                        if (facing.IsAlmostEqualTo(XYZ.BasisX)) angle = Math.PI / 2;        // +X → +Y
-                        else if (facing.IsAlmostEqualTo(-XYZ.BasisX)) angle = -Math.PI / 2; // -X → +Y
-                        else if (facing.IsAlmostEqualTo(-XYZ.BasisY)) angle = Math.PI;      // -Y → +Y
+                        Transform transform = cube.GetTransform();
+                        bool upsideDown = transform.BasisZ.Z < -0.5
+                                          && Math.Abs(transform.BasisY.Z) < 0.5;
+
+                        if (upsideDown)
+                        {
+                            Line uprightAxis = Line.CreateUnbound(newPosition, XYZ.BasisY);
+                            ElementTransformUtils.RotateElement(doc, cube.Id, uprightAxis, Math.PI);
+
+                            // Обновляем геометрию, чтобы FacingOrientation ниже был уже
+                            // с учётом подъёма (иначе доворот в плане посчитается по старому).
+                            doc.Regenerate();
+                            uprightFixed = true;
+                        }
+
+                        // Зеркальный кубик поворотом не исправить: снимаем отражение.
+                        try
+                        {
+                            if (cube.FacingFlipped && cube.CanFlipFacing)
+                                mirroredFixed = cube.flipFacing() || mirroredFixed;
+
+                            if (cube.HandFlipped && cube.CanFlipHand)
+                                mirroredFixed = cube.flipHand() || mirroredFixed;
+                        }
+                        catch (Exception ex)
+                        {
+                            AppErrors.LogError(ex);
+                            row.Note = "не удалось снять зеркальность";
+                        }
+
+                        // Если флаги не помогли (или их нет, а экземпляр зеркальный),
+                        // отражаем элемент через вертикальную плоскость. Это сохраняет Id.
+                        // FamilyInstance.Mirrored — отдельный признак: у зеркальных кубиков
+                        // FacingFlipped/HandFlipped могут быть false, а Mirrored — true.
+                        if (!mirroredFixed
+                            && (cube.Mirrored || cube.FacingFlipped || cube.HandFlipped
+                                || cube.GetTransform().Determinant < 0)
+                            && ElementTransformUtils.CanMirrorElement(doc, cube.Id))
+                        {
+                            try
+                            {
+                                Plane mirrorPlane = Plane.CreateByNormalAndOrigin(XYZ.BasisX, newPosition);
+                                ElementTransformUtils.MirrorElement(doc, cube.Id, mirrorPlane);
+                                mirroredFixed = true;
+                            }
+                            catch (Exception ex)
+                            {
+                                AppErrors.LogError(ex);
+                                row.Note = "не удалось отразить кубик";
+                            }
+                        }
+
+                        if (mirroredFixed) doc.Regenerate();
                     }
 
-                    bool swapSizes = Math.Abs(Math.Abs(angle) - Math.PI / 2) < 1e-9;
+                    XYZ facing = cube.FacingOrientation;
+                    double angle = 0;
+                    if (RoundOpeningsSettings.RotateCubes && Math.Abs(facing.Z) < 0.5)
+                    {
+                        // Угол считаем через Atan2, а не сравнением компонент: у кубиков
+                        // бывает перекос в сотые доли градуса (например, Facing=(0.000312,-1,0)),
+                        // из-за которого IsAlmostEqualTo/жёсткий допуск не срабатывают.
+                        double raw = Math.Atan2(facing.X, facing.Y);
+                        double abs = Math.Abs(raw);
+                        const double snap = 0.035; // ~2°: считаем осью X/Y
+
+                        bool nearAxis = abs <= snap
+                            || Math.Abs(abs - Math.PI / 2) <= snap
+                            || Math.Abs(abs - Math.PI) <= snap;
+
+                        // Поворачиваем на точный угол — это уберёт и накопленный перекос.
+                        if (nearAxis) angle = raw;
+                    }
+
+                    bool swapSizes = Math.Abs(Math.Abs(angle) - Math.PI / 2) <= 0.035;
                     bool sized = false;
 
                     var pW = cube.LookupParameter(RoundOpeningsSettings.WidthParamName);
@@ -326,20 +399,46 @@ namespace Reinforcement
                         }
                     }
 
-                    bool rotated = Math.Abs(angle) > 1e-9;
-                    if (rotated)
+                    bool rotated = uprightFixed || Math.Abs(angle) > 1e-9;
+                    if (Math.Abs(angle) > 1e-9)
                     {
                         // Ось — через ЦЕЛЕВУЮ позицию: MoveElement ещё не применился,
                         // location.Point вернёт старую точку, и поворот уведёт кубик с целевой позиции.
                         Line axis = Line.CreateUnbound(newPosition, XYZ.BasisZ);
                         ElementTransformUtils.RotateElement(doc, cube.Id, axis, angle);
-                        rotatedCount++;
                         row.AngleDeg = angle * 180.0 / Math.PI;
                     }
 
-                    row.Action = BuildAction(moved, rotated, sized);
+                    if (mirroredFixed)
+                    {
+                        mirroredCount++;
+                        row.Note = string.IsNullOrEmpty(row.Note)
+                            ? "зеркальный → отражён"
+                            : row.Note + "; зеркальный → отражён";
+                    }
+
+                    if (rotated)
+                    {
+                        rotatedCount++;
+                        if (uprightFixed)
+                            row.Note = string.IsNullOrEmpty(row.Note)
+                                ? "перевёрнут → поднят"
+                                : row.Note + "; перевёрнут → поднят";
+                    }
+
+                    row.Action = BuildAction(moved, rotated, sized, mirroredFixed);
                     if (row.WidthBeforeMm == null && row.LengthBeforeMm == null)
-                        row.Note = "нет параметров ширины/длины";
+                        row.Note = string.IsNullOrEmpty(row.Note)
+                            ? "нет параметров ширины/длины"
+                            : row.Note + "; нет параметров ширины/длины";
+
+                    // Кубик, который не перемещали, не поворачивали, не отражали
+                    // и не меняли по размерам, в отчёт не попадает.
+                    if (!moved && !rotated && !sized && !mirroredFixed)
+                    {
+                        unchangedCount++;
+                        continue;
+                    }
 
                     report.Add(row);
                 }
@@ -351,8 +450,10 @@ namespace Reinforcement
                 if (movedCount > 0) summaryParts.Add($"перемещено: {movedCount}");
                 if (rotatedCount > 0) summaryParts.Add($"повёрнуто: {rotatedCount}");
                 if (sizedCount > 0) summaryParts.Add($"изменены размеры: {sizedCount}");
+                if (mirroredCount > 0) summaryParts.Add($"отражено: {mirroredCount}");
+                if (unchangedCount > 0) summaryParts.Add($"без изменений: {unchangedCount}");
 
-                ShowResultDialog(string.Join(". ", summaryParts) + ".", report);
+                ShowResultDialog(string.Join(". ", summaryParts) + ".", report, unchangedCount);
             }
 
         }
@@ -480,26 +581,29 @@ namespace Reinforcement
         private static double ToMm(double internalLength)
             => UnitUtils.ConvertFromInternalUnits(internalLength, UnitTypeId.Millimeters);
 
-        private static string BuildAction(bool moved, bool rotated, bool sized)
+        private static string BuildAction(bool moved, bool rotated, bool sized, bool mirrored)
         {
             var parts = new List<string>();
             if (moved) parts.Add("перемещён");
             if (rotated) parts.Add("повёрнут");
             if (sized) parts.Add("изменены размеры");
+            if (mirrored) parts.Add("отражён");
             return parts.Count == 0 ? "без изменений" : string.Join("; ", parts);
         }
 
         /// <summary>
         /// Итоговое окно: сводка + команда «Сохранить отчёт в CSV…».
         /// </summary>
-        private static void ShowResultDialog(string summary, List<CubeChangeRow> report)
+        private static void ShowResultDialog(string summary, List<CubeChangeRow> report, int unchangedCount = 0)
         {
             var td = new TaskDialog("Округление отверстий — готово");
             td.MainInstruction = summary;
 
             if (report.Count == 0)
             {
-                td.MainContent = "Кубики не обрабатывались.";
+                td.MainContent = unchangedCount > 0
+                    ? "Все кубики уже соответствуют настройкам — изменений нет."
+                    : "Кубики не обрабатывались.";
             }
             else
             {

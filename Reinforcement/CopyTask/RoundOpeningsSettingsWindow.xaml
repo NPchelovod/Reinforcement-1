@@ -102,8 +102,8 @@
             <GroupBox Header="Поворот кубиков" Margin="0,0,0,10">
                 <StackPanel Margin="5">
                     <CheckBox x:Name="RotateCubesCheckBox"
-                              Content="Поворачивать кубики: длина — вверх по плану (Y), ширина — по X (ось K)"/>
-                    <TextBlock Text="При повороте на 90° длина и ширина меняются местами, чтобы габариты по X/Y остались прежними."
+                              Content="Поворачивать кубики: длина — по Y, ширина — по X (ось K)"/>
+                    <TextBlock Text="Перевёрнутый кубик (низом вверх) поднимается поворотом на 180°, зеркальный — отражается обратно (flipFacing/flipHand, при необходимости MirrorElement), кубик с длиной вдоль X доворачивается на 90°. При повороте на 90° длина и ширина меняются местами, чтобы габариты по X/Y остались прежними."
                                FontSize="10" FontStyle="Italic"
                                Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
                 </StackPanel>
