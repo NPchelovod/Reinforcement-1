@@ -242,9 +242,9 @@
     <Compile Include="18_Configuration_Admin\Administrator\1_StatUsers.cs" />
     <Compile Include="18_Configuration_Admin\Administrator\0_WriteAndRead.cs" />
     <Compile Include="21_Configuration_Shared\Administrator\8_SyncError.cs" />
-    <Compile Include="App_00_History.cs" />
-    <Compile Include="App_01_Folders.cs" />
-    <Compile Include="App_02_Settings.cs" />
+    <Compile Include="App_01_History.cs" />
+    <Compile Include="App_03_Folders.cs" />
+    <Compile Include="App_04_Settings.cs" />
     <Compile Include="App_11_Invokers.cs" />
     <Compile Include="App_12_InvokersDocChanged.cs" />
     <Compile Include="App_23_UpdaterPlaginaNewExist.cs" />
@@ -575,7 +575,7 @@
     </Compile>
     <Compile Include="21_Configuration_Shared\KR_Seach\SelectParentElement.cs" />
     <Compile Include="99_TestAndVadim\LinearCopy\LinearCopyElement.cs" />
-    <Compile Include="App_00_RevitAPI.cs" />
+    <Compile Include="App_02_RevitAPI.cs" />
     <Compile Include="21_Configuration_Shared\SPDS&amp;PS\DrBreakLineCommand.cs" />
     <Compile Include="21_Configuration_Shared\Opcii\PropertiesMask.cs" />
     <Compile Include="21_Configuration_Shared\Opcii\PropertiesSbros.cs" />
