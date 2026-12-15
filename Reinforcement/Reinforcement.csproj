@@ -249,6 +249,11 @@
     <Compile Include="App_12_InvokersDocChanged.cs" />
     <Compile Include="App_23_UpdaterPlaginaNewExist.cs" />
     <Compile Include="App_31_OtherExe.cs" />
+    <Compile Include="12_Configuration_KR2\ExcelModel\CreateExcelModelCommand.cs" />
+    <Compile Include="12_Configuration_KR2\ExcelModel\ExcelContourReader.cs" />
+    <Compile Include="12_Configuration_KR2\ExcelModel\ExcelModelWindow.xaml.cs">
+      <DependentUpon>ExcelModelWindow.xaml</DependentUpon>
+    </Compile>
     <Compile Include="App_Panel_12_0_KR2_panel.cs" />
     <Compile Include="App_Panel_17_0_General_panel.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\01_Asp_Parameters.cs" />
@@ -638,6 +643,10 @@
     <None Include="00_Resources\MemoryIcons\SectionBoxRestore.png" />
     <None Include="00_Resources\Снимок.PNG" />
     <None Include="00_Resources\CopyTaskFromElectric.png" />
+    <None Include="00_Resources\AR_panel\ArOpeningMarks.png" />
+    <None Include="00_Resources\AR_panel\ArMasonryBasic.png" />
+    <None Include="00_Resources\AR_panel\ArMasonryExcel.png" />
+    <None Include="00_Resources\AR_panel\ArEnergyEfficiency.png" />
     <None Include="00_Resources\AR_panel\rashet_walls2.png" />
     <None Include="00_Resources\EL_svetilnic.png" />
     <None Include="00_Resources\EL_panel\EL_svetilnic2.png" />
@@ -764,6 +773,10 @@
     <Page Include="21_Configuration_Shared\4_WorkNabors\WorksetManager.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="12_Configuration_KR2\ExcelModel\ExcelModelWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
     </Page>
     <Page Include="21_Configuration_Shared\5_Cubics\CubeCreationSettingsWindow.xaml">
       <SubType>Designer</SubType>

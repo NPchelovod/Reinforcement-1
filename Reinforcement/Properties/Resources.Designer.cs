@@ -83,6 +83,46 @@ namespace Reinforcement.Properties {
         /// <summary>
         ///   Поиск локализованного ресурса типа System.Drawing.Bitmap.
         /// </summary>
+        internal static System.Drawing.Bitmap ArEnergyEfficiency {
+            get {
+                object obj = ResourceManager.GetObject("ArEnergyEfficiency", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        /// <summary>
+        ///   Поиск локализованного ресурса типа System.Drawing.Bitmap.
+        /// </summary>
+        internal static System.Drawing.Bitmap ArMasonryBasic {
+            get {
+                object obj = ResourceManager.GetObject("ArMasonryBasic", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        /// <summary>
+        ///   Поиск локализованного ресурса типа System.Drawing.Bitmap.
+        /// </summary>
+        internal static System.Drawing.Bitmap ArMasonryExcel {
+            get {
+                object obj = ResourceManager.GetObject("ArMasonryExcel", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        /// <summary>
+        ///   Поиск локализованного ресурса типа System.Drawing.Bitmap.
+        /// </summary>
+        internal static System.Drawing.Bitmap ArOpeningMarks {
+            get {
+                object obj = ResourceManager.GetObject("ArOpeningMarks", resourceCulture);
+                return ((System.Drawing.Bitmap)(obj));
+            }
+        }
+
+        /// <summary>
+        ///   Поиск локализованного ресурса типа System.Drawing.Bitmap.
+        /// </summary>
         internal static System.Drawing.Bitmap AspRibbonBeamPoints {
             get {
                 object obj = ResourceManager.GetObject("AspRibbonBeamPoints", resourceCulture);

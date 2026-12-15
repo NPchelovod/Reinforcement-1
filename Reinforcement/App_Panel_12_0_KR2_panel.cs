@@ -24,10 +24,14 @@ namespace Reinforcement
         {
             var item = ribbonPanel.AddItem(data) as PulldownButton;
             Image OV1 = Properties.Resources.ES_OV_for_KR;
-            Image OV2 = Properties.Resources.Properties;
 
             App_Helper_Button.AddMenuButton(item, "КубикАр", "Reinforcement.CreateCubesAtIntersections",
                 "Создаёт кубики заданий в местах пересечения вентшахт с перекрытиями.", OV1, text: "Кубики\nпо вентшахтам");
+
+            App_Helper_Button.AddMenuButton(item, "ExcelModel", typeof(CreateExcelModelCommand).FullName,
+                "Строит объёмное тело по контуру X, Y, Z из книги Excel.", Properties.Resources.file_excel_icon,
+                text: "Тело\nиз Excel",
+                longDescription: "Укажите точки по периметру на одной отметке Z в миллиметрах. Выберите категорию Revit и высоту выдавливания.");
 
             // Устанавливаем иконку для самой PulldownButton
             ImageSource imageSource = App_Helper_Button.Convert(OV1);
