@@ -77,7 +77,7 @@ namespace Reinforcement
 
             string documentKey = GetDocumentKey(info);
             var userDepartment = App.EUserOtdel;
-            var fileDepartment = GetFileDepartment(info.FileName ?? info.Title);
+            var fileDepartment = GetModelDepartment(doc, info);
             bool askDepartment = UserOtdelInfo.IsUndefined(userDepartment) && !_askOtdelRefused;
             var table = doc.GetWorksetTable();
             var worksets = new Dictionary<WorksetId, ElementWorkNabor>();
@@ -148,7 +148,7 @@ namespace Reinforcement
             var doc = request.Document;
             if (!CanCheck(doc)) return;
 
-            var fileDepartment = GetFileDepartment(info.FileName ?? info.Title);
+            var fileDepartment = GetModelDepartment(doc, info);
             string documentKey = GetDocumentKey(info);
             var table = doc.GetWorksetTable();
             var worksets = new Dictionary<WorksetId, ElementWorkNabor>();
@@ -178,7 +178,7 @@ namespace Reinforcement
 
             if (violations.Count == 0) return;
 
-            ShowWarning(doc.Title, App.EUserOtdel, violations);
+            ShowWarning(doc.Title, fileDepartment, App.EUserOtdel, violations);
             foreach (string name in violations.Keys)
                 WarnedWorksets.Add(WarningKey(documentKey, name));
         }
@@ -226,15 +226,9 @@ namespace Reinforcement
         private static Violation GetViolation(
             Element element, ElementWorkNabor workset, EUserOtdel userDepartment, EUserOtdel fileDepartment)
         {
-            // Назначение специальных наборов действует независимо от отдела модели и пользователя.
-            switch (workset.ETypeWorkNabor)
-            {
-                case ETypeWorkNabor.Connections:
-                    return IsRvtOrDwg(element) ? Violation.None : Violation.OnlyLinks;
-                case ETypeWorkNabor.GeneralLevels:
-                    return element is Level || element is Grid || element is MultiSegmentGrid
-                        ? Violation.None : Violation.OnlyLevelsAndGrids;
-            }
+            var contentViolation = GetContentViolation(element, workset.ETypeWorkNabor);
+            if (contentViolation != Violation.None)
+                return contentViolation;
 
             if (UserOtdelInfo.IsUndefined(userDepartment) || userDepartment == fileDepartment)
                 return Violation.None;
@@ -253,7 +247,21 @@ namespace Reinforcement
         }
 
         internal static bool AllowsWorksetContent(Element element, ElementWorkNabor workset) =>
-            GetViolation(element, workset, EUserOtdel.None, EUserOtdel.None) == Violation.None;
+            GetContentViolation(element, workset.ETypeWorkNabor) == Violation.None;
+
+        private static Violation GetContentViolation(Element element, ETypeWorkNabor worksetType)
+        {
+            switch (worksetType)
+            {
+                case ETypeWorkNabor.Connections:
+                    return IsRvtOrDwg(element) ? Violation.None : Violation.OnlyLinks;
+                case ETypeWorkNabor.GeneralLevels:
+                    return element is Level || element is Grid || element is MultiSegmentGrid
+                        ? Violation.None : Violation.OnlyLevelsAndGrids;
+                default:
+                    return Violation.None;
+            }
+        }
 
         private static bool IsRvtOrDwg(Element element)
         {
@@ -279,16 +287,20 @@ namespace Reinforcement
             name != null && name.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase);
 
         private static void ShowWarning(
-            string documentTitle, EUserOtdel userDepartment, Dictionary<string, Violation> violations)
+            string documentTitle, EUserOtdel fileDepartment, EUserOtdel userDepartment,
+            Dictionary<string, Violation> violations)
         {
-            string details = string.Join("\n", violations.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
-                .Select(pair => $"«{pair.Key}» — {GetWarningText(pair.Value)}"));
+            string details = string.Join("\n\n", violations.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(pair => $"Рабочий набор: «{pair.Key}»\n{GetWarningText(pair.Value)}"));
+            string modelDepartment = fileDepartment == EUserOtdel.None
+                ? "не определён" : UserOtdelInfo.GetName(fileDepartment);
 
             var dialog = new TaskDialog("Контроль рабочих наборов")
             {
                 MainInstruction = "Проверьте рабочие наборы созданных элементов",
                 MainContent =
-                    $"Модель «{documentTitle}»\nВаш отдел — {UserOtdelInfo.GetName(userDepartment)}\n\n{details}\n\n" +
+                    $"Модель: «{documentTitle}»\nОтдел модели: {modelDepartment}\n" +
+                    $"Ваш отдел: {UserOtdelInfo.GetName(userDepartment)}\n\n{details}\n\n" +
                     "При необходимости перенесите созданные элементы в подходящий рабочий набор.",
                 CommonButtons = TaskDialogCommonButtons.Ok,
                 DefaultButton = TaskDialogResult.Ok,
@@ -305,20 +317,23 @@ namespace Reinforcement
             switch (reason)
             {
                 case Violation.OnlyLinks:
-                    return "сюда можно добавлять только связи RVT и файлы DWG.";
+                    return "Создан элемент другого типа. В рабочий набор для связей можно добавлять только связи RVT и файлы DWG.";
                 case Violation.OnlyLevelsAndGrids:
-                    return "сюда можно добавлять только уровни и оси.";
+                    return "В этот рабочий набор можно добавлять только уровни и оси.";
                 case Violation.DefaultWorksetInForeignModel:
-                    return "в модели другого отдела используйте рабочий набор своего отдела.";
+                    return "В модели другого отдела используйте рабочий набор своего отдела.";
                 default:
-                    return "рабочий набор другого отдела.";
+                    return "Элемент создан в рабочем наборе другого отдела.";
             }
         }
 
-        public static EUserOtdel GetOtdelFileName(Document doc)
+        public static EUserOtdel GetOtdelFileName(Document doc) =>
+            GetModelDepartment(doc, RevitAPIDoc.GetDocumentInfo(doc));
+
+        private static EUserOtdel GetModelDepartment(Document doc, DocumentInfo info)
         {
-            var info = RevitAPIDoc.GetDocumentInfo(doc);
-            return GetFileDepartment(info?.FileName ?? info?.Title);
+            var department = GetFileDepartment(info?.FileName);
+            return department == EUserOtdel.None ? GetFileDepartment(doc?.Title) : department;
         }
 
         internal static EUserOtdel GetFileDepartment(string fileName)
@@ -335,15 +350,19 @@ namespace Reinforcement
             var result = new ElementWorkNabor { Name = name };
             if (string.IsNullOrEmpty(name)) return result;
 
-            if (Contains(name, "связь") || Contains(name, "связи") || Contains(name, "связей"))
+            var words = GetNameTokens(name).ToArray();
+            if (words.Length == 0) return result;
+
+            // В «!Связь_АР_…» марка АР относится к связанной модели.
+            if (IsLinksWorksetName(words))
                 result.ETypeWorkNabor = ETypeWorkNabor.Connections;
-            else if (Contains(name, "уровни") && Contains(name, "сетки"))
+            else if (IsLevelsAndGridsWorksetName(words))
                 result.ETypeWorkNabor = ETypeWorkNabor.GeneralLevels;
-            else if (Contains(name, "рабочий набор"))
+            else if (IsDefaultWorksetName(words))
                 result.ETypeWorkNabor = ETypeWorkNabor.GeneralWorkNabor;
             else
             {
-                foreach (var token in GetNameTokens(name))
+                foreach (var token in words)
                 {
                     var department = UserOtdelInfo.GetDepartmentByMark(token);
                     if (department == EUserOtdel.None || department == result.OtdelWorkNabor) continue;
@@ -370,8 +389,51 @@ namespace Reinforcement
             return result;
         }
 
-        private static bool Contains(string value, string text) =>
-            value.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0;
+        private static bool IsLinksWorksetName(string[] words)
+        {
+            for (int i = 0; i < words.Length; i++)
+            {
+                var word = words[i];
+                if (IsWord(word, "связь") || IsWord(word, "связей")) return true;
+                if (!IsWord(word, "связи")) continue;
+
+                // «СС_Сети связи» — имя набора инженерного отдела.
+                if (i > 0 && IsNetworkWord(words[i - 1])) continue;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsNetworkWord(string word) =>
+            IsWord(word, "сеть") || IsWord(word, "сети") || IsWord(word, "сетей");
+
+        private static bool IsLevelsAndGridsWorksetName(string[] words)
+        {
+            var comparison = StringComparer.OrdinalIgnoreCase;
+            return (words.Contains("уровни", comparison) && words.Contains("сетки", comparison)) ||
+                   (words.Contains("levels", comparison) && words.Contains("grids", comparison));
+        }
+
+        private static bool IsDefaultWorksetName(string[] words)
+        {
+            const string englishName = "Workset";
+
+            if (words.Length == 1)
+            {
+                return words[0].StartsWith(englishName, StringComparison.OrdinalIgnoreCase) &&
+                       words[0].Skip(englishName.Length).All(char.IsDigit);
+            }
+
+            if (IsWord(words[0], englishName))
+                return words.Length == 2 && words[1].All(char.IsDigit);
+
+            return IsWord(words[0], "рабочий") && IsWord(words[1], "набор") &&
+                   (words.Length == 2 || (words.Length == 3 && words[2].All(char.IsDigit)));
+        }
+
+        private static bool IsWord(string word, string expected) =>
+            string.Equals(word, expected, StringComparison.OrdinalIgnoreCase);
 
         private static IEnumerable<string> GetNameTokens(string name)
         {
