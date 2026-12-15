@@ -2,7 +2,7 @@
 
 namespace Reinforcement
 {
-    public class App_Panel_13_10_AR_utilit
+    public class App_Panel_13_0_AR_utilit
     {
         // 7. panelOV временная ничто так не временно как вечность
         public static void AR_utilit(RibbonPanel panel, string tabName)

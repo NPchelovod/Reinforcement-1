@@ -3,7 +3,7 @@ using Autodesk.Revit.UI;
 
 namespace Reinforcement
 {
-    public class App_Panel_16_10_EL_utilit
+    public class App_Panel_16_0_EL_utilit
     {
         // 7. panelOV временная ничто так не временно как вечность
         public static void EL_utilit(RibbonPanel panel, string tabName)

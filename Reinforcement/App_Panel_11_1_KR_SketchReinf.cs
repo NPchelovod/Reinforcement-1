@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Reinforcement
 {
-    public class App_Panel_11_11_KR_SketchReinf
+    public class App_Panel_11_1_KR_SketchReinf
     {
         public static void KR_SketchReinf(RibbonPanel panelSketchReinf, string tabName)
         {

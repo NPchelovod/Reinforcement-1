@@ -8,7 +8,7 @@ namespace Reinforcement
     /// <summary>
     /// По заданиям смежников
     /// </summary>
-    public class App_Panel_11_17_KR_TaskCopyCubic
+    public class App_Panel_11_7_KR_TaskCopyCubic
     {
         // 7. panelOV временная ничто так не временно как вечность
         /*

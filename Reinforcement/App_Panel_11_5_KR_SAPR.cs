@@ -4,7 +4,7 @@ using System.Windows.Media;
 
 namespace Reinforcement
 {
-    public class App_Panel_11_15_KR_SAPR
+    public class App_Panel_11_5_KR_SAPR
     {
         public static void KR_SAPR(RibbonPanel panelSAPR, string tabName)
         {

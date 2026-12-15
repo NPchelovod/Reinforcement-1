@@ -5,7 +5,7 @@ using System.Windows.Media;
 namespace Reinforcement
 
 {
-    internal class App_Panel_12_10_KR2_panel
+    internal class App_Panel_12_0_KR2_panel
     {
         public static void AddSplitButton(RibbonPanel ribbonPanel, string name)
         {
@@ -23,7 +23,7 @@ namespace Reinforcement
         private static void FillPullDown(RibbonPanel ribbonPanel, PulldownButtonData data)
         {
             var item = ribbonPanel.AddItem(data) as PulldownButton;
-            Image OV1 = Properties.Resources.file_excel_icon;
+            Image OV1 = Properties.Resources.ES_OV_for_KR;
             Image OV2 = Properties.Resources.Properties;
 
             App_Helper_Button.AddMenuButton(item, "КубикАр", "Reinforcement.CreateCubesAtIntersections",

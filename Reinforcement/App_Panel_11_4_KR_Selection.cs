@@ -2,7 +2,7 @@
 
 namespace Reinforcement
 {
-    public class App_Panel_11_14_KR_Selection
+    public class App_Panel_11_4_KR_Selection
     {
         public static void KR_Selection(RibbonPanel panelSelection, string tabName)
         {

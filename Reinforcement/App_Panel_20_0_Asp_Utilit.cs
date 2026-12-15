@@ -4,7 +4,7 @@ using Reinforcement.Aspirant;
 
 namespace Reinforcement
 {
-    public class App_Panel_20_10_Asp_Utilit
+    public class App_Panel_20_0_Asp_Utilit
     {
         public static void Asp_utilit(RibbonPanel panel, string tabName)
         {

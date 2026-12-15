@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Reinforcement
 {
-    internal class App_Panel_11_10_KR_SPDS 
+    internal class App_Panel_11_0_KR_SPDS 
     {
        
         public static void KR_SPDS(RibbonPanel panelSpds, string tabName)

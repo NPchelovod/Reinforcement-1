@@ -12,7 +12,7 @@ using System.Windows.Media;
 
 namespace Reinforcement
 {
-    public class App_Panel_11_20_Toska
+    public class App_Panel_99_2_Toska
     {
 
         public static void AddSplitButton(RibbonPanel ribbonPanel, string name)

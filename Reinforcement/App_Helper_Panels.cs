@@ -93,7 +93,7 @@ namespace Reinforcement
        
 
 
-        public static HashSet<EPanels> Defaultpanel { get; set; } = new HashSet<EPanels>()
+        private static HashSet<EPanels> Defaultpanel { get; set; } = new HashSet<EPanels>()
         {
             EPanels.Конфигурация,
             EPanels.Опции,
@@ -132,34 +132,40 @@ namespace Reinforcement
                 case (EPanelSelf.Asper):
                     return AspPanel;
                 default:
-                    return Defaultpanel;
+                    return KRpanel;//Defaultpanel;
 
             }
-            return Defaultpanel;
+            
         }
 
+        //память переключений, вдруг пригодится
+        public static Dictionary<EPanelSelf, int> CountChangePanels = new Dictionary<EPanelSelf, int>();
+
+        /// <summary>
+        /// Переключение панелей по конфигурациям
+        /// </summary>
+        /// <param name="ePanelSelf"></param>
         public static void CreatePanelConfiguration(EPanelSelf ePanelSelf)
         {
             HashSet<EPanels>ePanels = GetListEPanel(ePanelSelf);
             foreach (var panel in PanelVisibility.Panels)
             {
+                if (panel.Value == null) { continue; }
+
                 if (ePanels.Contains(panel.Key))
                 {
-                    if (panel.Value != null)
-                    {
-                        panel.Value.Visible = true;
-                    }
+                     panel.Value.Visible = true;
                 }
                 else
                 {
-                    if (panel.Value != null)
-                    {
-                        panel.Value.Visible = false;
-                    }
+                     panel.Value.Visible = false;
                 }
             }
             //текущая панель чтобы может знать какой чаще пользуются???
             App.CurrentEPanel = ePanelSelf;
+
+            CountChangePanels.TryGetValue(ePanelSelf, out int past);
+            CountChangePanels[ePanelSelf] = past + 1;
         }
 
         

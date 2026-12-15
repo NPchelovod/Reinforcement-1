@@ -308,76 +308,76 @@ namespace Reinforcement
                     switch (ePanelName)
                     {
                         case EPanels.Конфигурация:// управление всеми панелями
-                            App_Panel_21_10_Configuration.AddSplitButton(panel, TabName);
+                            App_Panel_11_0_Configuration.AddSplitButton(panel, TabName);
                             break;
 
                         case EPanels.СПДС:
-                            App_Panel_11_10_KR_SPDS.KR_SPDS(panel, TabName);
+                            App_Panel_11_0_KR_SPDS.KR_SPDS(panel, TabName);
                             break;
                         case EPanels.СхематичноеАрмирование:
-                            App_Panel_11_11_KR_SketchReinf.KR_SketchReinf(panel, TabName);
+                            App_Panel_11_1_KR_SketchReinf.KR_SketchReinf(panel, TabName);
                             break;
                         case EPanels.ДетальноеАрмирование:
-                            App_Panel_11_12_KR_DetailReinf.KR_DetailReinf(panel, TabName);
+                            App_Panel_11_2_KR_DetailReinf.KR_DetailReinf(panel, TabName);
                             break;
 
                         case EPanels.Оформление:
-                            App_Panel_11_13_KR_Drawing.KR_Drawing(panel, TabName);
+                            App_Panel_11_3_KR_Drawing.KR_Drawing(panel, TabName);
                             break;
                         case EPanels.Выбор:
-                            App_Panel_11_14_KR_Selection.KR_Selection(panel, TabName);
+                            App_Panel_11_4_KR_Selection.KR_Selection(panel, TabName);
                             break;
                         case EPanels.САПР:
-                            App_Panel_11_15_KR_SAPR.KR_SAPR(panel, TabName);
+                            App_Panel_11_5_KR_SAPR.KR_SAPR(panel, TabName);
                             break;
 
                         case EPanels.КРвставки:
-                            App_Panel_11_16_KR_vstavka.AddSplitButton(panel, TabName);
+                            App_Panel_11_6_KR_vstavka.AddSplitButton(panel, TabName);
                             break;
 
                         case EPanels.CopyКубики:
-                            App_Panel_11_17_KR_TaskCopyCubic.AddSplitButton(panel, TabName);
+                            App_Panel_11_7_KR_TaskCopyCubic.AddSplitButton(panel, TabName);
                             break;
                         case EPanels.КР2_панель:
-                            App_Panel_12_10_KR2_panel.AddSplitButton(panel, TabName);
+                            App_Panel_12_0_KR2_panel.AddSplitButton(panel, TabName);
                             break;
                         case EPanels.ИмпортЭкспорт:
-                            App_Panel_11_18_KR_Export.AddSplitButton(panel, TabName);
+                            App_Panel_11_8_KR_Export.AddSplitButton(panel, TabName);
                             break;
 
 
                         case EPanels.ОВплит:
-                            App_Panel_19_10_KR_to_OV.AddSplitButton(panel, TabName);
+                            App_Panel_19_0_KR_to_OV.AddSplitButton(panel, TabName);
                             break;
                         case EPanels.АРпанель:
-                            App_Panel_13_10_AR_utilit.AR_utilit(panel, TabName);
+                            App_Panel_13_0_AR_utilit.AR_utilit(panel, TabName);
                             break;
 
                         case EPanels.ОВпанель:
-                            App_Panel_14_10_OV_utilit.OV_utilit(panel, TabName);
+                            App_Panel_14_0_OV_utilit.OV_utilit(panel, TabName);
                             break;
 
                         case EPanels.ЭЛпанель:
-                            App_Panel_16_10_EL_utilit.EL_utilit(panel, TabName);
+                            App_Panel_16_0_EL_utilit.EL_utilit(panel, TabName);
                             break;
                         case EPanels.ОбщаяПанель:
-                            App_Panel_17_10_General_panel.AddSplitButton(panel, TabName);
+                            App_Panel_17_0_General_panel.AddSplitButton(panel, TabName);
                             break;
 
                         case EPanels.Разработчик:
-                            App_Panel_18_10_AdminPanel.Admin_utilit(panel, TabName);
+                            App_Panel_18_0_AdminPanel.Admin_utilit(panel, TabName);
                             break;
 
                         case EPanels.Асп:
-                            App_Panel_20_10_Asp_Utilit.Asp_utilit(panel, TabName);
+                            App_Panel_20_0_Asp_Utilit.Asp_utilit(panel, TabName);
                             break;
 
                         case EPanels.Опции:
-                            App_Panel_11_19_Opcii.AddSplitButton(panel, TabName);
+                            App_Panel_99_1_Opcii.AddSplitButton(panel, TabName);
                             break;
 
                         case EPanels.Сюрприз:
-                            App_Panel_11_20_Toska.AddSplitButton(panel, TabName);
+                            App_Panel_99_2_Toska.AddSplitButton(panel, TabName);
                             break;
 
                     }

@@ -15,7 +15,7 @@ using System.Linq;
 
 namespace Reinforcement
 {
-    public class App_Panel_21_10_Configuration 
+    public class App_Panel_11_0_Configuration 
     {
         
         public static void AddSplitButton(RibbonPanel ribbonPanel, string name)

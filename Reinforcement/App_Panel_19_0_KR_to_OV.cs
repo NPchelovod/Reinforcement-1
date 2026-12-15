@@ -4,7 +4,7 @@ using System.Windows.Media;
 
 namespace Reinforcement
 {
-    public class App_Panel_19_10_KR_to_OV
+    public class App_Panel_19_0_KR_to_OV
     {
        
         public static void AddSplitButton(RibbonPanel ribbonPanel, string name)

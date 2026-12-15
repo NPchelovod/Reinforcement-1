@@ -6,7 +6,7 @@ using System.Windows.Media;
 
 namespace Reinforcement
 {
-    public class App_Panel_14_10_OV_utilit
+    public class App_Panel_14_0_OV_utilit
     {
         // 7. panelOV временная ничто так не временно как вечность
         public static void OV_utilit(RibbonPanel panel, string tabName)

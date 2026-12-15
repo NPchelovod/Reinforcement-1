@@ -2,7 +2,7 @@ using Autodesk.Revit.UI;
 
 namespace Reinforcement
 {
-    public class App_Panel_18_10_AdminPanel
+    public class App_Panel_18_0_AdminPanel
     {
         public static void Admin_utilit(RibbonPanel panel, string tabName)
         {

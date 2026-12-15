@@ -6,7 +6,7 @@ using AW = Autodesk.Windows;
 
 namespace Reinforcement
 {
-    public class App_Panel_11_13_KR_Drawing
+    public class App_Panel_11_3_KR_Drawing
     {
         public static void KR_Drawing(RibbonPanel panelDrawing, string tabName)
         {

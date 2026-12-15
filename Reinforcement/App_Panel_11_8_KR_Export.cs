@@ -3,7 +3,7 @@
 namespace Reinforcement
 
 {
-    internal class App_Panel_11_18_KR_Export
+    internal class App_Panel_11_8_KR_Export
     {
         public static void AddSplitButton(RibbonPanel ribbonPanel, string name)
         {

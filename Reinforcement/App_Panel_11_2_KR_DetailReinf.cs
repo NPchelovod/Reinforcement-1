@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Reinforcement
 {
-    internal class App_Panel_11_12_KR_DetailReinf
+    internal class App_Panel_11_2_KR_DetailReinf
     {
         public static void KR_DetailReinf(RibbonPanel panelDetailReinf, string tabName)
         {

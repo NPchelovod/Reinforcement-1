@@ -3,7 +3,7 @@ using System.Drawing;
 
 namespace Reinforcement
 {
-    public class App_Panel_17_10_General_panel
+    public class App_Panel_17_0_General_panel
     {
         public static void AddSplitButton(RibbonPanel ribbonPanel, string name)
         {
