@@ -76,9 +76,9 @@
     <GenerateSerializationAssemblies>Off</GenerateSerializationAssemblies>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="KR_SAPR\92_App_Dimensions_MultipleOfX.cs" />
-    <Compile Include="WorkNabors\11_WorkNabor_Control.cs" />
-    <Compile Include="WorkNabors\12_InitialOtdelWindow.xaml.cs">
+    <Compile Include="11_Configuration_KR\KR_SAPR\92_App_Dimensions_MultipleOfX.cs" />
+    <Compile Include="97_WorkNabors\11_WorkNabor_Control.cs" />
+    <Compile Include="97_WorkNabors\12_InitialOtdelWindow.xaml.cs">
       <DependentUpon>12_InitialOtdelWindow.xaml</DependentUpon>
     </Compile>
     <Reference Include="AdWindows">
@@ -152,96 +152,96 @@
     <Reference Include="System.Xml" />
     <Reference Include="WindowsBase" />
     <Reference Include="WindowsFormsIntegration" />
-    <Compile Include="0_Aspirant\00_Helper\01_ConvertXYZListExtensions.cs" />
-    <Compile Include="0_Aspirant\00_Helper\02_ConvertXYZGetOptimum.cs" />
-    <Compile Include="0_Aspirant\00_Helper\03_XYZListCircularSort.cs" />
-    <Compile Include="0_Aspirant\00_Helper\5_ErrorAnalyse.cs" />
-    <Compile Include="0_Aspirant\02_BaseClasses\01_PlaceData.cs" />
-    <Compile Include="0_Aspirant\02_BaseClasses\04_Beam.cs" />
-    <Compile Include="0_Aspirant\02_BaseClasses\08_ContourData.cs" />
-    <Compile Include="0_Aspirant\03_GetPlace\01_GetPlaceData.cs" />
-    <Compile Include="0_Aspirant\02_BaseClasses\02_FloorContourData.cs" />
-    <Compile Include="0_Aspirant\02_BaseClasses\03_ColumnContourData.cs" />
-    <Compile Include="0_Aspirant\03_GetPlace\04_GetIntersectColumns.cs" />
-    <Compile Include="0_Aspirant\03_GetPlace\05_GetOpors.cs" />
-    <Compile Include="0_Aspirant\04_GetInitialData\01_GetInitialData.cs" />
-    <Compile Include="0_Aspirant\00_OtherProjects\ConnectGroundColumns.cs" />
-    <Compile Include="0_Aspirant\00_OtherProjects\ConnectGroundColumns2.cs" />
-    <Compile Include="0_Aspirant\00_OtherProjects\CreateGroundColumn.cs" />
-    <Compile Include="0_Aspirant\00_OtherProjects\GroundBeamColorizer.cs" />
-    <Compile Include="0_Aspirant\00_OtherProjects\GroundLayer.cs" />
-    <Compile Include="0_Aspirant\00_OtherProjects\GroundLayersWindow.xaml.cs">
+    <Compile Include="20_Configuration_Asper\0_Aspirant\00_Helper\01_ConvertXYZListExtensions.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\00_Helper\02_ConvertXYZGetOptimum.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\00_Helper\03_XYZListCircularSort.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\00_Helper\5_ErrorAnalyse.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\02_BaseClasses\01_PlaceData.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\02_BaseClasses\04_Beam.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\02_BaseClasses\08_ContourData.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\03_GetPlace\01_GetPlaceData.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\02_BaseClasses\02_FloorContourData.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\02_BaseClasses\03_ColumnContourData.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\03_GetPlace\04_GetIntersectColumns.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\03_GetPlace\05_GetOpors.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\04_GetInitialData\01_GetInitialData.cs" />
+    <Compile Include="11_Configuration_KR\00_OtherProjects\ConnectGroundColumns.cs" />
+    <Compile Include="11_Configuration_KR\00_OtherProjects\ConnectGroundColumns2.cs" />
+    <Compile Include="11_Configuration_KR\00_OtherProjects\CreateGroundColumn.cs" />
+    <Compile Include="11_Configuration_KR\00_OtherProjects\GroundBeamColorizer.cs" />
+    <Compile Include="11_Configuration_KR\00_OtherProjects\GroundLayer.cs" />
+    <Compile Include="11_Configuration_KR\00_OtherProjects\GroundLayersWindow.xaml.cs">
       <DependentUpon>GroundLayersWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="0_Aspirant\00_OtherProjects\SnapBeamEndToBeam.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\01_FractalGeometry.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\02_FractalModel.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\03_FractalElement.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\04_FractalSolver.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\05_FractalGridBuilder.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\06_AspFractalSettings.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\07_AspFractalSession.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\08_AspFractalWindow.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\09_AspFractalRunner.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\10_AspFractalCommands.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\11_AspFractalResults.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\17_AspViewColors.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\12_AspArchive.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\13_AspArchiveFiles.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\14_AspArchiveExcel.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\15_AspArchiveStorage.cs" />
-    <Compile Include="0_Aspirant\05_Fractal\16_AspLiraExport.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\00_BaseWallClasses.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\00_BaseParameters.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\01_CalcWalls.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\02_IntersectWalls.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\03_ArmWallsCommand.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\05_ArmWallElement.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\06_ArmElementConstants.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\31_ExportToExcellBetter.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\40_InsulationsWalls.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\20_CalculateArmWalls.xaml.cs">
+    <Compile Include="11_Configuration_KR\00_OtherProjects\SnapBeamEndToBeam.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\01_FractalGeometry.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\02_FractalModel.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\03_FractalElement.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\04_FractalSolver.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\05_FractalGridBuilder.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\06_AspFractalSettings.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\07_AspFractalSession.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\08_AspFractalWindow.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\09_AspFractalRunner.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\10_AspFractalCommands.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\11_AspFractalResults.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\17_AspViewColors.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\12_AspArchive.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\13_AspArchiveFiles.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\14_AspArchiveExcel.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\15_AspArchiveStorage.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\16_AspLiraExport.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\00_BaseWallClasses.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\00_BaseParameters.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\01_CalcWalls.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\02_IntersectWalls.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\03_ArmWallsCommand.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\05_ArmWallElement.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\06_ArmElementConstants.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\31_ExportToExcellBetter.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\40_InsulationsWalls.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\20_CalculateArmWalls.xaml.cs">
       <DependentUpon>20_CalculateArmWalls.xaml</DependentUpon>
     </Compile>
-    <Compile Include="2_Architecture\3_CalcAllWalls\21_AR_Arm_Wall_LoadWPF.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\41_CalcInsulationCommand.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\42_CalcInsulation.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\43_CoolingContourGeometry.cs" />
-    <Compile Include="2_Architecture\3_CalcAllWalls\44_ LevelSlabOutline.cs" />
-    <Compile Include="2_Architecture\4_WorkNabors\0_CmdWorksetManager.cs" />
-    <Compile Include="2_Architecture\4_WorkNabors\1_WorksetRule.cs" />
-    <Compile Include="2_Architecture\4_WorkNabors\2_WorksetAssignService.cs" />
-    <Compile Include="2_Architecture\4_WorkNabors\3_WorksetAssignHandler.cs" />
-    <Compile Include="2_Architecture\4_WorkNabors\4_WorksetManagerViewModel.cs" />
-    <Compile Include="2_Architecture\4_WorkNabors\5_WorksetProfileStore.cs" />
-    <Compile Include="2_Architecture\4_WorkNabors\WorksetRuleEditor.xaml.cs">
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\21_AR_Arm_Wall_LoadWPF.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\41_CalcInsulationCommand.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\42_CalcInsulation.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\43_CoolingContourGeometry.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\44_ LevelSlabOutline.cs" />
+    <Compile Include="21_Configuration_Shared\4_WorkNabors\0_CmdWorksetManager.cs" />
+    <Compile Include="21_Configuration_Shared\4_WorkNabors\1_WorksetRule.cs" />
+    <Compile Include="21_Configuration_Shared\4_WorkNabors\2_WorksetAssignService.cs" />
+    <Compile Include="21_Configuration_Shared\4_WorkNabors\3_WorksetAssignHandler.cs" />
+    <Compile Include="21_Configuration_Shared\4_WorkNabors\4_WorksetManagerViewModel.cs" />
+    <Compile Include="21_Configuration_Shared\4_WorkNabors\5_WorksetProfileStore.cs" />
+    <Compile Include="21_Configuration_Shared\4_WorkNabors\WorksetRuleEditor.xaml.cs">
       <DependentUpon>WorksetRuleEditor.xaml</DependentUpon>
     </Compile>
-    <Compile Include="2_Architecture\4_WorkNabors\WorksetManager.xaml.cs">
+    <Compile Include="21_Configuration_Shared\4_WorkNabors\WorksetManager.xaml.cs">
       <DependentUpon>WorksetManager.xaml</DependentUpon>
     </Compile>
-    <Compile Include="2_Architecture\5_Cubics\11_RoundingMemory.cs" />
-    <Compile Include="2_Architecture\5_Cubics\15_CreateCubesAtIntersections.cs" />
-    <Compile Include="2_Architecture\5_Cubics\10_CubeSettings.cs" />
-    <Compile Include="2_Architecture\5_Cubics\CubeCreationSettingsWindow.xaml.cs">
+    <Compile Include="21_Configuration_Shared\5_Cubics\11_RoundingMemory.cs" />
+    <Compile Include="21_Configuration_Shared\5_Cubics\15_CreateCubesAtIntersections.cs" />
+    <Compile Include="21_Configuration_Shared\5_Cubics\10_CubeSettings.cs" />
+    <Compile Include="21_Configuration_Shared\5_Cubics\CubeCreationSettingsWindow.xaml.cs">
       <DependentUpon>CubeCreationSettingsWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="4_LiraSapr\20_PodlogkaExport.cs" />
-    <Compile Include="4_LiraSapr\Commands\SaprCreateDwgCommand.cs" />
-    <Compile Include="4_LiraSapr\Commands\SaprSelfTestCommand.cs" />
-    <Compile Include="4_LiraSapr\Core\AccoreConsoleRunner.cs" />
-    <Compile Include="4_LiraSapr\Core\RevitModelReader.cs" />
-    <Compile Include="4_LiraSapr\Core\SaprDemoModel.cs" />
-    <Compile Include="4_LiraSapr\Core\SaprExporter.cs" />
-    <Compile Include="4_LiraSapr\Core\SaprLayers.cs" />
-    <Compile Include="4_LiraSapr\Core\SaprLispWriter.cs" />
-    <Compile Include="4_LiraSapr\Core\SaprModel.cs" />
-    <Compile Include="4_LiraSapr\Core\SaprPrimitives.cs" />
-    <Compile Include="4_LiraSapr\Core\SaprSettings.cs" />
-    <Compile Include="4_LiraSapr\Core\SaprStoreyBuilder.cs" />
-    <Compile Include="Administrator\1_StatUsers.cs" />
-    <Compile Include="Administrator\0_WriteAndRead.cs" />
-    <Compile Include="Administrator\8_SyncError.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\20_PodlogkaExport.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\Commands\SaprCreateDwgCommand.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\Commands\SaprSelfTestCommand.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\Core\AccoreConsoleRunner.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\Core\RevitModelReader.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\Core\SaprDemoModel.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\Core\SaprExporter.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\Core\SaprLayers.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\Core\SaprLispWriter.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\Core\SaprModel.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\Core\SaprPrimitives.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\Core\SaprSettings.cs" />
+    <Compile Include="99_TestAndVadim\4_LiraSapr\Core\SaprStoreyBuilder.cs" />
+    <Compile Include="18_Configuration_Admin\Administrator\1_StatUsers.cs" />
+    <Compile Include="18_Configuration_Admin\Administrator\0_WriteAndRead.cs" />
+    <Compile Include="21_Configuration_Shared\Administrator\8_SyncError.cs" />
     <Compile Include="App_00_History.cs" />
     <Compile Include="App_01_Folders.cs" />
     <Compile Include="App_02_Settings.cs" />
@@ -249,489 +249,485 @@
     <Compile Include="App_12_InvokersDocChanged.cs" />
     <Compile Include="App_23_UpdaterPlaginaNewExist.cs" />
     <Compile Include="App_31_OtherExe.cs" />
-    <Compile Include="App_Panel_1_12_Configuration_KR2.cs" />
-    <Compile Include="App_Panel_1_94_KR2_panel.cs" />
-    <Compile Include="App_Panel_6_1_Configuration_General.cs" />
-    <Compile Include="App_Panel_6_2_General_panel.cs" />
-    <Compile Include="App_Panel_92_1_Configuration_Asp.cs" />
-    <Compile Include="0_Aspirant\01_Asp_Parameters.cs" />
-    <Compile Include="0_Aspirant\02_AdaptiveBeamPlacer.cs" />
-    <Compile Include="0_Aspirant\03_оо.cs" />
-    <Compile Include="0_Aspirant\04_AnalizBeam.cs" />
-    <Compile Include="CopyTask\31_RoundOpeningsSettings.cs" />
-    <Compile Include="CopyTask\RoundOpeningsSettingsWindow.xaml.cs">
+    <Compile Include="App_Panel_12_10_KR2_panel.cs" />
+    <Compile Include="App_Panel_17_10_General_panel.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\01_Asp_Parameters.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\02_AdaptiveBeamPlacer.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\03_оо.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\04_AnalizBeam.cs" />
+    <Compile Include="11_Configuration_KR\CopyTask\31_RoundOpeningsSettings.cs" />
+    <Compile Include="11_Configuration_KR\CopyTask\RoundOpeningsSettingsWindow.xaml.cs">
       <DependentUpon>RoundOpeningsSettingsWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="TestAndVadim\CreateReinfTag.cs" />
-    <Compile Include="CubicsControls\1_ApprovalAudit.cs" />
-    <Compile Include="CubicsControls\2_AuditLog.cs" />
-    <Compile Include="CubicsControls\3_CubeChanges.cs" />
-    <Compile Include="CubicsControls\4_JournalReader.cs" />
-    <Compile Include="CubicsControls\5_LogPublisher.cs" />
-    <Compile Include="CubicsControls\6_RevitReaders.cs" />
-    <Compile Include="CubicsControls\7_ExportApprovalAuditCommand.cs" />
-    <Compile Include="FilteredsColors\0_ViewFilterColorizer.cs" />
-    <Compile Include="FilteredsColors\2_ReinforcementColors.cs" />
-    <Compile Include="General\2_2_Memory3D.cs" />
-    <Compile Include="General\2_Memory.cs" />
-    <Compile Include="General\2_MemoryOnList.cs" />
-    <Compile Include="General\MemoryViewsWindow.xaml.cs">
+    <Compile Include="99_TestAndVadim\CreateReinfTag.cs" />
+    <Compile Include="96_CubicsControls\1_ApprovalAudit.cs" />
+    <Compile Include="96_CubicsControls\2_AuditLog.cs" />
+    <Compile Include="96_CubicsControls\3_CubeChanges.cs" />
+    <Compile Include="96_CubicsControls\4_JournalReader.cs" />
+    <Compile Include="96_CubicsControls\5_LogPublisher.cs" />
+    <Compile Include="96_CubicsControls\6_RevitReaders.cs" />
+    <Compile Include="96_CubicsControls\7_ExportApprovalAuditCommand.cs" />
+    <Compile Include="21_Configuration_Shared\FilteredsColors\0_ViewFilterColorizer.cs" />
+    <Compile Include="21_Configuration_Shared\FilteredsColors\2_ReinforcementColors.cs" />
+    <Compile Include="17_Configuration_General\General\2_2_Memory3D.cs" />
+    <Compile Include="17_Configuration_General\General\2_Memory.cs" />
+    <Compile Include="17_Configuration_General\General\2_MemoryOnList.cs" />
+    <Compile Include="17_Configuration_General\General\MemoryViewsWindow.xaml.cs">
       <DependentUpon>MemoryViewsWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="General\3_HighOtm.cs" />
-    <Compile Include="General\4_HorVert3DView.cs" />
-    <Compile Include="General\51_ViewPositionTime.cs" />
-    <Compile Include="General\5_ViewPosition.cs" />
-    <Compile Include="General\NaborsConfig.cs" />
-    <Compile Include="Infrastructure\FamilyCacheEvents.cs" />
-    <Compile Include="Infrastructure\ParameterHelper.cs" />
-    <Compile Include="Infrastructure\ParameterCache.cs" />
-    <Compile Include="Infrastructure\RibbonImageHelper.cs" />
-    <Compile Include="Infrastructure\StringSimilarity.cs" />
-    <Compile Include="Infrastructure\BatchReport.cs" />
-    <Compile Include="Infrastructure\RevitCommandBase.cs" />
-    <Compile Include="2_Architecture\2_OpeningMarks\CreateOpeningMarksCommand.cs" />
-    <Compile Include="2_Architecture\2_OpeningMarks\OpeningMarkService.cs" />
-    <Compile Include="Infrastructure\ElevationGrouping.cs" />
-    <Compile Include="Infrastructure\SearchQueryKey.cs" />
+    <Compile Include="17_Configuration_General\General\3_HighOtm.cs" />
+    <Compile Include="17_Configuration_General\General\4_HorVert3DView.cs" />
+    <Compile Include="17_Configuration_General\General\51_ViewPositionTime.cs" />
+    <Compile Include="17_Configuration_General\General\5_ViewPosition.cs" />
+    <Compile Include="17_Configuration_General\General\NaborsConfig.cs" />
+    <Compile Include="01_Helper\FamilyCacheEvents.cs" />
+    <Compile Include="01_Helper\ParameterHelper.cs" />
+    <Compile Include="01_Helper\ParameterCache.cs" />
+    <Compile Include="01_Helper\RibbonImageHelper.cs" />
+    <Compile Include="01_Helper\StringSimilarity.cs" />
+    <Compile Include="01_Helper\BatchReport.cs" />
+    <Compile Include="01_Helper\RevitCommandBase.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\2_OpeningMarks\CreateOpeningMarksCommand.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\2_OpeningMarks\OpeningMarkService.cs" />
+    <Compile Include="01_Helper\ElevationGrouping.cs" />
+    <Compile Include="01_Helper\SearchQueryKey.cs" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="1_Helper\0HelperPrivateStatic.cs" />
-    <Compile Include="1_Helper\11HelperSeachAllElements.cs" />
-    <Compile Include="1_Helper\2HelperElement.cs" />
-    <Compile Include="1_Helper\1HelperSeach.cs" />
-    <Compile Include="1_Helper\3HelperElementsCreate.cs" />
-    <Compile Include="1_Helper\4HelperSeachLoocop.cs" />
-    <Compile Include="1_Helper\HelperSeach2.cs" />
-    <Compile Include="2_Architecture\1_CalculateReinforcementArchitectureWalls\3_ViewModel\CalculateReinforcementArchitectureWallsViewModel.cs" />
-    <Compile Include="2_Architecture\1_CalculateReinforcementArchitectureWalls\2_View\CalculateReinforcementArchitectureWallsView.xaml.cs">
+    <Compile Include="01_Helper\0HelperPrivateStatic.cs" />
+    <Compile Include="01_Helper\11HelperSeachAllElements.cs" />
+    <Compile Include="01_Helper\2HelperElement.cs" />
+    <Compile Include="01_Helper\1HelperSeach.cs" />
+    <Compile Include="01_Helper\3HelperElementsCreate.cs" />
+    <Compile Include="01_Helper\4HelperSeachLoocop.cs" />
+    <Compile Include="99_TestAndVadim\Helpers\HelperSeach2.cs" />
+    <Compile Include="99_TestAndVadim\Helpers\HelperPrivateStatic.Unused.cs" />
+    <Compile Include="99_TestAndVadim\Helpers\HelperSeachAllElements.Unused.cs" />
+    <Compile Include="99_TestAndVadim\Helpers\HelperSeach.Unused.cs" />
+    <Compile Include="99_TestAndVadim\Helpers\ParameterCache.Unused.cs" />
+    <Compile Include="99_TestAndVadim\Helpers\ParameterHelper.Unused.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\1_CalculateReinforcementArchitectureWalls\3_ViewModel\CalculateReinforcementArchitectureWallsViewModel.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\1_CalculateReinforcementArchitectureWalls\2_View\CalculateReinforcementArchitectureWallsView.xaml.cs">
       <DependentUpon>CalculateReinforcementArchitectureWallsView.xaml</DependentUpon>
     </Compile>
-    <Compile Include="3_Electric\2_1_EL_GusakRoof.cs" />
-    <Compile Include="3_Electric\2_2_ZacladInSlab.cs" />
-    <Compile Include="3_Electric\2_3_EL_Vvod.cs" />
-    <Compile Include="3_Electric\2_4_CubicSlabCircle.cs" />
-    <Compile Include="3_Electric\2_5_CubicSlabRectangle.cs" />
-    <Compile Include="3_Electric\2_6_CubicWallCircle.cs" />
-    <Compile Include="3_Electric\2_7_CubicWallRectangle.cs" />
-    <Compile Include="Administrator\3_Adm_GenError.cs" />
-    <Compile Include="Administrator\6_FailureBuffer.cs" />
-    <Compile Include="Administrator\7_FlushOut.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\2_1_EL_GusakRoof.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\2_2_ZacladInSlab.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\2_3_EL_Vvod.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\2_4_CubicSlabCircle.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\2_5_CubicSlabRectangle.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\2_6_CubicWallCircle.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\2_7_CubicWallRectangle.cs" />
+    <Compile Include="18_Configuration_Admin\Administrator\3_Adm_GenError.cs" />
+    <Compile Include="18_Configuration_Admin\Administrator\6_FailureBuffer.cs" />
+    <Compile Include="21_Configuration_Shared\Administrator\7_FlushOut.cs" />
     <Compile Include="App_21_UpdaterPlagina.cs" />
-    <Compile Include="Administrator\4_AppErrors_5_Errors.cs" />
-    <Compile Include="Administrator\5_AppErrors_6_ErrorsShow.cs" />
-    <Compile Include="Administrator\2_DocStats.cs" />
-    <Compile Include="App_Panel_1_81_KR_Export.cs" />
-    <Compile Include="App_Panel_1_92_Toska.cs" />
-    <Compile Include="App_Panel_3_2_OV_utilit.cs" />
-    <Compile Include="DecorViewPlan\3_Grid3To2D.cs" />
-    <Compile Include="DecorViewPlan\4_GridSizes.cs" />
-    <Compile Include="FOP_Add\FopAdd.cs" />
-    <Compile Include="FOP_Add\FopAddUsers.cs" />
-    <Compile Include="FOP_Add\WPF_FOP.xaml.cs">
+    <Compile Include="18_Configuration_Admin\Administrator\4_AppErrors_5_Errors.cs" />
+    <Compile Include="18_Configuration_Admin\Administrator\5_AppErrors_6_ErrorsShow.cs" />
+    <Compile Include="18_Configuration_Admin\Administrator\2_DocStats.cs" />
+    <Compile Include="App_Panel_11_18_KR_Export.cs" />
+    <Compile Include="App_Panel_11_20_Toska.cs" />
+    <Compile Include="App_Panel_14_10_OV_utilit.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\3_Grid3To2D.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\4_GridSizes.cs" />
+    <Compile Include="21_Configuration_Shared\FOP_Add\FopAdd.cs" />
+    <Compile Include="21_Configuration_Shared\FOP_Add\FopAddUsers.cs" />
+    <Compile Include="21_Configuration_Shared\FOP_Add\WPF_FOP.xaml.cs">
       <DependentUpon>WPF_FOP.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_ExportImport\20_ECArmElement.cs" />
-    <Compile Include="KR_ExportImport\21_SteelConsumptionCalculator.cs" />
-    <Compile Include="KR_ExportImport\22_CalculateSteelConsumptionCommand.cs" />
-    <Compile Include="KR_ExportImport\23_SteelVrsExport.cs" />
-    <Compile Include="KR_ExportImport\13_ExcelImportWindow.xaml.cs">
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\20_ECArmElement.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\21_SteelConsumptionCalculator.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\22_CalculateSteelConsumptionCommand.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\23_SteelVrsExport.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\13_ExcelImportWindow.xaml.cs">
       <DependentUpon>13_ExcelImportWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_ExportImport\10_ExcellLoadData.cs" />
-    <Compile Include="KR_ExportImport\11_ExportImport.cs" />
-    <Compile Include="KR_ExportImport\12_ImportExcel.cs" />
-    <Compile Include="KR_ExportImport\24_SteelCalculationWindow.xaml.cs">
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\10_ExcellLoadData.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\11_ExportImport.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\12_ImportExcel.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\24_SteelCalculationWindow.xaml.cs">
       <DependentUpon>24_SteelCalculationWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_ExportImport\25_SteelReportWindow.xaml.cs">
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\25_SteelReportWindow.xaml.cs">
       <DependentUpon>25_SteelReportWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_ExportImport\40_ArmSpecModel.cs" />
-    <Compile Include="KR_ExportImport\41_ArmSpecParameters.cs" />
-    <Compile Include="KR_ExportImport\42_ArmModelReader.cs" />
-    <Compile Include="KR_ExportImport\43_ArmSpecificationBuilder.cs" />
-    <Compile Include="KR_ExportImport\44_ArmSpecificationVrs.cs" />
-    <Compile Include="KR_ExportImport\45_ArmSpecificationWindow.xaml.cs">
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\40_ArmSpecModel.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\41_ArmSpecParameters.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\42_ArmModelReader.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\43_ArmSpecificationBuilder.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\44_ArmSpecificationVrs.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\45_ArmSpecificationWindow.xaml.cs">
       <DependentUpon>45_ArmSpecificationWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_ExportImport\46_GenerateArmSpecificationCommand.cs" />
-    <Compile Include="KR_SAPR\5_SeachDublicateOnView.cs" />
-    <Compile Include="KR_SAPR\6_DeleteDublicateFamily.cs" />
-    <Compile Include="KR_SAPR\7_DeleteDublicateFamilyAllViews.cs" />
-    <Compile Include="KR_SAPR\81_SeachViewsFamily.cs" />
-    <Compile Include="KR_SAPR\8_ListDuplicateFamiliesByView.cs" />
-    <Compile Include="KR_SAPR\91_App_Dimensions_MultipleOf100.cs" />
-    <Compile Include="KR_SAPR\93_MoveElementRound.cs" />
-    <Compile Include="KR_SAPR\95_InCorrectWallDJ.cs" />
-    <Compile Include="KR_SAPR\9_App_Dimensions_MultipleOf200.cs" />
-    <Compile Include="KR_SAPR\ArmLengthEquels.cs" />
-    <Compile Include="KR_SAPR\GroupSpecification\GroupSpecification.cs" />
-    <Compile Include="KR_SAPR\NumPiles.cs" />
-    <Compile Include="KR_SAPR\NumPilesWind.xaml.cs">
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\46_GenerateArmSpecificationCommand.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\5_SeachDublicateOnView.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\6_DeleteDublicateFamily.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\7_DeleteDublicateFamilyAllViews.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\81_SeachViewsFamily.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\8_ListDuplicateFamiliesByView.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\91_App_Dimensions_MultipleOf100.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\93_MoveElementRound.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\95_InCorrectWallDJ.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\9_App_Dimensions_MultipleOf200.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\ArmLengthEquels.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\GroupSpecification\GroupSpecification.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPilesWind.xaml.cs">
       <DependentUpon>NumPilesWind.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_SAPR\NumPilesWPF.cs" />
-    <Compile Include="KR_SAPR\NumPiles_1Process.cs" />
-    <Compile Include="KR_SAPR\NumPiles_2RotateCorrectPiles.cs" />
-    <Compile Include="KR_SAPR\NumPiles_0PileData.cs" />
-    <Compile Include="KR_SAPR\NumPiles_3RecreatePiles.cs" />
-    <Compile Include="KR_SAPR\NumPiles_4Marks.cs" />
-    <Compile Include="KR_SAPR\NumPiles_0Interfaces.cs" />
-    <Compile Include="KR_SAPR\NumPiles_5ReloadUGO.cs" />
-    <Compile Include="KR_SAPR\NumPiles_6SetCommentNum.cs" />
-    <Compile Include="KR_SAPR\NumPiles_7SetUGO.cs" />
-    <Compile Include="KR_SAPR\NumPiles_8SeachErrors.cs" />
-    <Compile Include="KR_SAPR\SeachWayCut.cs" />
-    <Compile Include="KR_SAPR\SeachWayCut2.cs" />
-    <Compile Include="KR_SAPR\SetPilesByWPF.cs" />
-    <Compile Include="KR_Seach\ElementExportWindow.xaml.cs">
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPilesWPF.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_1Process.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_2RotateCorrectPiles.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_0PileData.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_3RecreatePiles.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_4Marks.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_0Interfaces.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_5ReloadUGO.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_6SetCommentNum.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_7SetUGO.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_8SeachErrors.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SeachWayCut.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SeachWayCut2.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SetPilesByWPF.cs" />
+    <Compile Include="21_Configuration_Shared\KR_Seach\ElementExportWindow.xaml.cs">
       <DependentUpon>ElementExportWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_vstavka\Lestnica\GeneratorLestnicaMK.cs" />
-    <Compile Include="KR_vstavka\Lestnica\StairCreator.cs" />
-    <Compile Include="KR_vstavka\Lestnica\StairCreator2.cs" />
-    <Compile Include="KR_vstavka\Lestnica\StairParametersViewModel.cs" />
-    <Compile Include="KR_vstavka\Lestnica\StairParametersWindow.xaml.cs">
+    <Compile Include="11_Configuration_KR\KR_vstavka\Lestnica\GeneratorLestnicaMK.cs" />
+    <Compile Include="11_Configuration_KR\KR_vstavka\Lestnica\StairCreator.cs" />
+    <Compile Include="11_Configuration_KR\KR_vstavka\Lestnica\StairCreator2.cs" />
+    <Compile Include="11_Configuration_KR\KR_vstavka\Lestnica\StairParametersViewModel.cs" />
+    <Compile Include="11_Configuration_KR\KR_vstavka\Lestnica\StairParametersWindow.xaml.cs">
       <DependentUpon>StairParametersWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_vstavka\VstavkaAnyElement.cs" />
-    <Compile Include="Opcii\5_0_StatTaxonomy.cs" />
-    <Compile Include="Opcii\5_1_Statist.cs" />
-    <Compile Include="Opcii\5_2_PasswordForm.cs">
+    <Compile Include="11_Configuration_KR\KR_vstavka\VstavkaAnyElement.cs" />
+    <Compile Include="21_Configuration_Shared\Opcii\5_0_StatTaxonomy.cs" />
+    <Compile Include="18_Configuration_Admin\Statistics\5_1_Statist.cs" />
+    <Compile Include="21_Configuration_Shared\Opcii\5_2_PasswordForm.cs">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Include="Opcii\5_3_StatistWindow.xaml.cs">
+    <Compile Include="18_Configuration_Admin\Statistics\5_3_StatistWindow.xaml.cs">
       <DependentUpon>5_3_StatistWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="Opcii\5_4_StatLoad.cs" />
-    <Compile Include="Opcii\5_8_FbJson.cs" />
-    <Compile Include="Opcii\5_9_FbJsonWindow.cs" />
-    <Compile Include="Opcii\5_10_FbCompareWindow.cs" />
-    <Compile Include="Opcii\5_5_StatLoad.cs" />
-    <Compile Include="Opcii\5_7_StatNominations.cs" />
-    <Compile Include="Opcii\ErrorAdminWindow.xaml.cs">
+    <Compile Include="18_Configuration_Admin\Statistics\5_4_StatLoad.cs" />
+    <Compile Include="18_Configuration_Admin\Statistics\5_8_FbJson.cs" />
+    <Compile Include="18_Configuration_Admin\Statistics\5_9_FbJsonWindow.cs" />
+    <Compile Include="18_Configuration_Admin\Statistics\5_10_FbCompareWindow.cs" />
+    <Compile Include="18_Configuration_Admin\Statistics\5_5_StatLoad.cs" />
+    <Compile Include="18_Configuration_Admin\Statistics\5_7_StatNominations.cs" />
+    <Compile Include="21_Configuration_Shared\Opcii\ErrorAdminWindow.xaml.cs">
       <DependentUpon>ErrorAdminWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="Opcii\HistoryWindow.xaml.cs">
+    <Compile Include="21_Configuration_Shared\Opcii\HistoryWindow.xaml.cs">
       <DependentUpon>HistoryWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="Opcii\PropertiesPereop.cs" />
-    <Compile Include="Opcii\SettingsAll.xaml.cs">
+    <Compile Include="21_Configuration_Shared\Opcii\PropertiesPereop.cs" />
+    <Compile Include="21_Configuration_Shared\Opcii\SettingsAll.xaml.cs">
       <DependentUpon>SettingsAll.xaml</DependentUpon>
     </Compile>
-    <Compile Include="Opcii\SettingsAllEx.cs" />
-    <Compile Include="Opcii\5_6_StatisticsWindow.xaml.cs">
+    <Compile Include="21_Configuration_Shared\Opcii\SettingsAllEx.cs" />
+    <Compile Include="18_Configuration_Admin\Statistics\5_6_StatisticsWindow.xaml.cs">
       <DependentUpon>5_6_StatisticsWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="OV_Construct\OV_0_Parameters.cs" />
-    <Compile Include="OV_Construct\OV_1_GetAllOV.cs" />
-    <Compile Include="OV_Construct\OV_2_GetAllSizeOV.cs" />
-    <Compile Include="OV_Construct\OV_3_SovpadFloor.cs" />
-    <Compile Include="OV_Panel\OV_AERO_WPF.xaml.cs">
+    <Compile Include="19_Configuration_Test\OV_Construct\OV_0_Parameters.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\OV_1_GetAllOV.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\OV_2_GetAllSizeOV.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\OV_3_SovpadFloor.cs" />
+    <Compile Include="14_Configuration_OV\OV_Panel\OV_AERO_WPF.xaml.cs">
       <DependentUpon>OV_AERO_WPF.xaml</DependentUpon>
     </Compile>
-    <Compile Include="OV_Panel\OV_Panel_Calculate.cs" />
-    <Compile Include="OV_Panel\OV_Panel_GetPipes.cs" />
-    <Compile Include="ReinforceBasementWalls\CreateViewBySelectedWalls.cs" />
-    <Compile Include="CopyTask\30_RoundDistanceForOpeningsInSlabs.cs" />
-    <Compile Include="3_Electric\_past_copy.cs" />
+    <Compile Include="14_Configuration_OV\OV_Panel\OV_Panel_Calculate.cs" />
+    <Compile Include="14_Configuration_OV\OV_Panel\OV_Panel_GetPipes.cs" />
+    <Compile Include="21_Configuration_Shared\ReinforceBasementWalls\CreateViewBySelectedWalls.cs" />
+    <Compile Include="11_Configuration_KR\CopyTask\30_RoundDistanceForOpeningsInSlabs.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\_past_copy.cs" />
     <Compile Include="App.cs" />
     <Compile Include="App_Helper_Panels.cs" />
     <Compile Include="App_Helper_Button.cs" />
-    <Compile Include="App_Panel_1_91_Opcii.cs" />
-    <Compile Include="App_Panel_1_71_KR_vstavka.cs" />
-    <Compile Include="App_Panel_1_1_Configuration.cs" />
-    <Compile Include="App_Panel_1_1_Configuration_KR.cs" />
-    <Compile Include="App_Panel_1_2_KR_SPDS.cs" />
-    <Compile Include="App_Panel_1_3_KR_SketchReinf.cs" />
-    <Compile Include="App_Panel_1_4_KR_DetailReinf.cs" />
-    <Compile Include="App_Panel_1_5_KR_Drawing.cs" />
-    <Compile Include="App_Panel_1_6_KR_Selection.cs" />
-    <Compile Include="App_Panel_1_7_KR_SAPR.cs" />
-    <Compile Include="App_Panel_1_8_KR_TaskCopyCubic.cs" />
-    <Compile Include="App_Panel_1_9_KR_to_OV.cs" />
-    <Compile Include="App_Panel_2_1_Configuration_AR.cs" />
-    <Compile Include="App_Panel_2_2_AR_utilit.cs" />
-    <Compile Include="App_Panel_3_1_Configuration_OV.cs" />
-    <Compile Include="App_Panel_4_1_Configuration_VK.cs" />
-    <Compile Include="App_Panel_5_1_Configuration_EL.cs" />
-    <Compile Include="App_Panel_5_2_EL_utilit.cs" />
-    <Compile Include="App_Panel_8_1_Configuration_Test.cs" />
-    <Compile Include="App_Panel_9_1_Configuration_Admin.cs" />
-    <Compile Include="App_Panel_92_2_Asp_Utilit.cs" />
-    <Compile Include="App_Panel_9_2_AdminPanel.cs" />
-    <Compile Include="2_Architecture\1_CalculateReinforcementArchitectureWalls\1_Command\CalculateReinforcementArchitectureWallsCommand.cs" />
-    <Compile Include="TestAndVadim\ChangeTextFontInSchedule.cs" />
-    <Compile Include="TestAndVadim\CheckReinfTag.cs" />
-    <Compile Include="3_Electric\EL_panel_Light_without_boxes.cs" />
-    <Compile Include="CopyTask\12_CopyTaskFromElectricV2_0.cs" />
-    <Compile Include="CopyTask\11_CopyTaskFromElectric.cs" />
-    <Compile Include="CopyTask\_Past_Copy.cs" />
-    <Compile Include="TestAndVadim\CreateToposolidFromExcel.cs" />
-    <Compile Include="3_Electric\EL_panel_step1_connected_model.cs" />
-    <Compile Include="3_Electric\EL_panel_step2_one_element_sopostav_family.cs" />
-    <Compile Include="3_Electric\EL_panel_step3_all_elements_family_connect_models.cs" />
-    <Compile Include="3_Electric\EL_panel_step4_delit_elements.cs" />
-    <Compile Include="3_Electric\EL_panel_step0_allCommand.cs" />
-    <Compile Include="OV_Construct\Helper_all_curve_reference.cs" />
-    <Compile Include="OV_Construct\Control_Pick.cs" />
-    <Compile Include="OV_Construct\OV_Construct_Command.cs" />
-    <Compile Include="OV_Construct\OV_Construct_Command_1before_List_Size_OV.cs" />
-    <Compile Include="OV_Construct\OV_Construct_All_Dictionary.cs" />
-    <Compile Include="OV_Construct\Utilit_1_1__Dict_Axis.cs" />
-    <Compile Include="OV_Construct\Utilit_1_1__Dict_Axis_del_remuve.cs" />
-    <Compile Include="OV_Construct\Utilit_1_2Dict_level_ventsId.cs" />
-    <Compile Include="OV_Construct\Utilit_1_3Dict_ventId_Properts.cs" />
-    <Compile Include="OV_Construct\Utilit_1_4Polyar_coordinate.cs" />
-    <Compile Include="OV_Construct\Utilit_1_5Rotate_coordinate.cs" />
-    <Compile Include="OV_Construct\Utilit_2_1Dict_Grup_numOV_spisokOV.cs" />
-    <Compile Include="OV_Construct\Utilit_2_2List_Size_OV.cs" />
-    <Compile Include="OV_Construct\Utilit_2_3__Dict_numOV_nearAxes.cs" />
-    <Compile Include="OV_Construct\Utilit_2_4Dict_numerateOV.cs" />
-    <Compile Include="OV_Construct\Utilit_2_5ReDict_numOV_spisokOV.cs" />
-    <Compile Include="OV_Construct\Utilit_2_6ListPovtor_OV_on_Plans.cs" />
-    <Compile Include="OV_Construct\Utilit_3_1Create_new_floor.cs" />
-    <Compile Include="OV_Construct\Utilit_3_6Create_new_plan_floor.cs" />
-    <Compile Include="OV_Construct\Utilit_3_4Create_dimensions_on_plans.cs" />
-    <Compile Include="OV_Construct\OV_Construct_Command_2before_Povtor_flour.cs" />
-    <Compile Include="OV_Construct\OV_Construct_Command_3before_Create_plans.cs" />
-    <Compile Include="KR_vstavka\Perforation_walls_Command.cs" />
-    <Compile Include="KR_vstavka\Perforation_floor_Command.cs" />
+    <Compile Include="App_Panel_11_19_Opcii.cs" />
+    <Compile Include="App_Panel_11_16_KR_vstavka.cs" />
+    <Compile Include="App_Panel_21_10_Configuration.cs" />
+    <Compile Include="App_Panel_00_Configurations.cs" />
+    <Compile Include="App_Panel_11_10_KR_SPDS.cs" />
+    <Compile Include="App_Panel_11_11_KR_SketchReinf.cs" />
+    <Compile Include="App_Panel_11_12_KR_DetailReinf.cs" />
+    <Compile Include="App_Panel_11_13_KR_Drawing.cs" />
+    <Compile Include="App_Panel_11_14_KR_Selection.cs" />
+    <Compile Include="App_Panel_11_15_KR_SAPR.cs" />
+    <Compile Include="App_Panel_11_17_KR_TaskCopyCubic.cs" />
+    <Compile Include="App_Panel_19_10_KR_to_OV.cs" />
+    <Compile Include="App_Panel_13_10_AR_utilit.cs" />
+    <Compile Include="App_Panel_16_10_EL_utilit.cs" />
+    <Compile Include="App_Panel_20_10_Asp_Utilit.cs" />
+    <Compile Include="App_Panel_18_10_AdminPanel.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\1_CalculateReinforcementArchitectureWalls\1_Command\CalculateReinforcementArchitectureWallsCommand.cs" />
+    <Compile Include="99_TestAndVadim\ChangeTextFontInSchedule.cs" />
+    <Compile Include="99_TestAndVadim\CheckReinfTag.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\EL_panel_Light_without_boxes.cs" />
+    <Compile Include="11_Configuration_KR\CopyTask\12_CopyTaskFromElectricV2_0.cs" />
+    <Compile Include="11_Configuration_KR\CopyTask\11_CopyTaskFromElectric.cs" />
+    <Compile Include="11_Configuration_KR\CopyTask\_Past_Copy.cs" />
+    <Compile Include="99_TestAndVadim\CreateToposolidFromExcel.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\EL_panel_step1_connected_model.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\EL_panel_step2_one_element_sopostav_family.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\EL_panel_step3_all_elements_family_connect_models.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\EL_panel_step4_delit_elements.cs" />
+    <Compile Include="16_Configuration_EL\3_Electric\EL_panel_step0_allCommand.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Helper_all_curve_reference.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Control_Pick.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\OV_Construct_Command.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\OV_Construct_Command_1before_List_Size_OV.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\OV_Construct_All_Dictionary.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_1_1__Dict_Axis.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_1_1__Dict_Axis_del_remuve.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_1_2Dict_level_ventsId.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_1_3Dict_ventId_Properts.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_1_4Polyar_coordinate.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_1_5Rotate_coordinate.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_2_1Dict_Grup_numOV_spisokOV.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_2_2List_Size_OV.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_2_3__Dict_numOV_nearAxes.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_2_4Dict_numerateOV.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_2_5ReDict_numOV_spisokOV.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_2_6ListPovtor_OV_on_Plans.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_3_1Create_new_floor.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_3_6Create_new_plan_floor.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_3_4Create_dimensions_on_plans.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\OV_Construct_Command_2before_Povtor_flour.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\OV_Construct_Command_3before_Create_plans.cs" />
+    <Compile Include="11_Configuration_KR\KR_vstavka\Perforation_walls_Command.cs" />
+    <Compile Include="11_Configuration_KR\KR_vstavka\Perforation_floor_Command.cs" />
     <Compile Include="Properties\Resources.Designer.cs">
       <AutoGen>True</AutoGen>
       <DesignTime>True</DesignTime>
       <DependentUpon>Resources.resx</DependentUpon>
     </Compile>
-    <Compile Include="ReinforcementList\MainViewReinforcementList.xaml.cs">
+    <Compile Include="99_TestAndVadim\ReinforcementList\MainViewReinforcementList.xaml.cs">
       <DependentUpon>MainViewReinforcementList.xaml</DependentUpon>
     </Compile>
-    <Compile Include="ReinforcementList\ReinforcementList.cs" />
-    <Compile Include="TestAndVadim\CreateNewProjectBySchedule.cs" />
-    <Compile Include="TestAndVadim\OpenFamiliesFolder.cs" />
-    <Compile Include="TestAndVadim\SetDotRebarsByDWG.cs" />
-    <Compile Include="TestAndVadim\SetLeaderEndToCenter.cs" />
-    <Compile Include="SPDS&amp;PS\NoteLineCommand25mm.cs" />
-    <Compile Include="SPDS&amp;PS\Utilit_Helper.cs" />
-    <Compile Include="SPDS&amp;PS\Utilit_1_1_Depth_Seach.cs" />
-    <Compile Include="TestAndVadim\ChangeReinfFamily.cs" />
-    <Compile Include="TestAndVadim\AddParameterToFamily.cs" />
-    <Compile Include="TestAndVadim\SetParamReinfByElementMark.cs" />
-    <Compile Include="TestAndVadim\GetAllAnnotationTagBounds.cs" />
-    <Compile Include="TestAndVadim\TagPlacer.cs" />
-    <Compile Include="TestAndVadim\ToposolidCreate.cs" />
-    <Compile Include="TestAndVadim\SetIndependentTagToReinforcement.cs" />
-    <Compile Include="KR_SAPR\CopySelectedSchedules\CommandCopySelectedSchedules.cs" />
-    <Compile Include="TestAndVadim\RelayCommand.cs" />
-    <Compile Include="KR_SAPR\CopySelectedSchedules\ViewCopySelectedSchedules.xaml.cs">
+    <Compile Include="99_TestAndVadim\ReinforcementList\ReinforcementList.cs" />
+    <Compile Include="99_TestAndVadim\CreateNewProjectBySchedule.cs" />
+    <Compile Include="99_TestAndVadim\OpenFamiliesFolder.cs" />
+    <Compile Include="99_TestAndVadim\SetDotRebarsByDWG.cs" />
+    <Compile Include="99_TestAndVadim\SetLeaderEndToCenter.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\NoteLineCommand25mm.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\Utilit_Helper.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\Utilit_1_1_Depth_Seach.cs" />
+    <Compile Include="99_TestAndVadim\ChangeReinfFamily.cs" />
+    <Compile Include="99_TestAndVadim\AddParameterToFamily.cs" />
+    <Compile Include="99_TestAndVadim\SetParamReinfByElementMark.cs" />
+    <Compile Include="99_TestAndVadim\GetAllAnnotationTagBounds.cs" />
+    <Compile Include="99_TestAndVadim\TagPlacer.cs" />
+    <Compile Include="99_TestAndVadim\ToposolidCreate.cs" />
+    <Compile Include="99_TestAndVadim\SetIndependentTagToReinforcement.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\CopySelectedSchedules\CommandCopySelectedSchedules.cs" />
+    <Compile Include="99_TestAndVadim\RelayCommand.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\CopySelectedSchedules\ViewCopySelectedSchedules.xaml.cs">
       <DependentUpon>ViewCopySelectedSchedules.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_SAPR\CopySelectedSchedules\ViewModelCopySelectedSchedules.cs" />
-    <Compile Include="KR_SAPR\GetLengthElectricalWiring.cs" />
-    <Compile Include="KR_SAPR\CreateViewPlan\CommandCreateViewPlan.cs" />
-    <Compile Include="KR_SAPR\CreateViewPlan\MainViewCreateViewPlan.xaml.cs">
+    <Compile Include="11_Configuration_KR\KR_SAPR\CopySelectedSchedules\ViewModelCopySelectedSchedules.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\GetLengthElectricalWiring.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\CreateViewPlan\CommandCreateViewPlan.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\CreateViewPlan\MainViewCreateViewPlan.xaml.cs">
       <DependentUpon>MainViewCreateViewPlan.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_SAPR\CreateViewPlan\ViewModelCreateViewPlan.cs" />
-    <Compile Include="SPDS&amp;PS\ConcreteJointCommand.cs" />
-    <Compile Include="SPDS&amp;PS\WaterProofCommand.cs" />
-    <Compile Include="SPDS&amp;PS\SoilBorderCommand.cs" />
-    <Compile Include="SPDS&amp;PS\HomutDistribCommand.cs" />
-    <Compile Include="SPDS&amp;PS\PRebarDistribCommand.cs" />
-    <Compile Include="SPDS&amp;PS\PRebarNotEqualCommand.cs" />
-    <Compile Include="SPDS&amp;PS\PRebarEqualCommand.cs" />
-    <Compile Include="SPDS&amp;PS\ArrowViewCommand.cs" />
-    <Compile Include="SPDS&amp;PS\RcGRebarCommand.cs" />
-    <Compile Include="SPDS&amp;PS\SerifCommand.cs" />
-    <Compile Include="SPDS&amp;PS\SectionCommand.cs" />
-    <Compile Include="SPDS&amp;PS\ElevationCommand.cs" />
-    <Compile Include="SPDS&amp;PS\AxisDirectionCommand.cs" />
-    <Compile Include="SPDS&amp;PS\AxisCommand.cs" />
-    <Compile Include="SPDS&amp;PS\RcShpilkaCommand.cs" />
-    <Compile Include="SPDS&amp;PS\NoteLineCommand35mm.cs" />
-    <Compile Include="LinearCopy\MainViewLinearCopyElement.xaml.cs">
+    <Compile Include="11_Configuration_KR\KR_SAPR\CreateViewPlan\ViewModelCreateViewPlan.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\ConcreteJointCommand.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\WaterProofCommand.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\SoilBorderCommand.cs" />
+    <Compile Include="11_Configuration_KR\SPDS&amp;PS\HomutDistribCommand.cs" />
+    <Compile Include="11_Configuration_KR\SPDS&amp;PS\PRebarDistribCommand.cs" />
+    <Compile Include="11_Configuration_KR\SPDS&amp;PS\PRebarNotEqualCommand.cs" />
+    <Compile Include="11_Configuration_KR\SPDS&amp;PS\PRebarEqualCommand.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\ArrowViewCommand.cs" />
+    <Compile Include="11_Configuration_KR\SPDS&amp;PS\RcGRebarCommand.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\SerifCommand.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\SectionCommand.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\ElevationCommand.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\AxisDirectionCommand.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\AxisCommand.cs" />
+    <Compile Include="11_Configuration_KR\SPDS&amp;PS\RcShpilkaCommand.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\NoteLineCommand35mm.cs" />
+    <Compile Include="99_TestAndVadim\LinearCopy\MainViewLinearCopyElement.xaml.cs">
       <DependentUpon>MainViewLinearCopyElement.xaml</DependentUpon>
     </Compile>
-    <Compile Include="TestAndVadim\PastePerforationToWall.cs" />
-    <Compile Include="TestAndVadim\PastePerforationToSlab.cs" />
-    <Compile Include="PickFilter\CommandPickWithFilter.cs" />
-    <Compile Include="PickFilter\MainViewPickWithFilter.xaml.cs">
+    <Compile Include="99_TestAndVadim\PastePerforationToWall.cs" />
+    <Compile Include="99_TestAndVadim\PastePerforationToSlab.cs" />
+    <Compile Include="99_TestAndVadim\PickFilter\CommandPickWithFilter.cs" />
+    <Compile Include="99_TestAndVadim\PickFilter\MainViewPickWithFilter.xaml.cs">
       <DependentUpon>MainViewPickWithFilter.xaml</DependentUpon>
     </Compile>
-    <Compile Include="FilteredsColors\3_OpeningsColors.cs" />
-    <Compile Include="ReinforceBasementWalls\DecorWallReinfViewSection.cs" />
-    <Compile Include="ReinforceBasementWalls\ReinforceWall.cs" />
-    <Compile Include="TestAndVadim\RenameLevels.cs" />
-    <Compile Include="SelectAllElementsByFamilyName\MainViewSelectAllElementsByFamilyName.xaml.cs">
+    <Compile Include="21_Configuration_Shared\FilteredsColors\3_OpeningsColors.cs" />
+    <Compile Include="21_Configuration_Shared\ReinforceBasementWalls\DecorWallReinfViewSection.cs" />
+    <Compile Include="21_Configuration_Shared\ReinforceBasementWalls\ReinforceWall.cs" />
+    <Compile Include="99_TestAndVadim\RenameLevels.cs" />
+    <Compile Include="21_Configuration_Shared\SelectAllElementsByFamilyName\MainViewSelectAllElementsByFamilyName.xaml.cs">
       <DependentUpon>MainViewSelectAllElementsByFamilyName.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_SAPR\SetPilesByDWG.cs" />
-    <Compile Include="DecorViewPlan\DecorViewPlan.cs" />
-    <Compile Include="DecorViewPlan\MoveTextInDimension.cs" />
-    <Compile Include="TestAndVadim\CheckGridsDirection.cs" />
-    <Compile Include="TestAndVadim\ChangeFamilyType.cs" />
-    <Compile Include="TestAndVadim\FindHatchesWithColor.cs" />
-    <Compile Include="TestAndVadim\FileName.cs" />
-    <Compile Include="TestAndVadim\ReinforceWallSection.cs" />
-    <Compile Include="TestAndVadim\CreateSchedulesWall.cs" />
-    <Compile Include="TestAndVadim\MainViewWall.xaml.cs">
+    <Compile Include="11_Configuration_KR\KR_SAPR\SetPilesByDWG.cs" />
+    <Compile Include="21_Configuration_Shared\DecorViewPlan\DecorViewPlan.cs" />
+    <Compile Include="21_Configuration_Shared\DecorViewPlan\MoveTextInDimension.cs" />
+    <Compile Include="99_TestAndVadim\CheckGridsDirection.cs" />
+    <Compile Include="99_TestAndVadim\ChangeFamilyType.cs" />
+    <Compile Include="99_TestAndVadim\FindHatchesWithColor.cs" />
+    <Compile Include="99_TestAndVadim\FileName.cs" />
+    <Compile Include="99_TestAndVadim\ReinforceWallSection.cs" />
+    <Compile Include="99_TestAndVadim\CreateSchedulesWall.cs" />
+    <Compile Include="99_TestAndVadim\MainViewWall.xaml.cs">
       <DependentUpon>MainViewWall.xaml</DependentUpon>
     </Compile>
-    <Compile Include="KR_Seach\SelectParentElement.cs" />
-    <Compile Include="LinearCopy\LinearCopyElement.cs" />
+    <Compile Include="21_Configuration_Shared\KR_Seach\SelectParentElement.cs" />
+    <Compile Include="99_TestAndVadim\LinearCopy\LinearCopyElement.cs" />
     <Compile Include="App_00_RevitAPI.cs" />
-    <Compile Include="SPDS&amp;PS\DrBreakLineCommand.cs" />
-    <Compile Include="Opcii\PropertiesMask.cs" />
-    <Compile Include="Opcii\PropertiesSbros.cs" />
-    <Compile Include="SelectAllElementsByFamilyName\Toska\Toska_1.cs" />
-    <Compile Include="SelectAllElementsByFamilyName\Toska\Toska_2.cs" />
+    <Compile Include="21_Configuration_Shared\SPDS&amp;PS\DrBreakLineCommand.cs" />
+    <Compile Include="21_Configuration_Shared\Opcii\PropertiesMask.cs" />
+    <Compile Include="21_Configuration_Shared\Opcii\PropertiesSbros.cs" />
+    <Compile Include="21_Configuration_Shared\SelectAllElementsByFamilyName\Toska\Toska_1.cs" />
+    <Compile Include="21_Configuration_Shared\SelectAllElementsByFamilyName\Toska\Toska_2.cs" />
     <Compile Include="TransparentNotificationWindow.xaml.cs">
       <DependentUpon>TransparentNotificationWindow.xaml</DependentUpon>
     </Compile>
-    <Compile Include="Trash\MainView.xaml.cs">
+    <Compile Include="99_TestAndVadim\Trash\MainView.xaml.cs">
       <DependentUpon>MainView.xaml</DependentUpon>
     </Compile>
-    <Compile Include="SPDS&amp;PS\RcAddCommand.cs" />
-    <Compile Include="TestAndVadim\SetFilterValue.cs" />
-    <Compile Include="TestAndVadim\SetDimensionTextPosition.cs" />
-    <Compile Include="SelectAllElementsByFamilyName\CommandSelectAllElementsByFamilyName.cs" />
-    <Compile Include="TestAndVadim\TEST.cs" />
-    <None Include="TestAndVadim\Перспективные функции.md" />
-    <Compile Include="TestAndVadim\TestmoveDims.cs" />
-    <Compile Include="UpdatersInvoke\03_NotPeriodic_Process.cs" />
-    <Compile Include="UpdatersInvoke\04_PeriodicHandler_Process.cs" />
-    <Compile Include="UpdatersInvoke\05_PeriodicHandler_Avtor.cs" />
-    <Compile Include="UpdatersInvoke\06_PeriodicHandler_Cubic.cs" />
-    <Compile Include="UpdatersInvoke\07_1_FontDiagnostics.cs" />
-    <Compile Include="UpdatersInvoke\07_PeriodicHandler_AnnotationWidth.cs" />
-    <Compile Include="UpdatersInvoke\08_PeriodicHandler_Deleter.cs" />
-    <Compile Include="UpdatersInvoke\4_AvtorElement.cs" />
-    <Compile Include="UpdatersInvoke\2_AutoHoleFloorPoint.cs" />
-    <Compile Include="UpdatersInvoke\11_2_ChangeWidthAnnotationTag.cs" />
-    <Compile Include="UpdatersInvoke\2_1_RegisterUpdater.cs" />
-    <Compile Include="OV_Construct\Utilit_3_2Dict_Axis.cs" />
-    <Compile Include="OV_Construct\Utilit_3_3Dict_numOV_nearAxes.cs" />
-    <Compile Include="OV_Construct\Utilit_3_5Vinosky_ov_type_size.cs" />
-    <Compile Include="OV_Construct\Utilit_3_7Create_List_of_plans.cs" />
-    <Compile Include="UpdatersInvoke\3_ZacladRegisterUpdater.cs" />
-    <Compile Include="UpdatersInvoke\01_AnyChange_Reg.cs" />
-    <Compile Include="UpdatersInvoke\02_AnyChange_Invoke.cs" />
-    <Compile Include="TestAndVadim\WallSchedulesCommand.cs" />
-    <Compile Include="Trash\CommandSlabSchedules.cs" />
-    <Compile Include="SPDS&amp;PS\RcFonCommand.cs" />
-    <Compile Include="SPDS&amp;PS\RcHomutCommand.cs" />
-    <Compile Include="SPDS&amp;PS\RcLineCommand.cs" />
-    <Compile Include="SPDS&amp;PS\RcEndCommand.cs" />
+    <Compile Include="11_Configuration_KR\SPDS&amp;PS\RcAddCommand.cs" />
+    <Compile Include="99_TestAndVadim\SetFilterValue.cs" />
+    <Compile Include="99_TestAndVadim\SetDimensionTextPosition.cs" />
+    <Compile Include="21_Configuration_Shared\SelectAllElementsByFamilyName\CommandSelectAllElementsByFamilyName.cs" />
+    <Compile Include="99_TestAndVadim\TEST.cs" />
+    <None Include="99_TestAndVadim\Перспективные функции.md" />
+    <Compile Include="99_TestAndVadim\TestmoveDims.cs" />
+    <Compile Include="98_UpdatersInvoke\03_NotPeriodic_Process.cs" />
+    <Compile Include="98_UpdatersInvoke\04_PeriodicHandler_Process.cs" />
+    <Compile Include="98_UpdatersInvoke\05_PeriodicHandler_Avtor.cs" />
+    <Compile Include="98_UpdatersInvoke\06_PeriodicHandler_Cubic.cs" />
+    <Compile Include="98_UpdatersInvoke\07_1_FontDiagnostics.cs" />
+    <Compile Include="98_UpdatersInvoke\07_PeriodicHandler_AnnotationWidth.cs" />
+    <Compile Include="98_UpdatersInvoke\08_PeriodicHandler_Deleter.cs" />
+    <Compile Include="98_UpdatersInvoke\4_AvtorElement.cs" />
+    <Compile Include="98_UpdatersInvoke\2_AutoHoleFloorPoint.cs" />
+    <Compile Include="98_UpdatersInvoke\11_2_ChangeWidthAnnotationTag.cs" />
+    <Compile Include="98_UpdatersInvoke\2_1_RegisterUpdater.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_3_2Dict_Axis.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_3_3Dict_numOV_nearAxes.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_3_5Vinosky_ov_type_size.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\Utilit_3_7Create_List_of_plans.cs" />
+    <Compile Include="98_UpdatersInvoke\3_ZacladRegisterUpdater.cs" />
+    <Compile Include="98_UpdatersInvoke\01_AnyChange_Reg.cs" />
+    <Compile Include="98_UpdatersInvoke\02_AnyChange_Invoke.cs" />
+    <Compile Include="99_TestAndVadim\WallSchedulesCommand.cs" />
+    <Compile Include="99_TestAndVadim\Trash\CommandSlabSchedules.cs" />
+    <Compile Include="11_Configuration_KR\SPDS&amp;PS\RcFonCommand.cs" />
+    <Compile Include="11_Configuration_KR\SPDS&amp;PS\RcHomutCommand.cs" />
+    <Compile Include="11_Configuration_KR\SPDS&amp;PS\RcLineCommand.cs" />
+    <Compile Include="11_Configuration_KR\SPDS&amp;PS\RcEndCommand.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
-    <Compile Include="Trash\ViewModelCreateSchedules.cs" />
+    <Compile Include="99_TestAndVadim\Trash\ViewModelCreateSchedules.cs" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="OV_Construct\OV.py" />
+    <Content Include="19_Configuration_Test\OV_Construct\OV.py" />
     <Content Include="Reinforcement.addin" />
-    <None Include="0_Aspirant\AGENTS.md" />
-    <None Include="0_Aspirant\05_Fractal\README.md" />
-    <None Include="0_Aspirant\05_Fractal\ПОЛНЫЙ_КОД.md" />
+    <None Include="20_Configuration_Asper\0_Aspirant\AGENTS.md" />
+    <None Include="20_Configuration_Asper\0_Aspirant\05_Fractal\README.md" />
+    <None Include="20_Configuration_Asper\0_Aspirant\05_Fractal\ПОЛНЫЙ_КОД.md" />
     <None Include="app.config" />
     <None Include="packages.config" />
-    <None Include="Resources\Instruction.png" />
-    <None Include="Resources\MemoryIcons\MemorySave.png" />
-    <None Include="Resources\MemoryIcons\MemoryRestoreView.png" />
-    <None Include="Resources\MemoryIcons\MemoryRestoreSheet.png" />
-    <None Include="Resources\MemoryIcons\MemoryRestoreProject.png" />
-    <None Include="Resources\MemoryIcons\SectionBoxSave.png" />
-    <None Include="Resources\MemoryIcons\SectionBoxRestore.png" />
-    <None Include="Resources\Снимок.PNG" />
-    <None Include="Resources\CopyTaskFromElectric.png" />
-    <None Include="Resources\AR_panel\rashet_walls2.png" />
-    <None Include="Resources\EL_svetilnic.png" />
-    <None Include="Resources\EL_panel\EL_svetilnic2.png" />
-    <None Include="Resources\EL_panel\EL_svetilnic.png" />
-    <None Include="Resources\EL_panel\ElRibbonEntryEmbed.png" />
-    <None Include="Resources\EL_panel\ElRibbonFixture.png" />
-    <None Include="Resources\EL_panel\ElRibbonRoofGooseneck.png" />
-    <None Include="Resources\EL_panel\ElRibbonSlabCircle.png" />
-    <None Include="Resources\EL_panel\ElRibbonSlabEmbed.png" />
-    <None Include="Resources\EL_panel\ElRibbonSlabRectangle.png" />
-    <None Include="Resources\EL_panel\ElRibbonWallCircle.png" />
-    <None Include="Resources\EL_panel\ElRibbonWallRectangle.png" />
-    <Content Include="Resources\ES_OV_for_KR.png" />
-    <None Include="Resources\Hole.png" />
-    <None Include="Resources\file_excel_icon_155407.png" />
-    <None Include="Resources\flight.png" />
-    <None Include="Resources\KR_config.bmp" />
-    <None Include="Resources\KR_panel\hole_in_walls.png" />
-    <None Include="Resources\KR_panel\toska1.png" />
-    <None Include="Resources\KR_panel\toska2.png" />
-    <Content Include="Resources\NoteLine_2.5.png" />
-    <Content Include="Resources\NoteLine_3.5.png" />
-    <None Include="Resources\Panel_1_1_Configuration\AR_config.png" />
-    <Content Include="Resources\Panel_1_1_Configuration\EL_config.png" />
-    <Content Include="Resources\Panel_1_1_Configuration\KR_config.png" />
-    <Content Include="Resources\Panel_1_1_Configuration\OV_config.png" />
-    <None Include="Resources\Panel_1_1_Configuration\Test_config.png" />
-    <Content Include="Resources\Panel_1_1_Configuration\VK_config.png" />
-    <None Include="Resources\rashet_walls2.png" />
-    <None Include="Resources\Properties.png" />
-    <None Include="Resources\Admin\*.png" />
-    <None Include="Resources\General\*.png" />
-    <None Include="Resources\Aspirant\AspRibbonBeamPoints.png" />
-    <None Include="Resources\Aspirant\AspRibbonBuild.png" />
-    <None Include="Resources\Aspirant\AspRibbonReset.png" />
-    <None Include="Resources\Aspirant\AspRibbonSettings.png" />
-    <None Include="Resources\Aspirant\AspRibbonSolve.png" />
-    <None Include="Resources\Aspirant\AspRibbonStop.png" />
-    <None Include="Resources\Aspirant\AspRibbonSupportBeams.png" />
-    <None Include="Resources\Options\OptionsRibbonExportLog.png" />
-    <None Include="Resources\Options\OptionsRibbonRedefineFamily.png" />
-    <None Include="Resources\Options\OptionsRibbonResetFamily.png" />
-    <None Include="Resources\Options\OptionsRibbonSharedParameters.png" />
-    <None Include="Resources\Options\OptionsRibbonSyncDiagnostics.png" />
-    <None Include="Resources\Options\OptionsRibbonWorksets.png" />
-    <None Include="Resources\WaterProof.png" />
-    <None Include="Resources\SoilBorder.png" />
-    <None Include="Resources\ConcreteJoint.png" />
-    <None Include="Resources\Auto_plan.png" />
-    <None Include="Resources\Arrow_of_view.png" />
-    <None Include="Resources\Shpilka.png" />
-    <None Include="Resources\Serif.png" />
-    <None Include="Resources\PRebarDistrib.png" />
-    <None Include="Resources\HomutDistrib.png" />
-    <None Include="Resources\GRebar.png" />
-    <None Include="Resources\Auto_razrez.png" />
-    <None Include="Resources\PRebarNotEqual.png" />
-    <None Include="Resources\PRebarEqual.png" />
-    <None Include="Resources\ElectricalWiring.png" />
-    <None Include="Resources\ES_PilesFromDwg.png" />
-    <None Include="Resources\ES_Background_rebars.png" />
-    <None Include="Resources\ES_Additional_rebars.png" />
-    <None Include="Resources\ES_ViewsForSlab.png" />
-    <None Include="Resources\ES_Specification.png" />
-    <None Include="Resources\ES_RebarInFront.png" />
-    <None Include="Resources\ES_RebarFromSide.png" />
-    <None Include="Resources\ES_RebarBracket.png" />
-    <None Include="Resources\ES_AdditionalRebars.png" />
-    <None Include="Resources\Section.png" />
-    <None Include="Resources\Elevation.png" />
-    <None Include="Resources\Axes_orient.png" />
-    <None Include="Resources\Axes.png" />
-    <None Include="Resources\ES_NoteLine.png" />
-    <None Include="Resources\ES_BreakLine.png" />
-    <None Include="Resources\ES_dot.png" />
-    <None Include="Resources\ES_OpColors.png" />
-    <None Include="Resources\ES_SelectWithFilter.png" />
-    <None Include="Resources\ЕС_Выбор.png" />
-    <None Include="Resources\KR_SAPR\*.png" />
-    <None Include="Resources\ES_Wall.png" />
-    <None Include="Resources\ES_Slab.png" />
-    <None Include="Resources\ES_RColors.png" />
-    <None Include="Resources\ES_Line1.png" />
-    <None Include="Resources\ES_dot2.png" />
-    <None Include="Resources\ES_dot1.png" />
-    <None Include="Resources\ES_breakLines.png" />
-    <None Include="Resources\ES_line.png" />
-    <None Include="Resources\ES_homut.png" />
-    <None Include="Resources\ES_fon.png" />
-    <None Include="Resources\ES_dobor.png" />
+    <None Include="00_Resources\Instruction.png" />
+    <None Include="00_Resources\MemoryIcons\MemorySave.png" />
+    <None Include="00_Resources\MemoryIcons\MemoryRestoreView.png" />
+    <None Include="00_Resources\MemoryIcons\MemoryRestoreSheet.png" />
+    <None Include="00_Resources\MemoryIcons\MemoryRestoreProject.png" />
+    <None Include="00_Resources\MemoryIcons\SectionBoxSave.png" />
+    <None Include="00_Resources\MemoryIcons\SectionBoxRestore.png" />
+    <None Include="00_Resources\Снимок.PNG" />
+    <None Include="00_Resources\CopyTaskFromElectric.png" />
+    <None Include="00_Resources\AR_panel\rashet_walls2.png" />
+    <None Include="00_Resources\EL_svetilnic.png" />
+    <None Include="00_Resources\EL_panel\EL_svetilnic2.png" />
+    <None Include="00_Resources\EL_panel\EL_svetilnic.png" />
+    <None Include="00_Resources\EL_panel\ElRibbonEntryEmbed.png" />
+    <None Include="00_Resources\EL_panel\ElRibbonFixture.png" />
+    <None Include="00_Resources\EL_panel\ElRibbonRoofGooseneck.png" />
+    <None Include="00_Resources\EL_panel\ElRibbonSlabCircle.png" />
+    <None Include="00_Resources\EL_panel\ElRibbonSlabEmbed.png" />
+    <None Include="00_Resources\EL_panel\ElRibbonSlabRectangle.png" />
+    <None Include="00_Resources\EL_panel\ElRibbonWallCircle.png" />
+    <None Include="00_Resources\EL_panel\ElRibbonWallRectangle.png" />
+    <Content Include="00_Resources\ES_OV_for_KR.png" />
+    <None Include="00_Resources\Hole.png" />
+    <None Include="00_Resources\file_excel_icon_155407.png" />
+    <None Include="00_Resources\flight.png" />
+    <None Include="00_Resources\KR_config.bmp" />
+    <None Include="00_Resources\KR_panel\hole_in_walls.png" />
+    <None Include="00_Resources\KR_panel\toska1.png" />
+    <None Include="00_Resources\KR_panel\toska2.png" />
+    <Content Include="00_Resources\NoteLine_2.5.png" />
+    <Content Include="00_Resources\NoteLine_3.5.png" />
+    <None Include="00_Resources\Panel_1_1_Configuration\AR_config.png" />
+    <Content Include="00_Resources\Panel_1_1_Configuration\EL_config.png" />
+    <Content Include="00_Resources\Panel_1_1_Configuration\KR_config.png" />
+    <Content Include="00_Resources\Panel_1_1_Configuration\OV_config.png" />
+    <None Include="00_Resources\Panel_1_1_Configuration\Test_config.png" />
+    <Content Include="00_Resources\Panel_1_1_Configuration\VK_config.png" />
+    <None Include="00_Resources\rashet_walls2.png" />
+    <None Include="00_Resources\Properties.png" />
+    <None Include="00_Resources\Admin\*.png" />
+    <None Include="00_Resources\General\*.png" />
+    <None Include="00_Resources\Aspirant\AspRibbonBeamPoints.png" />
+    <None Include="00_Resources\Aspirant\AspRibbonBuild.png" />
+    <None Include="00_Resources\Aspirant\AspRibbonReset.png" />
+    <None Include="00_Resources\Aspirant\AspRibbonSettings.png" />
+    <None Include="00_Resources\Aspirant\AspRibbonSolve.png" />
+    <None Include="00_Resources\Aspirant\AspRibbonStop.png" />
+    <None Include="00_Resources\Aspirant\AspRibbonSupportBeams.png" />
+    <None Include="00_Resources\Options\OptionsRibbonExportLog.png" />
+    <None Include="00_Resources\Options\OptionsRibbonRedefineFamily.png" />
+    <None Include="00_Resources\Options\OptionsRibbonResetFamily.png" />
+    <None Include="00_Resources\Options\OptionsRibbonSharedParameters.png" />
+    <None Include="00_Resources\Options\OptionsRibbonSyncDiagnostics.png" />
+    <None Include="00_Resources\Options\OptionsRibbonWorksets.png" />
+    <None Include="00_Resources\WaterProof.png" />
+    <None Include="00_Resources\SoilBorder.png" />
+    <None Include="00_Resources\ConcreteJoint.png" />
+    <None Include="00_Resources\Auto_plan.png" />
+    <None Include="00_Resources\Arrow_of_view.png" />
+    <None Include="00_Resources\Shpilka.png" />
+    <None Include="00_Resources\Serif.png" />
+    <None Include="00_Resources\PRebarDistrib.png" />
+    <None Include="00_Resources\HomutDistrib.png" />
+    <None Include="00_Resources\GRebar.png" />
+    <None Include="00_Resources\Auto_razrez.png" />
+    <None Include="00_Resources\PRebarNotEqual.png" />
+    <None Include="00_Resources\PRebarEqual.png" />
+    <None Include="00_Resources\ElectricalWiring.png" />
+    <None Include="00_Resources\ES_PilesFromDwg.png" />
+    <None Include="00_Resources\ES_Background_rebars.png" />
+    <None Include="00_Resources\ES_Additional_rebars.png" />
+    <None Include="00_Resources\ES_ViewsForSlab.png" />
+    <None Include="00_Resources\ES_Specification.png" />
+    <None Include="00_Resources\ES_RebarInFront.png" />
+    <None Include="00_Resources\ES_RebarFromSide.png" />
+    <None Include="00_Resources\ES_RebarBracket.png" />
+    <None Include="00_Resources\ES_AdditionalRebars.png" />
+    <None Include="00_Resources\Section.png" />
+    <None Include="00_Resources\Elevation.png" />
+    <None Include="00_Resources\Axes_orient.png" />
+    <None Include="00_Resources\Axes.png" />
+    <None Include="00_Resources\ES_NoteLine.png" />
+    <None Include="00_Resources\ES_BreakLine.png" />
+    <None Include="00_Resources\ES_dot.png" />
+    <None Include="00_Resources\ES_OpColors.png" />
+    <None Include="00_Resources\ES_SelectWithFilter.png" />
+    <None Include="00_Resources\ЕС_Выбор.png" />
+    <None Include="00_Resources\KR_SAPR\*.png" />
+    <None Include="00_Resources\ES_Wall.png" />
+    <None Include="00_Resources\ES_Slab.png" />
+    <None Include="00_Resources\ES_RColors.png" />
+    <None Include="00_Resources\ES_Line1.png" />
+    <None Include="00_Resources\ES_dot2.png" />
+    <None Include="00_Resources\ES_dot1.png" />
+    <None Include="00_Resources\ES_breakLines.png" />
+    <None Include="00_Resources\ES_line.png" />
+    <None Include="00_Resources\ES_homut.png" />
+    <None Include="00_Resources\ES_fon.png" />
+    <None Include="00_Resources\ES_dobor.png" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Properties\Resources.resx">
@@ -741,115 +737,115 @@
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
-    <Page Include="General\MemoryViewsWindow.xaml">
+    <Page Include="17_Configuration_General\General\MemoryViewsWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
-    <Page Include="0_Aspirant\05_Fractal\AspFractalWindow.xaml">
+    <Page Include="20_Configuration_Asper\0_Aspirant\05_Fractal\AspFractalWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
-    <Page Include="0_Aspirant\00_OtherProjects\GroundLayersWindow.xaml">
+    <Page Include="11_Configuration_KR\00_OtherProjects\GroundLayersWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="2_Architecture\1_CalculateReinforcementArchitectureWalls\2_View\CalculateReinforcementArchitectureWallsView.xaml">
+    <Page Include="13_Configuration_AR\2_Architecture\1_CalculateReinforcementArchitectureWalls\2_View\CalculateReinforcementArchitectureWallsView.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="2_Architecture\3_CalcAllWalls\20_CalculateArmWalls.xaml">
+    <Page Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\20_CalculateArmWalls.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="2_Architecture\4_WorkNabors\WorksetRuleEditor.xaml">
+    <Page Include="21_Configuration_Shared\4_WorkNabors\WorksetRuleEditor.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
-    <Page Include="2_Architecture\4_WorkNabors\WorksetManager.xaml">
+    <Page Include="21_Configuration_Shared\4_WorkNabors\WorksetManager.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="2_Architecture\5_Cubics\CubeCreationSettingsWindow.xaml">
+    <Page Include="21_Configuration_Shared\5_Cubics\CubeCreationSettingsWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="CopyTask\RoundOpeningsSettingsWindow.xaml">
+    <Page Include="11_Configuration_KR\CopyTask\RoundOpeningsSettingsWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="FOP_Add\WPF_FOP.xaml">
+    <Page Include="21_Configuration_Shared\FOP_Add\WPF_FOP.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="KR_ExportImport\13_ExcelImportWindow.xaml">
+    <Page Include="21_Configuration_Shared\KR_ExportImport\13_ExcelImportWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="KR_ExportImport\24_SteelCalculationWindow.xaml">
+    <Page Include="21_Configuration_Shared\KR_ExportImport\24_SteelCalculationWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="KR_ExportImport\25_SteelReportWindow.xaml">
+    <Page Include="21_Configuration_Shared\KR_ExportImport\25_SteelReportWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="KR_ExportImport\45_ArmSpecificationWindow.xaml">
+    <Page Include="21_Configuration_Shared\KR_ExportImport\45_ArmSpecificationWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
-    <Page Include="KR_SAPR\CopySelectedSchedules\ViewCopySelectedSchedules.xaml">
+    <Page Include="11_Configuration_KR\KR_SAPR\CopySelectedSchedules\ViewCopySelectedSchedules.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="KR_SAPR\CreateViewPlan\MainViewCreateViewPlan.xaml">
+    <Page Include="11_Configuration_KR\KR_SAPR\CreateViewPlan\MainViewCreateViewPlan.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
-    <Page Include="KR_SAPR\NumPilesWind.xaml">
+    <Page Include="11_Configuration_KR\KR_SAPR\NumPilesWind.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="KR_Seach\ElementExportWindow.xaml">
+    <Page Include="21_Configuration_Shared\KR_Seach\ElementExportWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="KR_vstavka\Lestnica\StairParametersWindow.xaml">
+    <Page Include="11_Configuration_KR\KR_vstavka\Lestnica\StairParametersWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="LinearCopy\MainViewLinearCopyElement.xaml">
+    <Page Include="99_TestAndVadim\LinearCopy\MainViewLinearCopyElement.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="TestAndVadim\MainViewWall.xaml">
+    <Page Include="99_TestAndVadim\MainViewWall.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
-    <Page Include="Opcii\5_3_StatistWindow.xaml">
+    <Page Include="18_Configuration_Admin\Statistics\5_3_StatistWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="Opcii\ErrorAdminWindow.xaml">
+    <Page Include="21_Configuration_Shared\Opcii\ErrorAdminWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="Opcii\HistoryWindow.xaml">
+    <Page Include="21_Configuration_Shared\Opcii\HistoryWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="Opcii\SettingsAll.xaml">
+    <Page Include="21_Configuration_Shared\Opcii\SettingsAll.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="Opcii\5_6_StatisticsWindow.xaml">
+    <Page Include="18_Configuration_Admin\Statistics\5_6_StatisticsWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="OV_Panel\OV_AERO_WPF.xaml">
+    <Page Include="14_Configuration_OV\OV_Panel\OV_AERO_WPF.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="ReinforcementList\MainViewReinforcementList.xaml">
+    <Page Include="99_TestAndVadim\ReinforcementList\MainViewReinforcementList.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
@@ -857,26 +853,26 @@
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="Trash\MainView.xaml">
+    <Page Include="99_TestAndVadim\Trash\MainView.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="PickFilter\MainViewPickWithFilter.xaml">
+    <Page Include="99_TestAndVadim\PickFilter\MainViewPickWithFilter.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
-    <Page Include="SelectAllElementsByFamilyName\MainViewSelectAllElementsByFamilyName.xaml">
+    <Page Include="21_Configuration_Shared\SelectAllElementsByFamilyName\MainViewSelectAllElementsByFamilyName.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
-    <Page Include="WorkNabors\12_InitialOtdelWindow.xaml">
+    <Page Include="97_WorkNabors\12_InitialOtdelWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
   </ItemGroup>
   <ItemGroup>
-    <Folder Include="0_Aspirant\00_BEES\" />
-    <Folder Include="0_Aspirant\01_Test\" />
+    <Folder Include="20_Configuration_Asper\0_Aspirant\00_BEES\" />
+    <Folder Include="20_Configuration_Asper\0_Aspirant\01_Test\" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <PropertyGroup>

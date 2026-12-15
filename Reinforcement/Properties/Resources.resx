@@ -119,381 +119,381 @@
   </resheader>
   <assembly alias="System.Windows.Forms" name="System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089" />
   <data name="Arrow_of_view" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Arrow_of_view.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Arrow_of_view.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="Auto_plan" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Auto_plan.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Auto_plan.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="Auto_razrez" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Auto_razrez.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Auto_razrez.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="Axes" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Axes.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Axes.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="Axes_orient" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Axes_orient.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Axes_orient.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ConcreteJoint" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ConcreteJoint.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ConcreteJoint.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ElectricalWiring" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ElectricalWiring.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ElectricalWiring.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="Elevation" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Elevation.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Elevation.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_Additional_rebars" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_Additional_rebars.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_Additional_rebars.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_Background_rebars" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_Background_rebars.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_Background_rebars.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_BreakLine" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_BreakLine.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_BreakLine.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_DecorViewPlanStage1" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_DecorViewPlanStage1.bmp;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_DecorViewPlanStage1.bmp;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_dot" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_dot.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_dot.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_Line1" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_Line1.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_Line1.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_NoteLine" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_NoteLine.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_NoteLine.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_OpColors" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_OpColors.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_OpColors.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_PilesFromDwg" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_PilesFromDwg.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_PilesFromDwg.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_RColors" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_RColors.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_RColors.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_RebarBracket" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_RebarBracket.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_RebarBracket.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_RebarFromSide" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_RebarFromSide.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_RebarFromSide.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_RebarInFront" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_RebarInFront.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_RebarInFront.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_SelectWithFilter" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_SelectWithFilter.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_SelectWithFilter.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_Slab" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_Slab.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_Slab.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_Specification" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_Specification.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_Specification.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_ViewsForSlab" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_ViewsForSlab.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_ViewsForSlab.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_Wall" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_Wall.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_Wall.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="GRebar" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\GRebar.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\GRebar.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="HomutDistrib" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\HomutDistrib.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\HomutDistrib.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="NoteLine_2_5" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\NoteLine_2.5.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\NoteLine_2.5.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="NoteLine_3_5" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\NoteLine_3.5.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\NoteLine_3.5.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="PRebarDistrib" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\PRebarDistrib.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\PRebarDistrib.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="PRebarEqual" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\PRebarEqual.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\PRebarEqual.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="PRebarNotEqual" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\PRebarNotEqual.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\PRebarNotEqual.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="Section" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Section.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Section.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="Serif" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Serif.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Serif.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="Shpilka" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Shpilka.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Shpilka.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SoilBorder" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\SoilBorder.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\SoilBorder.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="WaterProof" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\WaterProof.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\WaterProof.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ЕС_Выбор" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ЕС_Выбор.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ЕС_Выбор.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ES_OV_for_KR" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\ES_OV_for_KR.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\ES_OV_for_KR.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="AR_config" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Panel_1_1_Configuration\AR_config.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Panel_1_1_Configuration\AR_config.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="EL_config" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Panel_1_1_Configuration\EL_config.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Panel_1_1_Configuration\EL_config.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="KR_config" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Panel_1_1_Configuration\KR_config.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Panel_1_1_Configuration\KR_config.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="OV_config" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Panel_1_1_Configuration\OV_config.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Panel_1_1_Configuration\OV_config.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="Test_config" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Panel_1_1_Configuration\Test_config.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Panel_1_1_Configuration\Test_config.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="VK_config" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Panel_1_1_Configuration\VK_config.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Panel_1_1_Configuration\VK_config.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="CopyTaskFromElectric" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\CopyTaskFromElectric.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\CopyTaskFromElectric.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="hole_in_walls" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_panel\hole_in_walls.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_panel\hole_in_walls.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="rashet_walls2" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\AR_panel\rashet_walls2.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\AR_panel\rashet_walls2.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="EL_svetilnic" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\EL_panel\EL_svetilnic2.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\EL_panel\EL_svetilnic2.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="toska1" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_panel\toska1.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_panel\toska1.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="toska2" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_panel\toska2.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_panel\toska2.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="Hole" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Hole.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Hole.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="Properties" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Properties.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Properties.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="file_excel_icon" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\file_excel_icon_155407.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\file_excel_icon_155407.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="Instruction" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Instruction.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Instruction.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="flight" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\flight.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\flight.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="LestnicaMK" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Снимок.PNG;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Снимок.PNG;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprCheckWalls" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprCheckWalls.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprCheckWalls.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprColorSoil" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprColorSoil.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprColorSoil.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprConnectBeams" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprConnectBeams.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprConnectBeams.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprConnectSoil" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprConnectSoil.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprConnectSoil.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprDimension100" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprDimension100.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprDimension100.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprDimension200" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprDimension200.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprDimension200.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprDuplicateGeometry" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprDuplicateGeometry.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprDuplicateGeometry.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprDuplicatesOnSheets" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprDuplicatesOnSheets.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprDuplicatesOnSheets.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprFindFamily" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprFindFamily.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprFindFamily.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprGridDimensions" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprGridDimensions.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprGridDimensions.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprGrids2D" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprGrids2D.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprGrids2D.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprPileNumber" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprPileNumber.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprPileNumber.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprPilesFromDwg" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprPilesFromDwg.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprPilesFromDwg.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprRebarLength" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprRebarLength.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprRebarLength.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprReplaceInProject" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprReplaceInProject.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprReplaceInProject.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprReplaceOnView" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprReplaceOnView.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprReplaceOnView.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprRoundPositions" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprRoundPositions.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprRoundPositions.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprSoilColumn" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprSoilColumn.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprSoilColumn.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ElRibbonEntryEmbed" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\EL_panel\ElRibbonEntryEmbed.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\EL_panel\ElRibbonEntryEmbed.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ElRibbonFixture" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\EL_panel\ElRibbonFixture.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\EL_panel\ElRibbonFixture.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ElRibbonRoofGooseneck" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\EL_panel\ElRibbonRoofGooseneck.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\EL_panel\ElRibbonRoofGooseneck.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ElRibbonSlabCircle" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\EL_panel\ElRibbonSlabCircle.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\EL_panel\ElRibbonSlabCircle.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ElRibbonSlabEmbed" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\EL_panel\ElRibbonSlabEmbed.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\EL_panel\ElRibbonSlabEmbed.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ElRibbonSlabRectangle" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\EL_panel\ElRibbonSlabRectangle.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\EL_panel\ElRibbonSlabRectangle.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ElRibbonWallCircle" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\EL_panel\ElRibbonWallCircle.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\EL_panel\ElRibbonWallCircle.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="ElRibbonWallRectangle" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\EL_panel\ElRibbonWallRectangle.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\EL_panel\ElRibbonWallRectangle.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="OptionsRibbonExportLog" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Options\OptionsRibbonExportLog.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Options\OptionsRibbonExportLog.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="OptionsRibbonRedefineFamily" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Options\OptionsRibbonRedefineFamily.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Options\OptionsRibbonRedefineFamily.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="OptionsRibbonResetFamily" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Options\OptionsRibbonResetFamily.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Options\OptionsRibbonResetFamily.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="OptionsRibbonSharedParameters" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Options\OptionsRibbonSharedParameters.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Options\OptionsRibbonSharedParameters.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="OptionsRibbonSyncDiagnostics" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Options\OptionsRibbonSyncDiagnostics.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Options\OptionsRibbonSyncDiagnostics.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="OptionsRibbonWorksets" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Options\OptionsRibbonWorksets.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Options\OptionsRibbonWorksets.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="AspRibbonBeamPoints" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Aspirant\AspRibbonBeamPoints.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Aspirant\AspRibbonBeamPoints.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="AspRibbonBuild" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Aspirant\AspRibbonBuild.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Aspirant\AspRibbonBuild.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="AspRibbonReset" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Aspirant\AspRibbonReset.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Aspirant\AspRibbonReset.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="AspRibbonSettings" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Aspirant\AspRibbonSettings.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Aspirant\AspRibbonSettings.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="AspRibbonSolve" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Aspirant\AspRibbonSolve.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Aspirant\AspRibbonSolve.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="AspRibbonStop" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Aspirant\AspRibbonStop.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Aspirant\AspRibbonStop.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="AspRibbonSupportBeams" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Aspirant\AspRibbonSupportBeams.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Aspirant\AspRibbonSupportBeams.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprDimensionCustom" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprDimensionCustom.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprDimensionCustom.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprCopySchedules" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprCopySchedules.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprCopySchedules.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprGroupSchedules" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprGroupSchedules.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprGroupSchedules.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprDecorPlan" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprDecorPlan.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprDecorPlan.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprDecorSection" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprDecorSection.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprDecorSection.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprExportReports" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprExportReports.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprExportReports.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprScheduleExcelExchange" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprScheduleExcelExchange.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprScheduleExcelExchange.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprSteelConsumptionCheck" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprSteelConsumptionCheck.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprSteelConsumptionCheck.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SaprGenerateRebarSchedule" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\KR_SAPR\SaprGenerateRebarSchedule.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\KR_SAPR\SaprGenerateRebarSchedule.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="AdminRibbonStatistics" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Admin\AdminRibbonStatistics.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Admin\AdminRibbonStatistics.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="AdminRibbonErrorTest" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Admin\AdminRibbonErrorTest.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Admin\AdminRibbonErrorTest.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="AdminRibbonFlushStatistics" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\Admin\AdminRibbonFlushStatistics.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\Admin\AdminRibbonFlushStatistics.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="MemorySave" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\MemoryIcons\MemorySave.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\MemoryIcons\MemorySave.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="MemoryRestoreView" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\MemoryIcons\MemoryRestoreView.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\MemoryIcons\MemoryRestoreView.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="MemoryRestoreSheet" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\MemoryIcons\MemoryRestoreSheet.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\MemoryIcons\MemoryRestoreSheet.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="MemoryRestoreProject" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\MemoryIcons\MemoryRestoreProject.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\MemoryIcons\MemoryRestoreProject.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SectionBoxSave" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\MemoryIcons\SectionBoxSave.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\MemoryIcons\SectionBoxSave.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="SectionBoxRestore" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\MemoryIcons\SectionBoxRestore.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\MemoryIcons\SectionBoxRestore.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="GeneralRibbonPipeAxisElevation" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\General\GeneralRibbonPipeAxisElevation.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\General\GeneralRibbonPipeAxisElevation.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="GeneralRibbonSaveView" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\General\GeneralRibbonSaveView.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\General\GeneralRibbonSaveView.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="GeneralRibbonRestoreView" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\General\GeneralRibbonRestoreView.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\General\GeneralRibbonRestoreView.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="GeneralRibbonRestoreSheet" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\General\GeneralRibbonRestoreSheet.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\General\GeneralRibbonRestoreSheet.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="GeneralRibbonRestoreProject" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\General\GeneralRibbonRestoreProject.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\General\GeneralRibbonRestoreProject.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="GeneralRibbonSaveSectionBox" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\General\GeneralRibbonSaveSectionBox.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\General\GeneralRibbonSaveSectionBox.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="GeneralRibbonRestoreSectionBox" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\General\GeneralRibbonRestoreSectionBox.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\General\GeneralRibbonRestoreSectionBox.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="GeneralRibbonFitSectionBoxHorizontal" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\General\GeneralRibbonFitSectionBoxHorizontal.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\General\GeneralRibbonFitSectionBoxHorizontal.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="GeneralRibbonFitSectionBoxVertical" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\General\GeneralRibbonFitSectionBoxVertical.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\General\GeneralRibbonFitSectionBoxVertical.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="GeneralRibbonCopyViewPosition" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\General\GeneralRibbonCopyViewPosition.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\General\GeneralRibbonCopyViewPosition.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
   <data name="GeneralRibbonApplyViewPosition" type="System.Resources.ResXFileRef, System.Windows.Forms">
-    <value>..\Resources\General\GeneralRibbonApplyViewPosition.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+    <value>..\00_Resources\General\GeneralRibbonApplyViewPosition.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
 </root>
