@@ -1,0 +1,35 @@
+﻿<UserControl x:Class="Reinforcement.ElementSearchViews"
+             x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <WrapPanel Margin="0,0,0,6">
+                <Button x:Name="SelectButton" Content="Выделить в проекте" Click="Select_Click"
+                        Padding="12,5" Margin="0,0,8,0"
+                        ToolTip="Выделить выбранные экземпляры без переключения вида."/>
+                <Button x:Name="FindViewsButton" Content="Найти виды" Click="FindViews_Click"
+                        Padding="12,5" Margin="0,0,12,0"
+                        ToolTip="Найти виды для выбранных строк, открыть вид текущей строки и выделить элементы на нём."/>
+                <CheckBox x:Name="SelectParents" Content="Выделять родительские семейства"
+                          VerticalAlignment="Center"
+                          ToolTip="Для вложенного экземпляра выбрать внешнее родительское семейство. При поиске вида проверять видимость родителя."/>
+            </WrapPanel>
+            <TextBlock x:Name="NavigationStatus" TextWrapping="Wrap" Foreground="DimGray"
+                       Text="Выполните поиск на вкладке «Поиск»."/>
+        </StackPanel>
+        <DataGrid x:Name="ResultsGrid" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False"
+                  CanUserDeleteRows="False" SelectionMode="Extended" SelectionUnit="FullRow"
+                  EnableRowVirtualization="True" EnableColumnVirtualization="True"
+                  HeadersVisibility="Column" AlternatingRowBackground="#F5F7F9">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Id" Binding="{Binding Id}" Width="90"/>
+                <DataGridTextColumn Header="Семейство" Binding="{Binding Family}" Width="145"/>
+                <DataGridTextColumn Header="Типоразмер" Binding="{Binding Type}" Width="145"/>
+                <DataGridTextColumn Header="Вид размещения" Binding="{Binding PlacementView}" Width="130"/>
+                <DataGridTextColumn Header="Лист" Binding="{Binding Sheet}" Width="85"/>
+                <DataGridTextColumn Header="Найденный вид" Binding="{Binding FoundView}" Width="*" MinWidth="130"/>
+            </DataGrid.Columns>
+        </DataGrid>
+    </DockPanel>
+</UserControl>

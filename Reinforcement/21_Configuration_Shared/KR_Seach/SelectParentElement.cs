@@ -199,6 +199,15 @@ namespace Reinforcement
             return false;
         }
 
+        public bool RunNavigation(SearchViewsRequest request)
+        {
+            if (Handler == null || Handler.HasPendingAction) return false;
+            Handler.PendingNavigation = request;
+            if (TryRaise()) return true;
+            Handler.PendingNavigation = null;
+            return false;
+        }
+
         private bool TryRaise()
         {
             if (ExternalEvent == null) return false;
@@ -338,7 +347,9 @@ namespace Reinforcement
         public ElementExportRequest PendingExport;
         public bool PendingShow;
         public bool PendingReadSelection;
-        public bool HasPendingAction => IsRunning || PendingRequest != null || PendingExport != null || PendingShow || PendingReadSelection;
+        public SearchViewsRequest PendingNavigation;
+        public bool HasPendingAction => IsRunning || PendingRequest != null || PendingExport != null ||
+            PendingShow || PendingReadSelection || PendingNavigation != null;
         private volatile bool _cancelRequested;
         public void RequestCancel() => _cancelRequested = true;
         public void ResetCancel() => _cancelRequested = false;
@@ -359,6 +370,8 @@ namespace Reinforcement
             var export = PendingExport;
             bool show = PendingShow;
             bool readSelection = PendingReadSelection;
+            var navigation = PendingNavigation;
+            PendingNavigation = null;
             PendingRequest = null;
             PendingExport = null;
             PendingShow = false;
@@ -377,6 +390,11 @@ namespace Reinforcement
             if (show)
             {
                 ShowFoundElements(app.ActiveUIDocument);
+                return;
+            }
+            if (navigation != null)
+            {
+                Navigate(app.ActiveUIDocument, navigation);
                 return;
             }
             if (request == null) return;
@@ -569,6 +587,26 @@ namespace Reinforcement
             {
                 AppErrors.LogError(ex);
                 _session.Window?.ShowStatus("Не удалось показать найденные элементы.");
+            }
+        }
+
+        private void Navigate(UIDocument uiDoc, SearchViewsRequest request)
+        {
+            if (!_session.Document.Equals(uiDoc?.Document))
+            {
+                _session.Window?.ShowNavigationResult("Активируйте модель, для которой открыто это окно поиска.");
+                return;
+            }
+
+            try
+            {
+                string message = ElementViewNavigation.Navigate(uiDoc, request, out var rowViews);
+                _session.Window?.ShowNavigationResult(message, rowViews);
+            }
+            catch (Exception error)
+            {
+                AppErrors.LogError(error);
+                _session.Window?.ShowNavigationResult("Не удалось выполнить переход или выделение. " + error.Message);
             }
         }
 
@@ -1318,6 +1356,9 @@ namespace Reinforcement
         private Button _btnShow;
         private Button _btnExcel;
         private Button _btnCsv;
+        private ElementSearchViews _searchViews;
+        private TabItem _viewsTab;
+        private bool _viewRowsDirty = true;
         private bool _busy;
 
         public SearchWindow(ElementSearchSession session)
@@ -1694,7 +1735,16 @@ namespace Reinforcement
             System.Windows.Controls.Grid.SetRow(reportBox, 5);
             root.Children.Add(reportBox);
 
-            Content = root;
+            _searchViews = new ElementSearchViews(StartNavigation);
+            _viewsTab = new TabItem { Header = "Виды", Content = _searchViews };
+            var tabs = new TabControl();
+            tabs.Items.Add(new TabItem { Header = "Поиск", Content = root });
+            tabs.Items.Add(_viewsTab);
+            tabs.SelectionChanged += (sender, args) =>
+            {
+                if (ReferenceEquals(args.Source, tabs)) RefreshViewRows();
+            };
+            Content = tabs;
 
             // стартовое состояние: «Ввод вручную» включён, поля доступны
             ApplySelectionMode();
@@ -1794,6 +1844,7 @@ namespace Reinforcement
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                _viewRowsDirty = true;
                 _txtReport.Text = report ?? "";
                 _txtStatus.Text = count == 0 && !string.IsNullOrWhiteSpace(report)
                     ? report.Split('\n')[0].TrimEnd('\r')
@@ -1856,6 +1907,8 @@ namespace Reinforcement
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                if (_searchViews.ResultCount != _session.LastFoundIds.Count)
+                    _viewRowsDirty = true;
                 SetBusy(false);
                 if (selected <= 0)
                 {
@@ -1910,6 +1963,37 @@ namespace Reinforcement
             _btnExcel.IsEnabled = !busy && hasResults;
             _btnCsv.IsEnabled = !busy && hasResults;
             if (_btnCancel != null) _btnCancel.IsEnabled = false;
+            _searchViews.SetBusy(busy);
+            RefreshViewRows();
+        }
+
+        private void RefreshViewRows()
+        {
+            if (_busy || !_viewRowsDirty || !_viewsTab.IsSelected) return;
+
+            _searchViews.SetRows(_session.LastFoundIds, _session.LastBuckets);
+            _viewRowsDirty = false;
+        }
+
+        private void StartNavigation(SearchViewsRequest request)
+        {
+            if (_busy) return;
+
+            SetBusy(true);
+            _searchViews.ShowNavigation(request.FindViews ? "Поиск видов…" : "Выделение элементов…");
+            if (_session.RunNavigation(request)) return;
+
+            SetBusy(false);
+            _searchViews.ShowNavigation("Revit занят. Повторите действие.");
+        }
+
+        internal void ShowNavigationResult(string message, Dictionary<long, string> rowViews = null)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                SetBusy(false);
+                _searchViews.ShowNavigation(message, rowViews);
+            }));
         }
 
         // ---------------------------------------------------------------

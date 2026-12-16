@@ -110,7 +110,7 @@ namespace Reinforcement
         /// (запятая в квадратных скобках читается как второй параметр индексатора).
         /// </para>
         /// </summary>
-        private static void FillGrid(DataGrid grid, DataTable table)
+        internal static void FillGrid(DataGrid grid, DataTable table)
         {
             grid.Columns.Clear();
 

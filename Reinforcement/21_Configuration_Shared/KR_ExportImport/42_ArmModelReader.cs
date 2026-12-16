@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -191,7 +191,7 @@ namespace Reinforcement
         }
 
         internal static ArmSpecElement ReadElement(
-            Document doc, Element element, Dictionary<long, Element> typeElementCache = null)
+            Document doc, Element element, Dictionary<long, Element> typeElementCache = null, string constructionMark = null)
         {
             Element type = null;
             ElementId typeId = element.GetTypeId();
@@ -204,7 +204,7 @@ namespace Reinforcement
 
             var result = new ArmSpecElement
             {
-                ConstructionMark = ArmParamReader.ReadString(element, type, ArmSpecParameters.ConstructionMark),
+                ConstructionMark = constructionMark ?? ArmParamReader.ReadString(element, type, ArmSpecParameters.ConstructionMark),
             };
             if (string.IsNullOrWhiteSpace(result.ConstructionMark)) return result;
 

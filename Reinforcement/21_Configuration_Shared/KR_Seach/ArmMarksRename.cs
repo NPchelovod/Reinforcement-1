@@ -1,16 +1,14 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Globalization;
-using System.IO;
 using System.Linq;
-using System.Text;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Interop;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
+using static Reinforcement.ElementViewNavigation;
 
 namespace Reinforcement
 {
@@ -45,6 +43,8 @@ namespace Reinforcement
     public sealed class ArmMarkRow
     {
         public string ElementMark { get; set; }
+        public string ElementMarkText => string.IsNullOrEmpty(ElementMark) ? "Без марки" : ElementMark;
+        internal ElementId UnmarkedTypeId { get; set; }
         public string NewMark { get; set; }
         public int Count { get; set; }
         public string ViewName { get; set; }
@@ -120,15 +120,66 @@ namespace Reinforcement
                 ViewElementId = viewRow?.ViewElementId,
                 HasOwnerView = viewRow?.HasOwnerView ?? false
             };
+            foreach (ArmMarkRow member in members)
+                DisplayRow.ElementIds.AddRange(member.ElementIds);
         }
 
-        public static List<ArmMarkLengthGroup> Create(IEnumerable<ArmMarkRow> rows)
+        public static List<ArmMarkLengthGroup> Create(
+            IEnumerable<ArmMarkRow> rows, bool collapseLength, bool mergeMissing)
         {
             return rows.GroupBy(row => row.ElementMark, StringComparer.OrdinalIgnoreCase)
-                .SelectMany(mark => mark.GroupBy(row =>
-                    (row.LengthPshk, row.LengthPshkHeight, row.LengthGshkA, row.LengthGshkB, row.Diameter)))
-                .Select(members => new ArmMarkLengthGroup(members.ToList()))
+                .SelectMany(mark => string.IsNullOrEmpty(mark.Key)
+                    ? mark.GroupBy(row => row.UnmarkedTypeId)
+                        .SelectMany(type => GroupMark(type, collapseLength, mergeMissing))
+                    : GroupMark(mark, collapseLength, mergeMissing))
+                .Select(members => new ArmMarkLengthGroup(members))
+                .OrderBy(group => group.DisplayRow.ElementMark, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(group => group.DisplayRow.Length ?? double.MaxValue)
+                .ThenBy(group => group.DisplayRow.LengthPshk ?? double.MaxValue)
+                .ThenBy(group => group.DisplayRow.LengthPshkHeight ?? double.MaxValue)
+                .ThenBy(group => group.DisplayRow.LengthGshkA ?? double.MaxValue)
+                .ThenBy(group => group.DisplayRow.LengthGshkB ?? double.MaxValue)
+                .ThenBy(group => group.DisplayRow.Diameter ?? double.MaxValue)
                 .ToList();
+        }
+
+        private static IEnumerable<List<ArmMarkRow>> GroupMark(
+            IEnumerable<ArmMarkRow> rows, bool collapseLength, bool mergeMissing)
+        {
+            var exact = rows.GroupBy(row => (
+                Length: collapseLength ? null : row.Length, row.LengthPshk, row.LengthPshkHeight,
+                row.LengthGshkA, row.LengthGshkB, row.Diameter));
+            if (!mergeMissing) return exact.Select(group => group.ToList());
+
+            var profiles = exact.Select(group => (
+                Members: group.ToList(),
+                Sizes: new[] { group.Key.Length, group.Key.LengthPshk, group.Key.LengthPshkHeight,
+                    group.Key.LengthGshkA, group.Key.LengthGshkB, group.Key.Diameter }))
+                .Select(profile => (profile.Members, profile.Sizes, Known: profile.Sizes.Count(size => size.HasValue)))
+                .OrderByDescending(profile => profile.Known);
+            var groups = new List<(List<ArmMarkRow> Members, double?[] Sizes, int Known)>();
+            foreach (var profile in profiles)
+            {
+                // Заполненный размер должен совпасть. Пустая строка не связывает разные размеры.
+                var matches = groups.TakeWhile(group => group.Known > profile.Known)
+                    .Where(group => ContainsSizes(group.Sizes, profile.Sizes)).Take(2).ToList();
+                if (matches.Count == 1)
+                    matches[0].Members.AddRange(profile.Members);
+                else
+                    groups.Add(profile);
+            }
+
+            return groups.Select(group => group.Members);
+        }
+
+        private static bool ContainsSizes(double?[] candidate, double?[] sizes)
+        {
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                if (sizes[i].HasValue && sizes[i] != candidate[i]) return false;
+            }
+
+            return true;
         }
 
         public void CopyDraftToMembers()
@@ -148,6 +199,10 @@ namespace Reinforcement
         public List<ArmMarkRow> Rows { get; set; }
         public List<string> Sections { get; set; }
         public List<string> Constructions { get; set; }
+        internal string Scope { get; set; }
+        internal List<ArmSpecRow> SpecificationRows { get; set; }
+        internal DataTable SpecificationTable { get; set; }
+        internal SteelConsumptionCalculator.CalcResult Vrs { get; set; }
         public string Message { get; set; } = string.Empty;
         public bool Success { get; set; } = true;
     }
@@ -161,29 +216,28 @@ namespace Reinforcement
             ArmSpecParameters.GuidOf(ArmSpecParameters.ConstructionMark);
 
         private static readonly string[] SectionKeys = Keys(ArmSpecParameters.Section);
-        private static readonly string[] ConstructionKeys = Keys(ArmSpecParameters.ConstructionMark);
-        private static readonly string[] ElementMarkKeys = Keys(ArmSpecParameters.ElementMark);
+        private static readonly Guid ElementMarkGuid = ArmSpecParameters.GuidOf(ArmSpecParameters.ElementMark);
+        private static readonly string ElementMarkKey = Normalize(ArmSpecParameters.ElementMark);
         private static readonly string[] LengthKeys = Keys(ArmSpecParameters.Length);
         private static readonly string[] DiameterKeys = Keys(ArmSpecParameters.Diameter);
-        private static readonly string[] LengthPshkKeys = Keys("ДлинаПшки");
+        private static readonly string[] LengthPshkKeys = Keys("ДлинаПшки", "ПэшкаДлина");
         private static readonly string[] LengthPshkHeightKeys = Keys("ДлинаПшкиВысота", "ДлинаПшикиВысота");
         private static readonly string[] LengthGshkAKeys = Keys("ДлинаГшкиА", "ДлинаГшки A");
         private static readonly string[] LengthGshkBKeys = Keys("ДлинаГшкиВ", "ДлинаГшки B");
 
         private static readonly HashSet<string> RelevantKeys = new HashSet<string>(
-            SectionKeys.Concat(ConstructionKeys).Concat(ElementMarkKeys)
-                .Concat(LengthKeys).Concat(DiameterKeys).Concat(LengthPshkKeys)
+            SectionKeys.Concat(LengthKeys).Concat(DiameterKeys).Concat(LengthPshkKeys)
                 .Concat(LengthPshkHeightKeys).Concat(LengthGshkAKeys).Concat(LengthGshkBKeys),
             StringComparer.Ordinal);
 
         public static bool HasConstructionFilter(string construction)
         {
-            return !string.IsNullOrWhiteSpace(construction)
-                && !string.Equals(construction.Trim(), AllFilter, StringComparison.OrdinalIgnoreCase);
+            string value = ParameterCache.SafeTrim(construction);
+            return value.Length > 0 && !string.Equals(value, AllFilter, StringComparison.OrdinalIgnoreCase);
         }
 
         public static ArmMarksResult Load(
-            Document doc, string sectionFilter, string constructionFilter, bool only2D)
+            Document doc, string sectionFilter, string constructionFilter, bool only2D, bool onlyIncluded)
         {
             var result = new ArmMarksResult();
             if (doc == null || !doc.IsValidObject)
@@ -200,7 +254,9 @@ namespace Reinforcement
                 return result;
             }
 
-            var rows = new Dictionary<(string, double?, double?, double?, double?, double?, double?), ArmMarkRow>();
+            constructionFilter = ParameterCache.SafeTrim(constructionFilter);
+            var parameterCache = new ParameterCache(doc);
+            var rows = new Dictionary<(string, ElementId, double?, double?, double?, double?, double?, double?), ArmMarkRow>();
             var sections = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var constructions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var normalizedNames = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -208,8 +264,11 @@ namespace Reinforcement
             var typeParametersById = new Dictionary<ElementId, Dictionary<string, Parameter>>();
             var ownerViews = new Dictionary<ElementId, View>();
             var modelRowsById = new Dictionary<ElementId, ArmMarkRow>();
-            bool filterBySection = !string.IsNullOrEmpty(sectionFilter)
-                && !string.Equals(sectionFilter, AllFilter, StringComparison.OrdinalIgnoreCase);
+            bool filterBySection = HasSectionFilter(sectionFilter);
+            int matchedConstruction = 0;
+            int withoutElementMark = 0;
+            int outsideSection = 0;
+            int excludedBySpecification = 0;
 
             using (var collector = new FilteredElementCollector(doc))
             {
@@ -218,46 +277,50 @@ namespace Reinforcement
 
                 foreach (Element element in collector)
                 {
-                    instanceParameters.Clear();
-                    ElementId typeId = null;
-                    Dictionary<string, Parameter> typeParameters = null;
-                    Parameter constructionParameter = FindConstructionParameter(element);
-                    bool readInstanceParameters = constructionParameter == null;
-
-                    if (readInstanceParameters)
-                    {
-                        FillParameters(element, instanceParameters, normalizedNames);
-                        constructionParameter = FindParameter(instanceParameters, null, ConstructionKeys);
-
-                        if (constructionParameter == null)
-                        {
-                            typeId = element.GetTypeId();
-                            typeParameters = GetTypeParameters(doc, typeId, typeParametersById, normalizedNames);
-                            constructionParameter = FindParameter(null, typeParameters, ConstructionKeys);
-                        }
-                    }
-
-                    string construction = ReadStringValue(constructionParameter);
+                    string construction = ReadConstructionMark(element, parameterCache);
                     if (construction.Length == 0) continue;
                     constructions.Add(construction);
                     if (!string.Equals(construction, constructionFilter, StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    if (!readInstanceParameters)
-                        FillParameters(element, instanceParameters, normalizedNames);
+                    matchedConstruction++;
+                    instanceParameters.Clear();
+                    FillParameters(element, instanceParameters, normalizedNames);
 
-                    typeId = typeId ?? element.GetTypeId();
-                    typeParameters = typeParameters
-                        ?? GetTypeParameters(doc, typeId, typeParametersById, normalizedNames);
+                    ElementId typeId = element.GetTypeId();
+                    var typeParameters = GetTypeParameters(doc, typeId, typeParametersById, normalizedNames);
 
-                    Parameter instanceMark = FindParameter(instanceParameters, null, ElementMarkKeys);
-                    string mark = ReadStringValue(instanceMark ?? FindParameter(null, typeParameters, ElementMarkKeys));
-                    if (mark.Length == 0) continue;
+                    instanceParameters.TryGetValue(ElementMarkKey, out Parameter instanceMark);
+                    Parameter typeMark = null;
+                    typeParameters?.TryGetValue(ElementMarkKey, out typeMark);
+                    if (instanceMark == null && typeMark == null)
+                    {
+                        withoutElementMark++;
+                        continue;
+                    }
+
+                    string instanceValue = ReadStringValue(instanceMark);
+                    string typeValue = ReadStringValue(typeMark);
+                    bool markOnInstance = instanceMark != null && (instanceValue.Length > 0 || typeValue.Length == 0);
+                    string mark = markOnInstance ? instanceValue : typeValue;
+                    // Пустые марки группируем в пределах типоразмера.
+                    ElementId unmarkedType = mark.Length == 0
+                        ? (typeId != null && typeId != ElementId.InvalidElementId ? typeId : element.Id)
+                        : null;
 
                     string section = ReadStringValue(FindParameter(instanceParameters, typeParameters, SectionKeys));
                     if (section.Length > 0) sections.Add(section);
                     if (filterBySection && !string.Equals(section, sectionFilter, StringComparison.OrdinalIgnoreCase))
+                    {
+                        outsideSection++;
                         continue;
+                    }
+
+                    if (onlyIncluded && !IsIncluded(doc, element))
+                    {
+                        excludedBySpecification++;
+                        continue;
+                    }
 
                     double? length = ReadLength(instanceParameters, typeParameters, LengthKeys);
                     double? pshk = ReadLength(instanceParameters, typeParameters, LengthPshkKeys);
@@ -265,7 +328,7 @@ namespace Reinforcement
                     double? gshkA = ReadLength(instanceParameters, typeParameters, LengthGshkAKeys);
                     double? gshkB = ReadLength(instanceParameters, typeParameters, LengthGshkBKeys);
                     double? diameter = ReadLength(instanceParameters, typeParameters, DiameterKeys);
-                    var key = (mark, length, pshk, pshkHeight, gshkA, gshkB, diameter);
+                    var key = (mark, unmarkedType, length, pshk, pshkHeight, gshkA, gshkB, diameter);
 
                     ArmMarkRow row;
                     if (!rows.TryGetValue(key, out row))
@@ -273,6 +336,7 @@ namespace Reinforcement
                         row = new ArmMarkRow
                         {
                             ElementMark = mark,
+                            UnmarkedTypeId = unmarkedType,
                             NewMark = mark,
                             Length = length,
                             LengthPshk = pshk,
@@ -287,7 +351,7 @@ namespace Reinforcement
                     row.Count++;
                     ElementId elementId = element.Id;
                     row.ElementIds.Add(elementId);
-                    if (instanceMark != null)
+                    if (markOnInstance)
                         row.InstanceMarkIds.Add(elementId);
                     else
                     {
@@ -318,12 +382,108 @@ namespace Reinforcement
 
             result.Sections = sections.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList();
             result.Constructions = constructions.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList();
+            result.Scope = $"Конструкция «{constructionFilter}»" +
+                (filterBySection ? $" · раздел «{sectionFilter}»" : string.Empty) +
+                (onlyIncluded ? " · учёт в спецификации «Да»" : string.Empty);
+            if (result.Rows.Count == 0)
+            {
+                result.Message = DescribeEmptySearch(constructionFilter, only2D, matchedConstruction,
+                    withoutElementMark, outsideSection, excludedBySpecification);
+            }
             return result;
+        }
+
+        private static string DescribeEmptySearch(string mark, bool only2D, int matches,
+            int withoutElementMark, int outsideSection, int excludedBySpecification)
+        {
+            if (matches == 0)
+            {
+                string scope = only2D ? " среди элементов категории «Детали»" : string.Empty;
+                return $"Марка «{mark}» в параметре «{ArmSpecParameters.ConstructionMark}»{scope} не найдена.";
+            }
+
+            var reasons = new List<string>();
+            if (withoutElementMark > 0) reasons.Add($"без параметра «Марка элемента» {withoutElementMark}");
+            if (outsideSection > 0) reasons.Add($"вне выбранного раздела {outsideSection}");
+            if (excludedBySpecification > 0) reasons.Add($"без учёта в спецификации {excludedBySpecification}");
+            return $"По марке «{mark}» найдено {matches} · " + string.Join(" · ", reasons) + ".";
+        }
+
+        private static bool HasSectionFilter(string section) =>
+            !string.IsNullOrEmpty(section) && !string.Equals(section, AllFilter, StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsIncluded(Document doc, Element element) =>
+            SearchUtils.GetYesNoParameter(doc, element, ArmSpecParameters.IncludeInSpec) == true;
+
+        internal static ArmMarksResult CalculateReports(
+            Document doc, IEnumerable<ElementId> ids, string construction, string section,
+            bool onlyIncluded, bool splitFrames)
+        {
+            var elements = new List<ArmSpecElement>();
+            var warnings = new List<string>();
+            var types = new Dictionary<long, Element>();
+            var parameterCache = new ParameterCache(doc);
+            int skipped = 0;
+            bool filterBySection = HasSectionFilter(section);
+            foreach (ElementId id in ids)
+            {
+                try
+                {
+                    Element element = doc.GetElement(id);
+                    if (element == null || (onlyIncluded && !IsIncluded(doc, element)))
+                    {
+                        skipped++;
+                        continue;
+                    }
+
+                    string mark = ReadConstructionMark(element, parameterCache);
+                    if (!string.Equals(mark, construction, StringComparison.OrdinalIgnoreCase))
+                    {
+                        skipped++;
+                        continue;
+                    }
+
+                    ArmSpecElement model = ArmModelReader.ReadElement(doc, element, types, mark);
+                    if (filterBySection && !string.Equals(model.Section, section, StringComparison.OrdinalIgnoreCase))
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    if (string.IsNullOrWhiteSpace(model.ElementMark))
+                    {
+                        model.ElementMark = ParameterCache.ReadValueOrNull(
+                            parameterCache.Find(element, ArmSpecParameters.ElementMark)) ?? string.Empty;
+                    }
+                    elements.Add(model);
+                }
+                catch (Exception error)
+                {
+                    warnings.Add($"Элемент {id.Value} не прочитан — {error.Message}");
+                }
+            }
+
+            if (skipped > 0)
+                warnings.Add($"Пропущено элементов после повторной проверки — {skipped}.");
+
+            // Фильтр «Да» уже применён к исходным экземплярам. Количество берётся по правилам спецификации.
+            var positions = ArmSpecificationBuilder.Build(elements, new ArmSpecSettings { OnlyIncluded = false }, warnings);
+            int withoutMass = positions.Count(row => row.Count > 0 && row.MassKg <= 0);
+            if (withoutMass > 0)
+                warnings.Add($"Позиций с нулевой массой в исходной спецификации — {withoutMass}.");
+
+            var vrs = ArmSpecificationVrs.Build(positions, construction, splitFrames, warnings);
+            return new ArmMarksResult
+            {
+                SpecificationRows = positions,
+                SpecificationTable = ArmSpecificationExport.BuildTable(positions, vrs.Columns, splitFrames),
+                Vrs = vrs,
+                Message = "Спецификация и ВРС рассчитаны."
+            };
         }
 
         public static ArmMarksResult Apply(
             Document doc, List<ArmMarkRow> rows,
-            string sectionFilter, string constructionFilter, bool only2D)
+            string sectionFilter, string constructionFilter, bool only2D, bool onlyIncluded)
         {
             var result = new ArmMarksResult();
             if (doc == null || !doc.IsValidObject)
@@ -418,7 +578,7 @@ namespace Reinforcement
                 }
             }
 
-            ArmMarksResult reloaded = Load(doc, sectionFilter, constructionFilter, only2D);
+            ArmMarksResult reloaded = Load(doc, sectionFilter, constructionFilter, only2D, onlyIncluded);
             reloaded.Message = $"Изменено типов: {typesChanged}, экземпляров: {elementsChanged}.";
             reloaded.Success = errors.Count == 0;
 
@@ -439,7 +599,7 @@ namespace Reinforcement
                     return false;
                 }
 
-                Parameter parameter = FindNormalized(element, ElementMarkKeys[0]);
+                Parameter parameter = FindElementMarkParameter(element);
                 if (parameter == null)
                 {
                     errors.Add($"{target} {id.Value}: параметр марки не найден.");
@@ -449,7 +609,7 @@ namespace Reinforcement
                 if (string.Equals(ReadStringValue(parameter), mark, StringComparison.OrdinalIgnoreCase))
                     return false;
 
-                if (parameter.IsReadOnly || parameter.StorageType != StorageType.String || !parameter.Set(mark))
+                if (parameter.IsReadOnly || !parameter.Set(mark))
                 {
                     errors.Add($"{target} {id.Value}: не удалось записать марку «{mark}».");
                     return false;
@@ -469,16 +629,17 @@ namespace Reinforcement
             return names.Select(Normalize).Distinct(StringComparer.Ordinal).ToArray();
         }
 
-        private static Parameter FindConstructionParameter(Element element)
+        private static string ReadConstructionMark(Element element, ParameterCache parameters)
         {
-            Parameter parameter = element.get_Parameter(ConstructionGuid);
-            if (parameter != null && parameter.HasValue) return parameter;
+            for (Element current = element; current != null; current = (current as FamilyInstance)?.SuperComponent)
+            {
+                string mark = ParameterCache.ReadValueOrNull(current.get_Parameter(ConstructionGuid))
+                    ?? ParameterCache.ReadValueOrNull(current.LookupParameter(ArmSpecParameters.ConstructionMark))
+                    ?? ParameterCache.ReadValueOrNull(parameters.Find(current, ArmSpecParameters.ConstructionMark));
+                if (!string.IsNullOrEmpty(mark)) return mark;
+            }
 
-            parameter = element.LookupParameter(ArmSpecParameters.ConstructionMark);
-            if (parameter != null && parameter.HasValue) return parameter;
-
-            parameter = element.LookupParameter("Марка конструкции");
-            return parameter != null && parameter.HasValue ? parameter : null;
+            return string.Empty;
         }
 
         private static Dictionary<string, Parameter> GetTypeParameters(
@@ -503,6 +664,9 @@ namespace Reinforcement
         {
             if (element == null) return;
 
+            Parameter mark = FindElementMarkParameter(element);
+            if (mark != null) parameters.Add(ElementMarkKey, mark);
+
             foreach (Parameter parameter in element.Parameters)
             {
                 string name = parameter?.Definition?.Name;
@@ -515,7 +679,7 @@ namespace Reinforcement
                     normalizedNames.Add(name, key);
                 }
 
-                if (RelevantKeys.Contains(key) && !parameters.ContainsKey(key) && parameter.HasValue)
+                if (RelevantKeys.Contains(key) && !parameters.ContainsKey(key) && ParameterCache.HasUsableValue(parameter))
                     parameters.Add(key, parameter);
             }
         }
@@ -543,8 +707,8 @@ namespace Reinforcement
             try
             {
                 if (p.StorageType == StorageType.String)
-                    return (p.AsString() ?? string.Empty).Trim();
-                return (p.AsValueString() ?? string.Empty).Trim();
+                    return ParameterCache.SafeTrim(p.AsString());
+                return ParameterCache.SafeTrim(p.AsValueString());
             }
             catch
             {
@@ -559,18 +723,24 @@ namespace Reinforcement
             Parameter p = FindParameter(instanceParameters, typeParameters, keys);
             if (p == null) return null;
 
-            double value = ArmParamReader.ReadInUnits(p, UnitTypeId.Millimeters);
+            double value = ArmParamReader.ReadInUnits(p, UnitTypeId.Millimeters, double.NaN);
             if (double.IsNaN(value) || double.IsInfinity(value)) return null;
 
             return Math.Round(value, 3);
         }
 
-        private static Parameter FindNormalized(Element element, string key)
+        private static Parameter FindElementMarkParameter(Element element)
         {
-            foreach (Parameter parameter in element.Parameters)
+            Parameter parameter = element.get_Parameter(ElementMarkGuid);
+            if (parameter?.StorageType == StorageType.String) return parameter;
+
+            parameter = element.LookupParameter(ArmSpecParameters.ElementMark);
+            if (parameter?.StorageType == StorageType.String) return parameter;
+
+            foreach (Parameter candidate in element.Parameters)
             {
-                if (Normalize(parameter?.Definition?.Name) == key && parameter.HasValue)
-                    return parameter;
+                if (candidate?.StorageType == StorageType.String && Normalize(candidate.Definition?.Name) == ElementMarkKey)
+                    return candidate;
             }
 
             return null;
@@ -612,20 +782,6 @@ namespace Reinforcement
             }
         }
 
-        private static bool CanOpen(View view)
-        {
-            return view != null && !view.IsTemplate && view.ViewType != ViewType.Internal;
-        }
-
-        private static bool IsVisibleOnView(Element element, View view)
-        {
-            Category category = element.Category;
-            return !element.IsHidden(view)
-                && (category == null || !view.GetCategoryHidden(category.Id))
-                && (!view.IsTemporaryHideIsolateActive()
-                    || view.IsElementVisibleInTemporaryViewMode(TemporaryViewMode.TemporaryHideIsolate, element.Id));
-        }
-
         private static void FindModelViews(Document doc, Dictionary<ElementId, ArmMarkRow> rowsById)
         {
             // Для групп с 2D-деталью уже известен вид. Остальные группы ищем вместе.
@@ -642,34 +798,17 @@ namespace Reinforcement
 
                 foreach (View view in orderedViews)
                 {
-                    ElementId viewId = view.Id;
-                    if (!FilteredElementCollector.IsViewValidForElementIteration(doc, viewId)) continue;
-
-                    // Сначала быстрый отсев, чтобы не перестраивать геометрию каждого вида.
-                    ICollection<ElementId> candidates;
-                    using (var candidateCollector = new FilteredElementCollector(doc, rowsById.Keys.ToList()))
-                    using (var visibleFilter = new VisibleInViewFilter(doc, viewId))
+                    foreach (ElementId id in FindVisibleModelIds(doc, view, rowsById.Keys.ToList()).OrderBy(id => id.Value))
                     {
-                        candidates = candidateCollector.WherePasses(visibleFilter).ToElementIds();
-                    }
+                        ArmMarkRow row;
+                        if (!rowsById.TryGetValue(id, out row)) continue;
 
-                    if (candidates.Count == 0) continue;
+                        Element element = doc.GetElement(id);
+                        if (element == null || !IsVisibleOnView(element, view)) continue;
 
-                    using (var viewCollector = new FilteredElementCollector(doc, viewId))
-                    using (var idFilter = new ElementIdSetFilter(candidates))
-                    {
-                        foreach (ElementId id in viewCollector.WherePasses(idFilter).ToElementIds().OrderBy(id => id.Value))
-                        {
-                            ArmMarkRow row;
-                            if (!rowsById.TryGetValue(id, out row)) continue;
-
-                            Element element = doc.GetElement(id);
-                            if (element == null || !IsVisibleOnView(element, view)) continue;
-
-                            SetView(row, view, id);
-                            foreach (ElementId rowId in row.ElementIds)
-                                rowsById.Remove(rowId);
-                        }
+                        SetView(row, view, id);
+                        foreach (ElementId rowId in row.ElementIds)
+                            rowsById.Remove(rowId);
                     }
 
                     if (rowsById.Count == 0) return;
@@ -684,25 +823,102 @@ namespace Reinforcement
             row.ViewElementId = elementId;
         }
 
-        public static ArmMarksResult GoTo(UIDocument uiDoc, ArmMarkRow row)
+        public static ArmMarksResult GoTo(UIDocument uiDoc, ArmMarkRow row, bool selectParents)
         {
             Document doc = uiDoc.Document;
-            View view = doc.GetElement(row.ViewId) as View;
-            Element element = doc.GetElement(row.ViewElementId);
-            if (!CanOpen(view) || element == null || !IsVisibleOnView(element, view))
+            var targets = new Dictionary<ElementId, Element>();
+            var parentIds = new HashSet<ElementId>();
+            foreach (ElementId id in row.ElementIds)
+            {
+                Element element = doc.GetElement(id);
+                if (element == null) continue;
+
+                Element target = selectParents ? GetOutermostFamily(element) : element;
+                targets[target.Id] = target;
+                if (target.Id != id) parentIds.Add(target.Id);
+            }
+
+            View view = row.ViewId == null ? uiDoc.ActiveView : doc.GetElement(row.ViewId) as View;
+            var selection = GetVisibleSelection(doc, view, targets.Values);
+            if (selection.Count == 0)
+            {
+                view = FindNavigationView(doc, targets.Values);
+                selection = GetVisibleSelection(doc, view, targets.Values);
+            }
+
+            if (selection.Count == 0)
             {
                 return new ArmMarksResult
                 {
                     Success = false,
-                    Message = "Элемент или его вид недоступен. Обновите список кнопкой «Найти»."
+                    Message = $"Для строки «{row.ElementMarkText}» не найден вид с доступными для выделения элементами. " +
+                              "Обновите список кнопкой «Найти»."
                 };
             }
 
             if (uiDoc.ActiveView.Id != view.Id)
                 uiDoc.ActiveView = view;
 
-            uiDoc.Selection.SetElementIds(new[] { row.ViewElementId });
-            return new ArmMarksResult { Message = $"Выделен элемент «{row.ElementMark}» на виде «{view.Name}»." };
+            uiDoc.Selection.SetElementIds(selection);
+            int parentCount = selection.Count(parentIds.Contains);
+            string parentSummary = parentCount > 0 ? $" · родительских семейств {parentCount}" : string.Empty;
+            return new ArmMarksResult
+            {
+                Message = $"«{row.ElementMarkText}» · вид «{view.Name}» · выделено {selection.Count}{parentSummary}."
+            };
+        }
+
+        private static List<ElementId> GetVisibleSelection(Document doc, View view, IEnumerable<Element> targets)
+        {
+            var selection = new List<ElementId>();
+            if (!CanOpen(view)) return selection;
+
+            var modelIds = new List<ElementId>();
+            foreach (Element target in targets)
+            {
+                ElementId owner = target.OwnerViewId;
+                if ((owner != view.Id && owner != ElementId.InvalidElementId) || !IsVisibleOnView(target, view))
+                    continue;
+
+                if (owner == view.Id)
+                    selection.Add(target.Id);
+                else
+                    modelIds.Add(target.Id);
+            }
+
+            if (modelIds.Count == 0 || !FilteredElementCollector.IsViewValidForElementIteration(doc, view.Id))
+                return selection;
+
+            using (var filter = new ElementIdSetFilter(modelIds))
+            using (var collector = new FilteredElementCollector(doc, view.Id))
+                selection.AddRange(collector.WherePasses(filter).ToElementIds());
+
+            return selection;
+        }
+
+        private static View FindNavigationView(Document doc, IEnumerable<Element> targets)
+        {
+            var navigation = new ArmMarkRow();
+            var ownerViews = new Dictionary<ElementId, View>();
+            var modelRows = new Dictionary<ElementId, ArmMarkRow>();
+            foreach (Element target in targets)
+            {
+                ElementId owner = target.OwnerViewId;
+                if (owner == ElementId.InvalidElementId)
+                {
+                    navigation.ElementIds.Add(target.Id);
+                    modelRows.Add(target.Id, navigation);
+                }
+                else
+                {
+                    SetFirstOwnerView(doc, target, target.Id, owner, navigation, ownerViews);
+                }
+            }
+
+            if (navigation.ViewId == null)
+                FindModelViews(doc, modelRows);
+
+            return navigation.ViewId == null ? null : doc.GetElement(navigation.ViewId) as View;
         }
     }
 
@@ -720,6 +936,7 @@ namespace Reinforcement
         private string _sectionFilter = string.Empty;
         private string _constructionFilter = string.Empty;
         private bool _only2D = true;
+        private bool _onlyIncluded;
 
         private ArmMarksSession(Document document)
         {
@@ -764,16 +981,18 @@ namespace Reinforcement
 
         }
 
-        public void RequestLoad(string section, string construction, bool only2D)
+        public void RequestLoad(string section, string construction, bool only2D, bool onlyIncluded)
         {
+            construction = ParameterCache.SafeTrim(construction);
             QueueRequest("Поиск марок...", app =>
             {
-                ArmMarksResult result = ArmMarkService.Load(_document, section, construction, only2D);
+                ArmMarksResult result = ArmMarkService.Load(_document, section, construction, only2D, onlyIncluded);
                 if (result.Success)
                 {
                     _sectionFilter = section;
                     _constructionFilter = construction;
                     _only2D = only2D;
+                    _onlyIncluded = onlyIncluded;
                 }
 
                 return result;
@@ -783,14 +1002,22 @@ namespace Reinforcement
         public void RequestApply(List<ArmMarkRow> rows)
         {
             QueueRequest("Применение марок...", app =>
-                ArmMarkService.Apply(_document, rows, _sectionFilter, _constructionFilter, _only2D));
+                ArmMarkService.Apply(_document, rows, _sectionFilter, _constructionFilter, _only2D, _onlyIncluded));
         }
 
-        public void RequestNavigation(ArmMarkRow row)
+        public void RequestReports(IEnumerable<ElementId> ids, bool splitFrames)
         {
-            if (row?.ViewId == null) return;
+            List<ElementId> elements = ids.Distinct().ToList();
+            QueueRequest("Расчёт спецификации и ВРС…", app =>
+                ArmMarkService.CalculateReports(_document, elements, _constructionFilter, _sectionFilter,
+                    _onlyIncluded, splitFrames));
+        }
 
-            QueueRequest("Открытие вида...", app => ArmMarkService.GoTo(app.ActiveUIDocument, row));
+        public void RequestNavigation(ArmMarkRow row, bool selectParents)
+        {
+            if (row == null || row.ElementIds.Count == 0) return;
+
+            QueueRequest("Открытие вида…", app => ArmMarkService.GoTo(app.ActiveUIDocument, row, selectParents));
         }
 
         private void QueueRequest(string status, Func<UIApplication, ArmMarksResult> request)
@@ -875,563 +1102,6 @@ namespace Reinforcement
         public string GetName()
         {
             return "Переименование марок элементов";
-        }
-    }
-
-    /// <summary>Немодальное окно просмотра и переименования марок.</summary>
-    internal sealed class ArmMarksWindow : Window
-    {
-        private readonly ArmMarksSession _session;
-
-        private readonly System.Windows.Controls.ComboBox _cmbSection;
-        private readonly System.Windows.Controls.ComboBox _cmbConstruction;
-        private readonly System.Windows.Controls.CheckBox _chkOnly2D;
-        private readonly System.Windows.Controls.CheckBox _chkCollapseLength;
-        private readonly System.Windows.Controls.Button _btnFind;
-        private readonly System.Windows.Controls.Button _btnNumber;
-        private readonly System.Windows.Controls.Button _btnApply;
-        private readonly System.Windows.Controls.Button _btnGoTo;
-        private readonly System.Windows.Controls.Button _btnExportCsv;
-        private readonly System.Windows.Controls.Button _btnClose;
-        private readonly System.Windows.Controls.TextBlock _status;
-        private readonly System.Windows.Controls.DataGrid _grid;
-
-        private static readonly char[] CsvSpecialCharacters = { ';', '"', '\r', '\n' };
-
-        private List<ArmMarkRow> _rows;
-        private List<ArmMarkLengthGroup> _lengthGroups;
-        private bool _busy;
-
-        public ArmMarksWindow(ArmMarksSession session)
-        {
-            _session = session;
-
-            Title = "Марки элементов арматуры";
-            Width = 1240;
-            Height = 650;
-            MinWidth = 900;
-            MinHeight = 450;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            ResizeMode = ResizeMode.CanResize;
-
-            var root = new System.Windows.Controls.DockPanel
-            {
-                LastChildFill = true,
-                Margin = new Thickness(12)
-            };
-
-            // ---- фильтры ----
-            var top = new System.Windows.Controls.WrapPanel
-            {
-                Margin = new Thickness(0, 0, 0, 8)
-            };
-
-            top.Children.Add(new System.Windows.Controls.TextBlock
-            {
-                Text = "Раздел (необязательно)",
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 6, 0)
-            });
-
-            _cmbSection = new System.Windows.Controls.ComboBox
-            {
-                Width = 200,
-                IsEditable = true,
-                Margin = new Thickness(0, 0, 12, 6),
-                MaxDropDownHeight = 320
-            };
-            top.Children.Add(_cmbSection);
-
-            top.Children.Add(new System.Windows.Controls.TextBlock
-            {
-                Text = "Марка конструкции",
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 6, 0)
-            });
-
-            _cmbConstruction = new System.Windows.Controls.ComboBox
-            {
-                Width = 200,
-                IsEditable = true,
-                Margin = new Thickness(0, 0, 12, 6),
-                MaxDropDownHeight = 320
-            };
-            _cmbSection.ItemsSource = new[] { ArmMarkService.AllFilter };
-            top.Children.Add(_cmbConstruction);
-
-            _chkOnly2D = new System.Windows.Controls.CheckBox
-            {
-                Content = "Только 2D (OST_DetailComponents)",
-                IsChecked = true,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 12, 6),
-                ToolTip = "Искать только среди деталей (2D), как арматурные кубики/детали. " +
-                          "Снятая галочка ищет по всем элементам модели — дольше."
-            };
-            top.Children.Add(_chkOnly2D);
-
-            _chkCollapseLength = new System.Windows.Controls.CheckBox
-            {
-                Content = "Схлопнуть длину",
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 12, 6),
-                ToolTip = "Объединить строки одной марки, которые отличаются только длиной."
-            };
-            top.Children.Add(_chkCollapseLength);
-
-            _btnFind = new System.Windows.Controls.Button
-            {
-                Content = "Найти",
-                Width = 100,
-                Height = 26,
-                Margin = new Thickness(0, 0, 8, 6)
-            };
-            _btnFind.Click += (s, e) => FindRows();
-            top.Children.Add(_btnFind);
-
-            var hint = new System.Windows.Controls.TextBlock
-            {
-                Text = "Сортировка — щелчком по заголовку столбца.  " +
-                       "В столбце «Новая марка» можно задать новое имя, затем «Применить в проекте».",
-                Foreground = System.Windows.Media.Brushes.DimGray,
-                FontStyle = FontStyles.Italic,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(8, 0, 0, 6)
-            };
-            top.Children.Add(hint);
-
-            System.Windows.Controls.DockPanel.SetDock(top, Dock.Top);
-            root.Children.Add(top);
-
-            // ---- таблица ----
-            _grid = new System.Windows.Controls.DataGrid
-            {
-                AutoGenerateColumns = false,
-                CanUserAddRows = false,
-                CanUserDeleteRows = false,
-                CanUserSortColumns = true,
-                IsReadOnly = false,
-                SelectionUnit = DataGridSelectionUnit.FullRow,
-                HeadersVisibility = DataGridHeadersVisibility.Column,
-                GridLinesVisibility = DataGridGridLinesVisibility.All,
-                EnableRowVirtualization = true,
-                EnableColumnVirtualization = true
-            };
-
-            _grid.Columns.Add(TextColumn("Марка элемента", "ElementMark", true, 120));
-            _grid.Columns.Add(EditColumn("Новая марка", "NewMark", 130));
-            var lengthColumn = TextColumn("Длина", nameof(ArmMarkRow.LengthText), true, 105);
-            lengthColumn.SortMemberPath = nameof(ArmMarkRow.Length);
-            _grid.Columns.Add(lengthColumn);
-            _grid.Columns.Add(NumberColumn("ДлинаПшки", "LengthPshk"));
-            _grid.Columns.Add(NumberColumn("ДлинаПшкиВысота", "LengthPshkHeight"));
-            _grid.Columns.Add(NumberColumn("СуммаПшки", nameof(ArmMarkRow.PshkTotalLength)));
-            _grid.Columns.Add(NumberColumn("ДлинаГшкиА", "LengthGshkA"));
-            _grid.Columns.Add(NumberColumn("ДлинаГшкиВ", "LengthGshkB"));
-            _grid.Columns.Add(NumberColumn("СуммаГшки", nameof(ArmMarkRow.GshkTotalLength)));
-            _grid.Columns.Add(NumberColumn("Диаметр", "Diameter"));
-            _grid.Columns.Add(NumberColumn("Количество", "Count", 90));
-            _grid.Columns.Add(TextColumn("Вид", nameof(ArmMarkRow.ViewName), true, 210));
-
-            // ---- низ ----
-            var bottom = new System.Windows.Controls.DockPanel
-            {
-                Margin = new Thickness(0, 8, 0, 0)
-            };
-
-            _status = new System.Windows.Controls.TextBlock
-            {
-                VerticalAlignment = VerticalAlignment.Center,
-                Foreground = System.Windows.Media.Brushes.DimGray,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(0, 0, 8, 0)
-            };
-
-            var buttons = new System.Windows.Controls.StackPanel
-            {
-                Orientation = System.Windows.Controls.Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Right
-            };
-
-            _btnGoTo = new System.Windows.Controls.Button
-            {
-                Content = "Перейти",
-                Width = 100,
-                Height = 30,
-                Margin = new Thickness(0, 0, 8, 0),
-                ToolTip = "Открыть вид из выбранной строки и выделить элемент."
-            };
-            _btnGoTo.Click += (s, e) =>
-            {
-                CommitEdits();
-                _session.RequestNavigation(_grid.SelectedItem as ArmMarkRow);
-            };
-            buttons.Children.Add(_btnGoTo);
-
-            _btnNumber = new System.Windows.Controls.Button
-            {
-                Content = "Пронумеровать",
-                Width = 150,
-                Height = 30,
-                Margin = new Thickness(0, 0, 8, 0),
-                ToolTip = "Выдели строку с нужным префиксом (например, Ск1) — " +
-                          "все строки с тем же префиксом будут перенумерованы " +
-                          "в текущем порядке таблицы, начиная с 1."
-            };
-            _btnNumber.Click += (s, e) => NumberRows();
-            buttons.Children.Add(_btnNumber);
-
-            _btnApply = new System.Windows.Controls.Button
-            {
-                Content = "Применить в проекте",
-                Width = 190,
-                Height = 30,
-                IsDefault = true,
-                Margin = new Thickness(0, 0, 8, 0)
-            };
-            _btnApply.Click += (s, e) => ApplyRows();
-            buttons.Children.Add(_btnApply);
-
-            _btnExportCsv = new System.Windows.Controls.Button
-            {
-                Content = "Выгрузить в CSV",
-                Width = 135,
-                Height = 30,
-                Margin = new Thickness(0, 0, 8, 0)
-            };
-            _btnExportCsv.Click += (s, e) => ExportCsv();
-            buttons.Children.Add(_btnExportCsv);
-
-            _btnClose = new System.Windows.Controls.Button
-            {
-                Content = "Закрыть",
-                Width = 100,
-                Height = 30,
-                IsCancel = true
-            };
-            _btnClose.Click += (s, e) => Close();
-            buttons.Children.Add(_btnClose);
-
-            System.Windows.Controls.DockPanel.SetDock(buttons, Dock.Right);
-            bottom.Children.Add(buttons);
-            bottom.Children.Add(_status);
-
-            System.Windows.Controls.DockPanel.SetDock(bottom, Dock.Bottom);
-            root.Children.Add(bottom);
-            root.Children.Add(_grid);
-
-            Content = root;
-
-            _chkCollapseLength.Checked += (s, e) => UpdateLengthGrouping();
-            _chkCollapseLength.Unchecked += (s, e) => UpdateLengthGrouping();
-            _grid.SelectionChanged += (s, e) => UpdateActions();
-            UpdateActions();
-            _status.Text = "Введите марку конструкции и нажмите «Найти».";
-        }
-
-        private static System.Windows.Controls.DataGridTextColumn TextColumn(
-            string header, string path, bool readOnly, double width)
-        {
-            var column = new System.Windows.Controls.DataGridTextColumn
-            {
-                Header = header,
-                IsReadOnly = readOnly,
-                Width = width,
-                Binding = new System.Windows.Data.Binding(path) { Mode = BindingMode.OneWay }
-            };
-            return column;
-        }
-
-        private static System.Windows.Controls.DataGridTextColumn EditColumn(
-            string header, string path, double width)
-        {
-            var column = new System.Windows.Controls.DataGridTextColumn
-            {
-                Header = header,
-                IsReadOnly = false,
-                Width = width,
-                Binding = new System.Windows.Data.Binding(path)
-                {
-                    Mode = BindingMode.TwoWay,
-                    UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged
-                }
-            };
-            return column;
-        }
-
-        private static System.Windows.Controls.DataGridTextColumn NumberColumn(
-            string header, string path, double width = 105)
-        {
-            var column = new System.Windows.Controls.DataGridTextColumn
-            {
-                Header = header,
-                IsReadOnly = true,
-                Width = width,
-                SortMemberPath = path,
-                Binding = new System.Windows.Data.Binding(path)
-                {
-                    Mode = BindingMode.OneWay,
-                    StringFormat = "0.###",
-                    ConverterCulture = CultureInfo.CurrentCulture
-                }
-            };
-            return column;
-        }
-
-        private void NumberRows()
-        {
-            CommitEdits();
-
-            var selected = _grid.SelectedItem as ArmMarkRow;
-            if (selected == null)
-            {
-                MessageBox.Show(this,
-                    "Выдели строку, по префиксу которой нужно нумеровать " +
-                    "(например, строку с маркой «Ск1»).",
-                    "Нумерация марок",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            string prefix = ExtractPrefix(selected.ElementMark);
-
-            // Порядок строк — текущий порядок таблицы после сортировки.
-            var ordered = new List<ArmMarkRow>();
-            foreach (object item in _grid.Items)
-            {
-                var row = item as ArmMarkRow;
-                if (row != null) ordered.Add(row);
-            }
-
-            int number = 0;
-            foreach (ArmMarkRow row in ordered)
-            {
-                if (!string.Equals(ExtractPrefix(row.ElementMark), prefix,
-                        StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                number++;
-                row.NewMark = prefix + number.ToString(CultureInfo.InvariantCulture);
-            }
-
-            if (number > 0)
-            {
-                _grid.Items.Refresh();
-                _grid.SelectedItem = selected;
-                _status.Text = $"Пронумеровано строк: {number} " +
-                               (prefix.Length == 0
-                                   ? "(без префикса)"
-                                   : $"(префикс «{prefix}»)") +
-                               ". Нажми «Применить в проекте».";
-            }
-            else
-            {
-                _status.Text = "Подходящих строк не найдено.";
-            }
-        }
-
-        /// <summary>Префикс марки: всё до последнего числового окончания.</summary>
-        private static string ExtractPrefix(string mark)
-        {
-            string value = (mark ?? string.Empty).Trim();
-            int i = value.Length;
-            while (i > 0 && char.IsDigit(value[i - 1])) i--;
-            return value.Substring(0, i).Trim();
-        }
-
-        private void FindRows()
-        {
-            CommitEdits();
-
-            string section = (_cmbSection.Text ?? string.Empty).Trim();
-            string construction = (_cmbConstruction.Text ?? string.Empty).Trim();
-
-            if (!ArmMarkService.HasConstructionFilter(construction))
-            {
-                MessageBox.Show(this,
-                    "Укажите точную марку конструкции, например Пм1.",
-                    "Поиск марок",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            _session.RequestLoad(section, construction, _chkOnly2D.IsChecked == true);
-        }
-
-        private void ApplyRows()
-        {
-            CommitEdits();
-            CopyGroupedDrafts();
-            _session.RequestApply(_rows);
-        }
-
-        private void UpdateLengthGrouping()
-        {
-            if (_rows == null) return;
-
-            CommitEdits();
-            CopyGroupedDrafts();
-            ShowRows();
-            _status.Text = TableSummary();
-        }
-
-        private void CopyGroupedDrafts()
-        {
-            if (_lengthGroups == null) return;
-
-            foreach (ArmMarkLengthGroup group in _lengthGroups)
-                group.CopyDraftToMembers();
-        }
-
-        private void ShowRows()
-        {
-            _lengthGroups = _chkCollapseLength.IsChecked == true ? ArmMarkLengthGroup.Create(_rows) : null;
-            _grid.ItemsSource = _lengthGroups == null
-                ? _rows
-                : _lengthGroups.Select(group => group.DisplayRow).ToList();
-        }
-
-        private string TableSummary()
-        {
-            int rowCount = _lengthGroups?.Count ?? _rows.Count;
-            return $"Строк: {rowCount}, элементов: {_rows.Sum(row => row.Count)}.";
-        }
-
-        private void ExportCsv()
-        {
-            CommitEdits();
-
-            var dialog = new Microsoft.Win32.SaveFileDialog
-            {
-                Title = "Выгрузить марки элементов в CSV",
-                FileName = "Марки элементов.csv",
-                Filter = "CSV (*.csv)|*.csv",
-                DefaultExt = ".csv",
-                AddExtension = true,
-                RestoreDirectory = true
-            };
-            if (dialog.ShowDialog(this) != true) return;
-
-            try
-            {
-                using (var writer = new StreamWriter(dialog.FileName, false, new UTF8Encoding(true)))
-                    WriteCsv(writer, _grid.Items.OfType<ArmMarkRow>());
-
-                _status.Text = "CSV сохранён: " + Path.GetFileName(dialog.FileName);
-            }
-            catch (IOException ex)
-            {
-                ShowCsvError(ex);
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                ShowCsvError(ex);
-            }
-        }
-
-        private void ShowCsvError(Exception error)
-        {
-            _status.Text = "Ошибка записи CSV.";
-            MessageBox.Show(this, error.Message, "Выгрузка CSV", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-
-        internal static void WriteCsv(TextWriter writer, IEnumerable<ArmMarkRow> rows)
-        {
-            writer.WriteLine("Марка элемента;Новая марка;Длина;ДлинаПшки;ДлинаПшкиВысота;СуммаПшки;" +
-                             "ДлинаГшкиА;ДлинаГшкиВ;СуммаГшки;Диаметр;Количество;Вид");
-            foreach (ArmMarkRow row in rows)
-            {
-                var fields = new[]
-                {
-                    row.ElementMark, row.NewMark, row.LengthText,
-                    ArmMarkRow.FormatMeasurement(row.LengthPshk),
-                    ArmMarkRow.FormatMeasurement(row.LengthPshkHeight),
-                    ArmMarkRow.FormatMeasurement(row.PshkTotalLength),
-                    ArmMarkRow.FormatMeasurement(row.LengthGshkA),
-                    ArmMarkRow.FormatMeasurement(row.LengthGshkB),
-                    ArmMarkRow.FormatMeasurement(row.GshkTotalLength),
-                    ArmMarkRow.FormatMeasurement(row.Diameter),
-                    row.Count.ToString(CultureInfo.CurrentCulture), row.ViewName
-                };
-                writer.WriteLine(string.Join(";", fields.Select(EscapeCsvField)));
-            }
-        }
-
-        private static string EscapeCsvField(string value)
-        {
-            if (string.IsNullOrEmpty(value)) return string.Empty;
-            return value.IndexOfAny(CsvSpecialCharacters) >= 0
-                ? "\"" + value.Replace("\"", "\"\"") + "\""
-                : value;
-        }
-
-        private void CommitEdits()
-        {
-            try
-            {
-                _grid.CommitEdit(DataGridEditingUnit.Cell, true);
-                _grid.CommitEdit(DataGridEditingUnit.Row, true);
-            }
-            catch
-            {
-            }
-        }
-
-        public void SetBusy(bool busy, string status)
-        {
-            _busy = busy;
-            _btnFind.IsEnabled = !busy;
-            _cmbSection.IsEnabled = !busy;
-            _cmbConstruction.IsEnabled = !busy;
-            _chkOnly2D.IsEnabled = !busy;
-            _chkCollapseLength.IsEnabled = !busy;
-            _grid.IsEnabled = !busy;
-            UpdateActions();
-
-            if (!string.IsNullOrEmpty(status))
-                _status.Text = status;
-        }
-
-        private void UpdateActions()
-        {
-            var selected = _grid.SelectedItem as ArmMarkRow;
-            _btnGoTo.IsEnabled = !_busy && selected?.ViewId != null;
-            _btnNumber.IsEnabled = !_busy && selected != null;
-            _btnApply.IsEnabled = !_busy && _rows?.Count > 0;
-            _btnExportCsv.IsEnabled = _btnApply.IsEnabled;
-        }
-
-        public void OnResult(ArmMarksResult result)
-        {
-            string status = result.Message;
-            if (result.Rows != null)
-            {
-                _rows = result.Rows;
-                ShowRows();
-                status = string.IsNullOrEmpty(status) ? TableSummary() : TableSummary() + " " + status;
-            }
-
-            if (result.Constructions != null)
-                FillFilters(result);
-
-            SetBusy(false, status);
-
-            if (!result.Success && !string.IsNullOrEmpty(result.Message))
-            {
-                MessageBox.Show(this, result.Message, "Марки элементов",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-        }
-
-        private void FillFilters(ArmMarksResult result)
-        {
-            string sectionText = _cmbSection.Text;
-            string constructionText = _cmbConstruction.Text;
-
-            _cmbSection.ItemsSource = new[] { ArmMarkService.AllFilter }.Concat(result.Sections).ToList();
-            _cmbSection.Text = sectionText;
-            _cmbConstruction.ItemsSource = result.Constructions;
-            _cmbConstruction.Text = constructionText;
         }
     }
 }

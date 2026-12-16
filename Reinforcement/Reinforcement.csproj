@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" ToolsVersion="14.0" DefaultTargets="Build">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -579,7 +579,14 @@
       <DependentUpon>MainViewWall.xaml</DependentUpon>
     </Compile>
     <Compile Include="21_Configuration_Shared\KR_Seach\SelectParentElement.cs" />
+    <Compile Include="21_Configuration_Shared\KR_Seach\ElementViewNavigation.cs" />
+    <Compile Include="21_Configuration_Shared\KR_Seach\ElementSearchViews.xaml.cs">
+      <DependentUpon>ElementSearchViews.xaml</DependentUpon>
+    </Compile>
     <Compile Include="21_Configuration_Shared\KR_Seach\ArmMarksRename.cs" />
+    <Compile Include="21_Configuration_Shared\KR_Seach\ArmMarksWindow.xaml.cs">
+      <DependentUpon>ArmMarksWindow.xaml</DependentUpon>
+    </Compile>
     <Compile Include="99_TestAndVadim\LinearCopy\LinearCopyElement.cs" />
     <Compile Include="App_02_RevitAPI.cs" />
     <Compile Include="21_Configuration_Shared\SPDS&amp;PS\DrBreakLineCommand.cs" />
@@ -816,6 +823,14 @@
       <SubType>Designer</SubType>
     </Page>
     <Page Include="11_Configuration_KR\KR_SAPR\NumPilesWind.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="21_Configuration_Shared\KR_Seach\ElementSearchViews.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="21_Configuration_Shared\KR_Seach\ArmMarksWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
