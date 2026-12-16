@@ -27,7 +27,7 @@ namespace Reinforcement
         
         public const string NameAvtor = "ЕС_Автор";
         public const string NameSoAvtor = "ЕС_Посл Автор";
-        public const int MaxCoAuthorsLength = 180;
+        public const int MaxCoAuthorsLength = 200;
         public static bool longAvtors = true;
 
         // ===== Типы изменения (бывшие "нов"/"гео"/"мод") =====
@@ -166,18 +166,49 @@ namespace Reinforcement
             string result = SerializeEntries(entries);
             if (result.Length <= MaxCoAuthorsLength) return result;
 
-            // 6) Длинно — схлопываем подряд идущих авторов
+            // 6) Длинно — сначала схлопываем подряд идущих авторов
             entries = CollapseConsecutiveSameAuthor(entries);
             result = SerializeEntries(entries);
 
-            // 7) Всё равно длинно — режем хвост (самые старые)
-            while (result.Length > MaxCoAuthorsLength && entries.Count > 1)
-            {
-                entries.RemoveAt(entries.Count - 1);
-                result = SerializeEntries(entries);
-            }
+            // 7) Всё равно длинно — удаляем старые записи по приоритету типа:
+            //    сначала без типа (самые старые), затем «мод», потом «гео»,
+            //    и только в конце «нов». Свежая запись (индекс 0) не удаляется.
+            entries = TrimByChangeTypePriority(entries);
+            result = SerializeEntries(entries);
 
             return result;
+        }
+
+        /// <summary>
+        /// Удаляет старые записи, пока строка длиннее лимита. Приоритет удаления:
+        /// пустой тип (-1) → «мод» (0) → «гео» (1) → «нов» (2).
+        /// Внутри одного типа сначала удаляются самые старые записи (с конца списка).
+        /// Запись с индексом 0 — только что добавленная — не трогается.
+        /// </summary>
+        private static List<AuthorEntry> TrimByChangeTypePriority(List<AuthorEntry> entries)
+        {
+            if (entries == null || entries.Count <= 1) return entries;
+
+            int[] rankOrder = { -1, 0, 1, 2 };
+
+            foreach (int rank in rankOrder)
+            {
+                for (int i = entries.Count - 1; i >= 1; i--)
+                {
+                    if (SerializeEntries(entries).Length <= MaxCoAuthorsLength)
+                        return entries;
+
+                    if (GetChangeTypeRank(entries[i].ChangeType) != rank)
+                        continue;
+
+                    entries.RemoveAt(i);
+                }
+
+                if (SerializeEntries(entries).Length <= MaxCoAuthorsLength)
+                    return entries;
+            }
+
+            return entries;
         }
 
         /// <summary>

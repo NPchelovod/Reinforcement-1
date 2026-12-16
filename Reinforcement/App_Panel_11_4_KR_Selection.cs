@@ -6,10 +6,27 @@ namespace Reinforcement
     {
         public static void KR_Selection(RibbonPanel panelSelection, string tabName)
         {
-            App_Helper_Button.CreateButton("Найти элемент", "Найти\nэлемент", "Reinforcement.SelectParentElement", Properties.Resources.ЕС_Выбор,
-                "Ищет элементы в текущем документе по семейству, типу и параметрам.",
-                "Введите условия в окне поиска или сначала выделите образец в Revit. " +
-                "Результаты можно просмотреть по видам и листам, выделить в модели или выгрузить в Excel.", panelSelection);
+            var selection = App_Helper_Button.CreateSplitButton(
+                panelSelection, "ES_Selection", "Найти элемент", Properties.Resources.ЕС_Выбор);
+
+            if (selection != null)
+            {
+                var findButton = App_Helper_Button.CreateButtonForSplit(
+                    "Найти элемент", "Найти\nэлемент", "Reinforcement.SelectParentElement",
+                    Properties.Resources.ЕС_Выбор,
+                    "Ищет элементы в текущем документе по семейству, типу и параметрам.",
+                    "Введите условия в окне поиска или сначала выделите образец в Revit." +
+                    "Результаты можно просмотреть по видам и листам, выделить в модели или выгрузить в Excel.");
+                selection.AddPushButton(findButton);
+
+                var marksButton = App_Helper_Button.CreateButtonForSplit(
+                    "Марки элементов", "Марки\nэлементов", "Reinforcement.ArmMarksRename",
+                    Properties.Resources.ES_Specification,
+                    "Открывает окно просмотра и переименования марок элементов арматуры.",
+                    "Фильтр по «Раздел» и «Марка конструкции». Таблица показывает марки элементов " +
+                    "с длинами, диаметром и количеством; марки можно переименовать и применить в проекте.");
+                selection.AddPushButton(marksButton);
+            }
 
             //App_Helper_Button.CreateButton("Выбор с фильтром", "Выбор\nс фильтром", "Reinforcement.CommandPickWithFilter", Properties.Resources.ES_SelectWithFilter,
             //    "Выделяет рамкой элементы с выбранным значением параметра «• Тип элемента».",

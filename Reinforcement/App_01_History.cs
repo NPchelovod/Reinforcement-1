@@ -8,8 +8,13 @@ namespace Reinforcement
 {
     public static class App_History
     {
-        // Описание выпуска, которое записывается при запуске новой сборки у автора.
-        private const string CurrentVersion = "Контроль рабочих наборов";
+        /// <summary>
+        /// Описание выпуска, которое записывается при запуске новой сборки у автора.
+        /// </summary>
+        public const string CurrentVersion = "Кнопка Переименование арматурных деталей|Исправлена ошибка с рабочими наборами|ЕС_Автор схлопывается лучше";
+
+
+
         private const string UnknownChanges = "Отличия новой версии от вашей неизвестны";
         private const string VersionFileName = "Отличия версий.json";
 

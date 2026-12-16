@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" ToolsVersion="14.0" DefaultTargets="Build">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -579,6 +579,7 @@
       <DependentUpon>MainViewWall.xaml</DependentUpon>
     </Compile>
     <Compile Include="21_Configuration_Shared\KR_Seach\SelectParentElement.cs" />
+    <Compile Include="21_Configuration_Shared\KR_Seach\ArmMarksRename.cs" />
     <Compile Include="99_TestAndVadim\LinearCopy\LinearCopyElement.cs" />
     <Compile Include="App_02_RevitAPI.cs" />
     <Compile Include="21_Configuration_Shared\SPDS&amp;PS\DrBreakLineCommand.cs" />
