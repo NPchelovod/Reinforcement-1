@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -303,6 +303,9 @@ namespace Reinforcement
         /// null — считать как обычно: <see cref="MassAllKg"/> = кол-во × масса ед.
         /// </summary>
         public double? MassOverrideKg { get; set; }
+
+        internal double? PublishedUnitMassKg { get; set; }
+        internal double? PublishedTotalMassKg { get; set; }
 
         /// <summary>Вид элемента (изделие / каркас / стержень / сетка).</summary>
         public EArmElementKind Kind { get; set; } = EArmElementKind.Izdelie;

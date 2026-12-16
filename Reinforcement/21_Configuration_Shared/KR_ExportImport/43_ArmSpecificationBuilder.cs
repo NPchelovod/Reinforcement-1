@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -127,6 +127,9 @@ namespace Reinforcement
                     Designation = entry.Designation,
                     Name = entry.Naimenovanie,
                     Count = entry.Count,
+                    PublishedQuantity = entry.Count,
+                    PublishedUnitMassKg = entry.PublishedUnitMassKg,
+                    PublishedTotalMassKg = entry.PublishedTotalMassKg,
                     Unit = entry.IsPerMeter ? ArmSpecParameters.UnitMeter : ArmSpecParameters.UnitPiece,
                     MassEdKg = entry.MassEdKg,
                     Source = new ArmSpecElement

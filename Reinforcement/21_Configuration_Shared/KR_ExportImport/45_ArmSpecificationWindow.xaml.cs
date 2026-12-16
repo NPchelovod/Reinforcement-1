@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
@@ -178,7 +178,7 @@ namespace Reinforcement
             }));
         }
 
-        private void ReadSchedules(ArmSpecificationData data, List<string> marks)
+        private void ReadSchedules(ArmSpecificationData data, List<string> marks, Action onCompleted = null)
         {
             try
             {
@@ -198,7 +198,8 @@ namespace Reinforcement
                 {
                     if (_closed) return;
                     FinishRead();
-                    RebuildAll();
+                    if (onCompleted == null) RebuildAll();
+                    else onCompleted();
                 }));
             }
         }
@@ -230,6 +231,7 @@ namespace Reinforcement
             LoadButton.IsEnabled = !busy;
             CancelLoadButton.IsEnabled = busy;
             ReportTabs.IsEnabled = !busy;
+            UpdateCompareButton();
 
             LoadProgressBar.Visibility = busy ? System.Windows.Visibility.Visible : System.Windows.Visibility.Hidden;
 
@@ -265,6 +267,10 @@ namespace Reinforcement
                 LoadButton.ClearValue(BackgroundProperty);
                 LoadButton.ClearValue(ForegroundProperty);
             }
+
+            UpdateCompareButton();
+            if (_state?.IsStale == true)
+                ClearComparison("Модель изменилась. Обновите данные и повторите сравнение.");
 
             LoadStatusTextBlock.Text = !hasSnapshot ? "Данные не загружены"
                 : _state?.IsStale == true ? "Модель изменилась. Обновите данные."
@@ -505,15 +511,12 @@ namespace Reinforcement
             if (changed) RebuildAll();
         }
 
-        private void FillPublishedSchedules(List<string> marks, bool usePublished)
+        private void FillPublishedSchedules(List<string> marks)
         {
             var names = new List<string>();
-            if (usePublished)
-            {
-                foreach (string mark in marks)
-                    if (_data.PublishedViews.TryGetValue(mark, out var views))
-                        names.AddRange(views.Select(view => view.Name));
-            }
+            foreach (string mark in marks)
+                if (_data.PublishedViews.TryGetValue(mark, out var views))
+                    names.AddRange(views.Select(view => view.Name));
             PublishedSchedulePanel.Visibility = names.Count > 0
                 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
 
@@ -545,6 +548,8 @@ namespace Reinforcement
             try
             {
                 _warnings.Clear();
+                ClearComparison();
+                UpdateCompareButton();
 
                 if (_data == null || !_data.HasData)
                 {
@@ -560,7 +565,7 @@ namespace Reinforcement
                 List<string> marks = SelectedMarks();
                 if (marks.Count == 0)
                 {
-                    FillPublishedSchedules(marks, false);
+                    FillPublishedSchedules(marks);
                     _warnings.AddRange(_data.Warnings);
                     _warnings.Add("Марки конструкций не выбраны — отметьте хотя бы одну на вкладке «Настройки».");
                     ClearResults();
@@ -573,7 +578,7 @@ namespace Reinforcement
                 bool usePublished = settings.UsePublishedSpecs && section.Length == 0
                     && settings.OnlyIncluded && !settings.UseConstructionCount
                     && settings.DesignationSuffix == ArmSpecParameters.DefaultDesignationSuffix;
-                FillPublishedSchedules(marks, usePublished);
+                FillPublishedSchedules(marks);
 
                 // Галочка «Если есть спецификации, собирать со спецификации» включена,
                 // но режим не применим (раздел, снятый фильтр учёта, множитель, суффикс) —
@@ -815,6 +820,83 @@ namespace Reinforcement
         #endregion
 
         #region Команды
+
+        private void UpdateCompareButton()
+        {
+            CompareButton.IsEnabled = !_loading && _state?.IsStale != true && _data?.HasData == true &&
+                _markItems.Any(item => item.IsChecked);
+        }
+
+        private void ClearComparison(string message = "Выберите марки конструкций и нажмите «Сравнить со спецификацией».")
+        {
+            ComparisonGrid.ItemsSource = null;
+            ComparisonSummary.Text = message;
+            ComparisonWarnings.Text = string.Empty;
+            ComparisonWarnings.ToolTip = null;
+        }
+
+        private void CompareButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (!CompareButton.IsEnabled) return;
+
+            var marks = SelectedMarks();
+            string section = SelectedSection();
+            ArmSpecSettings settings = ReadSettings();
+            var data = _data;
+            ReportTabs.SelectedItem = ComparisonTab;
+            var missing = marks.Where(mark => data.PublishedViews.ContainsKey(mark) &&
+                !data.PublishedRows.ContainsKey(mark)).ToList();
+            if (missing.Count > 0 && _readPublished != null)
+            {
+                ClearComparison("Читаю спецификации Revit…");
+                if (!QueueRead(() => ReadSchedules(data, missing, () => ShowComparison(data, marks, section, settings)),
+                    "Чтение спецификаций для сравнения…", false))
+                {
+                    ClearComparison("Revit занят. Повторите сравнение.");
+                }
+                return;
+            }
+
+            ShowComparison(data, marks, section, settings);
+        }
+
+        private void ShowComparison(ArmSpecificationData data, List<string> marks, string section, ArmSpecSettings settings)
+        {
+            if (_state?.IsStale == true || data != _data)
+            {
+                ClearComparison("Модель изменилась. Обновите данные и повторите сравнение.");
+                return;
+            }
+
+            try
+            {
+                var warnings = new List<string>();
+                var rows = ArmSpecificationComparison.Build(data, marks, section, settings, _excludedSchedules, warnings);
+                ComparisonGrid.ItemsSource = rows;
+
+                int differences = rows.Count(row => row.IsDifference);
+                int unavailable = rows.Count(row => row.IsUnavailable);
+                ComparisonSummary.Text = $"Совпадают {rows.Count - differences - unavailable} · " +
+                    $"расхождений {differences} · групп без сравнения {unavailable}";
+
+                string scopeWarning = PublishedFallbackReason(settings, section);
+                if (scopeWarning != null)
+                    warnings.Insert(0, "Расчёт с текущими настройками и исходная спецификация могут охватывать разный состав. " +
+                        "Настройка расчёта — " + scopeWarning + ".");
+                warnings.AddRange(data.Warnings);
+
+                var messages = warnings.Distinct().ToList();
+                ComparisonWarnings.Text = string.Join("\n", messages.Take(3));
+                if (messages.Count > 3)
+                    ComparisonWarnings.Text += $"\nЕщё предупреждений — {messages.Count - 3}.";
+                ComparisonWarnings.ToolTip = string.Join("\n", messages);
+            }
+            catch (Exception error)
+            {
+                AppErrors.LogError(error);
+                ClearComparison("Ошибка сравнения. " + error.Message);
+            }
+        }
 
         private string SheetNameHint()
         {

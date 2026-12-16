@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -284,6 +284,9 @@ namespace Reinforcement
         public string ConstructionMark { get; set; } = string.Empty;
 
         public string ScheduleName { get; set; } = string.Empty;
+        internal double? PublishedQuantity { get; set; }
+        internal double? PublishedUnitMassKg { get; set; }
+        internal double? PublishedTotalMassKg { get; set; }
 
         /// <summary>Позиция.</summary>
         public string Position { get; set; } = string.Empty;

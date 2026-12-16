@@ -1,4 +1,4 @@
-<Window x:Class="Reinforcement.ArmSpecificationWindow"
+﻿<Window x:Class="Reinforcement.ArmSpecificationWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Спецификация арматуры и ВРС конструкции"
@@ -23,8 +23,14 @@
         <!-- ===== сводка ===== -->
         <Border Grid.Row="0" Background="#F2F5F9" BorderBrush="#CBD5E1"
                 BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0,0,0,8">
-            <TextBlock x:Name="SummaryTextBlock" FontSize="12" FontWeight="SemiBold"
-                       TextWrapping="Wrap"/>
+            <DockPanel>
+                <Button x:Name="CompareButton" DockPanel.Dock="Right" Content="Сравнить со спецификацией"
+                        IsEnabled="False" Padding="12,4" Margin="10,0,0,0" VerticalAlignment="Center"
+                        Click="CompareButton_Click"
+                        ToolTip="Сопоставить расчёт по модели с выбранными спецификациями Revit."/>
+                <TextBlock x:Name="SummaryTextBlock" FontSize="12" FontWeight="SemiBold"
+                           TextWrapping="Wrap" VerticalAlignment="Center"/>
+            </DockPanel>
         </Border>
 
         <!-- ===== вкладки ===== -->
@@ -175,6 +181,50 @@
                                    Text="Выбор раздела, изменение правил учёта и суффикса переключают расчёт на параметры деталей."/>
                     </StackPanel>
                 </Grid>
+            </TabItem>
+            <TabItem x:Name="ComparisonTab" Header="Сравнение">
+                <DockPanel Margin="8">
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <TextBlock x:Name="ComparisonSummary" FontWeight="SemiBold" TextWrapping="Wrap"
+                                   Text="Выберите марки конструкций и нажмите «Сравнить со спецификацией»."/>
+                        <TextBlock x:Name="ComparisonWarnings" Foreground="DarkOrange" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <DataGrid x:Name="ComparisonGrid" IsReadOnly="True" AutoGenerateColumns="False"
+                              CanUserAddRows="False" CanUserDeleteRows="False" HeadersVisibility="Column"
+                              GridLinesVisibility="Horizontal"
+                              FrozenColumnCount="2" EnableRowVirtualization="True" EnableColumnVirtualization="True">
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsDifference}" Value="True">
+                                        <Setter Property="Background" Value="#FDE8E8"/>
+                                        <Setter Property="Foreground" Value="#871C1C"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsUnavailable}" Value="True">
+                                        <Setter Property="Background" Value="#FFF1D6"/>
+                                        <Setter Property="Foreground" Value="#704C16"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Результат" Binding="{Binding Status}" Width="185"/>
+                            <DataGridTextColumn Header="Конструкция" Binding="{Binding Construction}" Width="100"/>
+                            <DataGridTextColumn Header="Группа" Binding="{Binding GroupName}" Width="175"/>
+                            <DataGridTextColumn Header="Позиция" Binding="{Binding Position}" Width="115"/>
+                            <DataGridTextColumn Header="Обозначение" Binding="{Binding Designation}" Width="150"/>
+                            <DataGridTextColumn Header="Кол-во · расчёт" Binding="{Binding CalculatedQuantity}" Width="105"/>
+                            <DataGridTextColumn Header="Кол-во · Revit" Binding="{Binding PublishedQuantity}" Width="105"/>
+                            <DataGridTextColumn Header="Масса ед. · расчёт" Binding="{Binding CalculatedUnitMass, StringFormat=0.00}" Width="120"/>
+                            <DataGridTextColumn Header="Масса ед. · Revit" Binding="{Binding PublishedUnitMass, StringFormat=0.00}" Width="112"/>
+                            <DataGridTextColumn Header="Масса, кг · расчёт" Binding="{Binding CalculatedMass, StringFormat=0.00}" Width="120"/>
+                            <DataGridTextColumn Header="Масса, кг · Revit" Binding="{Binding PublishedMass, StringFormat=0.00}" Width="115"/>
+                            <DataGridTextColumn Header="Наименование · расчёт" Binding="{Binding CalculatedName}" Width="225"/>
+                            <DataGridTextColumn Header="Наименование · Revit" Binding="{Binding PublishedName}" Width="225"/>
+                            <DataGridTextColumn Header="Спецификация Revit" Binding="{Binding ScheduleName}" Width="200"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
             </TabItem>
         </TabControl>
 

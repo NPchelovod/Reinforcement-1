@@ -179,6 +179,8 @@ namespace Reinforcement
             public int Name = -1;
             public int Qty = -1;
             public int Mass = -1;
+            public int UnitMass = -1;
+            public int TotalMass = -1;
             public int Position = -1;
             public int Designation = -1;
 
@@ -316,6 +318,10 @@ namespace Reinforcement
                     IsPerMeter = perMeter,
                     Count = qty,
                     MassEdKg = Math.Round(massPerUnit, 6),
+                    PublishedUnitMassKg = layout.UnitMass >= 0 &&
+                        TryParseNumber(cells[r, layout.UnitMass], out double unitMass) ? (double?)unitMass : null,
+                    PublishedTotalMassKg = layout.TotalMass >= 0 &&
+                        TryParseNumber(cells[r, layout.TotalMass], out double totalMass) ? (double?)totalMass : null,
                     Kind = EArmElementConstants.KindFromText(name) == EArmElementKind.Zakladnoe
                         ? EArmElementKind.Zakladnoe : kind,
                     // Состав арматуры неизвестен («Каркас плоский КР1, L=п.м») —
@@ -449,6 +455,8 @@ namespace Reinforcement
                 layout.Mass = bodyLayout.Mass;
                 layout.MassKind = bodyLayout.MassKind;
             }
+            if (layout.UnitMass < 0) layout.UnitMass = bodyLayout.UnitMass;
+            if (layout.TotalMass < 0) layout.TotalMass = bodyLayout.TotalMass;
             if (layout.Position < 0) layout.Position = bodyLayout.Position;
             if (layout.Designation < 0) layout.Designation = bodyLayout.Designation;
 
@@ -478,6 +486,7 @@ namespace Reinforcement
 
             int headerRows = header.NumberOfRows;
             int headerColumns = header.NumberOfColumns;
+            int plainMass = -1;
 
             for (int r = 0; r < headerRows; r++)
             {
@@ -513,21 +522,40 @@ namespace Reinforcement
                     {
                         layout.Qty = c;
                     }
+                    if (isMass)
+                    {
+                        if (layout.UnitMass < 0 && IsUnitMassHeader(lower)) layout.UnitMass = c;
+                        if (layout.TotalMass < 0 && IsTotalMassHeader(lower)) layout.TotalMass = c;
+                        if (plainMass < 0 && IsPlainMassHeader(lower)) plainMass = c;
+                    }
+
                     if (layout.Mass < 0 && isMass)
                     {
                         layout.Mass = c;
                         if (lower.IndexOf("ед", StringComparison.Ordinal) >= 0) layout.MassKind = 1;
-                        else if (lower.IndexOf("общ", StringComparison.Ordinal) >= 0
-                            || lower.IndexOf("всего", StringComparison.Ordinal) >= 0
-                            || lower.IndexOf("итог", StringComparison.Ordinal) >= 0)
+                        else if (IsTotalMassHeader(lower))
                             layout.MassKind = 2;
                         else layout.MassKind = 0;
                     }
                 }
             }
 
+            if (layout.TotalMass < 0 && layout.UnitMass >= 0 && plainMass != layout.UnitMass)
+                layout.TotalMass = plainMass;
             return layout;
         }
+
+        private static bool IsUnitMassHeader(string header) =>
+            header.IndexOf("ед", StringComparison.Ordinal) >= 0;
+
+        private static bool IsPlainMassHeader(string header) =>
+            header == "масса" || header == "масса, кг" || header == "масса (кг)" || header == "масса кг";
+
+        private static bool IsTotalMassHeader(string header) =>
+            header.IndexOf("общ", StringComparison.Ordinal) >= 0 ||
+            header.IndexOf("всего", StringComparison.Ordinal) >= 0 ||
+            header.IndexOf("итог", StringComparison.Ordinal) >= 0 ||
+            header.IndexOf("сумм", StringComparison.Ordinal) >= 0;
 
         /// <summary>Определяет колонки по содержимому тела спецификации (заголовки не нужны).</summary>
         private static ScheduleLayout DetectLayoutFromBody(string[,] cells, int rows, int columns)
@@ -617,7 +645,8 @@ namespace Reinforcement
             int scan = Math.Min(rows, 8);
             for (int r = 0; r < scan; r++)
             {
-                int name = -1, qty = -1, mass = -1, position = -1, designation = -1, massKind = 0;
+                int name = -1, qty = -1, mass = -1, unitMass = -1, totalMass = -1, plainMass = -1;
+                int position = -1, designation = -1, massKind = 0;
 
                 for (int c = 0; c < columns; c++)
                 {
@@ -649,13 +678,18 @@ namespace Reinforcement
                     {
                         qty = c;
                     }
+                    if (isMass)
+                    {
+                        if (unitMass < 0 && IsUnitMassHeader(lower)) unitMass = c;
+                        if (totalMass < 0 && IsTotalMassHeader(lower)) totalMass = c;
+                        if (plainMass < 0 && IsPlainMassHeader(lower)) plainMass = c;
+                    }
+
                     if (mass < 0 && isMass)
                     {
                         mass = c;
                         if (lower.IndexOf("ед", StringComparison.Ordinal) >= 0) massKind = 1;
-                        else if (lower.IndexOf("общ", StringComparison.Ordinal) >= 0
-                            || lower.IndexOf("всего", StringComparison.Ordinal) >= 0
-                            || lower.IndexOf("итог", StringComparison.Ordinal) >= 0)
+                        else if (IsTotalMassHeader(lower))
                             massKind = 2;
                     }
                 }
@@ -666,6 +700,8 @@ namespace Reinforcement
                     layout.Qty = qty;
                     layout.Mass = mass;
                     layout.MassKind = massKind;
+                    layout.UnitMass = unitMass;
+                    layout.TotalMass = totalMass < 0 && unitMass >= 0 && plainMass != unitMass ? plainMass : totalMass;
                     layout.Position = position;
                     layout.Designation = designation;
                     return layout;

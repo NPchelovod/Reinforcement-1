@@ -359,6 +359,7 @@
     <Compile Include="21_Configuration_Shared\KR_ExportImport\42_ArmModelReader.cs" />
     <Compile Include="21_Configuration_Shared\KR_ExportImport\43_ArmSpecificationBuilder.cs" />
     <Compile Include="21_Configuration_Shared\KR_ExportImport\44_ArmSpecificationVrs.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\47_ArmSpecificationComparison.cs" />
     <Compile Include="21_Configuration_Shared\KR_ExportImport\45_ArmSpecificationWindow.xaml.cs">
       <DependentUpon>45_ArmSpecificationWindow.xaml</DependentUpon>
     </Compile>
