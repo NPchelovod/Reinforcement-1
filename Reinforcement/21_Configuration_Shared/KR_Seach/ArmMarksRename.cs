@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data;
 using System.Globalization;
 using System.Linq;
@@ -40,14 +41,28 @@ namespace Reinforcement
     }
 
     /// <summary>Строка таблицы: марка элемента + набор параметров + количество.</summary>
-    public sealed class ArmMarkRow
+    public sealed class ArmMarkRow : INotifyPropertyChanged
     {
+        private string _newMark;
         public string ElementMark { get; set; }
         public string ElementMarkText => string.IsNullOrEmpty(ElementMark) ? "Без марки" : ElementMark;
         public ArmMarkSortKey MarkSortKey => new ArmMarkSortKey(ElementMark);
         public ArmMarkSortKey NewMarkSortKey => new ArmMarkSortKey(NewMark);
         internal ElementId UnmarkedTypeId { get; set; }
-        public string NewMark { get; set; }
+        public string NewMark
+        {
+            get => _newMark;
+            set
+            {
+                if (string.Equals(_newMark, value, StringComparison.Ordinal)) return;
+
+                _newMark = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NewMark)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NewMarkSortKey)));
+            }
+        }
+
+        public event PropertyChangedEventHandler PropertyChanged;
         public int Count { get; set; }
         public string ViewName { get; set; }
         public string SheetText => string.Join(", ", SheetNumbers.OrderBy(number => new ArmMarkSortKey(number)));
@@ -172,14 +187,9 @@ namespace Reinforcement
                 .ThenBy(row => row.ViewElementId.Value)
                 .FirstOrDefault();
 
-            // Разные черновики сохраняются в исходных строках до ввода общей новой марки.
-            _savedMark = members.All(row => string.Equals(row.NewMark, first.NewMark, StringComparison.OrdinalIgnoreCase))
-                ? first.NewMark
-                : string.Empty;
             DisplayRow = new ArmMarkRow
             {
                 ElementMark = first.ElementMark,
-                NewMark = _savedMark,
                 Count = members.Sum(row => row.Count),
                 ElementType = string.Join(" / ", members.Select(row => row.ElementType)
                     .Where(type => !string.IsNullOrEmpty(type)).Distinct(StringComparer.OrdinalIgnoreCase)),
@@ -202,6 +212,8 @@ namespace Reinforcement
                 DisplayRow.ElementIds.AddRange(member.ElementIds);
                 DisplayRow.SheetNumbers.UnionWith(member.SheetNumbers);
             }
+
+            RefreshDraftFromMembers();
         }
 
         private ArmMarkMeasure Range(Func<ArmMarkRow, ArmMarkMeasure> select) =>
@@ -285,6 +297,25 @@ namespace Reinforcement
             return true;
         }
 
+        internal void SetNumberedDraft(string newMark, HashSet<ArmMarkRow> numberedRows)
+        {
+            DisplayRow.NewMark = newMark;
+            CopyDraftToMembers();
+            numberedRows.UnionWith(_members);
+        }
+
+        internal void RefreshDraftFromMembers()
+        {
+            if (_members.Count == 1) return;
+
+            // Разные черновики сохраняются в исходных строках до ввода общей марки.
+            string first = _members[0].NewMark;
+            _savedMark = _members.All(row => string.Equals(row.NewMark, first, StringComparison.OrdinalIgnoreCase))
+                ? first
+                : string.Empty;
+            DisplayRow.NewMark = _savedMark;
+        }
+
         public void CopyDraftToMembers()
         {
             if (_members.Count == 1 || string.Equals(_savedMark, DisplayRow.NewMark, StringComparison.Ordinal))
@@ -352,7 +383,7 @@ namespace Reinforcement
         }
 
         public static ArmMarksResult Load(
-            Document doc, string sectionFilter, string constructionFilter, bool only2D)
+            Document doc, string sectionFilter, string constructionFilter, bool only2D, bool findModelViews)
         {
             var result = new ArmMarksResult();
             if (doc == null || !doc.IsValidObject)
@@ -378,8 +409,8 @@ namespace Reinforcement
             var instanceParameters = new Dictionary<string, Parameter>(StringComparer.Ordinal);
             var typeParametersById = new Dictionary<ElementId, Dictionary<string, Parameter>>();
             var ownerViews = new Dictionary<ElementId, View>();
-            var sheetsByView = GetSheetsByView(doc);
-            var modelRowsById = new Dictionary<ElementId, ArmMarkRow>();
+            Dictionary<ElementId, string[]> sheetsByView = null;
+            var modelRowsById = findModelViews ? new Dictionary<ElementId, ArmMarkRow>() : null;
             bool filterBySection = HasSectionFilter(sectionFilter);
             int matchedConstruction = 0;
             int withoutElementMark = 0;
@@ -488,13 +519,19 @@ namespace Reinforcement
 
                     ElementId viewId = element.OwnerViewId;
                     if (viewId == ElementId.InvalidElementId)
-                        modelRowsById.Add(elementId, row);
+                    {
+                        modelRowsById?.Add(elementId, row);
+                    }
                     else
+                    {
+                        if (sheetsByView == null) sheetsByView = GetSheetsByView(doc);
                         SetFirstOwnerView(doc, element, elementId, viewId, row, ownerViews, sheetsByView);
+                    }
                 }
             }
 
-            FindModelViews(doc, modelRowsById, sheetsByView);
+            if (modelRowsById?.Count > 0)
+                FindModelViews(doc, modelRowsById, sheetsByView ?? GetSheetsByView(doc));
 
             result.Rows = rows.Values
                 .OrderBy(r => r.MarkSortKey)
@@ -606,7 +643,7 @@ namespace Reinforcement
 
         public static ArmMarksResult Apply(
             Document doc, List<ArmMarkRow> rows,
-            string sectionFilter, string constructionFilter, bool only2D)
+            string sectionFilter, string constructionFilter, bool only2D, bool findModelViews)
         {
             var result = new ArmMarksResult();
             if (doc == null || !doc.IsValidObject)
@@ -722,7 +759,7 @@ namespace Reinforcement
                 }
             }
 
-            ArmMarksResult reloaded = Load(doc, sectionFilter, constructionFilter, only2D);
+            ArmMarksResult reloaded = Load(doc, sectionFilter, constructionFilter, only2D, findModelViews);
             reloaded.Message = $"Изменено типов: {typesChanged}, экземпляров: {elementsChanged}, " +
                                $"родительских экземпляров: {parentsChanged}.";
             if (appliedViaParent.Count > 0 && reloaded.Rows != null)
@@ -1240,6 +1277,7 @@ namespace Reinforcement
         private string _sectionFilter = string.Empty;
         private string _constructionFilter = string.Empty;
         private bool _only2D = true;
+        private bool _findModelViews;
 
         private ArmMarksSession(Document document)
         {
@@ -1284,17 +1322,18 @@ namespace Reinforcement
 
         }
 
-        public void RequestLoad(string section, string construction, bool only2D)
+        public void RequestLoad(string section, string construction, bool only2D, bool findModelViews)
         {
             construction = ParameterCache.SafeTrim(construction);
             QueueRequest("Поиск марок...", app =>
             {
-                ArmMarksResult result = ArmMarkService.Load(_document, section, construction, only2D);
+                ArmMarksResult result = ArmMarkService.Load(_document, section, construction, only2D, findModelViews);
                 if (result.Success)
                 {
                     _sectionFilter = section;
                     _constructionFilter = construction;
                     _only2D = only2D;
+                    _findModelViews = findModelViews;
                 }
 
                 return result;
@@ -1304,7 +1343,7 @@ namespace Reinforcement
         public void RequestApply(List<ArmMarkRow> rows)
         {
             QueueRequest("Применение марок...", app =>
-                ArmMarkService.Apply(_document, rows, _sectionFilter, _constructionFilter, _only2D));
+                ArmMarkService.Apply(_document, rows, _sectionFilter, _constructionFilter, _only2D, _findModelViews));
         }
 
         public void RequestReports(IEnumerable<ElementId> ids, bool onlyIncluded, bool splitFrames)

@@ -14,6 +14,7 @@ namespace Reinforcement
     {
         private static readonly char[] CsvSpecialCharacters = { ';', '"', '\r', '\n' };
         private readonly ArmMarksSession _session;
+        private readonly HashSet<ArmMarkRow> _numberedRows = new HashSet<ArmMarkRow>();
         private List<ArmMarkRow> _rows;
         private List<ArmMarkGroup> _groups;
         private bool _busy;
@@ -29,6 +30,7 @@ namespace Reinforcement
             cmbSection.ItemsSource = new[] { ArmMarkService.AllFilter };
             btnFind.Click += (sender, args) => FindRows();
             btnNumber.Click += (sender, args) => NumberRows();
+            btnResetNumbering.Click += (sender, args) => ResetNumbering();
             btnApply.Click += (sender, args) => ApplyRows();
             btnGoTo.Click += (sender, args) =>
             {
@@ -76,12 +78,8 @@ namespace Reinforcement
             string prefix = ExtractPrefix(selected.ElementMark);
 
             // Порядок строк — текущий порядок таблицы после сортировки.
-            var ordered = new List<ArmMarkRow>();
-            foreach (object item in grid.Items)
-            {
-                var row = item as ArmMarkRow;
-                if (row != null) ordered.Add(row);
-            }
+            var ordered = grid.Items.OfType<ArmMarkRow>().ToList();
+            var groupsByRow = _groups.ToDictionary(group => group.DisplayRow);
 
             int number = 0;
             foreach (ArmMarkRow row in ordered)
@@ -91,13 +89,13 @@ namespace Reinforcement
                     continue;
 
                 number++;
-                row.NewMark = prefix + number.ToString(CultureInfo.InvariantCulture);
+                groupsByRow[row].SetNumberedDraft(prefix + number.ToString(CultureInfo.InvariantCulture), _numberedRows);
             }
 
             if (number > 0)
             {
-                grid.Items.Refresh();
-                grid.SelectedItem = selected;
+                RefreshNewMarkSort();
+                UpdateActions();
                 status.Text = $"Пронумеровано строк: {number} " +
                                (prefix.Length == 0
                                    ? "(без префикса)"
@@ -108,6 +106,33 @@ namespace Reinforcement
             {
                 status.Text = "Подходящих строк не найдено.";
             }
+        }
+
+        private void ResetNumbering()
+        {
+            if (_numberedRows.Count == 0) return;
+
+            CommitEdits();
+            CopyGroupedDrafts();
+            foreach (ArmMarkRow row in _numberedRows)
+                row.NewMark = row.ElementMark;
+
+            _numberedRows.Clear();
+            foreach (ArmMarkGroup group in _groups)
+                group.RefreshDraftFromMembers();
+
+            RefreshNewMarkSort();
+            UpdateActions();
+            status.Text = "Исходные марки восстановлены в пронумерованных строках.";
+        }
+
+        private void RefreshNewMarkSort()
+        {
+            if (!grid.Items.SortDescriptions.Any(sort => sort.PropertyName == nameof(ArmMarkRow.NewMarkSortKey))) return;
+
+            object selected = grid.SelectedItem;
+            grid.Items.Refresh();
+            grid.SelectedItem = selected;
         }
 
         /// <summary>Префикс марки: всё до последнего числового окончания.</summary>
@@ -135,7 +160,7 @@ namespace Reinforcement
                 return;
             }
 
-            _session.RequestLoad(section, construction, chkOnly2D.IsChecked == true);
+            _session.RequestLoad(section, construction, chkOnly2D.IsChecked == true, chkFindModelViews.IsChecked == true);
         }
 
         private void CalculateReports()
@@ -316,6 +341,7 @@ namespace Reinforcement
             cmbSection.IsEnabled = !busy;
             cmbConstruction.IsEnabled = !busy;
             chkOnly2D.IsEnabled = !busy;
+            chkFindModelViews.IsEnabled = !busy;
             chkCollapseMinor.IsEnabled = !busy;
             chkCollapseByMark.IsEnabled = !busy;
             chkNonzeroQuantity.IsEnabled = !busy;
@@ -337,6 +363,7 @@ namespace Reinforcement
             var selected = grid.SelectedItem as ArmMarkRow;
             btnGoTo.IsEnabled = !_busy && selected?.ElementIds.Count > 0;
             btnNumber.IsEnabled = !_busy && !string.IsNullOrEmpty(selected?.ElementMark);
+            btnResetNumbering.IsEnabled = !_busy && _numberedRows.Count > 0;
             btnApply.IsEnabled = !_busy && _rows?.Count > 0;
             btnExportCsv.IsEnabled = !_busy && grid.HasItems;
             bool canCalculate = !_busy && _rows != null && ReportRows().Any();
@@ -349,6 +376,7 @@ namespace Reinforcement
             string message = result.Message;
             if (result.Rows != null)
             {
+                _numberedRows.Clear();
                 _rows = result.Rows;
                 ShowRows();
                 message = string.IsNullOrEmpty(message) ? TableSummary() : TableSummary() + " " + message;

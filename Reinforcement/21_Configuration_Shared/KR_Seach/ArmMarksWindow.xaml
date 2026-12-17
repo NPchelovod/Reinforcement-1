@@ -77,10 +77,13 @@
                                    VerticalAlignment="Center" Padding="0,0,6,0"/>
                             <TextBox x:Name="txtMarkPrefix" Width="100" Margin="0,0,16,0"
                                      ToolTip="Показывать только марки, начинающиеся с введённого текста, например Ск."/>
+                            <CheckBox x:Name="chkFindModelViews" Content="Искать виды модельных элементов"
+                                      VerticalAlignment="Center" Margin="0,0,12,0"
+                                      ToolTip="При следующем поиске дополнительно найти виды и листы элементов без собственного вида. Может занять время."/>
                             <Label Content="Лист" Target="{Binding ElementName=txtSheetNumber}"
                                    VerticalAlignment="Center" Padding="0,0,6,0"/>
                             <TextBox x:Name="txtSheetNumber" Width="100"
-                                     ToolTip="Введите номер листа целиком. Пустое поле показывает все листы."/>
+                                     ToolTip="Введите номер листа целиком. Для модельных элементов включите поиск видов и нажмите «Найти»."/>
                         </WrapPanel>
                     </StackPanel>
 
@@ -92,6 +95,8 @@
                                 ToolTip="Открыть вид и выделить на нём экземпляры выбранной строки."/>
                         <Button x:Name="btnNumber" Content="Пронумеровать" Style="{StaticResource ActionButton}"
                                 ToolTip="Нумерует строки с префиксом выбранной марки в текущем порядке таблицы, начиная с 1."/>
+                        <Button x:Name="btnResetNumbering" Content="Разнумеровать" Style="{StaticResource ActionButton}"
+                                IsEnabled="False" ToolTip="Вернуть исходные марки в строках, обработанных автонумерацией."/>
                         <Button x:Name="btnApply" Content="Применить в проекте" Style="{StaticResource ActionButton}" IsDefault="True"
                                 ToolTip="Записать новые марки. Если марка хранится на типе, изменение затронет все его экземпляры."/>
                         <Button x:Name="btnExportCsv" Content="Выгрузить в CSV" Padding="12,5"/>

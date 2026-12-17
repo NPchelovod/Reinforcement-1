@@ -114,8 +114,8 @@ namespace Reinforcement
             try
             {
                 DocumentInfo documentInfo = RevitAPIDoc.GetDocumentInfo(doc);
-                // только центральная модель
-                if (!documentInfo.HasCentral) { return; }
+                // только центральная модель - пусть будут все модели, для статистик
+                //if (!documentInfo.HasCentral) { return; }
                 string FullPath = documentInfo.GetPathKey();//путь к централу
                 
                 string key1 = FullPath + ": "+now.ToString("yyMMdd");
