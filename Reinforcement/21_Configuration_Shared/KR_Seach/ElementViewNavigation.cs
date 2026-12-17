@@ -6,11 +6,18 @@ using Autodesk.Revit.UI;
 
 namespace Reinforcement
 {
+    internal enum SearchViewsAction
+    {
+        Select,
+        FindAndOpen,
+        FindAll
+    }
+
     internal sealed class SearchViewsRequest
     {
         internal IReadOnlyList<long> Ids { get; set; }
         internal bool SelectParents { get; set; }
-        internal bool FindViews { get; set; }
+        internal SearchViewsAction Action { get; set; }
     }
 
     internal static class ElementViewNavigation
@@ -57,7 +64,7 @@ namespace Reinforcement
             out Dictionary<long, string> rowViews)
         {
             Document doc = uiDoc.Document;
-            rowViews = request.FindViews ? new Dictionary<long, string>() : null;
+            rowViews = request.Action == SearchViewsAction.Select ? null : new Dictionary<long, string>();
 
             var targets = new Dictionary<ElementId, Element>();
             var rowTargets = new Dictionary<long, ElementId>();
@@ -79,18 +86,20 @@ namespace Reinforcement
             string missingText = missing > 0 ? $" · удалённых элементов {missing}" : string.Empty;
             if (targets.Count == 0) return "Выбранные элементы больше не доступны в проекте.";
 
-            if (!request.FindViews)
+            if (request.Action == SearchViewsAction.Select)
             {
                 uiDoc.Selection.SetElementIds(targets.Keys.ToList());
                 return $"В проекте выделено {targets.Count}{missingText}.";
             }
 
             var found = FindViews(uiDoc, targets);
-            View destination = request.Ids.Where(rowTargets.ContainsKey)
-                .Select(id => rowTargets[id])
-                .Where(found.ContainsKey)
-                .Select(id => found[id])
-                .FirstOrDefault();
+            View destination = request.Action == SearchViewsAction.FindAndOpen
+                ? request.Ids.Where(rowTargets.ContainsKey)
+                    .Select(id => rowTargets[id])
+                    .Where(found.ContainsKey)
+                    .Select(id => found[id])
+                    .FirstOrDefault()
+                : null;
             if (destination != null && IsModelView(destination) && destination.Id != uiDoc.ActiveView.Id)
             {
                 // На открываемом виде могут быть видны элементы, для которых ранее нашли другой вид.
@@ -107,6 +116,10 @@ namespace Reinforcement
             foreach (var entry in rowTargets)
                 rowViews[entry.Key] = found.TryGetValue(entry.Value, out View view) ? view.Name : "Вид не найден";
 
+            int rowsFound = rowTargets.Values.Count(found.ContainsKey);
+            if (request.Action == SearchViewsAction.FindAll)
+                return $"Виды найдены для {rowsFound} из {request.Ids.Count} строк{missingText}.";
+
             if (destination == null) return $"Для выбранных элементов вид не найден{missingText}.";
 
             if (uiDoc.ActiveView.Id != destination.Id)
@@ -115,7 +128,6 @@ namespace Reinforcement
             var selection = found.Where(pair => pair.Value.Id == destination.Id).Select(pair => pair.Key).ToList();
             uiDoc.Selection.SetElementIds(selection);
 
-            int rowsFound = rowTargets.Values.Count(found.ContainsKey);
             return $"Виды найдены для {rowsFound} из {request.Ids.Count} строк · " +
                    $"открыт вид «{destination.Name}» · выделено {selection.Count}{missingText}.";
         }

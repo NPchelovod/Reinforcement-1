@@ -31,6 +31,11 @@ namespace Reinforcement
                 "Собирает арматурные элементы из проектов и формирует спецификацию и ведомость расхода стали.",
                 Properties.Resources.SaprGenerateRebarSchedule, text: "Спецификация арматуры и ВРС");
 
+            ///Для контроля ошибок с врс
+            App_Helper_Button.AddMenuButton(item, "Экспорт базы данных спецификации", "Reinforcement.ExportScheduleDiagnosticsCommand",
+               "Сохраняет фильтры, таблицу, элементы и параметры открытой спецификации Revit в JSON.",
+               Properties.Resources.SaprScheduleExcelExchange, text: "Экспорт базы данных\nспецификации");
+
             item.LargeImage = App_Helper_Button.Convert(Properties.Resources.SaprExportReports);
         }
     }

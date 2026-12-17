@@ -21,7 +21,7 @@ namespace Reinforcement
         public double? CalculatedUnitMass => Calculated?.UnitMass;
         public double? PublishedUnitMass => Published?.UnitMass;
         public double? CalculatedMass => Calculated?.Mass;
-        public double? PublishedMass => Published?.Mass;
+        public double? PublishedMass { get; internal set; }
         public string ScheduleName => Published?.Row.ScheduleName;
         public string Status { get; set; }
         public bool IsDifference { get; set; }
@@ -42,18 +42,21 @@ namespace Reinforcement
         internal double Quantity { get; }
         internal double UnitMass { get; }
         internal double Mass { get; }
+        internal double? PublishedTotalMass { get; }
         internal string PositionKey { get; }
         internal string DesignationKey { get; }
         internal string NameKey { get; }
         internal string UnitKey { get; }
         internal string QuantityText => string.Format(CultureInfo.CurrentCulture, "{0:0.###} {1}", Quantity, Row.Unit).TrimEnd();
 
-        internal ArmSpecComparisonSide(ArmSpecRow row, double quantity, double unitMass, double mass)
+        internal ArmSpecComparisonSide(ArmSpecRow row, double quantity, double unitMass, double mass,
+            double? publishedTotalMass)
         {
             Row = row;
             Quantity = quantity;
             UnitMass = unitMass;
             Mass = mass;
+            PublishedTotalMass = publishedTotalMass;
             PositionKey = ArmSpecificationComparison.TextKey(row.Position);
             DesignationKey = ArmSpecificationComparison.TextKey(row.Designation);
             NameKey = ArmSpecificationComparison.TextKey(row.Name);
@@ -63,7 +66,7 @@ namespace Reinforcement
 
     internal static class ArmSpecificationComparison
     {
-        internal static List<ArmSpecComparisonRow> Build(ArmSpecificationData data, List<string> marks,
+        internal static List<ArmSpecComparisonRow> BuildPairs(ArmSpecificationData data, List<string> marks,
             string section, ArmSpecSettings settings, ISet<string> excludedSchedules, List<string> warnings)
         {
             var calculated = ArmSpecificationBuilder.BuildSelection(data, marks, section, settings, false, warnings)
@@ -124,12 +127,19 @@ namespace Reinforcement
             return rows.GroupBy(row => (TextKey(row.Position), TextKey(row.Designation),
                     TextKey(row.Name), TextKey(row.Unit),
                     Mass: Round(published ? row.PublishedUnitMassKg ?? row.MassEdKg : row.MassEdKg, 2)))
-                .Select(group => new ArmSpecComparisonSide(group.First(),
-                    Round(group.Sum(row => published ? row.PublishedQuantity ?? row.Count : row.Count), 3),
-                    group.Key.Mass,
-                    Round(group.Sum(row => published
-                        ? row.PublishedTotalMassKg ?? Round((row.PublishedQuantity ?? row.Count) * group.Key.Mass, 2)
-                        : row.MassKg), 2)))
+                .Select(group =>
+                {
+                    double? publishedTotalMass = published && group.Any(row => row.PublishedTotalMassKg.HasValue)
+                        ? Round(group.Sum(row => row.PublishedTotalMassKg.GetValueOrDefault()), 2)
+                        : (double?)null;
+                    return new ArmSpecComparisonSide(group.First(),
+                        Round(group.Sum(row => published ? row.PublishedQuantity ?? row.Count : row.Count), 3),
+                        group.Key.Mass,
+                        Round(group.Sum(row => published
+                            ? row.PublishedTotalMassKg ?? Round((row.PublishedQuantity ?? row.Count) * group.Key.Mass, 2)
+                            : row.MassKg), 2),
+                        publishedTotalMass);
+                })
                 .ToList();
         }
 
@@ -142,7 +152,13 @@ namespace Reinforcement
 
             void AddPair(ArmSpecComparisonSide calculation, ArmSpecComparisonSide actual)
             {
-                result.Add(CreateRow(mark, group, calculation, actual));
+                result.Add(new ArmSpecComparisonRow
+                {
+                    Construction = mark,
+                    Group = group,
+                    Calculated = calculation,
+                    Published = actual
+                });
             }
 
             MatchUnique(left, right, used, row => (row.PositionKey, row.DesignationKey, row.NameKey, row.UnitKey, row.UnitMass), AddPair);
@@ -176,11 +192,37 @@ namespace Reinforcement
             }
         }
 
-        private static ArmSpecComparisonRow CreateRow(string mark, EArmSpecGroup group,
-            ArmSpecComparisonSide calculated, ArmSpecComparisonSide published)
+        internal static List<ArmSpecComparisonRow> Compare(IEnumerable<ArmSpecComparisonRow> pairs, bool onlyMass)
         {
+            var rows = new List<ArmSpecComparisonRow>();
+            foreach (ArmSpecComparisonRow pair in pairs)
+            {
+                if (pair.IsUnavailable)
+                {
+                    if (!onlyMass) rows.Add(pair);
+                    continue;
+                }
+
+                double? publishedMass = onlyMass ? pair.Published?.PublishedTotalMass : pair.Published?.Mass;
+                if (onlyMass && pair.CalculatedMass.GetValueOrDefault() == 0 && publishedMass.GetValueOrDefault() == 0)
+                    continue;
+
+                rows.Add(ComparePair(pair, publishedMass, onlyMass));
+            }
+
+            return rows;
+        }
+
+        private static ArmSpecComparisonRow ComparePair(ArmSpecComparisonRow pair, double? publishedMass, bool onlyMass)
+        {
+            var calculated = pair.Calculated;
+            var published = pair.Published;
             var differences = new List<string>();
-            if (calculated == null) differences.Add("Только в Revit");
+            if (onlyMass)
+            {
+                if (pair.CalculatedMass != publishedMass) differences.Add("общая масса");
+            }
+            else if (calculated == null) differences.Add("Только в Revit");
             else if (published == null) differences.Add("Только в расчёте");
             else
             {
@@ -195,10 +237,11 @@ namespace Reinforcement
 
             return new ArmSpecComparisonRow
             {
-                Construction = mark,
-                Group = group,
+                Construction = pair.Construction,
+                Group = pair.Group,
                 Calculated = calculated,
                 Published = published,
+                PublishedMass = publishedMass,
                 IsDifference = differences.Count > 0,
                 Status = differences.Count == 0 ? "Совпадает" : string.Join(", ", differences)
             };

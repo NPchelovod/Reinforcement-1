@@ -12,6 +12,7 @@ using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using Microsoft.Win32;
+using RevitInvalidObjectException = Autodesk.Revit.Exceptions.InvalidObjectException;
 using static Reinforcement.SearchUtils;
 
 namespace Reinforcement
@@ -24,21 +25,21 @@ namespace Reinforcement
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             RevitAPI.Initialize(commandData);
-            Document doc = RevitAPI.Document;
             UIApplication uiApp = commandData.Application;
+            UIDocument uidoc = uiApp.ActiveUIDocument;
+            Document doc = uidoc?.Document;
+            if (doc?.IsValidObject != true) return Result.Cancelled;
 
             CloseInvalidSessions();
 
             ElementSearchSession session = Sessions.FirstOrDefault(s => s.Document.Equals(doc));
             if (session == null)
             {
-                session = new ElementSearchSession(doc, uiApp);
+                session = new ElementSearchSession(doc);
                 Sessions.Add(session);
             }
 
-            // Если перед командой что-то выделено — окно сразу ставит галочку
-            // «Взять параметры для поиска из выделенного».
-            session.OpenWindow(uiApp.MainWindowHandle, HasSelection(uiApp));
+            session.OpenWindow(uiApp.MainWindowHandle, uidoc.ActiveView is ViewSchedule);
             return Result.Succeeded;
         }
 
@@ -46,20 +47,6 @@ namespace Reinforcement
         {
             foreach (var closed in Sessions.Where(s => s.Document == null || !s.Document.IsValidObject).ToList())
                 closed.CloseWindow();
-        }
-
-        /// <summary>Есть ли в модели хотя бы один выделенный элемент.</summary>
-        private static bool HasSelection(UIApplication uiApp)
-        {
-            try
-            {
-                ICollection<ElementId> selected = uiApp?.ActiveUIDocument?.Selection.GetElementIds();
-                return selected != null && selected.Count > 0;
-            }
-            catch
-            {
-                return false;
-            }
         }
     }
 
@@ -69,7 +56,6 @@ namespace Reinforcement
     internal sealed class ElementSearchSession
     {
         public Document Document { get; }
-        public UIApplication UiApp { get; }
         public ExternalEvent ExternalEvent { get; private set; }
         public SearchHandler Handler { get; private set; }
         public SearchWindow Window { get; private set; }
@@ -78,10 +64,9 @@ namespace Reinforcement
         /// <summary>Сводка последнего поиска (без обращения к Revit API при выгрузке).</summary>
         public SearchBuckets LastBuckets { get; set; }
 
-        public ElementSearchSession(Document doc, UIApplication uiApp)
+        public ElementSearchSession(Document doc)
         {
             Document = doc;
-            UiApp = uiApp;
         }
 
         /// <summary>Поднять следующее событие после обработки ввода в окне.</summary>
@@ -94,14 +79,14 @@ namespace Reinforcement
             }), DispatcherPriority.Background);
         }
 
-        public void OpenWindow(IntPtr owner, bool takeParamsFromSelection = false)
+        public void OpenWindow(IntPtr owner, bool fromSchedule)
         {
             if (Window != null)
             {
                 if (Window.WindowState == WindowState.Minimized)
                     Window.WindowState = WindowState.Normal;
 
-                Window.PresetFromSelection(takeParamsFromSelection);
+                Window.PresetFromActiveView(fromSchedule);
                 Window.Activate();
                 return;
             }
@@ -115,7 +100,7 @@ namespace Reinforcement
                 Window.Title += " — " + Document.Title;
                 new WindowInteropHelper(Window).Owner = owner;
                 Window.Closed += (s, e) => ReleaseWindow();
-                Window.PresetFromSelection(takeParamsFromSelection);
+                Window.PresetFromActiveView(fromSchedule);
                 Window.Show();
             }
             catch
@@ -360,9 +345,10 @@ namespace Reinforcement
         {
             if (_session.Handler != this) return;
 
+            UIDocument uidoc = app.ActiveUIDocument;
             if (IsRunning)
             {
-                ContinueRun();
+                ContinueRun(uidoc);
                 return;
             }
 
@@ -379,7 +365,7 @@ namespace Reinforcement
 
             if (readSelection)
             {
-                ReadSelection(app.ActiveUIDocument);
+                ReadSelection(uidoc);
                 return;
             }
             if (export != null)
@@ -389,17 +375,17 @@ namespace Reinforcement
             }
             if (show)
             {
-                ShowFoundElements(app.ActiveUIDocument);
+                ShowFoundElements(uidoc);
                 return;
             }
             if (navigation != null)
             {
-                Navigate(app.ActiveUIDocument, navigation);
+                Navigate(uidoc, navigation);
                 return;
             }
             if (request == null) return;
 
-            if (!_session.Document.Equals(app.ActiveUIDocument?.Document))
+            if (!IsSessionDocument(uidoc))
             {
                 _session.Window?.ShowStatus("Активируйте модель, для которой открыто это окно поиска.");
                 return;
@@ -413,7 +399,7 @@ namespace Reinforcement
             }
             if (request.FromSelectionOnly)
             {
-                try { ApplyResult(SearchFromSelection(_session.Document, app.ActiveUIDocument)); }
+                try { ApplyResult(SearchFromSelection(uidoc), uidoc, selectInModel: false); }
                 catch (Exception ex)
                 {
                     AppErrors.LogError(ex);
@@ -423,13 +409,17 @@ namespace Reinforcement
             }
 
             _run = new SearchRun { Request = request };
-            ContinueRun();
+            ContinueRun(uidoc);
         }
+
+        private bool IsSessionDocument(UIDocument uidoc) =>
+            uidoc?.IsValidObject == true && _session.Document?.IsValidObject == true &&
+            _session.Document.Equals(uidoc.Document);
 
         /// <summary>
         /// Выполнить очередную порцию и вернуть управление окну.
         /// </summary>
-        private void ContinueRun()
+        private void ContinueRun(UIDocument uidoc)
         {
             if (_run == null) return;
 
@@ -442,6 +432,12 @@ namespace Reinforcement
             bool more;
             try
             {
+                if (!IsSessionDocument(uidoc))
+                {
+                    FinishRun(cancelled: false, error: "Активируйте модель, для которой открыто это окно поиска.");
+                    return;
+                }
+
                 more = StepRun();
             }
             catch (OperationCanceledException)
@@ -467,14 +463,14 @@ namespace Reinforcement
                 return;
             }
 
-            FinishRun(cancelled: false);
+            FinishRun(cancelled: false, uidoc: uidoc);
         }
 
         public void CannotContinue()
             => FinishRun(cancelled: _cancelRequested, error: "Revit не принял следующую порцию поиска. Повторите поиск.");
 
         /// <summary>Закончить поиск: отмена, ошибка или готовый результат.</summary>
-        private void FinishRun(bool cancelled, string error = null)
+        private void FinishRun(bool cancelled, string error = null, UIDocument uidoc = null)
         {
             SearchRun run = _run;
             _run = null;
@@ -493,11 +489,11 @@ namespace Reinforcement
                 return;
             }
 
-            ApplyResult(BuildResult(run));
+            ApplyResult(BuildResult(run), uidoc);
         }
 
         /// <summary>Показать результат: выделить найденное в модели и обновить окно.</summary>
-        private void ApplyResult(SearchResult result)
+        private void ApplyResult(SearchResult result, UIDocument uidoc, bool selectInModel = true)
         {
             if (result == null) return;
 
@@ -505,9 +501,8 @@ namespace Reinforcement
             _session.LastFoundIds.AddRange(result.Ids);
             _session.LastBuckets = result.Buckets;
 
-            UIDocument uidoc = _session.UiApp?.ActiveUIDocument;
-            bool canSelect = _session.Document.Equals(uidoc?.Document);
-            if (canSelect && result.Ids.Count > 0)
+            bool canSelect = !selectInModel || IsSessionDocument(uidoc);
+            if (selectInModel && canSelect && result.Ids.Count > 0)
             {
                 try { uidoc.Selection.SetElementIds(result.Ids); }
                 catch (Exception ex) { AppErrors.LogError(ex); }
@@ -747,21 +742,10 @@ namespace Reinforcement
         // ---------------------------------------------------------------
         //  «Взять только выделенное» — один быстрый шаг, порции не нужны
         // ---------------------------------------------------------------
-        private static SearchResult SearchFromSelection(Document doc, UIDocument uidoc)
+        private static SearchResult SearchFromSelection(UIDocument uidoc)
         {
             var result = new SearchResult();
-
-            if (doc == null)
-            {
-                result.Report = "Нет активного документа Revit.";
-                return result;
-            }
-            if (!doc.Equals(uidoc?.Document))
-            {
-                result.Report = "Активируйте модель, для которой открыто это окно поиска.";
-                return result;
-            }
-
+            Document doc = uidoc.Document;
             ICollection<ElementId> selection = uidoc.Selection.GetElementIds();
             if (selection == null || selection.Count == 0)
             {
@@ -769,24 +753,47 @@ namespace Reinforcement
                 return result;
             }
 
-            var selected = selection
-                .Where(id =>
-                {
-                    var e = doc.GetElement(id);
-                    return e != null && !(e is ViewSchedule);
-                })
-                .ToList();
-
-            if (selected.Count == 0)
+            foreach (ElementId id in selection)
             {
-                result.Report = "В выделении нет пригодных элементов.";
+                try
+                {
+                    Element element = doc.GetElement(id);
+                    if (element?.IsValidObject == true && !(element is ViewSchedule))
+                        result.Ids.Add(id);
+                }
+                catch (RevitInvalidObjectException error)
+                {
+                    AppErrors.LogError(error);
+                }
+            }
+
+            if (result.Ids.Count == 0)
+            {
+                result.Report = "В выделении нет доступных элементов. Обновите выделение в Revit.";
                 return result;
             }
 
-            result.Ids = selected;
-            result.Buckets = CollectBuckets(doc, selected);
-            result.Report = ComposeReport(
-                $"Источник: выделение в модели (экз.: {selected.Count})", selected.Count, result.Buckets);
+            ParameterCache.For(doc)?.Clear();
+            var viewToSheet = BuildViewToSheetMap(doc);
+            result.Buckets = new SearchBuckets();
+            int withoutSummary = 0;
+            foreach (ElementId id in result.Ids)
+            {
+                try
+                {
+                    AddToBuckets(doc, id, result.Buckets, viewToSheet);
+                }
+                catch (RevitInvalidObjectException error)
+                {
+                    AppErrors.LogError(error);
+                    withoutSummary++;
+                }
+            }
+
+            int count = result.Ids.Count;
+            result.Report = ComposeReport($"Источник: выделение в модели (экз.: {count})", count, result.Buckets);
+            if (withoutSummary > 0)
+                result.Report += $"\nДанные для сводки недоступны у {withoutSummary} элементов выделения.";
             return result;
         }
 
@@ -842,19 +849,7 @@ namespace Reinforcement
         private bool PrepareRun()
         {
             Document doc = _session.Document;
-            UIDocument uidoc = _session.UiApp?.ActiveUIDocument;
             SearchRequest req = _run.Request;
-
-            if (doc == null)
-            {
-                _run.FatalReport = "Нет активного документа Revit.";
-                return false;
-            }
-            if (!doc.Equals(uidoc?.Document))
-            {
-                _run.FatalReport = "Активируйте модель, для которой открыто это окно поиска.";
-                return false;
-            }
 
             // Между поисками модель могла измениться (переименовали параметр, поменяли
             // привязку) — кэш разрешений начинаем с чистого листа. Внутри одного поиска
@@ -1927,29 +1922,16 @@ namespace Reinforcement
             }));
         }
 
-        /// <summary>
-        /// Если перед вызовом команды в модели было выделение — включаем режим
-        /// «Взять параметры для поиска из выделенного», иначе — «Ввод вручную».
-        /// </summary>
-        public void PresetFromSelection(bool hasSelection)
+        public void PresetFromActiveView(bool fromSchedule)
         {
-            if (_chkTakeParamsFromSelection == null || _chkManualInput == null) return;
+            if (_busy) return;
 
-            if (hasSelection)
-            {
-                if (_chkTakeParamsFromSelection.IsChecked == true)
-                    ReadSelection();
-                else if (!_busy)
-                    _chkTakeParamsFromSelection.IsChecked = true;
-            }
-            else if (_chkTakeOnlySelection?.IsChecked != true &&
-                     _chkTakeParamsFromSelection.IsChecked != true)
-            {
-                // ничего не выделено и режим ещё не выбран — работаем вводом вручную
-                _chkManualInput.IsChecked = true;
-            }
-
-            ApplySelectionMode();
+            if (fromSchedule)
+                _chkTakeOnlySelection.IsChecked = true;
+            else if (_chkTakeParamsFromSelection.IsChecked == true)
+                ReadSelection();
+            else
+                _chkTakeParamsFromSelection.IsChecked = true;
         }
 
         private void SetBusy(bool busy)
@@ -1980,7 +1962,9 @@ namespace Reinforcement
             if (_busy) return;
 
             SetBusy(true);
-            _searchViews.ShowNavigation(request.FindViews ? "Поиск видов…" : "Выделение элементов…");
+            _searchViews.ShowNavigation(request.Action == SearchViewsAction.Select
+                ? "Выделение элементов…"
+                : $"Поиск видов для {request.Ids.Count} строк…");
             if (_session.RunNavigation(request)) return;
 
             SetBusy(false);
@@ -3179,15 +3163,27 @@ namespace Reinforcement
         public static Dictionary<ElementId, (string Name, string Number)> BuildViewToSheetMap(Document doc)
         {
             var map = new Dictionary<ElementId, (string, string)>();
-            foreach (Viewport vp in new FilteredElementCollector(doc)
-                         .OfClass(typeof(Viewport)).Cast<Viewport>())
+            using (var collector = new FilteredElementCollector(doc))
             {
-                ElementId sheetId = vp.SheetId;
-                ElementId viewId = vp.ViewId;
-                if (sheetId == ElementId.InvalidElementId || viewId == ElementId.InvalidElementId) continue;
-                if (!(doc.GetElement(sheetId) is ViewSheet sheet)) continue;
-                if (map.ContainsKey(viewId)) continue;
-                map[viewId] = (sheet.Name, sheet.SheetNumber);
+                foreach (Viewport vp in collector.OfClass(typeof(Viewport)).Cast<Viewport>())
+                {
+                    try
+                    {
+                        if (!vp.IsValidObject) continue;
+
+                        ElementId sheetId = vp.SheetId;
+                        ElementId viewId = vp.ViewId;
+                        if (sheetId == ElementId.InvalidElementId || viewId == ElementId.InvalidElementId) continue;
+                        if (map.ContainsKey(viewId)) continue;
+                        if (!(doc.GetElement(sheetId) is ViewSheet sheet) || !sheet.IsValidObject) continue;
+
+                        map[viewId] = (sheet.Name, sheet.SheetNumber);
+                    }
+                    catch (RevitInvalidObjectException error)
+                    {
+                        AppErrors.LogError(error);
+                    }
+                }
             }
             return map;
         }
@@ -3272,23 +3268,20 @@ namespace Reinforcement
             if (doc == null || buckets == null || id == null) return;
 
             Element el = doc.GetElement(id);
-            if (el == null) return;
-
-            buckets.Total++;
+            if (el?.IsValidObject != true) return;
 
             GetFamilyAndType(el, doc, out string fam, out string typ);
             ResolveViewAndSheet(el, doc, viewToSheet,
                 out string viewName, out string sheetName, out string sheetNum);
 
+            string groupName = GetGroupName(doc, el);
+
+            buckets.Total++;
             if (string.IsNullOrEmpty(viewName))
             {
                 buckets.NoView++;
                 viewName = "<вид не определён>";
             }
-
-            string groupName = el.GroupId != ElementId.InvalidElementId
-                ? GetGroupName(doc, el)
-                : null;
 
             ViewBucket vb;
             if (!string.IsNullOrEmpty(sheetName))
@@ -3306,7 +3299,7 @@ namespace Reinforcement
                     buckets.OrphanViews[viewName] = vb = new ViewBucket();
             }
 
-            vb.IncrementFamilyType(fam, typ, el.Id.Value);
+            vb.IncrementFamilyType(fam, typ, id.Value);
             if (!string.IsNullOrEmpty(groupName)) vb.IncrementGroup(groupName);
         }
 

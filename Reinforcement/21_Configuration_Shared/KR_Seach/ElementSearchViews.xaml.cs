@@ -116,27 +116,33 @@ namespace Reinforcement
             bool canNavigate = !_busy && ResultsGrid.SelectedItems.Count > 0;
             SelectButton.IsEnabled = canNavigate;
             FindViewsButton.IsEnabled = canNavigate;
+            FindAllViewsButton.IsEnabled = !_busy && _rows.Count > 0;
         }
 
-        private void Select_Click(object sender, RoutedEventArgs e) => RequestNavigation(false);
+        private void Select_Click(object sender, RoutedEventArgs e) => RequestNavigation(SearchViewsAction.Select);
 
-        private void FindViews_Click(object sender, RoutedEventArgs e) => RequestNavigation(true);
+        private void FindViews_Click(object sender, RoutedEventArgs e) => RequestNavigation(SearchViewsAction.FindAndOpen);
 
-        private void RequestNavigation(bool findViews)
+        private void FindAllViews_Click(object sender, RoutedEventArgs e) => RequestNavigation(SearchViewsAction.FindAll);
+
+        private void RequestNavigation(SearchViewsAction action)
         {
             if (_busy) return;
 
-            var rows = ResultsGrid.SelectedItems.OfType<SearchViewRow>().ToList();
+            var rows = action == SearchViewsAction.FindAll
+                ? _rows.Values.ToList()
+                : ResultsGrid.SelectedItems.OfType<SearchViewRow>().ToList();
             if (rows.Count == 0) return;
 
-            if (ResultsGrid.CurrentItem is SearchViewRow current && rows.Remove(current))
+            if (action == SearchViewsAction.FindAndOpen &&
+                ResultsGrid.CurrentItem is SearchViewRow current && rows.Remove(current))
                 rows.Insert(0, current);
 
             _navigate(new SearchViewsRequest
             {
                 Ids = rows.Select(row => row.Id).ToList(),
                 SelectParents = SelectParents.IsChecked == true,
-                FindViews = findViews
+                Action = action
             });
         }
     }

@@ -123,10 +123,11 @@ namespace Reinforcement
                         anyProcessed = true;
                     }
                 }
-                else if(delHash.Count > 0)
+
+                if(delHash.Count > 0 && addHash.Count==0)
                 {
                     //считаем что удаление противоположно добавлению, иначе бывает добавляет элементы, странно 
-                    if (delHash.Count < 100)//чтоб лишний раз не мусорить
+                    //if (delHash.Count < 100)//чтоб лишний раз не мусорить
                     {
                         //так лучше - тогда известно что только удаление было
                         PeriodicHandler.ExecuteDelete(now, doc, delHash);

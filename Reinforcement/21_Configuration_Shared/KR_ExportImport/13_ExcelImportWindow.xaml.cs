@@ -108,6 +108,7 @@ namespace Reinforcement
         {
             int checkedCount = _allItems.Count(item => item.IsChecked);
             ExportDataButton.IsEnabled = !_busy && checkedCount > 0;
+            ExportJsonButton.IsEnabled = !_busy && checkedCount > 0;
             ImportDataButton.IsEnabled = !_busy && checkedCount == 1;
             if (updateStatus && !_busy)
                 ShowStatus(_allItems.Count == 0 ? "В проекте нет спецификаций."
@@ -233,6 +234,60 @@ namespace Reinforcement
 
             _session.Run(doc => ReadSchedules(doc.Document, selected),
                 result => SaveSchedules(result.Tables, result.Errors, path, sheetOverride, selected.Count), SetBusy, ShowStatus);
+        }
+
+        private void ExportJsonButton_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = _allItems.Where(item => item.IsChecked).ToList();
+            if (_session == null || _busy || selected.Count == 0) return;
+
+            string folder;
+            using (var dialog = new System.Windows.Forms.FolderBrowserDialog
+            {
+                Description = "Выберите папку для JSON-файлов спецификаций.",
+                ShowNewFolderButton = true
+            })
+            {
+                if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+                folder = dialog.SelectedPath;
+            }
+
+            _session.Run(doc => ExportSchedulesJson(doc.Document, selected, folder), result =>
+            {
+                string message = $"Экспортировано в JSON: {result.Saved} из {selected.Count}. {folder}";
+                if (result.Errors.Count == 0)
+                {
+                    ShowStatus(message);
+                    return;
+                }
+
+                ShowStatus($"{message}\nОшибок: {result.Errors.Count}. {result.Errors[0]}");
+                StatusTextBlock.ToolTip = message + "\n" + string.Join("\n", result.Errors);
+            }, SetBusy, ShowStatus);
+        }
+
+        private static (int Saved, List<string> Errors) ExportSchedulesJson(
+            Document document, List<ScheduleItem> items, string folder)
+        {
+            int saved = 0;
+            var errors = new List<string>();
+            foreach (ScheduleItem item in items)
+            {
+                try
+                {
+                    ViewSchedule schedule = item.Resolve(document);
+                    string path = ScheduleDiagnosticsExporter.AvailablePath(folder, schedule.Name);
+                    ScheduleDiagnosticsExporter.Save(schedule, path, overwrite: false);
+                    saved++;
+                }
+                catch (Exception error)
+                {
+                    AppErrors.LogError(error);
+                    errors.Add($"{item.Name}: {error.Message}");
+                }
+            }
+
+            return (saved, errors);
         }
 
         private static (List<(string Name, string[,] Cells)> Tables, List<string> Errors) ReadSchedules(

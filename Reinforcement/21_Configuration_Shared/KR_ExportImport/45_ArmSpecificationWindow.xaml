@@ -37,16 +37,20 @@
         <TabControl x:Name="ReportTabs" Grid.Row="1" SelectedIndex="3">
 
             <TabItem Header="Спецификация">
-                <DataGrid x:Name="SpecGrid"
-                          AutoGenerateColumns="False"
-                          IsReadOnly="True"
-                          CanUserAddRows="False"
-                          FrozenColumnCount="3"
-                          HeadersVisibility="Column"
-                          GridLinesVisibility="All"
-                          AlternatingRowBackground="#FAFAFA"
-                          LoadingRow="Grid_LoadingRow"
-                          FontSize="11"/>
+                <DockPanel>
+                    <CheckBox x:Name="HideZeroMassCheckBox" DockPanel.Dock="Top"
+                              Content="Не показывать нулевую массу" IsChecked="True" Margin="8,6"/>
+                    <DataGrid x:Name="SpecGrid"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              CanUserAddRows="False"
+                              FrozenColumnCount="3"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="All"
+                              AlternatingRowBackground="#FAFAFA"
+                              LoadingRow="Grid_LoadingRow"
+                              FontSize="11"/>
+                </DockPanel>
             </TabItem>
 
             <TabItem Header="ВРС">
@@ -185,6 +189,9 @@
             <TabItem x:Name="ComparisonTab" Header="Сравнение">
                 <DockPanel Margin="8">
                     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <CheckBox x:Name="CompareMassOnlyCheckBox" Content="Сравнивать только массы"
+                                  IsChecked="True" Margin="0,0,0,6"
+                                  ToolTip="Сравнивает итоговую массу. Строки с нулём или пустой ячейкой с обеих сторон скрыты."/>
                         <TextBlock x:Name="ComparisonSummary" FontWeight="SemiBold" TextWrapping="Wrap"
                                    Text="Выберите марки конструкций и нажмите «Сравнить со спецификацией»."/>
                         <TextBlock x:Name="ComparisonWarnings" Foreground="DarkOrange" TextWrapping="Wrap" Margin="0,4,0,0"/>

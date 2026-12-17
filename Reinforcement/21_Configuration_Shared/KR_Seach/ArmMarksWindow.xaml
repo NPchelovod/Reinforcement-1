@@ -59,12 +59,28 @@
                             <CheckBox x:Name="chkIncluded" Content="Учёт в спецификации"
                                       Style="{StaticResource SearchCheckBox}"
                                       ToolTip="Оставить только элементы с явным значением «Да» в параметре «Учёт в спецификации»."/>
-                            <CheckBox x:Name="chkCollapseLength" Content="Схлопнуть длину"
+                            <CheckBox x:Name="chkCollapseMinor" Content="Схлопнуть незначимые параметры"
                                       Style="{StaticResource SearchCheckBox}"
-                                      ToolTip="Сгруппировать строки с одинаковой маркой и остальными размерами. Общая длина показывается диапазоном."/>
+                                      ToolTip="Объединить строки, различающиеся только длиной и количеством конструкций. Их значения показываются диапазоном."/>
+                            <CheckBox x:Name="chkCollapseByMark" Content="Схлопнуть по марке"
+                                      Style="{StaticResource SearchCheckBox}"
+                                      ToolTip="Показать одну строку на каждую заполненную марку. СуммаДлин и МаксГабарит берутся по самым частым значениям. Новая марка применяется ко всем её экземплярам."/>
+                            <CheckBox x:Name="chkNonzeroQuantity" Content="Только ненулевое количество"
+                                      Style="{StaticResource SearchCheckBox}"
+                                      ToolTip="Скрыть экземпляры с нулём в параметре «• Количество»."/>
                             <CheckBox x:Name="chkMergeMissing" Content="Объединять строки с пустыми размерами"
                                       Style="{StaticResource SearchCheckBox}"
-                                      ToolTip="Подставляет размер в таблице, если для той же марки существует одна совместимая группа. При нескольких совпадениях строка остаётся отдельной."/>
+                                      ToolTip="Объединить боковое изображение или строку с пустыми размерами с единственной совместимой группой той же марки."/>
+                        </WrapPanel>
+                        <WrapPanel Margin="0,0,0,4">
+                            <Label Content="Префикс марки" Target="{Binding ElementName=txtMarkPrefix}"
+                                   VerticalAlignment="Center" Padding="0,0,6,0"/>
+                            <TextBox x:Name="txtMarkPrefix" Width="100" Margin="0,0,16,0"
+                                     ToolTip="Показывать только марки, начинающиеся с введённого текста, например Ск."/>
+                            <Label Content="Лист" Target="{Binding ElementName=txtSheetNumber}"
+                                   VerticalAlignment="Center" Padding="0,0,6,0"/>
+                            <TextBox x:Name="txtSheetNumber" Width="100"
+                                     ToolTip="Введите номер листа целиком. Пустое поле показывает все листы."/>
                         </WrapPanel>
                     </StackPanel>
 
@@ -83,18 +99,21 @@
 
                     <DataGrid x:Name="grid">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Марка элемента" Binding="{Binding ElementMarkText}" SortMemberPath="ElementMark" Width="120" IsReadOnly="True"/>
-                            <DataGridTextColumn Header="Новая марка" Binding="{Binding NewMark, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="130"/>
-                            <DataGridTextColumn Header="Длина" Binding="{Binding LengthText}" SortMemberPath="Length" Width="105" IsReadOnly="True"/>
-                            <DataGridTextColumn Header="ДлинаПшки" Binding="{Binding LengthPshk, StringFormat=0.###}" Width="105" IsReadOnly="True"/>
-                            <DataGridTextColumn Header="ДлинаПшкиВысота" Binding="{Binding LengthPshkHeight, StringFormat=0.###}" Width="130" IsReadOnly="True"/>
-                            <DataGridTextColumn Header="СуммаПшки" Binding="{Binding PshkTotalLength, StringFormat=0.###}" Width="105" IsReadOnly="True"/>
-                            <DataGridTextColumn Header="ДлинаГшкиА" Binding="{Binding LengthGshkA, StringFormat=0.###}" Width="105" IsReadOnly="True"/>
-                            <DataGridTextColumn Header="ДлинаГшкиВ" Binding="{Binding LengthGshkB, StringFormat=0.###}" Width="105" IsReadOnly="True"/>
-                            <DataGridTextColumn Header="СуммаГшки" Binding="{Binding GshkTotalLength, StringFormat=0.###}" Width="105" IsReadOnly="True"/>
-                            <DataGridTextColumn Header="Диаметр" Binding="{Binding Diameter, StringFormat=0.###}" Width="90" IsReadOnly="True"/>
-                            <DataGridTextColumn Header="Количество" Binding="{Binding Count}" Width="90" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="Марка элемента" Binding="{Binding ElementMarkText}" SortMemberPath="MarkSortKey" Width="120" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="Новая марка" Binding="{Binding NewMark, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" SortMemberPath="NewMarkSortKey" Width="130"/>
+                            <DataGridTextColumn Header="Тип" Binding="{Binding ElementType}" Width="165" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="Длина" Binding="{Binding Length.Text}" SortMemberPath="Length.Min" Width="95" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="ДлинаСтержня" Binding="{Binding RodLength.Text}" SortMemberPath="RodLength.Min" Width="120" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="ДлинаH1" Binding="{Binding H1.Text}" SortMemberPath="H1.Min" Width="90" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="ДлинаH2" Binding="{Binding H2.Text}" SortMemberPath="H2.Min" Width="90" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="ДлинаW" Binding="{Binding W.Text}" SortMemberPath="W.Min" Width="90" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="СуммаДлин" Binding="{Binding TotalLength.Text}" SortMemberPath="TotalLength.Min" Width="105" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="МаксГабарит" Binding="{Binding MaxDimension.Text}" SortMemberPath="MaxDimension.Min" Width="115" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="◦ Количество конструкций" Binding="{Binding ConstructionCount.Text}" SortMemberPath="ConstructionCount.Min" Width="175" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="Количество" Binding="{Binding Count}" Width="95" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="Диаметр" Binding="{Binding Diameter.Text}" SortMemberPath="Diameter.Min" Width="85" IsReadOnly="True"/>
                             <DataGridTextColumn Header="Вид" Binding="{Binding ViewName}" Width="210" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="Лист" Binding="{Binding SheetText}" Width="120" IsReadOnly="True"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>

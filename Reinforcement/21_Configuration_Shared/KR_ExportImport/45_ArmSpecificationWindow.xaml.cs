@@ -46,6 +46,7 @@ namespace Reinforcement
         private bool _updatingScheduleList;
 
         private List<ArmSpecRow> _rows = new List<ArmSpecRow>();
+        private List<ArmSpecComparisonRow> _comparisonPairs;
         private SteelConsumptionCalculator.CalcResult _vrsPlain;
         private SteelConsumptionCalculator.CalcResult _vrsSplit;
         private SteelConsumptionCalculator.CalcResult _vrs;
@@ -71,6 +72,10 @@ namespace Reinforcement
             _initializing = true;
             InitializeComponent();
 
+            HideZeroMassCheckBox.Checked += (sender, args) => UpdateSpecificationMassFilter();
+            HideZeroMassCheckBox.Unchecked += (sender, args) => UpdateSpecificationMassFilter();
+            CompareMassOnlyCheckBox.Checked += (sender, args) => UpdateComparisonResults();
+            CompareMassOnlyCheckBox.Unchecked += (sender, args) => UpdateComparisonResults();
             OnlyIncludedCheckBox.IsChecked = true;
             SuffixTextBox.Text = ArmSpecParameters.DefaultDesignationSuffix;
             _initializing = false;
@@ -653,9 +658,20 @@ namespace Reinforcement
             }
 
             FillGrid(SpecGrid, ArmSpecificationExport.BuildTable(_rows, _vrs.Columns, settings.SplitKarkasOnVrs));
-            FillGrid(VrsGrid, _vrs.MarkTable);
+            UpdateSpecificationMassFilter();
+            FillGrid(VrsGrid, ArmSpecificationVrs.BuildDisplayTable(_vrs));
             ElementsGrid.ItemsSource = _vrs.Elements;
             ShowWarnings();
+        }
+
+        private void UpdateSpecificationMassFilter()
+        {
+            if (SpecGrid.ItemsSource is DataView view)
+            {
+                view.RowFilter = HideZeroMassCheckBox.IsChecked == true
+                    ? "[Масса, кг] <> 0 OR ([Конструкция] = 'Итого' AND [Группа] IS NULL)"
+                    : string.Empty;
+            }
         }
 
         private void UpdateSummary()
@@ -829,8 +845,10 @@ namespace Reinforcement
 
         private void ClearComparison(string message = "Выберите марки конструкций и нажмите «Сравнить со спецификацией».")
         {
+            _comparisonPairs = null;
             ComparisonGrid.ItemsSource = null;
             ComparisonSummary.Text = message;
+            ComparisonSummary.ToolTip = null;
             ComparisonWarnings.Text = string.Empty;
             ComparisonWarnings.ToolTip = null;
         }
@@ -871,13 +889,9 @@ namespace Reinforcement
             try
             {
                 var warnings = new List<string>();
-                var rows = ArmSpecificationComparison.Build(data, marks, section, settings, _excludedSchedules, warnings);
-                ComparisonGrid.ItemsSource = rows;
-
-                int differences = rows.Count(row => row.IsDifference);
-                int unavailable = rows.Count(row => row.IsUnavailable);
-                ComparisonSummary.Text = $"Совпадают {rows.Count - differences - unavailable} · " +
-                    $"расхождений {differences} · групп без сравнения {unavailable}";
+                _comparisonPairs = ArmSpecificationComparison.BuildPairs(data, marks, section, settings,
+                    _excludedSchedules, warnings);
+                UpdateComparisonResults();
 
                 string scopeWarning = PublishedFallbackReason(settings, section);
                 if (scopeWarning != null)
@@ -896,6 +910,22 @@ namespace Reinforcement
                 AppErrors.LogError(error);
                 ClearComparison("Ошибка сравнения. " + error.Message);
             }
+        }
+
+        private void UpdateComparisonResults()
+        {
+            if (_comparisonPairs == null) return;
+
+            var rows = ArmSpecificationComparison.Compare(_comparisonPairs, CompareMassOnlyCheckBox.IsChecked == true);
+            ComparisonGrid.ItemsSource = rows;
+
+            int differences = rows.Count(row => row.IsDifference);
+            int matches = rows.Count(row => !row.IsDifference && !row.IsUnavailable);
+            var unavailable = _comparisonPairs.Where(row => row.IsUnavailable).ToList();
+            ComparisonSummary.Text = $"Совпадают {matches} · " +
+                $"расхождений {differences} · групп без сравнения {unavailable.Count}";
+            ComparisonSummary.ToolTip = unavailable.Count == 0 ? null :
+                string.Join("\n", unavailable.Select(row => $"{row.Construction} · {row.GroupName} · {row.Status}"));
         }
 
         private string SheetNameHint()

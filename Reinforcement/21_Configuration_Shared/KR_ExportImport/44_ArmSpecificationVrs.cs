@@ -34,6 +34,65 @@ namespace Reinforcement
             return SteelConsumptionCalculator.BuildResult(elements, warnings, mergePositions: false);
         }
 
+        /// <summary>Таблица вкладки «ВРС» с итогами по классу стали и виду арматуры.</summary>
+        internal static DataTable BuildDisplayTable(SteelConsumptionCalculator.CalcResult result)
+        {
+            DataTable source = result.MarkTable;
+            if (source == null || source.Rows.Count == 0 || result.Columns.Count == 0) return source;
+
+            var classified = result.Elements
+                .Where(element => !element.IsNamed && element.DiameterMm > 0
+                    && (element.SplitByKind ?? EArmElementConstants.SplitByKind))
+                .GroupBy(element => element.ColumnName, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            var columnsByKind = result.Columns
+                .Where(classified.ContainsKey)
+                .Select(name => (
+                    Name: name,
+                    Suffix: EArmElementConstants.KindSuffix(classified[name].Kind),
+                    SteelClass: EArmElementConstants.NormalizeClass(classified[name].SteelClass)))
+                .Where(column => column.Suffix == EArmElementConstants.SuffixIzdelie ||
+                    column.Suffix == EArmElementConstants.SuffixKarkas)
+                .ToLookup(column => column.Suffix, StringComparer.Ordinal);
+            if (columnsByKind.Count == 0) return source;
+
+            DataTable table = source.Copy();
+            int ordinal = table.Columns[result.Columns[0]].Ordinal;
+            foreach (string suffix in new[] { EArmElementConstants.SuffixIzdelie, EArmElementConstants.SuffixKarkas })
+            {
+                var classTotals = new List<DataColumn>();
+                foreach (var group in columnsByKind[suffix].GroupBy(column => column.SteelClass))
+                {
+                    var diameters = group.Select(column => table.Columns[column.Name]).ToList();
+                    foreach (DataColumn diameter in diameters)
+                        diameter.SetOrdinal(ordinal++);
+
+                    string steelClass = group.Key.Length > 0 ? group.Key : "без класса";
+                    classTotals.Add(AddSubtotal(table, "Итого " + steelClass + suffix, diameters, ordinal++));
+                }
+
+                if (classTotals.Count > 0)
+                    AddSubtotal(table, "Итого" + suffix, classTotals, ordinal++);
+            }
+
+            return table;
+        }
+
+        private static DataColumn AddSubtotal(
+            DataTable table, string label, List<DataColumn> source, int ordinal)
+        {
+            string name = label;
+            for (int index = 2; table.Columns.Contains(name); index++)
+                name = label + " (" + index.ToString(CultureInfo.InvariantCulture) + ")";
+
+            DataColumn total = table.Columns.Add(name, typeof(double));
+            total.SetOrdinal(ordinal);
+            foreach (DataRow row in table.Rows)
+                row[total] = Math.Round(source.Sum(column => (double)row[column]), 2);
+
+            return total;
+        }
+
         /// <summary>
         /// Строки спецификации → элементы ВРС. Марка берётся из строки
         /// (<see cref="ArmSpecRow.ConstructionMark"/>) — можно считать сразу

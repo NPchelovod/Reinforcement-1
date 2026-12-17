@@ -11,6 +11,9 @@
                 <Button x:Name="FindViewsButton" Content="Найти виды" Click="FindViews_Click"
                         Padding="12,5" Margin="0,0,12,0"
                         ToolTip="Найти виды для выбранных строк, открыть вид текущей строки и выделить элементы на нём."/>
+                <Button x:Name="FindAllViewsButton" Content="Найти все виды (медленно)" Click="FindAllViews_Click"
+                        Padding="12,5" Margin="0,0,12,0"
+                        ToolTip="Заполнить найденный вид для всех строк результата поиска."/>
                 <CheckBox x:Name="SelectParents" Content="Выделять родительские семейства"
                           VerticalAlignment="Center"
                           ToolTip="Для вложенного экземпляра выбрать внешнее родительское семейство. При поиске вида проверять видимость родителя."/>

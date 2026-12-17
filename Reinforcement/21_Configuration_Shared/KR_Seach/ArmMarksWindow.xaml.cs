@@ -15,8 +15,10 @@ namespace Reinforcement
         private static readonly char[] CsvSpecialCharacters = { ';', '"', '\r', '\n' };
         private readonly ArmMarksSession _session;
         private List<ArmMarkRow> _rows;
-        private List<ArmMarkLengthGroup> _lengthGroups;
+        private List<ArmMarkGroup> _groups;
         private bool _busy;
+        private string _scope;
+        private bool OnlyIncluded => chkIncluded.IsChecked == true;
 
         internal ArmMarksWindow(ArmMarksSession session)
         {
@@ -38,10 +40,18 @@ namespace Reinforcement
             btnCalculate.Click += (sender, args) => CalculateReports();
             btnBuildSpecification.Click += (sender, args) => CalculateReports();
 
-            chkCollapseLength.Checked += (sender, args) => UpdateLengthGrouping();
-            chkCollapseLength.Unchecked += (sender, args) => UpdateLengthGrouping();
-            chkMergeMissing.Checked += (sender, args) => UpdateLengthGrouping();
-            chkMergeMissing.Unchecked += (sender, args) => UpdateLengthGrouping();
+            chkCollapseMinor.Checked += (sender, args) => UpdateGrouping();
+            chkCollapseMinor.Unchecked += (sender, args) => UpdateGrouping();
+            chkCollapseByMark.Checked += (sender, args) => UpdateGrouping();
+            chkCollapseByMark.Unchecked += (sender, args) => UpdateGrouping();
+            chkMergeMissing.Checked += (sender, args) => UpdateGrouping();
+            chkMergeMissing.Unchecked += (sender, args) => UpdateGrouping();
+            chkNonzeroQuantity.Checked += (sender, args) => UpdateGrouping();
+            chkNonzeroQuantity.Unchecked += (sender, args) => UpdateGrouping();
+            chkIncluded.Checked += (sender, args) => UpdateSpecificationFilter();
+            chkIncluded.Unchecked += (sender, args) => UpdateSpecificationFilter();
+            txtMarkPrefix.TextChanged += (sender, args) => UpdateGrouping();
+            txtSheetNumber.TextChanged += (sender, args) => UpdateGrouping();
             chkSplitFrames.Checked += (sender, args) => ClearReports();
             chkSplitFrames.Unchecked += (sender, args) => ClearReports();
             grid.SelectionChanged += (sender, args) => UpdateActions();
@@ -125,13 +135,14 @@ namespace Reinforcement
                 return;
             }
 
-            _session.RequestLoad(section, construction, chkOnly2D.IsChecked == true, chkIncluded.IsChecked == true);
+            _session.RequestLoad(section, construction, chkOnly2D.IsChecked == true);
         }
 
         private void CalculateReports()
         {
             if (_rows?.Count > 0)
-                _session.RequestReports(_rows.SelectMany(row => row.ElementIds), chkSplitFrames.IsChecked == true);
+                _session.RequestReports(ReportRows().SelectMany(row => row.ElementIds), OnlyIncluded,
+                    chkSplitFrames.IsChecked == true);
         }
 
         private void ApplyRows()
@@ -141,7 +152,7 @@ namespace Reinforcement
             _session.RequestApply(_rows);
         }
 
-        private void UpdateLengthGrouping()
+        private void UpdateGrouping()
         {
             if (_rows == null) return;
 
@@ -151,30 +162,76 @@ namespace Reinforcement
             status.Text = TableSummary();
         }
 
+        private void UpdateSpecificationFilter()
+        {
+            if (_rows == null) return;
+
+            UpdateGrouping();
+            UpdateReportSource();
+            ClearReports();
+        }
+
+        private IEnumerable<ArmMarkRow> ReportRows() =>
+            OnlyIncluded ? _rows.Where(row => row.IncludedInSpecification) : _rows;
+
+        private void UpdateReportSource()
+        {
+            string included = OnlyIncluded ? " · учёт в спецификации «Да»" : string.Empty;
+            vrsSource.Text = $"{_scope}{included} · найдено экземпляров {ReportRows().Sum(row => row.Count)}";
+            specificationSource.Text = vrsSource.Text;
+        }
+
         private void CopyGroupedDrafts()
         {
-            if (_lengthGroups == null) return;
+            if (_groups == null) return;
 
-            foreach (ArmMarkLengthGroup group in _lengthGroups)
+            foreach (ArmMarkGroup group in _groups)
                 group.CopyDraftToMembers();
         }
 
         private void ShowRows()
         {
-            bool collapseLength = chkCollapseLength.IsChecked == true;
+            bool collapseMinor = chkCollapseMinor.IsChecked == true;
+            bool collapseByMark = chkCollapseByMark.IsChecked == true;
             bool mergeMissing = chkMergeMissing.IsChecked == true;
-            _lengthGroups = collapseLength || mergeMissing
-                ? ArmMarkLengthGroup.Create(_rows, collapseLength, mergeMissing)
-                : null;
-            grid.ItemsSource = _lengthGroups == null
-                ? _rows
-                : _lengthGroups.Select(group => group.DisplayRow).ToList();
+            var sort = grid.Items.SortDescriptions.ToArray();
+            var visibleRows = FilterRows(_rows, txtMarkPrefix.Text.Trim(), txtSheetNumber.Text.Trim(),
+                chkNonzeroQuantity.IsChecked == true, OnlyIncluded);
+            _groups = ArmMarkGroup.Create(visibleRows, collapseMinor, mergeMissing, collapseByMark);
+            grid.ItemsSource = _groups.Select(group => group.DisplayRow).ToList();
+
+            if (sort.Length > 0)
+            {
+                using (grid.Items.DeferRefresh())
+                {
+                    grid.Items.SortDescriptions.Clear();
+                    foreach (var description in sort)
+                        grid.Items.SortDescriptions.Add(description);
+                }
+
+                foreach (DataGridColumn column in grid.Columns)
+                {
+                    var description = sort.FirstOrDefault(item => item.PropertyName == column.SortMemberPath);
+                    if (description.PropertyName != null) column.SortDirection = description.Direction;
+                }
+            }
+
+            UpdateActions();
+        }
+
+        internal static IEnumerable<ArmMarkRow> FilterRows(
+            IEnumerable<ArmMarkRow> rows, string prefix, string sheet, bool onlyNonzero, bool onlyIncluded)
+        {
+            return rows.Where(row =>
+                (!onlyNonzero || !row.HasZeroQuantity) &&
+                (!onlyIncluded || row.IncludedInSpecification) &&
+                (prefix.Length == 0 || (row.ElementMark ?? string.Empty).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) &&
+                (sheet.Length == 0 || row.SheetNumbers.Contains(sheet)));
         }
 
         private string TableSummary()
         {
-            int rowCount = _lengthGroups?.Count ?? _rows.Count;
-            return $"Строк: {rowCount}, элементов: {_rows.Sum(row => row.Count)}.";
+            return $"Строк: {_groups.Count}, элементов: {_groups.Sum(group => group.DisplayRow.Count)}.";
         }
 
         private void ExportCsv()
@@ -217,21 +274,16 @@ namespace Reinforcement
 
         internal static void WriteCsv(TextWriter writer, IEnumerable<ArmMarkRow> rows)
         {
-            writer.WriteLine("Марка элемента;Новая марка;Длина;ДлинаПшки;ДлинаПшкиВысота;СуммаПшки;" +
-                             "ДлинаГшкиА;ДлинаГшкиВ;СуммаГшки;Диаметр;Количество;Вид");
+            writer.WriteLine("Марка элемента;Новая марка;Тип;Длина;ДлинаСтержня;ДлинаH1;ДлинаH2;ДлинаW;" +
+                             "СуммаДлин;МаксГабарит;◦ Количество конструкций;Количество;Диаметр;Вид;Лист");
             foreach (ArmMarkRow row in rows)
             {
                 var fields = new[]
                 {
-                    row.ElementMark, row.NewMark, row.LengthText,
-                    ArmMarkRow.FormatMeasurement(row.LengthPshk),
-                    ArmMarkRow.FormatMeasurement(row.LengthPshkHeight),
-                    ArmMarkRow.FormatMeasurement(row.PshkTotalLength),
-                    ArmMarkRow.FormatMeasurement(row.LengthGshkA),
-                    ArmMarkRow.FormatMeasurement(row.LengthGshkB),
-                    ArmMarkRow.FormatMeasurement(row.GshkTotalLength),
-                    ArmMarkRow.FormatMeasurement(row.Diameter),
-                    row.Count.ToString(CultureInfo.CurrentCulture), row.ViewName
+                    row.ElementMark, row.NewMark, row.ElementType, row.Length.Text, row.RodLength.Text,
+                    row.H1.Text, row.H2.Text, row.W.Text, row.TotalLength.Text, row.MaxDimension.Text,
+                    row.ConstructionCount.Text, row.Count.ToString(CultureInfo.CurrentCulture),
+                    row.Diameter.Text, row.ViewName, row.SheetText
                 };
                 writer.WriteLine(string.Join(";", fields.Select(EscapeCsvField)));
             }
@@ -264,7 +316,11 @@ namespace Reinforcement
             cmbSection.IsEnabled = !busy;
             cmbConstruction.IsEnabled = !busy;
             chkOnly2D.IsEnabled = !busy;
-            chkCollapseLength.IsEnabled = !busy;
+            chkCollapseMinor.IsEnabled = !busy;
+            chkCollapseByMark.IsEnabled = !busy;
+            chkNonzeroQuantity.IsEnabled = !busy;
+            txtMarkPrefix.IsEnabled = !busy;
+            txtSheetNumber.IsEnabled = !busy;
             chkIncluded.IsEnabled = !busy;
             chkMergeMissing.IsEnabled = !busy;
             chkSelectParents.IsEnabled = !busy;
@@ -282,9 +338,10 @@ namespace Reinforcement
             btnGoTo.IsEnabled = !_busy && selected?.ElementIds.Count > 0;
             btnNumber.IsEnabled = !_busy && !string.IsNullOrEmpty(selected?.ElementMark);
             btnApply.IsEnabled = !_busy && _rows?.Count > 0;
-            btnExportCsv.IsEnabled = btnApply.IsEnabled;
-            btnCalculate.IsEnabled = btnApply.IsEnabled;
-            btnBuildSpecification.IsEnabled = btnApply.IsEnabled;
+            btnExportCsv.IsEnabled = !_busy && grid.HasItems;
+            bool canCalculate = !_busy && _rows != null && ReportRows().Any();
+            btnCalculate.IsEnabled = canCalculate;
+            btnBuildSpecification.IsEnabled = canCalculate;
         }
 
         public void OnResult(ArmMarksResult result)
@@ -295,8 +352,8 @@ namespace Reinforcement
                 _rows = result.Rows;
                 ShowRows();
                 message = string.IsNullOrEmpty(message) ? TableSummary() : TableSummary() + " " + message;
-                vrsSource.Text = $"{result.Scope} · найдено экземпляров {_rows.Sum(row => row.Count)}";
-                specificationSource.Text = vrsSource.Text;
+                _scope = result.Scope;
+                UpdateReportSource();
                 ClearReports();
             }
 

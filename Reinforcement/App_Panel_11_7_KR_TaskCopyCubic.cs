@@ -62,6 +62,8 @@ namespace Reinforcement
 
             App_Helper_Button.AddMenuButton(item, "Групповая правка\nспецификаций", "Reinforcement.GroupSpecification",
                 "Задаёт общее назначение выбранным спецификациям. При вводе марки обновляет их существующие фильтры марки конструкции.", Properties.Resources.SaprGroupSchedules, text: "Правка\nспецификаций");
+
+           
             // Устанавливаем иконку для самой PulldownButton
             
             ImageSource imageSource = App_Helper_Button.Convert(OV1);

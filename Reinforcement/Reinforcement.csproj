@@ -363,6 +363,7 @@
     <Compile Include="21_Configuration_Shared\KR_ExportImport\45_ArmSpecificationWindow.xaml.cs">
       <DependentUpon>45_ArmSpecificationWindow.xaml</DependentUpon>
     </Compile>
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\48_ExportScheduleDiagnosticsCommand.cs" />
     <Compile Include="21_Configuration_Shared\KR_ExportImport\46_GenerateArmSpecificationCommand.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\5_SeachDublicateOnView.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\6_DeleteDublicateFamily.cs" />
