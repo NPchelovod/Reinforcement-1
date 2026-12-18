@@ -26,6 +26,13 @@ namespace Reinforcement
                     "Фильтр по «Раздел» и «Марка конструкции». Таблица показывает марки элементов " +
                     "с длинами, диаметром и количеством; марки можно переименовать и применить в проекте.");
                 selection.AddPushButton(marksButton);
+
+                var zeroColumnsButton = App_Helper_Button.CreateButtonForSplit(
+                    "Скрыть нулевые столбцы", "Скрыть нулевые\nстолбцы", "Reinforcement.HideZeroScheduleColumnsCommand",
+                    Properties.Resources.ES_Specification,
+                    "Скрывает нулевые столбцы открытой спецификации.",
+                    "Откройте спецификацию. Команда скроет столбец, если все его заполненные ячейки показывают ноль.");
+                selection.AddPushButton(zeroColumnsButton);
             }
 
             //App_Helper_Button.CreateButton("Выбор с фильтром", "Выбор\nс фильтром", "Reinforcement.CommandPickWithFilter", Properties.Resources.ES_SelectWithFilter,

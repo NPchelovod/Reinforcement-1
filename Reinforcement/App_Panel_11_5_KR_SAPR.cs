@@ -76,6 +76,12 @@ namespace Reinforcement
             App_Helper_Button.AddMenuButton(item, "Найти семейство", "Reinforcement.SeachViewsFamily",
                 "Ищет виды и листы, на которых размещено семейство.", Properties.Resources.SaprFindFamily, text: "Найти семейство на видах");
 
+            App_Helper_Button.AddMenuButton(item, "Объём материала", "Reinforcement.CalculateMaterialVolumeCommand",
+                "Суммирует объём или другой числовой параметр по выделению либо активному 3D-виду с группировкой по материалам.", Properties.Resources.ES_Specification);
+
+            App_Helper_Button.AddMenuButton(item, "Переименовать виды", "Reinforcement.RenameProjectViewsCommand",
+                "Редактирует имена видов вручную или заменяет текст в выбранных видах. Показывает номера листов.", Properties.Resources.ES_ViewsForSlab);
+
             App_Helper_Button.AddMenuButton(item, "Грунт Колонка", "Reinforcement.Aspirant.CreateGroundColumn",
                 "Создаёт колонку грунта из адаптивного семейства «ЕС_Балка».", Properties.Resources.SaprSoilColumn, text: "Создать колонку грунта");
             App_Helper_Button.AddMenuButton(item, "Грунт Слои", "Reinforcement.Aspirant.ConnectGroundColumns2",

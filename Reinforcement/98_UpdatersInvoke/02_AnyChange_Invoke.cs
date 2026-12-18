@@ -78,14 +78,10 @@ namespace Reinforcement
                 }
 
                 var added = data.GetAddedElementIds();
-
-                if ((now - DateLastExecute).TotalMilliseconds < TimeOutMilliseconds)
-                    return;
-
                 var modified = data.GetModifiedElementIds();
                 var deleted = data.GetDeletedElementIds();
-                if (added.Count == 0 && modified.Count == 0 && deleted.Count == 0) { return; }
 
+                if (added.Count == 0 && modified.Count == 0 && deleted.Count == 0) { return; }
 
                 // === Строим попарно непересекающиеся множества ===
                 // Приоритет: added > deleted > modified/geom.
@@ -101,6 +97,26 @@ namespace Reinforcement
                 modifHash.ExceptWith(addHash);
                 modifHash.ExceptWith(delHash);
 
+                bool anyProcessed = false;
+
+                //запись удаленных элементов
+                if (delHash.Count > 0 && addHash.Count == 0)
+                {
+                    //считаем что удаление противоположно добавлению, иначе бывает добавляет элементы, странно 
+                    //if (delHash.Count < 100)//чтоб лишний раз не мусорить
+                    {
+                        //так лучше - тогда известно что только удаление было
+                        PeriodicHandler.ExecuteDelete(now, doc, delHash);
+                        anyProcessed = true;
+                    }
+                }
+
+                // а теперь только проверка по времени - после того как удалили элемент иначе удаленный может не пройти 
+                if ((now - DateLastExecute).TotalMilliseconds < TimeOutMilliseconds)
+                {
+                    return;
+                }
+
                 // geom из оставшегося modif
                 var geomHash = new HashSet<ElementId>();
                 foreach (var id in modifHash.ToList())
@@ -112,25 +128,12 @@ namespace Reinforcement
                     }
                 }
 
-                bool anyProcessed = false;
-
                 if (addHash.Count > 0 || geomHash.Count > 0 || modifHash.Count > 0)
                 {
                     //bool isUserTr=IsUserComand(doc, now);//если да то вероятно транзакция пользователя = если  addHash то большая вероятность что реально  addHash, иначе бывает ложные
                     var snap = new SnapShotElements(now, doc, addHash, geomHash, modifHash);
                     if (PeriodicHandler.Execute(snap))
                     {
-                        anyProcessed = true;
-                    }
-                }
-
-                if(delHash.Count > 0 && addHash.Count==0)
-                {
-                    //считаем что удаление противоположно добавлению, иначе бывает добавляет элементы, странно 
-                    //if (delHash.Count < 100)//чтоб лишний раз не мусорить
-                    {
-                        //так лучше - тогда известно что только удаление было
-                        PeriodicHandler.ExecuteDelete(now, doc, delHash);
                         anyProcessed = true;
                     }
                 }

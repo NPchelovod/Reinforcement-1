@@ -364,6 +364,7 @@
       <DependentUpon>45_ArmSpecificationWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="21_Configuration_Shared\KR_ExportImport\48_ExportScheduleDiagnosticsCommand.cs" />
+    <Compile Include="21_Configuration_Shared\KR_ExportImport\HideZeroScheduleColumnsCommand.cs" />
     <Compile Include="21_Configuration_Shared\KR_ExportImport\46_GenerateArmSpecificationCommand.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\5_SeachDublicateOnView.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\6_DeleteDublicateFamily.cs" />
@@ -530,6 +531,14 @@
       <DependentUpon>ViewCopySelectedSchedules.xaml</DependentUpon>
     </Compile>
     <Compile Include="11_Configuration_KR\KR_SAPR\CopySelectedSchedules\ViewModelCopySelectedSchedules.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\CalculateMaterialVolumeCommand.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\MaterialVolumeWindow.xaml.cs">
+      <DependentUpon>MaterialVolumeWindow.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="11_Configuration_KR\KR_SAPR\RenameProjectViewsCommand.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\RenameProjectViewsWindow.xaml.cs">
+      <DependentUpon>RenameProjectViewsWindow.xaml</DependentUpon>
+    </Compile>
     <Compile Include="11_Configuration_KR\KR_SAPR\GetLengthElectricalWiring.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\CreateViewPlan\CommandCreateViewPlan.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\CreateViewPlan\MainViewCreateViewPlan.xaml.cs">
@@ -821,6 +830,14 @@
       <Generator>MSBuild:Compile</Generator>
     </Page>
     <Page Include="11_Configuration_KR\KR_SAPR\CreateViewPlan\MainViewCreateViewPlan.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="11_Configuration_KR\KR_SAPR\MaterialVolumeWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="11_Configuration_KR\KR_SAPR\RenameProjectViewsWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
