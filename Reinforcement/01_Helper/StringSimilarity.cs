@@ -15,6 +15,28 @@ namespace Reinforcement
             int length = Math.Max(left.Length, right.Length);
             return length == 0 ? 0 : (double)LongestCommonSubstring(left, right) / length;
         }
+        // Расстояние до ближайшего фрагмента: символы перед ним и после него бесплатны.
+        internal static int SubstringLevenshteinDistance(string text, string query, int[] distances)
+        {
+            for (int j = 0; j <= query.Length; j++) distances[j] = j;
+            int best = query.Length;
+            foreach (char c in text)
+            {
+                int diagonal = distances[0];
+                for (int j = 1; j <= query.Length; j++)
+                {
+                    int above = distances[j];
+                    int substitution = diagonal + (c == query[j - 1] ? 0 : 1);
+                    distances[j] = Math.Min(substitution, Math.Min(above, distances[j - 1]) + 1);
+                    diagonal = above;
+                }
+
+                best = Math.Min(best, distances[query.Length]);
+                if (best == 0) break;
+            }
+            return best;
+        }
+
         // Same substring metric as the original, O(min(m,n)) auxiliary memory.
         public static int LongestCommonSubstring(string left, string right)
         {

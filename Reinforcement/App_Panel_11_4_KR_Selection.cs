@@ -30,8 +30,8 @@ namespace Reinforcement
                 var zeroColumnsButton = App_Helper_Button.CreateButtonForSplit(
                     "Скрыть нулевые столбцы", "Скрыть нулевые\nстолбцы", "Reinforcement.HideZeroScheduleColumnsCommand",
                     Properties.Resources.ES_Specification,
-                    "Скрывает нулевые столбцы открытой спецификации.",
-                    "Откройте спецификацию. Команда скроет столбец, если все его заполненные ячейки показывают ноль.");
+                    "Скрывает столбцы открытой спецификации с нулями, пустыми ячейками и <варианты>.",
+                    "Столбец скрывается, если во всех строках данных только нули, пустые ячейки или обозначения <варианты>. Заголовки не участвуют в проверке.");
                 selection.AddPushButton(zeroColumnsButton);
             }
 

@@ -77,7 +77,7 @@ namespace Reinforcement
                 "Ищет виды и листы, на которых размещено семейство.", Properties.Resources.SaprFindFamily, text: "Найти семейство на видах");
 
             App_Helper_Button.AddMenuButton(item, "Объём материала", "Reinforcement.CalculateMaterialVolumeCommand",
-                "Суммирует объём или другой числовой параметр по выделению либо активному 3D-виду с группировкой по материалам.", Properties.Resources.ES_Specification);
+                "Суммирует объём или другой числовой параметр выделенных элементов либо элементов активного вида. Группирует результаты по материалам и параметрам.", Properties.Resources.ES_Specification);
 
             App_Helper_Button.AddMenuButton(item, "Переименовать виды", "Reinforcement.RenameProjectViewsCommand",
                 "Редактирует имена видов вручную или заменяет текст в выбранных видах. Показывает номера листов.", Properties.Resources.ES_ViewsForSlab);

@@ -38,6 +38,7 @@ namespace Reinforcement
     {
         internal const string DefaultAmount = "Объем";
         internal const string DefaultGrouping = "ADSK_группирование";
+        private const string AlternateVolume = "Объём";
         private const string AdskMaterial = "ADSK_Основной материал элемента";
         private const string StructuralMaterial = "Материал несущих конструкций";
         private const string Unassigned = "Не задано";
@@ -46,20 +47,27 @@ namespace Reinforcement
         {
             var doc = uiDoc.Document;
             ICollection<ElementId> selected = uiDoc.Selection.GetElementIds();
-            var activeView = uiDoc.ActiveView as View3D;
+            var activeView = uiDoc.ActiveView;
             bool useSelection = selected.Count > 0;
             if (!useSelection && (activeView == null || activeView.IsTemplate ||
                 !FilteredElementCollector.IsViewValidForElementIteration(doc, activeView.Id)))
             {
-                throw new InvalidOperationException("Откройте 3D-вид или выделите элементы для расчёта.");
+                throw new InvalidOperationException("Откройте план, разрез или другой вид с элементами либо выделите элементы для расчёта.");
             }
 
             var result = new MaterialVolumeResult
             {
-                Scope = useSelection ? "Выделенные элементы" : "3D-вид «" + activeView.Name + "»"
+                Scope = useSelection ? "Выделенные элементы" : "Вид «" + activeView.Name + "»"
             };
-            var cache = new ParameterCache(doc);
-            var numberReader = new QuantityReader(doc.GetUnits(), IsVolumeName(amountName));
+            bool volumeOnly = IsVolumeName(amountName);
+            var batchNames = new List<string> { amountName, StructuralMaterial, AdskMaterial, groupingName };
+            if (volumeOnly)
+            {
+                batchNames.Add(DefaultAmount);
+                batchNames.Add(AlternateVolume);
+            }
+            var cache = new ParameterCache(doc, batchNames);
+            var numberReader = new QuantityReader(doc.GetUnits(), volumeOnly);
             var referenceNames = new Dictionary<ElementId, string>();
             var totals = new QuantityGroups();
             var materials = new QuantityGroups();
@@ -119,7 +127,12 @@ namespace Reinforcement
 
             Parameter builtIn = element.get_Parameter(BuiltInParameter.HOST_VOLUME_COMPUTED);
             if (builtIn != null && builtIn.HasValue) return builtIn;
-            return cache.Find(element, name) ?? cache.Find(element, "Объем") ?? cache.Find(element, "Объём");
+            Parameter amount = cache.Find(element, name);
+            if (amount == null && !string.Equals(name, DefaultAmount, StringComparison.Ordinal))
+                amount = cache.Find(element, DefaultAmount);
+            if (amount == null && !string.Equals(name, AlternateVolume, StringComparison.Ordinal))
+                amount = cache.Find(element, AlternateVolume);
+            return amount;
         }
 
         private static string ReadGroup(Parameter parameter, Document doc, Dictionary<ElementId, string> names)

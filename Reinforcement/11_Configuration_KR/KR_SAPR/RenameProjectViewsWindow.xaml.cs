@@ -13,19 +13,16 @@ namespace Reinforcement
         private readonly RevitModelessWindow _session;
         private readonly List<ViewRenameRow> _rows = new List<ViewRenameRow>();
         private readonly ListCollectionView _view;
-        private string _prefix = string.Empty;
         private bool _loaded;
         private bool _replacementPending;
         private bool _editingBatch;
+        private bool _showingSimilar;
 
         internal RenameProjectViewsWindow(RevitModelessWindow session)
         {
             _session = session;
             InitializeComponent();
-            _view = new ListCollectionView(_rows)
-            {
-                Filter = value => ((ViewRenameRow)value).OldName.StartsWith(_prefix, StringComparison.OrdinalIgnoreCase)
-            };
+            _view = new ListCollectionView(_rows);
             _view.SortDescriptions.Add(new SortDescription(nameof(ViewRenameRow.OldName), ListSortDirection.Ascending));
             ViewsGrid.ItemsSource = _view;
             UpdateCounts();
@@ -42,28 +39,36 @@ namespace Reinforcement
 
             _session.Run(ui => ProjectViewRenamer.Load(ui.Document), rows =>
             {
-                var drafts = _rows.Where(row => row.HasEdit).ToDictionary(row => row.Id);
+                var drafts = _rows.Where(row => row.HasEdit).ToDictionary(row => row.Key);
+                int discarded = drafts.Values.Sum(row => (row.HasNameEdit ? 1 : 0) + (row.HasNumberEdit ? 1 : 0));
                 foreach (ViewRenameRow row in _rows)
                     row.PropertyChanged -= Row_Changed;
                 _rows.Clear();
 
                 foreach (ViewRenameRow row in rows)
                 {
-                    if (drafts.TryGetValue(row.Id, out ViewRenameRow previous) && previous.OldName == row.OldName)
+                    if (drafts.TryGetValue(row.Key, out ViewRenameRow previous))
                     {
-                        row.NewName = previous.NewName;
-                        drafts.Remove(row.Id);
+                        if (previous.HasNameEdit && previous.OldName == row.OldName)
+                        {
+                            row.NewName = previous.NewName;
+                            discarded--;
+                        }
+                        if (previous.HasNumberEdit && row.CanEditNumber && previous.OldDetailNumber == row.OldDetailNumber)
+                        {
+                            row.NewDetailNumber = previous.NewDetailNumber;
+                            discarded--;
+                        }
                     }
                     row.PropertyChanged += Row_Changed;
                     _rows.Add(row);
                 }
 
-                _view.Refresh();
+                RefreshFilter();
                 _loaded = true;
-                UpdateCounts();
-                StatusText.Text = drafts.Count == 0
+                StatusText.Text = discarded == 0
                     ? "Список обновлён."
-                    : $"Список обновлён. Сброшено устаревших правок: {drafts.Count}.";
+                    : $"Список обновлён. Сброшено устаревших правок: {discarded}.";
             }, SetBusy, ShowError);
         }
 
@@ -71,11 +76,45 @@ namespace Reinforcement
 
         private void Search_Changed(object sender, TextChangedEventArgs e)
         {
-            if (_view == null || !CommitEdits()) return;
-            _prefix = SearchBox.Text.Trim();
-            _view.Refresh();
+            if (_view != null && CommitEdits()) RefreshFilter();
+        }
+
+        private void RefreshFilter()
+        {
+            string search = SearchBox.Text.Trim();
+            string section = SectionBox.Text.Trim();
+            var inSection = _rows.Where(row => ContainsText(row.ProjectSection, section)).ToList();
+            var matches = new HashSet<ViewRenameRow>(inSection.Where(row => ContainsText(row.OldName, search)));
+            _showingSimilar = false;
+            if (matches.Count == 0 && search.Length >= 2)
+            {
+                string query = search.ToLowerInvariant();
+                int maxDistance = Math.Min(3, Math.Max(1, query.Length / 4));
+                var distances = new int[query.Length + 1];
+                foreach (ViewRenameRow row in inSection)
+                {
+                    row.SearchDistance = StringSimilarity.SubstringLevenshteinDistance(
+                        row.OldName.ToLowerInvariant(), query, distances);
+                    if (row.SearchDistance <= maxDistance)
+                        matches.Add(row);
+                }
+                _showingSimilar = matches.Count > 0;
+            }
+
+            using (_view.DeferRefresh())
+            {
+                if (_view.SortDescriptions.Count > 0 &&
+                    _view.SortDescriptions[0].PropertyName == nameof(ViewRenameRow.SearchDistance))
+                    _view.SortDescriptions.RemoveAt(0);
+                if (_showingSimilar)
+                    _view.SortDescriptions.Insert(0, new SortDescription(nameof(ViewRenameRow.SearchDistance), ListSortDirection.Ascending));
+                _view.Filter = value => matches.Contains((ViewRenameRow)value);
+            }
             UpdateCounts();
         }
+
+        private static bool ContainsText(string value, string search) => search.Length == 0 ||
+            value.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;
 
         private void Replacement_Changed(object sender, TextChangedEventArgs e)
         {
@@ -89,37 +128,37 @@ namespace Reinforcement
 
         private bool FillReplacement()
         {
-            string find = FindBox.Text;
-            if (string.IsNullOrWhiteSpace(find))
+            string find = FindBox.Text.Trim();
+            if (find.Length == 0)
             {
-                ShowError("Введите текст в поле «Заменить».");
+                ShowError("Введите полное старое имя в поле «Заменить».");
                 return false;
             }
 
+            string replacement = ReplaceBox.Text.Trim();
             var chosen = ViewsGrid.SelectedItems.Cast<ViewRenameRow>()
-                .Select(row => (Row: row, Name: ProjectViewRenamer.ReplaceText(row.OldName, find, ReplaceBox.Text)))
-                .Where(entry => !string.Equals(entry.Name, entry.Row.OldName, StringComparison.Ordinal))
+                .Where(row => ProjectViewRenamer.MatchesName(row.OldName, find) &&
+                    !string.Equals(row.OldName, replacement, StringComparison.Ordinal))
                 .ToList();
             if (chosen.Count == 0)
             {
                 ShowError(ViewsGrid.SelectedItems.Count == 0
-                    ? "Выделите строки, в которых нужно заменить текст."
-                    : "В выделенных строках нет имён, которые изменит эта замена.");
+                    ? "Выделите строки, в которых нужно заменить имя."
+                    : "В выделенных строках нет полного совпадения, для которого изменится имя.");
                 return false;
             }
 
-            var empty = chosen.FirstOrDefault(entry => string.IsNullOrWhiteSpace(entry.Name));
-            if (empty.Row != null)
+            if (replacement.Length == 0)
             {
-                ShowError($"После замены у вида «{empty.Row.OldName}» получится пустое имя.");
+                ShowError($"Введите новое имя для вида «{chosen[0].OldName}».");
                 return false;
             }
 
             _editingBatch = true;
             try
             {
-                foreach (var entry in chosen)
-                    entry.Row.NewName = entry.Name;
+                foreach (ViewRenameRow row in chosen)
+                    row.NewName = replacement;
             }
             finally
             {
@@ -128,7 +167,7 @@ namespace Reinforcement
 
             _replacementPending = false;
             UpdateCounts();
-            StatusText.Text = $"Подставлено новых имён: {chosen.Count}. Для записи в модель нажмите «Применить».";
+            StatusText.Text = $"Подставлено в строках: {chosen.Count}. Для записи в модель нажмите «Применить».";
             return true;
         }
 
@@ -139,24 +178,28 @@ namespace Reinforcement
                 (_replacementPending || !_rows.Any(row => row.HasEdit)) && !FillReplacement())
                 return;
 
-            var edits = _rows.Where(row => row.HasEdit)
-                .Select(row => new ViewRenameEdit(row.Id, row.OldName, row.NewName.Trim())).ToList();
+            var edits = _rows.Where(row => row.HasEdit).Select(row => new ViewRenameEdit(row)).ToList();
             if (edits.Count == 0)
             {
-                StatusText.Text = "Нет новых имён для применения.";
+                StatusText.Text = "Нет правок для применения.";
                 return;
             }
 
             _session.Run(ui => ProjectViewRenamer.Apply(ui.Document, edits), () =>
             {
-                var names = edits.ToDictionary(edit => edit.Id, edit => edit.NewName);
+                var names = edits.Where(edit => edit.NewName != null)
+                    .GroupBy(edit => edit.Id).ToDictionary(group => group.Key, group => group.First().NewName);
+                var numbers = edits.Where(edit => edit.NewDetailNumber != null)
+                    .ToDictionary(edit => edit.ViewportId.Value, edit => edit.NewDetailNumber);
                 _editingBatch = true;
                 try
                 {
                     foreach (ViewRenameRow row in _rows)
                     {
                         if (names.TryGetValue(row.Id, out string name))
-                            row.Accept(name);
+                            row.AcceptName(name);
+                        if (row.ViewportId.HasValue && numbers.TryGetValue(row.ViewportId.Value, out string number))
+                            row.AcceptNumber(number);
                     }
                 }
                 finally
@@ -164,10 +207,32 @@ namespace Reinforcement
                     _editingBatch = false;
                 }
 
-                _view.Refresh();
-                UpdateCounts();
-                StatusText.Text = $"Переименовано видов: {edits.Count}.";
+                RefreshFilter();
+                StatusText.Text = $"Переименовано видов: {names.Count}. Изменено номеров на листах: {numbers.Count}.";
             }, SetBusy, ShowError);
+        }
+
+        private void OpenView_Click(object sender, RoutedEventArgs e) => Open(false);
+
+        private void OpenSheet_Click(object sender, RoutedEventArgs e) => Open(true);
+
+        private void Open(bool openSheet)
+        {
+            if (!CommitEdits() || ViewsGrid.SelectedItems.Count != 1 || !(ViewsGrid.SelectedItem is ViewRenameRow row))
+                return;
+
+            long? id = openSheet ? row.SheetId : row.Id;
+            if (!id.HasValue) return;
+            _session.Run(ui => ProjectViewRenamer.Open(ui, id.Value, openSheet),
+                () => StatusText.Text = openSheet
+                    ? $"Открытие листа «{row.SheetNumber}»."
+                    : $"Открытие вида «{row.OldName}».", SetBusy, ShowError);
+        }
+
+        private void ViewsGrid_BeginningEdit(object sender, DataGridBeginningEditEventArgs e)
+        {
+            if (e.Column == NewNumberColumn && e.Row.Item is ViewRenameRow row && !row.CanEditNumber)
+                e.Cancel = true;
         }
 
         private bool CommitEdits() => ViewsGrid.CommitEdit(DataGridEditingUnit.Cell, true) &&
@@ -183,7 +248,11 @@ namespace Reinforcement
         private void UpdateCounts()
         {
             if (_view == null || CountsText == null) return;
-            CountsText.Text = $"Видов: {_view.Count} из {_rows.Count} · Выделено: {ViewsGrid.SelectedItems.Count} · Правок: {_rows.Count(row => row.HasEdit)}";
+            int selected = ViewsGrid.SelectedItems.Count;
+            string similar = _showingSimilar ? " · Похожие имена" : string.Empty;
+            CountsText.Text = $"Строк: {_view.Count} из {_rows.Count} · Выделено: {selected} · Правок: {_rows.Count(row => row.HasEdit)}{similar}";
+            OpenViewButton.IsEnabled = selected == 1;
+            OpenSheetButton.IsEnabled = selected == 1 && (ViewsGrid.SelectedItem as ViewRenameRow)?.SheetId != null;
         }
 
         private void SetBusy(bool busy)
@@ -195,3 +264,4 @@ namespace Reinforcement
         private void ShowError(string message) => StatusText.Text = message;
     }
 }
+

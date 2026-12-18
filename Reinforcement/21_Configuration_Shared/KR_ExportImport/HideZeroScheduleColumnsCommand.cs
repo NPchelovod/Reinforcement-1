@@ -32,7 +32,7 @@ namespace Reinforcement
                 List<string> hidden = HideColumns(schedule);
                 if (hidden.Count == 0)
                 {
-                    TaskDialog.Show(Title, "Видимых столбцов с одними нулями нет.");
+                    TaskDialog.Show(Title, "Нет видимых столбцов, содержащих только нули, пустые ячейки или <варианты>.");
                     return Result.Succeeded;
                 }
 
@@ -63,54 +63,20 @@ namespace Reinforcement
 
                 try
                 {
-                    if (schedule.IsDataOutOfDate() && !schedule.RefreshData())
-                        throw new InvalidOperationException("Revit не смог обновить данные спецификации.");
-
-                    var definition = schedule.Definition;
-                    var fields = definition.GetFieldOrder().Select(definition.GetField)
-                        .Where(field => !field.IsHidden).ToArray();
-                    var body = schedule.GetTableData().GetSectionData(SectionType.Body);
-                    if (body.NumberOfRows == 0 || fields.Length == 0)
-                    {
-                        transaction.RollBack();
-                        return new List<string>();
-                    }
-
-                    if (fields.Length != body.NumberOfColumns)
-                        throw new InvalidOperationException("Не удалось сопоставить видимые столбцы с полями спецификации.");
-
-                    int firstRow = body.FirstRowNumber;
-                    int firstColumn = body.FirstColumnNumber;
-                    var headings = fields.Select(field => field.ColumnHeading).ToArray();
-                    Units units = doc.GetUnits();
-                    var unitParsers = new Func<string, bool>[fields.Length];
-                    var columns = ScheduleZeroColumns.Find(headings, body.NumberOfRows, definition.ShowHeaders,
-                        (row, column) => schedule.GetCellText(SectionType.Body, firstRow + row, firstColumn + column),
-                        (column, text) =>
-                        {
-                            var parser = unitParsers[column] ??
-                                (unitParsers[column] = CreateUnitParser(fields[column], units));
-                            return parser(text);
-                        });
-
+                    var columns = FindColumnsWithoutHeaders(schedule);
                     if (columns.Count == 0)
                     {
                         transaction.RollBack();
                         return new List<string>();
                     }
 
-                    var fieldsToHide = columns.Select(index => fields[index].FieldId).ToArray();
-                    var hidden = columns.Select(index => string.IsNullOrWhiteSpace(headings[index])
-                        ? fields[index].GetName()
-                        : headings[index]).ToList();
-
-                    foreach (ScheduleFieldId id in fieldsToHide)
-                        schedule.Definition.GetField(id).IsHidden = true;
+                    foreach (var column in columns)
+                        schedule.Definition.GetField(column.Id).IsHidden = true;
 
                     if (transaction.Commit() != TransactionStatus.Committed)
                         throw new InvalidOperationException("Revit не сохранил изменения спецификации.");
 
-                    return hidden;
+                    return columns.Select(column => column.Name).ToList();
                 }
                 catch
                 {
@@ -121,15 +87,92 @@ namespace Reinforcement
             }
         }
 
+        private static List<(ScheduleFieldId Id, string Name)> FindColumnsWithoutHeaders(ViewSchedule schedule)
+        {
+            if (!schedule.Definition.ShowHeaders)
+                return FindColumnsInBody(schedule);
+
+            // Многоуровневые заголовки входят в Body. Временно скрываем их
+            // и откатываем настройку до записи изменений полей.
+            Document doc = schedule.Document;
+            using (var headers = new SubTransaction(doc))
+            {
+                if (headers.Start() != TransactionStatus.Started)
+                    throw new InvalidOperationException("Revit не начал чтение спецификации без заголовков.");
+
+                try
+                {
+                    schedule.Definition.ShowHeaders = false;
+                    doc.Regenerate();
+                    return FindColumnsInBody(schedule);
+                }
+                finally
+                {
+                    if (headers.GetStatus() == TransactionStatus.Started &&
+                        headers.RollBack() != TransactionStatus.RolledBack)
+                    {
+                        throw new InvalidOperationException("Revit не восстановил оформление заголовков.");
+                    }
+                }
+            }
+        }
+
+        private static List<(ScheduleFieldId Id, string Name)> FindColumnsInBody(ViewSchedule schedule)
+        {
+            if (schedule.IsDataOutOfDate() && !schedule.RefreshData())
+                throw new InvalidOperationException("Revit не смог обновить данные спецификации.");
+
+            var definition = schedule.Definition;
+            var fields = definition.GetFieldOrder().Select(definition.GetField)
+                .Where(field => !field.IsHidden).ToArray();
+            using (var table = schedule.GetTableData())
+            using (var body = table.GetSectionData(SectionType.Body))
+            using (var units = schedule.Document.GetUnits())
+            {
+                if (body.NumberOfRows == 0 || fields.Length == 0)
+                    return new List<(ScheduleFieldId Id, string Name)>();
+
+                if (fields.Length != body.NumberOfColumns)
+                    throw new InvalidOperationException("Не удалось сопоставить видимые столбцы с полями спецификации.");
+
+                int firstRow = body.FirstRowNumber;
+                int firstColumn = body.FirstColumnNumber;
+                var unitParsers = new Func<string, bool>[fields.Length];
+                var columns = ScheduleZeroColumns.Find(fields.Length, body.NumberOfRows,
+                    (row, column) => schedule.GetCellText(SectionType.Body, firstRow + row, firstColumn + column),
+                    (column, text) =>
+                    {
+                        var parser = unitParsers[column] ??
+                            (unitParsers[column] = CreateUnitParser(fields[column], units));
+                        return parser(text);
+                    });
+
+                return columns.Select(index =>
+                {
+                    var field = fields[index];
+                    string name = string.IsNullOrWhiteSpace(field.ColumnHeading) ? field.GetName() : field.ColumnHeading;
+                    return (field.FieldId, name);
+                }).ToList();
+            }
+        }
+
         private static Func<string, bool> CreateUnitParser(ScheduleField field, Units units)
         {
             ForgeTypeId spec = field.GetSpecTypeId();
             if (spec.Empty() || !UnitUtils.IsMeasurableSpec(spec)) return _ => false;
 
-            FormatOptions format = field.GetFormatOptions();
-            if (format.UseDefault) format = units.GetFormatOptions(spec);
+            using (FormatOptions format = field.GetFormatOptions())
+            {
+                if (!format.UseDefault)
+                    return CreateUnitParser(units, spec, format.GetUnitTypeId());
+            }
 
-            ForgeTypeId unit = format.GetUnitTypeId();
+            using (FormatOptions format = units.GetFormatOptions(spec))
+                return CreateUnitParser(units, spec, format.GetUnitTypeId());
+        }
+
+        private static Func<string, bool> CreateUnitParser(Units units, ForgeTypeId spec, ForgeTypeId unit)
+        {
             if (!UnitUtils.IsUnit(unit)) return _ => false;
 
             double zero = UnitUtils.ConvertToInternalUnits(0.0, unit);
@@ -143,32 +186,27 @@ namespace Reinforcement
             @"\A[+\-\u2212]?\s*(?:0+(?:[ \u00A0\u202F]0{3})*(?:[.,]0*)?|[.,]0+)(?:[eE][+\-\u2212]?[0-9]+)?\s*[%‰]?\z",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-        private static readonly Regex Whitespace = new Regex(@"\s+", RegexOptions.Compiled);
-
-        internal static List<int> Find(IReadOnlyList<string> headings, int rowCount, bool showHeaders,
-            Func<int, int, string> read, Func<int, string, bool> isZeroWithUnits)
+        internal static List<int> Find(int columnCount, int rowCount, Func<int, int, string> read,
+            Func<int, string, bool> isZeroWithUnits)
         {
             var columns = new List<int>();
             if (rowCount == 0) return columns;
 
-            int firstDataRow = showHeaders && MatchesHeadings(headings, read) ? 1 : 0;
-            for (int column = 0; column < headings.Count; column++)
+            for (int column = 0; column < columnCount; column++)
             {
-                bool hasZero = false;
-                for (int row = firstDataRow; row < rowCount; row++)
+                bool canHide = true;
+                for (int row = 0; row < rowCount; row++)
                 {
-                    string text = read(row, column);
-                    if (string.IsNullOrWhiteSpace(text)) continue;
-                    text = text.Trim();
-                    if (!IsPlainZero(text) && !isZeroWithUnits(column, text))
-                    {
-                        hasZero = false;
-                        break;
-                    }
-                    hasZero = true;
+                    string text = read(row, column)?.Trim();
+                    if (string.IsNullOrEmpty(text) || IsMultipleValuesMarker(text) ||
+                        IsPlainZero(text) || isZeroWithUnits(column, text))
+                        continue;
+
+                    canHide = false;
+                    break;
                 }
 
-                if (hasZero) columns.Add(column);
+                if (canHide) columns.Add(column);
             }
             return columns;
         }
@@ -176,17 +214,13 @@ namespace Reinforcement
         internal static bool IsPlainZero(string text) =>
             !string.IsNullOrWhiteSpace(text) && ZeroLiteral.IsMatch(text.Trim());
 
-        private static bool MatchesHeadings(IReadOnlyList<string> headings, Func<int, int, string> read)
+        private static bool IsMultipleValuesMarker(string text)
         {
-            bool hasLabel = false;
-            for (int column = 0; column < headings.Count; column++)
-            {
-                string heading = Whitespace.Replace(headings[column] ?? string.Empty, " ").Trim();
-                string text = Whitespace.Replace(read(0, column) ?? string.Empty, " ").Trim();
-                if (!string.Equals(heading, text, StringComparison.Ordinal)) return false;
-                hasLabel |= heading.Any(char.IsLetter);
-            }
-            return hasLabel;
+            if (text.Length < 3 || text[0] != '<' || text[text.Length - 1] != '>') return false;
+
+            string label = text.Substring(1, text.Length - 2).Trim();
+            return string.Equals(label, "варианты", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(label, "varies", StringComparison.OrdinalIgnoreCase);
         }
     }
 }

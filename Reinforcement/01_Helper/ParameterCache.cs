@@ -65,9 +65,29 @@ namespace Reinforcement
         private readonly Dictionary<string, ParameterLookup> _lookups =
             new Dictionary<string, ParameterLookup>(StringComparer.Ordinal);
 
+        private readonly HashSet<string> _batchNames;
+        private readonly Dictionary<long, Dictionary<string, Parameter>> _batchTypeParameters;
+        private readonly Dictionary<string, Parameter> _batchInstanceParameters;
+        private Element _batchInstance;
+
         public ParameterCache(Document doc)
         {
             _doc = doc ?? throw new ArgumentNullException(nameof(doc));
+        }
+
+        // Только для одного прохода чтения: найденные параметры остаются действительными
+        // в пределах текущего элемента и типоразмеров, пока модель не меняется.
+        internal ParameterCache(Document doc, IEnumerable<string> batchNames) : this(doc)
+        {
+            _batchNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string name in batchNames)
+            {
+                string normalized = NormalizeName(name);
+                if (normalized.Length > 0) _batchNames.Add(normalized);
+            }
+
+            _batchTypeParameters = new Dictionary<long, Dictionary<string, Parameter>>();
+            _batchInstanceParameters = new Dictionary<string, Parameter>(StringComparer.Ordinal);
         }
 
         public Document Document => _doc;
@@ -80,6 +100,9 @@ namespace Reinforcement
             _typeElements.Clear();
             _normalizedNames.Clear();
             _lookups.Clear();
+            _batchInstance = null;
+            _batchInstanceParameters?.Clear();
+            _batchTypeParameters?.Clear();
         }
 
         // ============================ чтение ============================
@@ -169,8 +192,52 @@ namespace Reinforcement
                 if (HasUsableValue(parameter)) return parameter;
             }
 
+            if (_batchNames != null && _batchNames.Contains(lookup.NormalizedName))
+                return FindBatchParameter(el, typeEl, lookup.NormalizedName);
+
             return FindByNormalizedName(el.Parameters, lookup.NormalizedName)
                 ?? FindByNormalizedName(typeEl?.Parameters, lookup.NormalizedName);
+        }
+
+        private Parameter FindBatchParameter(Element element, Element typeElement, string name)
+        {
+            if (!ReferenceEquals(_batchInstance, element))
+            {
+                _batchInstanceParameters.Clear();
+                ReadBatchParameters(element.Parameters, _batchInstanceParameters);
+                _batchInstance = element;
+            }
+
+            if (_batchInstanceParameters.TryGetValue(name, out Parameter parameter)) return parameter;
+            if (typeElement == null) return null;
+
+            long typeId = typeElement.Id.Value;
+            if (!_batchTypeParameters.TryGetValue(typeId, out var typeParameters))
+            {
+                typeParameters = new Dictionary<string, Parameter>(StringComparer.Ordinal);
+                ReadBatchParameters(typeElement.Parameters, typeParameters);
+                _batchTypeParameters.Add(typeId, typeParameters);
+            }
+
+            typeParameters.TryGetValue(name, out parameter);
+            return parameter;
+        }
+
+        private void ReadBatchParameters(ParameterSet parameters, Dictionary<string, Parameter> found)
+        {
+            if (parameters == null) return;
+
+            foreach (Parameter parameter in parameters)
+            {
+                Definition definition = parameter?.Definition;
+                if (definition == null) continue;
+                string name = NormalizeName(definition.Name);
+                if (!_batchNames.Contains(name) || found.ContainsKey(name) || !HasUsableValue(parameter))
+                    continue;
+
+                found.Add(name, parameter);
+                if (found.Count == _batchNames.Count) break;
+            }
         }
 
         private static Parameter GetParameterSafe(Element el, Guid guid)
