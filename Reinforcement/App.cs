@@ -76,8 +76,7 @@ namespace Reinforcement
         Оформление,
         Выбор,
         САПР,
-        КРвставки,
-        CopyКубики,
+        CopyКубики = 9,
         ИмпортЭкспорт,
         ОВплит,
         АРпанель,
@@ -129,9 +128,8 @@ namespace Reinforcement
             { EPanels.КР2_панель,"КР доп возможности" },
 
             { EPanels.Оформление, "Оформление" },
-            { EPanels.Выбор, "Выбор" },
+            { EPanels.Выбор, "Выбор/Анализ" },
             { EPanels.САПР, "САПР" },
-            { EPanels.КРвставки, "КР вставки" },
             { EPanels.CopyКубики, "Copy/Кубики" },
             { EPanels.ИмпортЭкспорт, "Импорт/Экспорт" },
             { EPanels.ОВплит, "ОВ плит" },
@@ -329,10 +327,6 @@ namespace Reinforcement
                             break;
                         case EPanels.САПР:
                             App_Panel_11_5_KR_SAPR.KR_SAPR(panel, TabName);
-                            break;
-
-                        case EPanels.КРвставки:
-                            App_Panel_11_6_KR_vstavka.AddSplitButton(panel, TabName);
                             break;
 
                         case EPanels.CopyКубики:

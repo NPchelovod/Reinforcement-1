@@ -262,6 +262,12 @@
   <data name="hole_in_walls" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\00_Resources\KR_panel\hole_in_walls.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>
+  <data name="SpdsWallPerforation" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\00_Resources\KR_panel\SpdsWallPerforation.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
+  <data name="SpdsSlabPerforation" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\00_Resources\KR_panel\SpdsSlabPerforation.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
+  </data>
   <data name="ArOpeningMarks" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\00_Resources\AR_panel\ArOpeningMarks.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>

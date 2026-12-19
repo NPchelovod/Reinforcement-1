@@ -43,6 +43,15 @@ namespace Reinforcement
                 "Размещение стрелки вида", $"Имя семейства должно быть {ArrowViewCommand.list_Name.FirstOrDefault()}");
             App_Helper_Button.CreateStackedItems(panelSpds, serif, arrowView, "Засечка", "Стрелка вида", tabName);
 
+            var wallPerforation = App_Helper_Button.CreateButtonData("Перфорация стены", "Перфорация стены",
+                "Reinforcement.Perforation_walls_Command", Properties.Resources.SpdsWallPerforation,
+                "Создаёт перфорацию в стене.", null);
+            var slabPerforation = App_Helper_Button.CreateButtonData("Перфорация перекрытия", "Перфорация перекрытия",
+                "Reinforcement.Perforation_floor_Command", Properties.Resources.SpdsSlabPerforation,
+                "Создаёт перфорацию в перекрытии.", null);
+            App_Helper_Button.CreateStackedItems(panelSpds, wallPerforation, slabPerforation,
+                wallPerforation.Name, slabPerforation.Name, tabName);
+
         }
     }
 }

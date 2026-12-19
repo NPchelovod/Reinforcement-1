@@ -54,16 +54,7 @@ namespace Reinforcement
                 "Копирует задание электриков из связанной модели. Откройте 3D-вид и выберите связь ЭЛ.", OV2, text: "Копировать задание ЭЛ");
             App_Helper_Button.AddMenuButton(item, "Отверстия\n в плите", "Reinforcement.RoundDistanceForOpeningsInSlabs",
                 "Готовит отверстия к ведомости. В окне команды выберите область обработки, шаг округления и нужные операции.", OV3, text: "Подготовить отверстия в плите");
-           
-            
-            
-            App_Helper_Button.AddMenuButton(item, "Копирование\nспецификаций", "Reinforcement.CopySelectedSchedules.CommandCopySelectedSchedules",
-                "Копирует выбранные спецификации и меняет назначение вида и фильтры марки конструкции. Можно выбрать ведомости в диспетчере, на листе или открыть нужную ведомость.", Properties.Resources.SaprCopySchedules, text: "Копировать\nспецификации");
 
-            App_Helper_Button.AddMenuButton(item, "Групповая правка\nспецификаций", "Reinforcement.GroupSpecification",
-                "Задаёт общее назначение выбранным спецификациям. При вводе марки обновляет их существующие фильтры марки конструкции.", Properties.Resources.SaprGroupSchedules, text: "Правка\nспецификаций");
-
-           
             // Устанавливаем иконку для самой PulldownButton
             
             ImageSource imageSource = App_Helper_Button.Convert(OV1);

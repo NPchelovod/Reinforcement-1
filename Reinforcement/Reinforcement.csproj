@@ -373,6 +373,9 @@
     <Compile Include="11_Configuration_KR\KR_SAPR\8_ListDuplicateFamiliesByView.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\91_App_Dimensions_MultipleOf100.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\93_MoveElementRound.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\RoundElementPositionsWindow.xaml.cs">
+      <DependentUpon>RoundElementPositionsWindow.xaml</DependentUpon>
+    </Compile>
     <Compile Include="11_Configuration_KR\KR_SAPR\95_InCorrectWallDJ.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\9_App_Dimensions_MultipleOf200.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\ArmLengthEquels.cs" />
@@ -450,7 +453,6 @@
     <Compile Include="App_Helper_Panels.cs" />
     <Compile Include="App_Helper_Button.cs" />
     <Compile Include="App_Panel_99_1_Opcii.cs" />
-    <Compile Include="App_Panel_11_6_KR_vstavka.cs" />
     <Compile Include="App_Panel_11_0_Configuration.cs" />
     <Compile Include="App_Panel_00_Configurations.cs" />
     <Compile Include="App_Panel_11_0_KR_SPDS.cs" />
@@ -684,6 +686,8 @@
     <None Include="00_Resources\flight.png" />
     <None Include="00_Resources\KR_config.bmp" />
     <None Include="00_Resources\KR_panel\hole_in_walls.png" />
+    <None Include="00_Resources\KR_panel\SpdsWallPerforation.png" />
+    <None Include="00_Resources\KR_panel\SpdsSlabPerforation.png" />
     <None Include="00_Resources\KR_panel\toska1.png" />
     <None Include="00_Resources\KR_panel\toska2.png" />
     <Content Include="00_Resources\NoteLine_2.5.png" />
@@ -834,6 +838,10 @@
       <SubType>Designer</SubType>
     </Page>
     <Page Include="11_Configuration_KR\KR_SAPR\MaterialVolumeWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="11_Configuration_KR\KR_SAPR\RoundElementPositionsWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>

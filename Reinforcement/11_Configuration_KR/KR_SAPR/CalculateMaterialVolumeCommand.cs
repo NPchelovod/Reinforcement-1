@@ -22,8 +22,7 @@ namespace Reinforcement
 
             try
             {
-                var window = RevitModelessWindow.Show(application, session => new MaterialVolumeWindow(session));
-                window.Calculate();
+                RevitModelessWindow.Show(application, session => new MaterialVolumeWindow(session));
                 return Result.Succeeded;
             }
             catch (Exception error)

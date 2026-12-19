@@ -1,0 +1,58 @@
+﻿<Window x:Class="Reinforcement.RoundElementPositionsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Округлить координаты" Width="510" MinWidth="465" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Language="ru-RU"
+        Background="#F3F6FA" Foreground="#172338" FontFamily="Segoe UI" FontSize="14">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Padding" Value="12,5"/>
+        </Style>
+    </Window.Resources>
+    <StackPanel Margin="17">
+        <StackPanel x:Name="ControlsPanel">
+            <WrapPanel>
+                <Button Content="Выбрать на модели" Margin="0,0,8,0" Click="PickElements_Click"/>
+                <Button Content="Взять выделение" Click="CurrentSelection_Click"/>
+            </WrapPanel>
+            <TextBlock x:Name="SelectionText" Margin="0,6,0,14" Foreground="#425972"/>
+
+            <DockPanel LastChildFill="False" Margin="0,0,0,9">
+                <Label Content="Шаг округления, мм" Target="{Binding ElementName=StepBox}"
+                       VerticalAlignment="Center" Padding="0,0,12,0"/>
+                <TextBox x:Name="StepBox" Text="5" Width="86" MinHeight="32" Padding="7,4"
+                         VerticalContentAlignment="Center"/>
+            </DockPanel>
+
+            <CheckBox x:Name="UseAxesBox" Content="Округлять X и Y от выбранных осей"
+                      IsChecked="True" Checked="UseAxes_Changed" Unchecked="UseAxes_Changed"
+                      ToolTip="Если снять галочку, X и Y округляются от начала внутренних координат Revit."/>
+            <Grid Margin="18,7,0,9" IsEnabled="{Binding IsChecked, ElementName=UseAxesBox}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Button Content="Ось для X" Click="PickXAxis_Click" Margin="0,0,8,5"
+                        ToolTip="Выберите прямую вертикальную ось в плане (вдоль Y проекта)."/>
+                <TextBlock x:Name="XAxisText" Grid.Column="1" Text="Не выбрана" TextWrapping="Wrap"
+                           VerticalAlignment="Center" Margin="0,0,0,5"/>
+                <Button Grid.Row="1" Content="Ось для Y" Click="PickYAxis_Click" Margin="0,0,8,0"
+                        ToolTip="Выберите прямую горизонтальную ось в плане (вдоль X проекта)."/>
+                <TextBlock x:Name="YAxisText" Grid.Row="1" Grid.Column="1" Text="Не выбрана"
+                           VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </Grid>
+
+            <CheckBox x:Name="RoundZBox" Content="Округлять высоту Z от нуля"/>
+            <Button x:Name="ApplyButton" Content="Округлить" Click="Apply_Click"
+                    HorizontalAlignment="Right" MinWidth="118" Margin="0,11,0,0"/>
+        </StackPanel>
+        <ScrollViewer MaxHeight="160" Margin="0,9,0,0" VerticalScrollBarVisibility="Auto">
+            <TextBlock x:Name="StatusText" Foreground="#425972" TextWrapping="Wrap"/>
+        </ScrollViewer>
+    </StackPanel>
+</Window>

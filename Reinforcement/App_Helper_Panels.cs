@@ -18,7 +18,6 @@ namespace Reinforcement
             EPanels.Оформление,
             EPanels.Выбор,
             EPanels.САПР,
-            EPanels.КРвставки,
             EPanels.CopyКубики,
             EPanels.ИмпортЭкспорт,
             EPanels.Опции,

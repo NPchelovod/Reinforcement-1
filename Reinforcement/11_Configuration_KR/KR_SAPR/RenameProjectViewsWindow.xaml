@@ -43,8 +43,10 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
@@ -59,18 +61,35 @@
                     <TextBox x:Name="SectionBox" TextChanged="Search_Changed"
                              ToolTip="Фильтр по параметру листа ADSK_Штамп_Раздел проекта."/>
                 </StackPanel>
-                <Button Grid.Column="2" Content="Обновить список" VerticalAlignment="Bottom"
+                <StackPanel Grid.Column="2" Margin="0,0,10,10">
+                    <Label Target="{Binding ElementName=AuthorBox}" Content="Автор содержит"/>
+                    <TextBox x:Name="AuthorBox" TextChanged="Search_Changed"
+                             ToolTip="Фильтр по параметру листа ADSK_Штамп_1 фамилия."/>
+                </StackPanel>
+                <Button Grid.Column="3" Content="Обновить список" VerticalAlignment="Bottom"
                         Margin="0,0,0,10" Click="Refresh_Click"/>
                 <StackPanel Grid.Row="1" Margin="0,0,10,0">
-                    <Label Target="{Binding ElementName=FindBox}" Content="Заменить полное имя"/>
+                    <Label Target="{Binding ElementName=FindBox}" Content="Заменить фрагмент"/>
                     <TextBox x:Name="FindBox" TextChanged="Replacement_Changed"/>
                 </StackPanel>
-                <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,10,0">
+                <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,0,10,0">
                     <Label Target="{Binding ElementName=ReplaceBox}" Content="Заменить на"/>
                     <TextBox x:Name="ReplaceBox" TextChanged="Replacement_Changed"/>
                 </StackPanel>
-                <Button Grid.Row="1" Grid.Column="2" Content="Подставить в выбранные" VerticalAlignment="Bottom"
-                        Click="Preview_Click" ToolTip="Подставляет новое имя для выделенных строк с полным совпадением старого имени."/>
+                <Button Grid.Row="1" Grid.Column="3" Content="Подставить в выбранные" VerticalAlignment="Bottom"
+                        Click="Preview_Click" ToolTip="Заменяет совпавший фрагмент в старом имени выбранных видов без учёта регистра."/>
+                <WrapPanel Grid.Row="2" Grid.ColumnSpan="4" Margin="0,9,0,0">
+                    <CheckBox x:Name="DiscardStartBox" Content="Отбрасывать начало" Margin="0,0,18,0"
+                              Checked="Replacement_Changed" Unchecked="Replacement_Changed"
+                              ToolTip="Удаляет текст перед выбранным вхождением. При замене всех вхождений обрезает до первого."/>
+                    <CheckBox x:Name="DiscardEndBox" Content="Отбрасывать конец" Margin="0,0,18,0"
+                              Checked="Replacement_Changed" Unchecked="Replacement_Changed"
+                              ToolTip="Удаляет текст после выбранного вхождения. При замене всех вхождений обрезает после первого."/>
+                    <CheckBox x:Name="ReplaceFirstBox" Content="Заменять только первое вхождение" Margin="0,0,18,0"
+                              Checked="ReplacementOccurrence_Checked" Unchecked="Replacement_Changed"/>
+                    <CheckBox x:Name="ReplaceLastBox" Content="Заменять только последнее вхождение"
+                              Checked="ReplacementOccurrence_Checked" Unchecked="Replacement_Changed"/>
+                </WrapPanel>
             </Grid>
         </Border>
 
@@ -90,16 +109,17 @@
                 </Style>
             </DataGrid.ColumnHeaderStyle>
             <DataGrid.Columns>
-                <DataGridTextColumn Header="Старое имя" Binding="{Binding OldName}" IsReadOnly="True" SortDirection="Ascending"
-                                    Width="*" MinWidth="170" ElementStyle="{StaticResource CellText}"/>
+                <DataGridTextColumn Header="Имя" Binding="{Binding NewName, UpdateSourceTrigger=PropertyChanged}"
+                                    SortMemberPath="OldName" SortDirection="Ascending" Width="1.3*" MinWidth="170"
+                                    ElementStyle="{StaticResource CellText}" EditingElementStyle="{StaticResource EditCell}"/>
                 <DataGridTextColumn Header="Номер листа" Binding="{Binding SheetNumber}" IsReadOnly="True"
                                     Width="110" ElementStyle="{StaticResource CellText}"/>
+                <DataGridTextColumn Header="Автор" Binding="{Binding SheetAuthor}" IsReadOnly="True"
+                                    Width="125" ElementStyle="{StaticResource CellText}"/>
                 <DataGridTextColumn Header="Раздел проекта" Binding="{Binding ProjectSection}" IsReadOnly="True"
                                     Width="130" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn Header="Номер вида" Binding="{Binding OldDetailNumber}" IsReadOnly="True"
-                                    Width="105" ElementStyle="{StaticResource CellText}"/>
-                <DataGridTextColumn x:Name="NewNumberColumn" Header="Новый номер вида"
-                                    Binding="{Binding NewDetailNumber, UpdateSourceTrigger=PropertyChanged}" Width="144"
+                <DataGridTextColumn x:Name="NewNumberColumn" Header="Номер вида"
+                                    Binding="{Binding NewDetailNumber, UpdateSourceTrigger=PropertyChanged}" Width="105"
                                     EditingElementStyle="{StaticResource EditCell}">
                     <DataGridTextColumn.CellStyle>
                         <Style TargetType="DataGridCell">
@@ -115,8 +135,21 @@
                         <Style TargetType="TextBlock" BasedOn="{StaticResource CellText}"/>
                     </DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>
-                <DataGridTextColumn Header="Новое имя" Binding="{Binding NewName, UpdateSourceTrigger=PropertyChanged}"
-                                    Width="*" MinWidth="170" ElementStyle="{StaticResource CellText}" EditingElementStyle="{StaticResource EditCell}"/>
+                <DataGridTextColumn x:Name="NewTitleColumn" Header="Заголовок"
+                                    Binding="{Binding NewSheetTitle, UpdateSourceTrigger=PropertyChanged}"
+                                    Width="*" MinWidth="145" ElementStyle="{StaticResource CellText}"
+                                    EditingElementStyle="{StaticResource EditCell}">
+                    <DataGridTextColumn.CellStyle>
+                        <Style TargetType="DataGridCell">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CanEditTitle}" Value="False">
+                                    <Setter Property="Background" Value="#EFF3F7"/>
+                                    <Setter Property="ToolTip" Value="У этого вида заголовок на листе недоступен для редактирования."/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGridTextColumn.CellStyle>
+                </DataGridTextColumn>
             </DataGrid.Columns>
         </DataGrid>
 
@@ -124,6 +157,8 @@
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
                 <Button x:Name="OpenViewButton" Content="Открыть вид" Margin="0,0,7,0" Click="OpenView_Click"/>
                 <Button x:Name="OpenSheetButton" Content="Открыть лист" Margin="0,0,12,0" Click="OpenSheet_Click"/>
+                <Button x:Name="RollbackButton" Content="Откатить изменение" Margin="0,0,7,0" Click="Rollback_Click"
+                        ToolTip="Сбрасывает черновики. Если черновиков нет, отменяет последнее применение в этом окне."/>
                 <Button Content="Применить" Click="Apply_Click"/>
             </StackPanel>
             <StackPanel>

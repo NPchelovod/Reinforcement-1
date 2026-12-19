@@ -23,13 +23,6 @@ namespace Reinforcement
             App_Helper_Button.AddMenuButton(item, "Экспорт\nExcel", "Reinforcement.ExportImport",
                 "Экспортирует данные спецификаций в Excel и импортирует их обратно.",
                 Properties.Resources.SaprScheduleExcelExchange, text: "Спецификации\nExcel");
-            App_Helper_Button.AddMenuButton(item, "Арм/ВРС", "Reinforcement.CalculateSteelConsumptionCommand",
-                "Рассчитывает расход стали по спецификациям арматуры для проверки ВРС.",
-                Properties.Resources.SaprSteelConsumptionCheck, text: "Проверить расход стали");
-
-            App_Helper_Button.AddMenuButton(item, "Арм/Спец/ВРС", "Reinforcement.GenerateArmSpecificationCommand",
-                "Собирает арматурные элементы из проектов и формирует спецификацию и ведомость расхода стали.",
-                Properties.Resources.SaprGenerateRebarSchedule, text: "Спецификация арматуры и ВРС");
 
             ///Для контроля ошибок с врс
             App_Helper_Button.AddMenuButton(item, "Экспорт базы данных спецификации", "Reinforcement.ExportScheduleDiagnosticsCommand",

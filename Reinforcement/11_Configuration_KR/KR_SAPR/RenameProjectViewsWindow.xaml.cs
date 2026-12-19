@@ -13,6 +13,7 @@ namespace Reinforcement
         private readonly RevitModelessWindow _session;
         private readonly List<ViewRenameRow> _rows = new List<ViewRenameRow>();
         private readonly ListCollectionView _view;
+        private List<ViewRenameEdit> _lastApplied;
         private bool _loaded;
         private bool _replacementPending;
         private bool _editingBatch;
@@ -40,7 +41,8 @@ namespace Reinforcement
             _session.Run(ui => ProjectViewRenamer.Load(ui.Document), rows =>
             {
                 var drafts = _rows.Where(row => row.HasEdit).ToDictionary(row => row.Key);
-                int discarded = drafts.Values.Sum(row => (row.HasNameEdit ? 1 : 0) + (row.HasNumberEdit ? 1 : 0));
+                int discarded = drafts.Values.Sum(row =>
+                    (row.HasNameEdit ? 1 : 0) + (row.HasNumberEdit ? 1 : 0) + (row.HasTitleEdit ? 1 : 0));
                 foreach (ViewRenameRow row in _rows)
                     row.PropertyChanged -= Row_Changed;
                 _rows.Clear();
@@ -57,6 +59,11 @@ namespace Reinforcement
                         if (previous.HasNumberEdit && row.CanEditNumber && previous.OldDetailNumber == row.OldDetailNumber)
                         {
                             row.NewDetailNumber = previous.NewDetailNumber;
+                            discarded--;
+                        }
+                        if (previous.HasTitleEdit && row.CanEditTitle && previous.OldSheetTitle == row.OldSheetTitle)
+                        {
+                            row.NewSheetTitle = previous.NewSheetTitle;
                             discarded--;
                         }
                     }
@@ -83,15 +90,17 @@ namespace Reinforcement
         {
             string search = SearchBox.Text.Trim();
             string section = SectionBox.Text.Trim();
-            var inSection = _rows.Where(row => ContainsText(row.ProjectSection, section)).ToList();
-            var matches = new HashSet<ViewRenameRow>(inSection.Where(row => ContainsText(row.OldName, search)));
+            string author = AuthorBox.Text.Trim();
+            var candidates = _rows.Where(row => ContainsText(row.ProjectSection, section) &&
+                ContainsText(row.SheetAuthor, author)).ToList();
+            var matches = new HashSet<ViewRenameRow>(candidates.Where(row => ContainsText(row.OldName, search)));
             _showingSimilar = false;
             if (matches.Count == 0 && search.Length >= 2)
             {
                 string query = search.ToLowerInvariant();
                 int maxDistance = Math.Min(3, Math.Max(1, query.Length / 4));
                 var distances = new int[query.Length + 1];
-                foreach (ViewRenameRow row in inSection)
+                foreach (ViewRenameRow row in candidates)
                 {
                     row.SearchDistance = StringSimilarity.SubstringLevenshteinDistance(
                         row.OldName.ToLowerInvariant(), query, distances);
@@ -116,8 +125,15 @@ namespace Reinforcement
         private static bool ContainsText(string value, string search) => search.Length == 0 ||
             value.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;
 
-        private void Replacement_Changed(object sender, TextChangedEventArgs e)
+        private void Replacement_Changed(object sender, RoutedEventArgs e)
         {
+            _replacementPending = true;
+        }
+
+        private void ReplacementOccurrence_Checked(object sender, RoutedEventArgs e)
+        {
+            CheckBox other = sender == ReplaceFirstBox ? ReplaceLastBox : ReplaceFirstBox;
+            if (other != null) other.IsChecked = false;
             _replacementPending = true;
         }
 
@@ -131,34 +147,44 @@ namespace Reinforcement
             string find = FindBox.Text.Trim();
             if (find.Length == 0)
             {
-                ShowError("Введите полное старое имя в поле «Заменить».");
+                ShowError("Введите фрагмент старого имени в поле «Заменить фрагмент».");
                 return false;
             }
 
             string replacement = ReplaceBox.Text.Trim();
+            bool discardStart = DiscardStartBox.IsChecked == true;
+            bool discardEnd = DiscardEndBox.IsChecked == true;
+            NameFragmentOccurrence occurrence = NameFragmentOccurrence.All;
+            if (ReplaceFirstBox.IsChecked == true)
+                occurrence = NameFragmentOccurrence.First;
+            else if (ReplaceLastBox.IsChecked == true)
+                occurrence = NameFragmentOccurrence.Last;
+
             var chosen = ViewsGrid.SelectedItems.Cast<ViewRenameRow>()
-                .Where(row => ProjectViewRenamer.MatchesName(row.OldName, find) &&
-                    !string.Equals(row.OldName, replacement, StringComparison.Ordinal))
+                .Select(row => (Row: row, Name: ProjectViewRenamer.ReplaceNameFragment(row.OldName, find, replacement,
+                    discardStart, discardEnd, occurrence).Trim()))
+                .Where(edit => !string.Equals(edit.Row.OldName.Trim(), edit.Name, StringComparison.Ordinal))
                 .ToList();
             if (chosen.Count == 0)
             {
                 ShowError(ViewsGrid.SelectedItems.Count == 0
                     ? "Выделите строки, в которых нужно заменить имя."
-                    : "В выделенных строках нет полного совпадения, для которого изменится имя.");
+                    : "В выделенных строках нет имён, которые изменит эта замена.");
                 return false;
             }
 
-            if (replacement.Length == 0)
+            var empty = chosen.FirstOrDefault(edit => edit.Name.Length == 0);
+            if (empty.Row != null)
             {
-                ShowError($"Введите новое имя для вида «{chosen[0].OldName}».");
+                ShowError($"После замены имя вида «{empty.Row.OldName}» станет пустым.");
                 return false;
             }
 
             _editingBatch = true;
             try
             {
-                foreach (ViewRenameRow row in chosen)
-                    row.NewName = replacement;
+                foreach (var edit in chosen)
+                    edit.Row.NewName = edit.Name;
             }
             finally
             {
@@ -174,8 +200,7 @@ namespace Reinforcement
         private void Apply_Click(object sender, RoutedEventArgs e)
         {
             if (!CommitEdits()) return;
-            if (!string.IsNullOrWhiteSpace(FindBox.Text) &&
-                (_replacementPending || !_rows.Any(row => row.HasEdit)) && !FillReplacement())
+            if (_replacementPending && !string.IsNullOrWhiteSpace(FindBox.Text) && !FillReplacement())
                 return;
 
             var edits = _rows.Where(row => row.HasEdit).Select(row => new ViewRenameEdit(row)).ToList();
@@ -185,12 +210,48 @@ namespace Reinforcement
                 return;
             }
 
-            _session.Run(ui => ProjectViewRenamer.Apply(ui.Document, edits), () =>
+            WriteEdits(edits, false);
+        }
+
+        private void Rollback_Click(object sender, RoutedEventArgs e)
+        {
+            if (!CommitEdits()) return;
+
+            if (_rows.Any(row => row.HasDraft))
             {
+                _editingBatch = true;
+                try
+                {
+                    foreach (ViewRenameRow row in _rows)
+                        row.ResetDraft();
+                }
+                finally
+                {
+                    _editingBatch = false;
+                }
+
+                _replacementPending = false;
+                RefreshFilter();
+                StatusText.Text = "Черновики сброшены. В таблице текущие значения из проекта.";
+                return;
+            }
+
+            if (_lastApplied != null)
+                WriteEdits(_lastApplied.Select(edit => edit.Reverse()).ToList(), true);
+        }
+
+        private void WriteEdits(List<ViewRenameEdit> edits, bool isRollback)
+        {
+            _session.Run(ui => ProjectViewRenamer.Apply(ui.Document, edits, isRollback), () =>
+            {
+                _lastApplied = isRollback ? null : edits;
+                _replacementPending = false;
                 var names = edits.Where(edit => edit.NewName != null)
                     .GroupBy(edit => edit.Id).ToDictionary(group => group.Key, group => group.First().NewName);
                 var numbers = edits.Where(edit => edit.NewDetailNumber != null)
                     .ToDictionary(edit => edit.ViewportId.Value, edit => edit.NewDetailNumber);
+                var titles = edits.Where(edit => edit.NewSheetTitle != null)
+                    .GroupBy(edit => edit.Id).ToDictionary(group => group.Key, group => group.First().NewSheetTitle);
                 _editingBatch = true;
                 try
                 {
@@ -200,6 +261,8 @@ namespace Reinforcement
                             row.AcceptName(name);
                         if (row.ViewportId.HasValue && numbers.TryGetValue(row.ViewportId.Value, out string number))
                             row.AcceptNumber(number);
+                        if (titles.TryGetValue(row.Id, out string title))
+                            row.AcceptTitle(title);
                     }
                 }
                 finally
@@ -208,7 +271,9 @@ namespace Reinforcement
                 }
 
                 RefreshFilter();
-                StatusText.Text = $"Переименовано видов: {names.Count}. Изменено номеров на листах: {numbers.Count}.";
+                StatusText.Text = isRollback
+                    ? "Последнее применение отменено. В проект возвращены прежние значения."
+                    : $"Изменено имён: {names.Count}, номеров: {numbers.Count}, заголовков: {titles.Count}.";
             }, SetBusy, ShowError);
         }
 
@@ -231,7 +296,8 @@ namespace Reinforcement
 
         private void ViewsGrid_BeginningEdit(object sender, DataGridBeginningEditEventArgs e)
         {
-            if (e.Column == NewNumberColumn && e.Row.Item is ViewRenameRow row && !row.CanEditNumber)
+            if (e.Row.Item is ViewRenameRow row &&
+                ((e.Column == NewNumberColumn && !row.CanEditNumber) || (e.Column == NewTitleColumn && !row.CanEditTitle)))
                 e.Cancel = true;
         }
 
@@ -251,6 +317,7 @@ namespace Reinforcement
             int selected = ViewsGrid.SelectedItems.Count;
             string similar = _showingSimilar ? " · Похожие имена" : string.Empty;
             CountsText.Text = $"Строк: {_view.Count} из {_rows.Count} · Выделено: {selected} · Правок: {_rows.Count(row => row.HasEdit)}{similar}";
+            RollbackButton.IsEnabled = _lastApplied != null || _rows.Any(row => row.HasDraft);
             OpenViewButton.IsEnabled = selected == 1;
             OpenSheetButton.IsEnabled = selected == 1 && (ViewsGrid.SelectedItem as ViewRenameRow)?.SheetId != null;
         }

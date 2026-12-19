@@ -1,5 +1,4 @@
 ﻿using System.Windows;
-using System.Windows.Input;
 
 namespace Reinforcement
 {
@@ -15,7 +14,7 @@ namespace Reinforcement
             GroupingName.Text = MaterialVolumeCalculator.DefaultGrouping;
         }
 
-        internal void Calculate()
+        private void Calculate_Click(object sender, RoutedEventArgs e)
         {
             string amount = ParameterCache.SafeTrim(AmountName.Text);
             if (amount.Length == 0)
@@ -51,15 +50,6 @@ namespace Reinforcement
             StatusText.Text = result.Included > 0
                 ? $"{result.Scope}. «{amount}» — учтено {result.Included:N0}, без подходящего значения {result.Skipped:N0}."
                 : $"{result.Scope}. Нет числовых значений «{amount}». Проверено {result.Skipped:N0} элементов.";
-        }
-
-        private void Calculate_Click(object sender, RoutedEventArgs e) => Calculate();
-
-        private void Parameter_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key != Key.Enter) return;
-            e.Handled = true;
-            Calculate();
         }
     }
 }

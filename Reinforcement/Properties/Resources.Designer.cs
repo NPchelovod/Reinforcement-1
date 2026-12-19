@@ -1175,6 +1175,18 @@ namespace Reinforcement.Properties {
             }
         }
 
+        internal static System.Drawing.Bitmap SpdsWallPerforation {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("SpdsWallPerforation", resourceCulture);
+            }
+        }
+
+        internal static System.Drawing.Bitmap SpdsSlabPerforation {
+            get {
+                return (System.Drawing.Bitmap)ResourceManager.GetObject("SpdsSlabPerforation", resourceCulture);
+            }
+        }
+
         internal static System.Drawing.Bitmap AdminRibbonStatistics {
             get {
                 return (System.Drawing.Bitmap)ResourceManager.GetObject("AdminRibbonStatistics", resourceCulture);

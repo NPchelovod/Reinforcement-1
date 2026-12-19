@@ -43,8 +43,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Margin="0,0,10,0">
                     <Label Content="Суммируемый параметр" Target="{Binding ElementName=AmountName}" Padding="0,0,0,5"/>
-                    <TextBox x:Name="AmountName" MinHeight="32" Padding="7,4" VerticalContentAlignment="Center"
-                             KeyDown="Parameter_KeyDown"/>
+                    <TextBox x:Name="AmountName" MinHeight="32" Padding="7,4" VerticalContentAlignment="Center"/>
                 </StackPanel>
                 <Button x:Name="CalculateButton" Grid.Column="1" Content="Рассчитать" VerticalAlignment="Bottom"
                         Padding="15,5" MinHeight="32" Click="Calculate_Click"/>
@@ -76,8 +75,7 @@
                 <DockPanel Margin="0,2,0,0">
                     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,9">
                         <Label Content="Параметр группировки" Target="{Binding ElementName=GroupingName}" Padding="0,0,0,5"/>
-                        <TextBox x:Name="GroupingName" MinHeight="32" Padding="7,4" VerticalContentAlignment="Center"
-                                 KeyDown="Parameter_KeyDown"/>
+                        <TextBox x:Name="GroupingName" MinHeight="32" Padding="7,4" VerticalContentAlignment="Center"/>
                     </StackPanel>
                     <ContentControl x:Name="ByCustom" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                                     ContentTemplate="{StaticResource ResultTable}"/>
