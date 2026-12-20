@@ -1,4 +1,7 @@
-﻿using System;
+// AUDIT 2026-12-19. Генератор и один вектор нагрузок работают. Для P0.2 нужны
+// отдельные случаи/сочетания нагрузок; для P0.3 — группы и сортамент.
+// См. 05_Fractal/AUDIT.md.
+using System;
 using System.Collections.Generic;
 using System.Threading;
 
@@ -99,13 +102,18 @@ namespace Reinforcement.Aspirant
                 int centerIndex = model.AddNode(center.X, center.Y, center.Z).Index;
                 triangles = new List<GridTriangle>(polygon.Count);
                 for (int i = 0; i < polygon.Count; i++)
-                    triangles.Add(new GridTriangle(centerIndex, i, (i + 1) % polygon.Count));
+                    triangles.Add(new GridTriangle(centerIndex, i, (i + 1) % polygon.Count, i + 1));
             }
             else
             {
                 triangles = Triangulate(polygon, token);
                 if (triangles.Count != polygon.Count - 2)
                     throw new InvalidOperationException("Не удалось полностью триангулировать контур плиты.");
+            }
+            if (settings.TrussMode)
+            {
+                settings.ValidateTruss();
+                InsertSupportNodes(model, triangles, polygon, supportsMm, settings.TrussSupportToleranceMm, result, token);
             }
 
             // 3. Рекурсивное дробление с общими серединами рёбер.
@@ -132,10 +140,10 @@ namespace Reinforcement.Aspirant
                     int bc = SplitEdge(model, midpointCache, edgeLevel, edgeOrder, b, c);
                     int ca = SplitEdge(model, midpointCache, edgeLevel, edgeOrder, c, a);
 
-                    var t1 = new GridTriangle(a, ab, ca);
-                    var t2 = new GridTriangle(ab, b, bc);
-                    var t3 = new GridTriangle(ca, bc, c);
-                    var t4 = new GridTriangle(ab, bc, ca);
+                    var t1 = new GridTriangle(a, ab, ca, triangle.Sector);
+                    var t2 = new GridTriangle(ab, b, bc, triangle.Sector);
+                    var t3 = new GridTriangle(ca, bc, c, triangle.Sector);
+                    var t4 = new GridTriangle(ab, bc, ca, triangle.Sector);
                     next.Add(t1); next.Add(t2); next.Add(t3); next.Add(t4);
 
                     AddEdges(t1, level, edgeLevel, edgeOrder);
@@ -149,7 +157,7 @@ namespace Reinforcement.Aspirant
             result.Triangles = current.Count;
             result.MaxLevel = depth;
 
-            if (!flat) RaiseDome(model, center, maxR, settings.RiseMm, areaMm2);
+            if (!flat) RaiseDome(model, center, maxR, settings.RiseMm, areaMm2, settings.TrussMode);
 
             int baseNodeCount = model.Nodes.Count;
             if (flat)
@@ -194,6 +202,13 @@ namespace Reinforcement.Aspirant
                     AddMember(a, b + baseNodeCount, level, FBarRole.Diagonal);
                 else
                     AddMember(b, a + baseNodeCount, level, FBarRole.Diagonal);
+                if (settings.TrussMode)
+                {
+                    // Crossed diagonals meet only at their end joints. They give a second force path.
+                    if (first.X < second.X || (first.X == second.X && first.Y <= second.Y))
+                        AddMember(b, a + baseNodeCount, level, FBarRole.Diagonal);
+                    else AddMember(a, b + baseNodeCount, level, FBarRole.Diagonal);
+                }
 
                 nodesByLevel[a] = Math.Min(nodesByLevel[a], level);
                 nodesByLevel[b] = Math.Min(nodesByLevel[b], level);
@@ -204,8 +219,7 @@ namespace Reinforcement.Aspirant
             result.BarsByLevel = barsByLevel;
 
             // Плоскость исходной плиты задаёт нижний пояс и отметки закреплений.
-            result.Supports = AssignSupports(model, baseNodeCount, supportsMm, result, token);
-            int trianglesPerSector = regularHexagon ? current.Count / 6 : 1;
+            if (!settings.TrussMode) result.Supports = AssignSupports(model, baseNodeCount, supportsMm, result, token);
             int loadOffset = flat ? baseNodeCount : 0;
             for (int i = 0; i < current.Count; i++)
             {
@@ -213,7 +227,7 @@ namespace Reinforcement.Aspirant
                 result.LoadFaces.Add(new AspLoadFace
                 {
                     A = triangle.A + loadOffset, B = triangle.B + loadOffset, C = triangle.C + loadOffset,
-                    Sector = regularHexagon ? i / trianglesPerSector + 1 : 0
+                    Sector = triangle.Sector
                 });
             }
             AssignLoads(model, result.LoadFaces, settings, result, token);
@@ -235,6 +249,7 @@ namespace Reinforcement.Aspirant
                 foreach (var bar in model.Bars)
                 {
                     if ((bar.Index & 255) == 0) token.ThrowIfCancellationRequested();
+                    if (bar.Disabled) continue;
                     double length = (model.Nodes[bar.NodeB].Position - model.Nodes[bar.NodeA].Position).Length;
                     double weight = bar.MassPerMm * length * G;
                     model.Nodes[bar.NodeA].Fz -= weight * 0.5;
@@ -327,6 +342,74 @@ namespace Reinforcement.Aspirant
             return index;
         }
 
+        private static void InsertSupportNodes(FModel model, List<GridTriangle> triangles, List<FVec3> outline,
+            IList<FVec3> supports, double toleranceMm, FractalBuildResult result, CancellationToken token)
+        {
+            if (supports == null) return;
+            foreach (var support in supports)
+            {
+                token.ThrowIfCancellationRequested();
+                const double mergeTolerance = 0.01;
+                var point = new FVec3(support.X, support.Y, outline[0].Z);
+                bool inside = triangles.Exists(t => Contains(t, point));
+                if (!inside)
+                {
+                    double nearest = double.PositiveInfinity;
+                    FVec3 projection = point;
+                    for (int i = 0; i < outline.Count; i++)
+                    {
+                        var a = outline[i];
+                        var b = outline[(i + 1) % outline.Count];
+                        var edge = new FVec3(b.X - a.X, b.Y - a.Y, 0);
+                        double parameter = Math.Max(0, Math.Min(1, (point - a).Dot(edge) / edge.Dot(edge)));
+                        var candidate = new FVec3(a.X + parameter * edge.X, a.Y + parameter * edge.Y, point.Z);
+                        double distance = (candidate - point).Length;
+                        if (distance < nearest) { nearest = distance; projection = candidate; }
+                    }
+                    if (nearest > toleranceMm + mergeTolerance)
+                        throw new InvalidOperationException($"Опора находится дальше {toleranceMm:0.##} мм от внешнего контура.");
+                    result.MaxSupportOffsetMm = Math.Max(result.MaxSupportOffsetMm, nearest);
+                    point = projection;
+                }
+                var existing = model.Nodes.Find(n => Math.Abs(n.X - point.X) <= mergeTolerance &&
+                    Math.Abs(n.Y - point.Y) <= mergeTolerance);
+                if (existing != null)
+                {
+                    if (!existing.Fixed) result.Supports++;
+                    existing.Fixed = true;
+                    continue;
+                }
+                var face = triangles.Find(t => Contains(t, point));
+                var origin = model.Nodes[face.A].Position;
+                var normal = (model.Nodes[face.B].Position - origin).Cross(model.Nodes[face.C].Position - origin);
+                if (Math.Abs(normal.Z) <= 1e-6)
+                    throw new InvalidOperationException("Не удалось включить опору в триангуляцию.");
+                double z = point.Z - (point - origin).Dot(normal) / normal.Z;
+                var node = model.AddNode(point.X, point.Y, z);
+                node.Fixed = true;
+                result.Supports++;
+                int updated = 0;
+                for (int i = triangles.Count - 1; i >= 0; i--)
+                {
+                    var t = triangles[i];
+                    if (!Contains(t, point)) continue;
+                    updated++;
+                    triangles.RemoveAt(i);
+                    Add(t.A, t.B); Add(t.B, t.C); Add(t.C, t.A);
+                    void Add(int a, int b)
+                    {
+                        if (Sign(model.Nodes[a].Position, model.Nodes[b].Position, point) > 1e-6)
+                            triangles.Add(new GridTriangle(a, b, node.Index, t.Sector));
+                    }
+                }
+                if (updated == 0) throw new InvalidOperationException("Не удалось включить опору в триангуляцию.");
+            }
+            bool Contains(GridTriangle t, FVec3 p) =>
+                Sign(model.Nodes[t.A].Position, model.Nodes[t.B].Position, p) >= -1e-6 &&
+                Sign(model.Nodes[t.B].Position, model.Nodes[t.C].Position, p) >= -1e-6 &&
+                Sign(model.Nodes[t.C].Position, model.Nodes[t.A].Position, p) >= -1e-6;
+        }
+
         private static int AssignSupports(FModel model, int supportNodeLimit, IList<FVec3> supportsMm, FractalBuildResult result, CancellationToken token)
         {
             var warnings = result.Warnings;
@@ -387,12 +470,13 @@ namespace Reinforcement.Aspirant
 
         // ----------------------------- геометрия -----------------------------
 
-        private static void RaiseDome(FModel model, FVec3 center, double radius, double rise, double area)
+        private static void RaiseDome(FModel model, FVec3 center, double radius, double rise, double area, bool keepSupports)
         {
             radius = Math.Max(radius, 1e-6);
             if (rise <= 0) rise = 0.1 * Math.Sqrt(area);
             foreach (var node in model.Nodes)
             {
+                if (keepSupports && node.Fixed) continue;
                 double dx = node.X - center.X;
                 double dy = node.Y - center.Y;
                 double radiusSquared = (dx * dx + dy * dy) / (radius * radius);
@@ -546,13 +630,14 @@ namespace Reinforcement.Aspirant
 
         private readonly struct GridTriangle
         {
-            internal readonly int A, B, C;
+            internal readonly int A, B, C, Sector;
 
-            internal GridTriangle(int a, int b, int c)
+            internal GridTriangle(int a, int b, int c, int sector = 0)
             {
                 A = a;
                 B = b;
                 C = c;
+                Sector = sector;
             }
         }
 

@@ -1,4 +1,7 @@
-﻿using System;
+// AUDIT 2026-12-19. Обмен с Revit и архивом. Не выполнять перебор оптимизации через
+// перестройку балок. RunAsync ограничен 30 с; для длительных расчётов нужен отдельный
+// механизм. См. 05_Fractal/AUDIT.md, P0.3–P0.5.
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -324,6 +327,9 @@ namespace Reinforcement.Aspirant
         {
             using (var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
+                // AUDIT: 30 с — это таймаут ожидания Revit-события, а не расчёта.
+                // Для длительной оптимизации/динамики нужен отдельный механизм
+                // прогресса и отмены без этого лимита. См. AUDIT.md, P0.3–P0.5.
                 requestCancellation.CancelAfter(TimeSpan.FromSeconds(30));
                 var request = new RevitRequest(document, work, token);
                 using (requestCancellation.Token.Register(() =>
@@ -396,13 +402,13 @@ namespace Reinforcement.Aspirant
 
         public static int ResetGeometry(Document doc) => ShowGeometry(doc, RequireScheme(doc), null, null);
 
-        internal static int ShowGeometry(Document doc, DocumentScheme scheme, AspCalculation run, AspResultCase scenario)
+        internal static int ShowGeometry(Document doc, DocumentScheme scheme, AspCalculation run, AspResultCase scenario, bool deformed = true)
         {
             CheckIdle();
             CheckCurrent(doc, scheme);
-            if (run != null && scenario?.Solution.Converged != true)
+            if (deformed && run != null && scenario?.Solution.Converged != true)
                 throw new InvalidOperationException("Для этого сценария нет сходящихся перемещений.");
-            return MoveBeams(doc, scheme, run, scenario, scenario?.Scale ?? 0, true, CancellationToken.None);
+            return MoveBeams(doc, scheme, run, scenario, deformed ? scenario?.Scale ?? 0 : 0, true, CancellationToken.None);
         }
 
         internal static void SetMemberFactors(Document doc, DocumentScheme scheme, int[] indices, double factor)
@@ -439,6 +445,21 @@ namespace Reinforcement.Aspirant
                 .Where(id => id != null).ToList();
         }
 
+        internal static HashSet<int> ResolveBarIndices(Document doc, DocumentScheme scheme, ICollection<ElementId> selected)
+        {
+            CheckCurrent(doc, scheme);
+            var indices = new HashSet<int>();
+            foreach (var id in selected)
+            {
+                var beam = doc.GetElement(id) as FamilyInstance;
+                if (AspArchiveStorage.TryGetBarIndex(beam, scheme.Archive.SchemeId, out int index) &&
+                    index >= 0 && index < scheme.Archive.Beams.Length &&
+                    FindBeam(doc, scheme.Archive.SchemeId, index, scheme.Archive.Beams[index])?.Id == id)
+                    indices.Add(index);
+            }
+            return indices;
+        }
+
         internal static (int Count, string ViewName, AspViewColors Colors) ColorizeView(Document doc, View view,
             DocumentScheme scheme, AspCalculation run, AspResultCase scenario, bool byForce)
         {
@@ -450,7 +471,7 @@ namespace Reinforcement.Aspirant
 
             var bars = run?.Bars ?? scheme.Archive.Bars;
             var colors = byForce
-                ? AspViewColors.ByForce(scenario, bars.Length)
+                ? AspViewColors.ByForce(scenario, bars)
                 : AspViewColors.BySection(bars, AspFractalSettings.FromText(run?.Settings ?? scheme.Archive.Settings));
 
             var visible = new HashSet<ElementId>(new FilteredElementCollector(doc, view.Id)
@@ -513,7 +534,7 @@ namespace Reinforcement.Aspirant
         {
             var nodes = run?.Nodes ?? scheme.Archive.Nodes;
             var bars = run?.Bars ?? scheme.Archive.Bars;
-            var u = scenario?.Solution.U;
+            var u = scale == 0 ? null : scenario?.Solution.U;
             var positions = new XYZ[nodes.Length];
             for (int i = 0; i < nodes.Length; i++)
             {
@@ -522,6 +543,7 @@ namespace Reinforcement.Aspirant
             }
             var settings = publish ? AspFractalSettings.FromText(run?.Settings ?? scheme.Archive.Settings) : null;
             int skipped = 0;
+            var visibility = publish ? new List<(FamilyInstance Beam, bool Disabled)>() : null;
             using (var transaction = new Transaction(doc, "Фрактальная схема: положение стержней"))
             {
                 Start(transaction);
@@ -531,8 +553,13 @@ namespace Reinforcement.Aspirant
                     var bar = bars[binding.BarIndex];
                     var beam = doc.GetElement(binding.BeamId) as FamilyInstance;
                     var id = scheme.Archive.Beams[binding.BarIndex];
-                    if (beam?.UniqueId != id.UniqueId ||
-                        !Position(doc, binding, positions[bar.NodeA], positions[bar.NodeB]))
+                    if (beam == null || beam.UniqueId != id.UniqueId)
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    visibility?.Add((beam, bar.Disabled));
+                    if (!Position(doc, binding, positions[bar.NodeA], positions[bar.NodeB]))
                     {
                         skipped++;
                         continue;
@@ -542,6 +569,7 @@ namespace Reinforcement.Aspirant
                             scheme.Archive.Bars[bar.Index].MemberFactor);
                 }
                 token.ThrowIfCancellationRequested();
+                if (visibility != null) AspArchiveStorage.ApplyVariantVisibility(doc.ActiveView, visibility);
                 Commit(transaction);
             }
             return skipped;

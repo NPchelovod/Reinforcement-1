@@ -1,4 +1,7 @@
-﻿using System;
+// AUDIT 2026-12-19. Линейный квазистатический решатель; это не нормативная проверка
+// прогрессирующего обрушения. В FSolverResult не хватает полного вектора усилий,
+// проверок СП 16 и K_s. См. 05_Fractal/AUDIT.md, P0.1–P0.4.
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -18,6 +21,8 @@ namespace Reinforcement.Aspirant
         public double VerticalEquilibriumError; // Н
         public double MaxReaction;      // Н
         public double TotalReactionZ;   // Н
+        // AUDIT: это только максимальный результирующий момент. Для СП 16 нужны
+        // раздельные My/Mz/Qy/Qz/Mx по концам; добавить EndForces[bar,12].
         public double[] BendingMoments; // Н·мм, наибольший результирующий момент по двум концам
         public double[] AxialForces;  // Н, растяжение положительно, индекс в FModel.Bars
         public double MaxAxialForce;    // Н
@@ -25,6 +30,8 @@ namespace Reinforcement.Aspirant
         public double ElapsedMs;
         public bool Converged;
         public string Message = "";
+        public int[] RemovedNodes;
+        public double RemovedLoadZ;
     }
 
     /// <summary>
@@ -329,6 +336,10 @@ namespace Reinforcement.Aspirant
     {
         public static HashSet<int> FindLoadPaths(FModel model, double[] axialForces,
                                                   CancellationToken token, int excludedBarIndex = -1)
+            => FindLoadPaths(model, axialForces, token, excludedBarIndex, null);
+
+        internal static HashSet<int> FindLoadPaths(FModel model, double[] axialForces,
+                                                  CancellationToken token, int excludedBarIndex, ISet<int> lost)
         {
             if (axialForces == null || axialForces.Length != model.Bars.Count)
                 throw new ArgumentException("Нужны усилия исходной схемы по каждому стержню.", nameof(axialForces));
@@ -341,7 +352,7 @@ namespace Reinforcement.Aspirant
             if (!(maxForce > 0) || double.IsInfinity(maxForce)) return paths;
             double epsilon = Math.Max(1e-9, 0.01 * maxForce);
             var weights = new double[model.Bars.Count];
-            var incidence = BuildIncidence(model, excludedBarIndex);
+            var incidence = BuildIncidence(model, excludedBarIndex, lost);
             for (int i = 0; i < weights.Length; i++)
             {
                 var bar = model.Bars[i];
@@ -366,6 +377,9 @@ namespace Reinforcement.Aspirant
             return paths;
         }
 
+        // AUDIT: кандидаты выбираются по |N| и loadPathBars, а не по η/K_s.
+        // Нужен явный список сценариев и выбор по предельному состоянию; также
+        // групповые, опорные и последовательные сценарии. См. AUDIT.md, P0.1/P0.3.
         public static IList<FBarFailureResult> CheckBarFailures(FModel model, FSolverResult baseline,
                       ISet<int> loadPathBars, int automaticCount, int selectedBarIndex,
                       Action<int, int> progress, CancellationToken token)
@@ -395,6 +409,9 @@ namespace Reinforcement.Aspirant
             return result;
         }
 
+        // AUDIT: проверяется только связность графа, но не механизм/ранг матрицы.
+        // Для ответственных расчётов добавить проверку положительной определённости
+        // или поиск кинематических механизмов. См. AUDIT.md, P0.1.
         internal static bool IsSupported(FModel model, int excludedBarIndex)
         {
             var incidence = BuildIncidence(model, excludedBarIndex);
@@ -423,14 +440,14 @@ namespace Reinforcement.Aspirant
             return visited > 0 && visited == seen.Length;
         }
 
-        private static List<int>[] BuildIncidence(FModel model, int excludedBarIndex)
+        private static List<int>[] BuildIncidence(FModel model, int excludedBarIndex, ISet<int> lost = null)
         {
             var incidence = new List<int>[model.Nodes.Count];
             for (int i = 0; i < incidence.Length; i++) incidence[i] = new List<int>();
             for (int i = 0; i < model.Bars.Count; i++)
             {
-                if (i == excludedBarIndex) continue;
                 var bar = model.Bars[i];
+                if (!AspTrussSolver.IsActive(bar, excludedBarIndex, lost)) continue;
                 incidence[bar.NodeA].Add(i);
                 incidence[bar.NodeB].Add(i);
             }

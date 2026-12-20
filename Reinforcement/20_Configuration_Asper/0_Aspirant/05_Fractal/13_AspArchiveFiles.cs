@@ -16,12 +16,13 @@ namespace Reinforcement.Aspirant
                 else WriteJson(file, archive, Formatting.Indented);
             });
 
-        internal static void SaveLira(string path, IReadOnlyList<FNode> nodes, IReadOnlyList<FBar> bars, int excludedBar) =>
+        internal static void SaveLira(string path, IReadOnlyList<FNode> nodes, IReadOnlyList<FBar> bars, int excludedBar,
+            bool truss = false, ISet<int> lost = null) =>
             SaveAtomic(path, file =>
             {
                 // Запись ASCII совместима с Windows-1251 и UTF-8 без BOM.
                 using (var writer = new StreamWriter(file, Encoding.ASCII, 32768, true) { NewLine = "\r\n" })
-                    AspLiraExport.Write(writer, nodes, bars, excludedBar);
+                    AspLiraExport.Write(writer, nodes, bars, excludedBar, truss, lost);
             });
 
         private static void SaveAtomic(string path, Action<Stream> write)

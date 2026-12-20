@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -18,6 +18,10 @@ namespace Reinforcement.Aspirant
         public double Modulus { get; private set; }
         public double MassKg { get; private set; }
         public double? AxialKn { get; private set; }
+        public double? MinimumKn { get; private set; }
+        public double? MaximumKn { get; private set; }
+        public double? Importance { get; private set; }
+        public double? CompressionPenalty { get; private set; }
         public double? BendingKnm { get; private set; }
         public double? VerticalMm { get; private set; }
         public string Status { get; private set; }
@@ -29,12 +33,23 @@ namespace Reinforcement.Aspirant
             var bars = run?.Bars ?? scheme.Archive.Bars;
             var nodes = run?.Nodes ?? scheme.Archive.Nodes;
             var solution = result?.Solution;
+            var lost = solution?.RemovedNodes == null ? null : new HashSet<int>(solution.RemovedNodes);
+            AspTrussEnvelope envelope = null;
+            if (settings.TrussMode && run != null && run.Cases[0].Solution.Converged && run.Cases[0].ExcludedBar < 0 &&
+                !(run.Cases[0].Solution.RemovedNodes?.Length > 0))
+            {
+                var model = new FModel();
+                model.Nodes.AddRange(nodes);
+                model.Bars.AddRange(bars);
+                envelope = new AspTrussEnvelope(model, run.Cases[0].Solution,
+                    run.Cases.Skip(1).Select(c => new FBarFailureResult(c.ExcludedBar, c.Solution)), settings);
+            }
             foreach (var binding in scheme.Bindings)
             {
                 var bar = bars[binding.BarIndex];
                 var pipe = settings.DisplayPipe(bar);
                 var length = (nodes[bar.NodeB].Position - nodes[bar.NodeA].Position).Length;
-                bool excluded = result != null && result.ExcludedBar == bar.Index;
+                bool excluded = !AspTrussSolver.IsActive(bar, result?.ExcludedBar ?? -1, lost);
                 bool converged = solution != null && solution.Converged;
                 bool hasForces = converged && !excluded;
                 rows.Add(new AspBarRow
@@ -48,12 +63,16 @@ namespace Reinforcement.Aspirant
                     Factor = bar.StiffnessFactor * (run == null ? bar.MemberFactor : 1.0),
                     Modulus = bar.E * (run == null && !settings.UsePipeCatalog ? bar.MemberFactor : 1.0),
                     MemberFactor = bar.MemberFactor,
-                    MassKg = length * bar.MassPerMm,
+                    MassKg = bar.Disabled ? 0 : length * bar.MassPerMm,
                     AxialKn = hasForces ? (double?)(solution.AxialForces[bar.Index] / 1000) : null,
+                    MinimumKn = !bar.Disabled && envelope != null ? (double?)(envelope.Minimum[bar.Index] / 1000) : null,
+                    MaximumKn = !bar.Disabled && envelope != null ? (double?)(envelope.Maximum[bar.Index] / 1000) : null,
+                    Importance = !bar.Disabled && envelope != null ? (double?)envelope.Importance[bar.Index] : null,
+                    CompressionPenalty = !bar.Disabled && envelope != null ? (double?)envelope.CompressionPenalty[bar.Index] : null,
                     BendingKnm = hasForces ? (double?)(solution.BendingMoments[bar.Index] / 1e6) : null,
                     VerticalMm = hasForces ? (double?)Math.Max(Math.Abs(solution.U[bar.NodeA * 6 + 2]),
                         Math.Abs(solution.U[bar.NodeB * 6 + 2])) : null,
-                    Status = excluded ? "Исключён" : result == null ? "Ожидает расчёта" :
+                    Status = bar.Disabled ? "Исключён при подборе" : excluded ? "Исключён в сценарии" : result == null ? "Ожидает расчёта" :
                         !converged ? "Расчёт не сошёлся" : result.Paths?.Contains(bar.Index) == true ? "Силовой путь" : "Рассчитан"
                 });
             }

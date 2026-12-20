@@ -1,4 +1,4 @@
-﻿using Autodesk.Revit.DB;
+using Autodesk.Revit.DB;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -22,7 +22,9 @@ namespace Reinforcement.Aspirant
             ColumnContourData column,
             FloorContourData floor,
             out XYZ intersectionMm,
-            double tolMm = 0.5)
+            double tolMm = 0.5,
+            double exteriorToleranceMm = 0,
+            bool supportFromBelow = false)
         {
             intersectionMm = XYZ.Zero;
 
@@ -38,28 +40,38 @@ namespace Reinforcement.Aspirant
             double dStart = (column.StartMm - plane.Origin).DotProduct(n);
             double dEnd = (column.EndMm - plane.Origin).DotProduct(n);
 
-            // Отрезок целиком по одну сторону плоскости — пересечения нет
-            if (dStart * dEnd > tolMm * tolMm)
+            if (supportFromBelow)
+            {
+                double upward = n.Z >= 0 ? 1 : -1;
+                double lower = Math.Min(dStart * upward, dEnd * upward);
+                double upper = Math.Max(dStart * upward, dEnd * upward);
+                // Нижняя колонна может заканчиваться под плоскостью построения плиты.
+                if (lower > tolMm || upper < -Math.Max(tolMm, exteriorToleranceMm)) return false;
+            }
+            else if (dStart * dEnd > 0 &&
+                Math.Min(Math.Abs(dStart), Math.Abs(dEnd)) > Math.Max(tolMm, exteriorToleranceMm))
                 return false;
 
             XYZ intersection;
             if (Math.Abs(dStart - dEnd) < 1e-9)
             {
                 // Колонна параллельна плоскости — считаем только если лежит на ней
-                if (Math.Abs(dStart) > tolMm) return false;
+                if (Math.Abs(dStart) > Math.Max(tolMm, exteriorToleranceMm)) return false;
                 intersection = new XYZ(
                     (column.StartMm.X + column.EndMm.X) / 2.0,
                     (column.StartMm.Y + column.EndMm.Y) / 2.0,
-                    (column.StartMm.Z + column.EndMm.Z) / 2.0);
+                    (column.StartMm.Z + column.EndMm.Z) / 2.0) - n * dStart;
             }
             else
             {
                 double t = dStart / (dStart - dEnd);
+                if (supportFromBelow) t = Math.Max(0, Math.Min(1, t));
                 intersection = column.StartMm + (column.EndMm - column.StartMm) * t;
+                if (supportFromBelow) intersection -= n * (intersection - plane.Origin).DotProduct(n);
             }
 
             // 3. Точка должна быть внутри внешнего контура…
-            if (!IsPointInPolygon2D(intersection, floor.OuterContourMm, plane, tolMm))
+            if (!IsPointInPolygon2D(intersection, floor.OuterContourMm, plane, Math.Max(tolMm, exteriorToleranceMm)))
                 return false;
 
             // 4. …и не попадать ни в одно отверстие

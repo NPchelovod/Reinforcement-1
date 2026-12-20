@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
@@ -33,7 +33,7 @@ namespace Reinforcement.Aspirant
             }
         }
 
-        internal static FractalInput ReadInput(UIDocument uiDocument)
+        internal static FractalInput ReadInput(UIDocument uiDocument, AspFractalSettings settings)
         {
             var watch = Stopwatch.StartNew();
             var floors = uiDocument.Selection.GetElementIds()
@@ -42,7 +42,7 @@ namespace Reinforcement.Aspirant
                 throw new InvalidOperationException("Для построения выделите одну плиту.");
 
             var places = GetOpors.GetInitialPlaces(uiDocument.Document, uiDocument.ActiveView,
-                floors.Count == 1 ? floors[0] : null);
+                floors.Count == 1 ? floors[0] : null, settings.TrussMode, settings.TrussSupportToleranceMm);
             if (places == null || places.Count == 0)
                 throw new InvalidOperationException("На активном виде не найдены плиты с опорными точками.");
             var place = floors.Count == 1
@@ -72,10 +72,11 @@ namespace Reinforcement.Aspirant
             var watch = Stopwatch.StartNew();
             var built = FractalGridBuilder.Build(input.Contour, input.Supports, settings, token);
             if (built.Supports == 0)
-                throw new InvalidOperationException("В расчётной сетке не назначены опоры.");
+                throw new InvalidOperationException("В расчётной сетке не назначены опоры. Проверьте положение и видимость колонн.");
 
             var report = new StringBuilder();
             report.AppendLine("Плита: " + input.FloorName);
+            if (settings.TrussMode) report.AppendLine("Шарнирные узлы. Опоры от колонн закрепляют только X, Y, Z.");
             report.AppendLine(built.Geometry == FractalGeometry.Flat
                 ? $"Плоская двухпоясная решётка, строительная высота {built.StructuralDepthMm:F0} мм."
                 : "Однослойный купол.");
@@ -83,8 +84,11 @@ namespace Reinforcement.Aspirant
                 built.AreaMm2 / 1e6, built.Triangles, built.MaxLevel);
             report.AppendFormat("Узлов {0}, стержней {1}, закреплённых узлов {2}. Масса {3:F2} т.\n",
                 built.Model.Nodes.Count, built.Model.Bars.Count, built.Supports, built.Model.GetMassKg() / 1000);
+            if (settings.TrussMode) report.AppendFormat("Допуск распознавания опор: {0:F1} мм.\n", settings.TrussSupportToleranceMm);
             report.AppendFormat("Опорных точек от колонн: {0}, подобрано по контуру: {1}.\n",
                 input.ColumnSupports, input.Supports.Count - input.ColumnSupports);
+            if (settings.TrussMode && built.Supports < input.ColumnSupports)
+                report.AppendLine("Некоторые точки опирания совпали после проекции на контур и закрепляют общий узел.");
             report.AppendFormat("Максимальное смещение опорного узла в плане: {0:F1} мм.\n", built.MaxSupportOffsetMm);
             var coverage = settings.VariableLoadSector == 0 ? "вся плита" : $"сектор {settings.VariableLoadSector}";
             report.AppendFormat("Нагрузки: собственный вес {0:F2} кН, постоянная {1:F2} кН, временная {2:F2} кН ({3}, {4:F1} м²).\n",

@@ -1,4 +1,7 @@
-﻿using System;
+// AUDIT 2026-12-19. Runner выполняет один линейный расчёт и сценарии, сохраняет полные U.
+// Здесь нет проверок, K_s, оптимизации и динамики. Для P0.3/P0.4 нужен отдельный runner.
+// См. 05_Fractal/AUDIT.md.
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -34,7 +37,7 @@ namespace Reinforcement.Aspirant
 
         internal static void StartBuild(UIDocument uiDocument, AspFractalSettings settings, AspFractalWindow window)
         {
-            var input = AspFractalBuildCommand.ReadInput(uiDocument);
+            var input = AspFractalBuildCommand.ReadInput(uiDocument, settings);
             var document = uiDocument.Document;
             var cancellation = Begin(document);
             Task.Run(() => BuildAsync(document, input, settings, window, cancellation));
@@ -126,31 +129,61 @@ namespace Reinforcement.Aspirant
                 var model = archive.CreateModel(settings);
                 int excluded = exclude ? selectedBar : -1;
                 window.SetStatus(exclude ? "МКЭ. Расчёт с исключённым стержнем…" : "МКЭ. Расчёт исходной схемы…");
-                window.SetDetail("Пространственная линейно-упругая рама с жёсткими узлами.");
+                window.SetDetail(settings.TrussMode ? "Шарнирная пространственная ферма. Проверка матрицы жёсткости." :
+                    "Пространственная линейно-упругая рама с жёсткими узлами.");
 
-                var solver = new FCgSolver();
-                var lastUpdate = Stopwatch.StartNew();
-                var baseline = solver.Solve(model, 1e-8, 20000, (iteration, residual) =>
+                AspTrussRun truss = null;
+                FSolverResult baseline;
+                if (settings.TrussMode)
                 {
-                    if (lastUpdate.ElapsedMilliseconds < 700) return;
-                    lastUpdate.Restart();
-                    window.SetDetail($"Итерация {iteration}, относительная невязка {residual:E2}.");
-                }, excluded, token);
+                    truss = AspTrussOptimization.Run(model, settings, selectedBar, exclude, window.SetDetail, token);
+                    baseline = truss.Baseline;
+                }
+                else
+                {
+                    var solver = new FCgSolver();
+                    var lastUpdate = Stopwatch.StartNew();
+                    baseline = solver.Solve(model, 1e-8, 20000, (iteration, residual) =>
+                    {
+                        if (lastUpdate.ElapsedMilliseconds < 700) return;
+                        lastUpdate.Restart();
+                        window.SetDetail($"Итерация {iteration}, относительная невязка {residual:E2}.");
+                    }, excluded, token);
+                }
 
-                var paths = baseline.Converged ? FFractalAnalysis.FindLoadPaths(model, baseline.AxialForces, token, excluded) : null;
+                var lost = baseline.RemovedNodes == null ? null : new HashSet<int>(baseline.RemovedNodes);
+                var paths = baseline.Converged ? FFractalAnalysis.FindLoadPaths(model, baseline.AxialForces, token, excluded, lost) : null;
                 var cases = new List<AspResultCase>
                 {
                     MakeCase(model, settings, baseline, excluded, paths)
                 };
-                IList<FBarFailureResult> scenarios = Array.Empty<FBarFailureResult>();
-                if (baseline.Converged && !exclude)
+                IList<FBarFailureResult> scenarios = truss?.Scenarios ?? Array.Empty<FBarFailureResult>();
+                if (truss == null && baseline.Converged && !exclude)
                 {
                     scenarios = FFractalAnalysis.CheckBarFailures(model, baseline, paths, settings.FailureScenarioCount, selectedBar,
                         (number, bar) => window.SetDetail($"Сценарий {number}. Проверяется стержень №{bar + 1}."), token);
-                    cases.AddRange(scenarios.Select(item => MakeCase(model, settings, item.Solution, item.BarIndex, null)));
                 }
+                cases.AddRange(scenarios.Select(item => MakeCase(model, settings, item.Solution, item.BarIndex, null)));
 
                 int numberOfRun = archive.Calculations.Select(item => item.Number).DefaultIfEmpty().Max() + 1;
+                var savedRuns = new List<AspCalculation>(archive.Calculations);
+                if (truss?.Initial != null)
+                {
+                    var initial = truss.Initial;
+                    var initialCases = new List<AspResultCase>
+                    {
+                        MakeCase(initial.Model, settings, initial.Baseline, -1,
+                            FFractalAnalysis.FindLoadPaths(initial.Model, initial.Baseline.AxialForces, token))
+                    };
+                    initialCases.AddRange(initial.Scenarios.Select(item =>
+                        MakeCase(initial.Model, settings, item.Solution, item.BarIndex, null)));
+                    savedRuns.Add(new AspCalculation
+                    {
+                        Number = numberOfRun++, Settings = settings.ToText(), Nodes = initial.Model.Nodes.ToArray(),
+                        Bars = initial.Model.Bars.ToArray(), Cases = initialCases.ToArray(),
+                        Summary = initial.Summary + "\n" + BuildSummary(initial.Model, initialCases[0], initial.Scenarios, archive.Beams)
+                    });
+                }
                 var run = new AspCalculation
                 {
                     Number = numberOfRun,
@@ -158,11 +191,12 @@ namespace Reinforcement.Aspirant
                     Nodes = model.Nodes.ToArray(),
                     Bars = model.Bars.ToArray(),
                     Cases = cases.ToArray(),
-                    Summary = BuildSummary(model, cases[0], scenarios, archive.Beams) +
+                    Summary = (truss == null ? "" : truss.Summary + "\n") + BuildSummary(model, cases[0], scenarios, archive.Beams) +
                         $"\nМКЭ и сценарии: {calculationWatch.Elapsed.TotalSeconds:F2} с."
                 };
                 var updated = archive.Copy();
-                updated.Calculations = archive.Calculations.Concat(new[] { run }).ToArray();
+                savedRuns.Add(run);
+                updated.Calculations = savedRuns.ToArray();
                 updated.Validate();
                 var saveWatch = Stopwatch.StartNew();
                 var payload = AspArchiveFiles.Pack(updated);
@@ -229,7 +263,7 @@ namespace Reinforcement.Aspirant
             var baseline = main.Solution;
             var output = new StringBuilder(main.Name).AppendLine();
             if (!baseline.Converged) return output.AppendLine("Равновесие не подтверждено.").Append(baseline.Message).ToString();
-            output.AppendFormat("Масса исходной сетки {0:F2} т, итераций {1}, невязка {2:E2}. Стержней в силовых путях {3}.",
+            output.AppendFormat("Масса сетки {0:F2} т, итераций {1}, невязка {2:E2}. Стержней в силовых путях {3}.",
                 model.GetMassKg() / 1000, baseline.Iterations, baseline.Residual, main.Paths.Count);
             output.AppendLine();
             output.AppendFormat("Макс. |Uz| {0:F2} мм, |U| {1:F2} мм (показ ×{2:F2}), |N| {3:F1} кН, |M| {4:F1} кН·м.",
@@ -238,6 +272,7 @@ namespace Reinforcement.Aspirant
             output.AppendLine();
             output.AppendFormat("ΣFz {0:F3} кН, ΣRz {1:F3} кН, дисбаланс по Z {2:E2} Н.",
                 baseline.TotalAppliedLoadZ / 1000, baseline.TotalReactionZ / 1000, baseline.VerticalEquilibriumError);
+            if (baseline.RemovedNodes?.Length > 0) output.AppendLine().AppendLine(baseline.Message);
             if (scenarios.Count == 0) return output.ToString();
 
             output.AppendLine().AppendLine("Квазистатическая проверка одиночных удалений при тех же нагрузках.");
@@ -252,6 +287,7 @@ namespace Reinforcement.Aspirant
                         result.MaxVerticalDisplacement, result.MaxAxialForce / 1000, result.MaxBendingMoment / 1e6);
                     if (baseline.MaxVerticalDisplacement > 1e-9)
                         output.AppendFormat(" Отношение |Uz| {0:F2}.", result.MaxVerticalDisplacement / baseline.MaxVerticalDisplacement);
+                    if (result.RemovedNodes?.Length > 0) output.Append(" ").Append(result.Message);
                 }
                 else output.Append("Равновесие не подтверждено. ").Append(result.Message);
                 output.AppendLine();

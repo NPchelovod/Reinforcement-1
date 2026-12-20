@@ -1,0 +1,450 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading;
+
+namespace Reinforcement.Aspirant
+{
+    internal sealed class AspTrussEnvelope
+    {
+        internal readonly double[] Minimum, Maximum, Importance, CompressionPenalty;
+
+        internal AspTrussEnvelope(FModel model, FSolverResult baseline, IEnumerable<FBarFailureResult> scenarios,
+            AspFractalSettings settings)
+        {
+            Minimum = (double[])baseline.AxialForces.Clone();
+            Maximum = (double[])baseline.AxialForces.Clone();
+            foreach (var scenario in scenarios.Where(s => s.Solution.Converged))
+            {
+                var removed = new HashSet<int>(scenario.Solution.RemovedNodes ?? Array.Empty<int>());
+                foreach (var bar in model.Bars.Where(b => AspTrussSolver.IsActive(b, scenario.BarIndex, removed)))
+                {
+                    double n = scenario.Solution.AxialForces[bar.Index];
+                    Minimum[bar.Index] = Math.Min(Minimum[bar.Index], n);
+                    Maximum[bar.Index] = Math.Max(Maximum[bar.Index], n);
+                }
+            }
+            Importance = new double[model.Bars.Count];
+            CompressionPenalty = new double[model.Bars.Count];
+            foreach (var bar in model.Bars.Where(b => !b.Disabled))
+            {
+                double length = (model.Nodes[bar.NodeA].Position - model.Nodes[bar.NodeB].Position).Length;
+                double nt = settings.TrussResistanceMPa * bar.A;
+                double nc = Math.Min(nt, Math.PI * Math.PI * settings.E_MPa * Math.Min(bar.Iy, bar.Iz) /
+                    (settings.TrussBucklingReserve * length * length));
+                CompressionPenalty[bar.Index] = nt / nc;
+                Importance[bar.Index] = Math.Max(Math.Max(0, Maximum[bar.Index]) / nt, Math.Max(0, -Minimum[bar.Index]) / nc);
+            }
+        }
+    }
+
+    internal sealed class AspTrussRun
+    {
+        internal FSolverResult Baseline;
+        internal IList<FBarFailureResult> Scenarios = Array.Empty<FBarFailureResult>();
+        internal string Summary;
+        internal AspTrussRun Initial;
+        internal FModel Model;
+    }
+
+    internal static class AspTrussOptimization
+    {
+        internal static AspTrussRun Run(FModel model, AspFractalSettings settings, int selected, bool onlySelected,
+            Action<string> status, CancellationToken token)
+        {
+            settings.ValidateTruss();
+            var prototype = model.Bars.Select(b => b.Copy()).ToArray();
+            double initialMass = model.GetMassKg();
+            // Rebuild candidate self weights from the unloaded external vector, retaining imported nodal loads.
+            var external = model.GetLoadVector();
+            ApplyWeight(model, settings, external, -1);
+            foreach (var bar in model.Bars)
+            {
+                bar.StiffnessFactor = Math.Pow(settings.TrussLevelRatio, bar.Level);
+                bar.E = settings.E_MPa * bar.StiffnessFactor;
+            }
+            var seed = AspTrussSolver.Solve(model, -1, null, true, token);
+            if (!seed.Converged || seed.RemovedNodes.Length > 0)
+                return new AspTrussRun { Baseline = seed, Summary = "Исходная ферма геометрически изменяема или равновесие не подтверждено. Подбор сечений остановлен." };
+
+            if (onlySelected)
+                return new AspTrussRun
+                {
+                    Baseline = AspTrussSolver.Solve(model, selected, seed, true, token),
+                    Summary = "Ручной отказ при исходной условной жёсткости. Запустите полный расчёт для подбора труб."
+                };
+
+            var paths = SelectScenarios(model, seed, settings.FailureScenarioCount, selected, token).ToArray();
+            var seedCases = EvaluateFailures(model, seed, paths, true, token);
+            var hierarchy = new AspTrussEnvelope(model, seed, seedCases, settings);
+            var original = new FModel();
+            original.Nodes.AddRange(model.Nodes.Select(n => n.Copy()));
+            original.Bars.AddRange(model.Bars.Select(b => b.Copy()));
+            var pairs = settings.Geometry == FractalGeometry.Flat
+                ? FindCrossedDiagonals(model) : Array.Empty<(int First, int Second)>();
+            var protectedDiagonals = new HashSet<int>(pairs.SelectMany(pair => new[] { pair.First, pair.Second }));
+            var layout = pairs.Length == 0 ? seed : ChooseSingleDiagonals(model, settings, pairs, hierarchy,
+                external, selected, status, token);
+            var layoutCases = layout.Converged
+                ? EvaluateFailures(model, layout, SelectScenarios(model, layout, settings.FailureScenarioCount, selected, token), false, token)
+                : Array.Empty<FBarFailureResult>();
+            if (layout.Converged && pairs.Length > 0)
+                hierarchy = new AspTrussEnvelope(model, layout, layoutCases, settings);
+
+            var groups = MakePipeGroups(model, hierarchy, 1);
+            var catalog = settings.GetTrussPipes();
+            var indices = new int[groups.Length];
+            for (int i = 0; i < indices.Length; i++)
+            {
+                double target = prototype[groups[i][0].Index].A * Math.Pow(settings.TrussLevelRatio, groups[i][0].Level);
+                double areaNeeded = groups[i].Max(b =>
+                    Math.Max(hierarchy.Maximum[b.Index], -hierarchy.Minimum[b.Index]) / settings.TrussResistanceMPa);
+                double inertiaNeeded = groups[i].Max(b =>
+                {
+                    var axis = model.Nodes[b.NodeA].Position - model.Nodes[b.NodeB].Position;
+                    return Math.Max(0, -hierarchy.Minimum[b.Index]) * settings.TrussBucklingReserve *
+                        axis.Dot(axis) / (Math.PI * Math.PI * settings.E_MPa);
+                });
+                indices[i] = Enumerable.Range(0, catalog.Length)
+                    .Where(j => catalog[j].Area >= areaNeeded && catalog[j].Inertia >= inertiaNeeded)
+                    .OrderBy(j => Math.Abs(catalog[j].Area - target)).DefaultIfEmpty(catalog.Length - 1).First();
+            }
+            bool[] active = model.Bars.Select(b => !b.Disabled).ToArray();
+            var layoutActive = (bool[])active.Clone();
+            int evaluations = 0;
+            var required = new HashSet<int>(pairs.Length == 0 ? paths : layoutCases.Select(c => c.BarIndex));
+            var accepted = Evaluate(indices, active, required, false);
+            if (!accepted.Feasible)
+            {
+                // Large uniform seed; subsequent downward search chooses distinct sections per level.
+                for (int i = 0; i < indices.Length; i++) indices[i] = catalog.Length - 1;
+                accepted = Evaluate(indices, active, required, false);
+            }
+            Reduce(accepted, 100, true);
+
+            Candidate Reduce(Candidate candidateResult, int budget, bool prune)
+            {
+                if (!candidateResult.Feasible) return candidateResult;
+                for (int pass = 0; pass < 3 && evaluations < budget; pass++)
+                {
+                    int previous = evaluations;
+                    double previousMass = candidateResult.Mass;
+                    foreach (int g in Enumerable.Range(0, groups.Length).OrderBy(i => groups[i].Max(b => hierarchy.Importance[b.Index])))
+                    {
+                        // Explore smaller areas, including wider/thinner pipes with better Euler resistance.
+                        int current = indices[g];
+                        int stride = Math.Max(1, current / 8);
+                        var candidates = Enumerable.Range(0, current).Where(i => i % stride == 0 || i >= current - 3);
+                        foreach (int candidate in candidates)
+                        {
+                            if (evaluations >= budget) break;
+                            indices[g] = candidate;
+                            var trial = Evaluate(indices, active, required, false);
+                            if (trial.Feasible && trial.Mass < candidateResult.Mass - 1e-6)
+                            {
+                                candidateResult = trial;
+                                current = candidate;
+                                break;
+                            }
+                        }
+                        indices[g] = current;
+                    }
+                    if (prune)
+                    {
+                        foreach (int bar in Enumerable.Range(0, model.Bars.Count)
+                            .Where(i => active[i] && !required.Contains(i) && !protectedDiagonals.Contains(i))
+                            .OrderBy(i => candidateResult.Envelope.Importance[i]).ThenBy(i => i).Take(8).ToArray())
+                        {
+                            if (evaluations >= budget) break;
+                            active[bar] = false;
+                            var trial = Evaluate(indices, active, required, false);
+                            if (trial.Feasible && trial.Mass < candidateResult.Mass - 1e-6) candidateResult = trial;
+                            else active[bar] = true;
+                        }
+                    }
+                    if (previous == evaluations || candidateResult.Mass >= previousMass - 1e-6) break;
+                }
+                return candidateResult;
+            }
+
+            var final = Evaluate(indices, active, required, true);
+            if (final.Baseline.Converged)
+            {
+                foreach (int bar in SelectScenarios(model, final.Baseline, settings.FailureScenarioCount, selected, token))
+                    required.Add(bar);
+                final = Evaluate(indices, active, required, true);
+                // A newly selected failure can expose a force path lost during pruning.
+                // A section change alone cannot restore that path.
+                foreach (int bar in Enumerable.Range(0, active.Length).Where(i => layoutActive[i] && !active[i])
+                    .OrderByDescending(i => hierarchy.Importance[i]).ToArray())
+                {
+                    if (final.Baseline.Converged && final.Scenarios.All(s => s.Solution.Converged && s.Solution.RemovedNodes.Length == 0))
+                        break;
+                    active[bar] = true;
+                    final = Evaluate(indices, active, required, true);
+                }
+                // Re-check updated force paths. Search for a strengthening that retains previously tested scenarios.
+                for (int step = 0; !final.Feasible && step < groups.Length; step++)
+                {
+                    if (final.Scenarios.Any(s => !s.Solution.Converged || s.Solution.RemovedNodes.Length > 0)) break;
+                    int group = Enumerable.Range(0, groups.Length).Where(i => indices[i] < catalog.Length - 1)
+                        .OrderByDescending(i => groups[i].Max(b => final.Envelope.Importance[b.Index])).DefaultIfEmpty(-1).First();
+                    if (group < 0) break;
+                    indices[group] = catalog.Length - 1;
+                    final = Evaluate(indices, active, required, true);
+                }
+            }
+            if (final.Feasible && settings.TrussPipeTypesPerLevel > 1)
+            {
+                var refinedGroups = MakePipeGroups(model, final.Envelope, settings.TrussPipeTypesPerLevel);
+                if (refinedGroups.Length > groups.Length)
+                {
+                    var uniformGroups = groups;
+                    var uniformIndices = indices;
+                    var uniformScenarios = new HashSet<int>(required);
+                    double uniformMass = final.Mass;
+                    var byLevel = Enumerable.Range(0, groups.Length).ToDictionary(i => groups[i][0].Level, i => indices[i]);
+                    groups = refinedGroups;
+                    indices = groups.Select(g => byLevel[g[0].Level]).ToArray();
+                    Reduce(final, evaluations + 100, false);
+                    final = Evaluate(indices, active, required, false);
+                    if (final.Feasible && final.Mass < uniformMass - 1e-6)
+                    {
+                        foreach (int bar in SelectScenarios(model, final.Baseline, settings.FailureScenarioCount, selected, token))
+                            required.Add(bar);
+                        final = Evaluate(indices, active, required, true);
+                    }
+                    if (!final.Feasible || final.Mass >= uniformMass - 1e-6)
+                    {
+                        groups = uniformGroups;
+                        indices = uniformIndices;
+                        required = uniformScenarios;
+                        final = Evaluate(indices, active, required, true);
+                    }
+                }
+            }
+
+            var summary = new StringBuilder()
+                .AppendLine(final.Feasible ? "В пределах исследовательских ограничений подобран допустимый вариант." :
+                    "Подбор не подтвердил допустимый вариант. Ниже последний проверенный вариант для диагностики.")
+                .AppendFormat("Масса исходная / итоговая: {0:F1} / {1:F1} кг. Пробных расчётов сечений: {2}. Стержней исключено из итогового варианта: {3}.\n",
+                    initialMass, final.Mass, evaluations, active.Count(a => !a))
+                .AppendFormat("Ячеек с одним оставленным раскосом: {0}. Максимум типоразмеров на уровень: {1}. {2}\n",
+                    pairs.Length, settings.TrussPipeTypesPerLevel, settings.TrussUseCatalog ?
+                        "Подбор по рабочему сортаменту." : "Подбор по параметрическому ряду диаметров и толщин.")
+                .AppendFormat("Предел перемещения {0:F1} мм, сопротивление {1:F1} МПа, запас к силе Эйлера {2:F2}.\n",
+                    settings.TrussDisplacementMm, settings.TrussResistanceMPa, settings.TrussBucklingReserve);
+            if (final.Envelope != null)
+            {
+                foreach (var level in model.Bars.Where(b => !b.Disabled).GroupBy(b => b.Level).OrderBy(g => g.Key))
+                foreach (var kept in level.GroupBy(settings.DisplayPipe).OrderBy(g => g.Key.Diameter).ThenBy(g => g.Key.Wall))
+                {
+                    var pipe = kept.Key;
+                    var critical = kept.OrderByDescending(b => final.Envelope.Importance[b.Index]).First();
+                    summary.AppendFormat("L{0}: Ø{1:F1}×{2:F1}, {3} шт.; критический №{4}, Nmin {5:F2}, Nmax {6:F2} кН; η {7:F3}.\n",
+                        critical.Level, pipe.Diameter, pipe.Wall, kept.Count(), critical.Index + 1,
+                        final.Envelope.Minimum[critical.Index] / 1000, final.Envelope.Maximum[critical.Index] / 1000,
+                        final.Envelope.Importance[critical.Index]);
+                }
+            }
+            summary.AppendLine("Критерии исследовательские: осевое сопротивление, потеря устойчивости по Эйлеру, перемещения. Узлы и местная устойчивость требуют отдельной проверки.");
+            return new AspTrussRun
+            {
+                Baseline = final.Baseline, Scenarios = final.Scenarios, Summary = summary.ToString(),
+                Initial = new AspTrussRun
+                {
+                    Baseline = seed, Scenarios = seedCases, Model = original,
+                    Summary = "Исходная ферма с условным EA по уровням. Указанная масса относится к базовым сечениям."
+                }
+            };
+
+            Candidate Evaluate(int[] pipes, bool[] enabled, ISet<int> failures, bool allowLocalLoss)
+            {
+                token.ThrowIfCancellationRequested();
+                evaluations++;
+                if (evaluations % 5 == 0) status?.Invoke($"Подбор уровней и проверка отказов. Вариант {evaluations}.");
+                foreach (var bar in model.Bars) bar.Disabled = !enabled[bar.Index];
+                for (int g = 0; g < groups.Length; g++)
+                {
+                    var pipe = catalog[pipes[g]];
+                    foreach (var bar in groups[g])
+                    {
+                        bar.StiffnessFactor = 1;
+                        bar.E = settings.E_MPa;
+                        bar.G = settings.E_MPa / (2 * (1 + settings.PoissonRatio));
+                        bar.A = pipe.Area;
+                        bar.Iy = bar.Iz = pipe.Inertia;
+                        bar.J = 2 * pipe.Inertia;
+                        bar.MassPerMm = settings.DensityKgM3 * pipe.Area * 1e-9;
+                    }
+                }
+                RestoreLoads(model, settings, external);
+                var baseline = AspTrussSolver.Solve(model, -1, null, false, token);
+                var result = new Candidate { Baseline = baseline, Mass = model.GetMassKg() };
+                if (!baseline.Converged) return result;
+                result.Scenarios = EvaluateFailures(model, baseline, failures, allowLocalLoss, token);
+                result.Envelope = new AspTrussEnvelope(model, baseline, result.Scenarios, settings);
+                result.Feasible = baseline.MaxTranslation <= settings.TrussDisplacementMm &&
+                    result.Scenarios.All(s => s.Solution.Converged && s.Solution.RemovedNodes.Length == 0 &&
+                        s.Solution.MaxTranslation <= settings.TrussDisplacementMm) &&
+                    result.Envelope.Importance.All(value => value <= 1);
+                return result;
+            }
+        }
+
+        internal static (int First, int Second)[] FindCrossedDiagonals(FModel model)
+        {
+            int lowerCount = model.Nodes.Count / 2;
+            if (model.Nodes.Count % 2 != 0 || Enumerable.Range(0, lowerCount).Any(i =>
+            {
+                var shift = model.Nodes[i + lowerCount].Position - model.Nodes[i].Position;
+                return Math.Abs(shift.X) > 1e-6 || Math.Abs(shift.Y) > 1e-6 || shift.Z <= 0;
+            }))
+                return Array.Empty<(int First, int Second)>();
+
+            var diagonals = new Dictionary<(int Lower, int Upper), int>();
+            var pairs = new List<(int First, int Second)>();
+            foreach (var bar in model.Bars.Where(b => !b.Disabled && b.Role == FBarRole.Diagonal))
+            {
+                int lower = Math.Min(bar.NodeA, bar.NodeB);
+                int upper = Math.Max(bar.NodeA, bar.NodeB) - lowerCount;
+                if (lower >= lowerCount || upper < 0 || lower == upper) continue;
+                if (diagonals.TryGetValue((upper, lower), out int opposite))
+                    pairs.Add((opposite, bar.Index));
+                else
+                    diagonals[(lower, upper)] = bar.Index;
+            }
+            return pairs.ToArray();
+        }
+
+        private static FSolverResult ChooseSingleDiagonals(FModel model, AspFractalSettings settings,
+            (int First, int Second)[] pairs, AspTrussEnvelope hierarchy, double[] external, int selected,
+            Action<string> status, CancellationToken token)
+        {
+            var chosen = new int[pairs.Length];
+            var trial = new int[pairs.Length];
+            FSolverResult best = null;
+            int fewestFailures = int.MaxValue;
+            for (int variant = 0; variant < 6; variant++)
+            {
+                token.ThrowIfCancellationRequested();
+                status?.Invoke($"Выбор одного раскоса на ячейку. Вариант {variant + 1}.");
+                for (int i = 0; i < pairs.Length; i++)
+                {
+                    var pair = pairs[i];
+                    bool first = pair.First == selected || (pair.Second != selected &&
+                        hierarchy.Importance[pair.First] >= hierarchy.Importance[pair.Second]);
+                    if (variant == 1) first = !first;
+                    if (variant >= 2)
+                        first = (((uint)i * 2654435761u) >> (27 + variant - 2) & 1u) == 0;
+                    model.Bars[pair.First].Disabled = !first;
+                    model.Bars[pair.Second].Disabled = first;
+                    trial[i] = first ? pair.First : pair.Second;
+                }
+                RestoreLoads(model, settings, external);
+                var baseline = AspTrussSolver.Solve(model, -1, null, false, token);
+                int failures = int.MaxValue;
+                if (baseline.Converged)
+                {
+                    var check = SelectScenarios(model, baseline, settings.FailureScenarioCount, selected, token);
+                    failures = EvaluateFailures(model, baseline, check, false, token)
+                        .Count(s => !s.Solution.Converged || s.Solution.RemovedNodes.Length != 0);
+                }
+                if (best == null || failures < fewestFailures)
+                {
+                    Array.Copy(trial, chosen, trial.Length);
+                    best = baseline;
+                    fewestFailures = failures;
+                }
+                if (fewestFailures == 0) break;
+            }
+
+            for (int i = 0; i < pairs.Length; i++)
+            {
+                model.Bars[pairs[i].First].Disabled = chosen[i] != pairs[i].First;
+                model.Bars[pairs[i].Second].Disabled = chosen[i] != pairs[i].Second;
+            }
+            RestoreLoads(model, settings, external);
+            return best;
+        }
+
+        private static FBar[][] MakePipeGroups(FModel model, AspTrussEnvelope envelope, int limit)
+        {
+            var groups = new List<FBar[]>();
+            foreach (var level in model.Bars.Where(b => !b.Disabled).GroupBy(b => b.Level).OrderBy(g => g.Key))
+            {
+                var ranked = level.OrderBy(b => envelope.Importance[b.Index]).ThenBy(b => b.Index).ToArray();
+                int count = Math.Min(limit, ranked.Length);
+                int first = 0;
+                for (int i = 1; i < ranked.Length; i++)
+                {
+                    if (i * count / ranked.Length == first * count / ranked.Length ||
+                        Math.Abs(envelope.Importance[ranked[i].Index] - envelope.Importance[ranked[i - 1].Index]) < 1e-8)
+                        continue;
+                    groups.Add(ranked.Skip(first).Take(i - first).ToArray());
+                    first = i;
+                }
+                groups.Add(ranked.Skip(first).ToArray());
+            }
+            return groups.ToArray();
+        }
+
+        private static void RestoreLoads(FModel model, AspFractalSettings settings, double[] external)
+        {
+            foreach (var node in model.Nodes)
+            {
+                int i = node.Index * 6;
+                node.Fx = external[i];
+                node.Fy = external[i + 1];
+                node.Fz = external[i + 2];
+            }
+            ApplyWeight(model, settings, null, 1);
+        }
+
+        private static IEnumerable<int> SelectScenarios(FModel model, FSolverResult baseline, int count, int selected,
+            CancellationToken token)
+        {
+            var path = FFractalAnalysis.FindLoadPaths(model, baseline.AxialForces, token);
+            if (selected >= 0 && !model.Bars[selected].Disabled) yield return selected;
+            foreach (var bar in model.Bars.Where(b => !b.Disabled && b.Index != selected)
+                .OrderByDescending(b => path.Contains(b.Index)).ThenByDescending(b => Math.Abs(baseline.AxialForces[b.Index]))
+                .ThenBy(b => b.Index).Take(count))
+                yield return bar.Index;
+        }
+
+        private static IList<FBarFailureResult> EvaluateFailures(FModel model, FSolverResult baseline,
+            IEnumerable<int> indices, bool allowLocalLoss, CancellationToken token) =>
+            indices.Distinct().OrderBy(i => i).Select(i => new FBarFailureResult(i,
+                AspTrussSolver.Solve(model, i, baseline, allowLocalLoss, token))).ToArray();
+
+        private static void ApplyWeight(FModel model, AspFractalSettings settings, double[] vector, int sign)
+        {
+            if (!settings.IncludeSelfWeight) return;
+            foreach (var bar in model.Bars.Where(b => !b.Disabled))
+            {
+                double length = (model.Nodes[bar.NodeA].Position - model.Nodes[bar.NodeB].Position).Length;
+                double force = sign * length * bar.MassPerMm * 9.80665 / 2;
+                if (vector != null)
+                {
+                    vector[bar.NodeA * 6 + 2] -= force;
+                    vector[bar.NodeB * 6 + 2] -= force;
+                }
+                else
+                {
+                    model.Nodes[bar.NodeA].Fz -= force;
+                    model.Nodes[bar.NodeB].Fz -= force;
+                }
+            }
+        }
+
+        private sealed class Candidate
+        {
+            internal FSolverResult Baseline;
+            internal IList<FBarFailureResult> Scenarios = Array.Empty<FBarFailureResult>();
+            internal AspTrussEnvelope Envelope;
+            internal bool Feasible;
+            internal double Mass;
+        }
+    }
+}

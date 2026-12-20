@@ -1,4 +1,7 @@
-﻿using System;
+// AUDIT 2026-12-19. Excel-обмен покрывает исходные данные и линейные результаты.
+// Нет листов «Проверки», «Оптимизация», «Итерации», «Сравнение».
+// См. 05_Fractal/AUDIT.md, P0.5/P1.
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -17,7 +20,7 @@ namespace Reinforcement.Aspirant
         private const string DocumentRel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         private const string PackageRel = "http://schemas.openxmlformats.org/package/2006/relationships";
         private const string NodeColumns = "Index X Y Z Fixed Fx Fy Fz";
-        private const string BarColumns = "Index NodeA NodeB Level Role MemberFactor StiffnessFactor E G A Iy Iz J MassPerMm";
+        private const string BarColumns = "Index NodeA NodeB Level Role MemberFactor StiffnessFactor E G A Iy Iz J MassPerMm Disabled";
         private const string SolutionColumns = "Converged Message Iterations Residual MaxTranslation MaxVerticalDisplacement TotalAppliedLoadZ " +
             "VerticalEquilibriumError MaxReaction TotalReactionZ MaxAxialForce MaxBendingMoment ElapsedMs";
         private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
@@ -49,12 +52,14 @@ namespace Reinforcement.Aspirant
                     run.Nodes.Select(node => WithKey(Object(node, serializer), run.Number)))),
                 new Sheet("Стержни расчётов", "Run " + BarColumns, runs.SelectMany(run =>
                     run.Bars.Select(bar => WithKey(Object(bar, serializer), run.Number)))),
-                new Sheet("Сценарии", "Run Case Name ExcludedBar Scale " + SolutionColumns, cases.Select(item =>
+                new Sheet("Сценарии", "Run Case Name ExcludedBar Scale RemovedNodes RemovedLoadZ " + SolutionColumns, cases.Select(item =>
                 {
-                    var row = WithKey(Object(item.Entry.Solution, serializer, "U", "AxialForces", "BendingMoments"), item.Run.Number, item.Index);
+                    var row = WithKey(Object(item.Entry.Solution, serializer, "U", "AxialForces", "BendingMoments", "RemovedNodes"), item.Run.Number, item.Index);
                     row["Name"] = item.Entry.Name;
                     row["ExcludedBar"] = item.Entry.ExcludedBar;
                     row["Scale"] = item.Entry.Scale;
+                    row["RemovedNodes"] = item.Entry.Solution.RemovedNodes == null ? "" :
+                        string.Join(",", item.Entry.Solution.RemovedNodes.Select(i => i.ToString(Invariant)));
                     return row;
                 })),
                 new Sheet("Перемещения", "Run Case Index Ux Uy Uz Rx Ry Rz", cases.Where(item => item.Entry.Solution.Converged)
@@ -184,6 +189,9 @@ namespace Reinforcement.Aspirant
                         Cases = Ordered(Take(scenarios, number), "Case").Select((item, caseIndex) =>
                         {
                             var solution = Data<FSolverResult>(item, SolutionColumns, serializer);
+                            var lost = item.Value<string>("RemovedNodes");
+                            solution.RemovedNodes = string.IsNullOrEmpty(lost) ? null : lost.Split(',').Select(i => int.Parse(i, Invariant)).ToArray();
+                            solution.RemovedLoadZ = item.Value<double?>("RemovedLoadZ") ?? 0;
                             var result = new AspResultCase(item.Value<string>("Name"), solution, item.Value<int>("ExcludedBar"), null)
                                 { Scale = item.Value<double>("Scale") };
                             if (solution.Converged)
@@ -211,8 +219,11 @@ namespace Reinforcement.Aspirant
         private static T Data<T>(JObject row, string fields, JsonSerializer serializer)
         {
             foreach (string field in fields.Split(' '))
-                AspArchive.Require(row[field] != null || field == "Message", "В книге не заполнено поле " + field + ".");
-            return row.ToObject<T>(serializer);
+                AspArchive.Require(row[field] != null || field == "Message" || field == "Disabled", "В книге не заполнено поле " + field + ".");
+            var data = new JObject();
+            foreach (string field in fields.Split(' '))
+                if (row[field] != null) data[field] = row[field].DeepClone();
+            return data.ToObject<T>(serializer);
         }
 
         private static double Number(JObject row, string key)

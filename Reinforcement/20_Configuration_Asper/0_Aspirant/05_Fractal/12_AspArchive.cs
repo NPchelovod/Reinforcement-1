@@ -1,4 +1,7 @@
-﻿using System;
+// AUDIT 2026-12-19. Версия архива 1. Новые поля (нагрузки, проверки, оптимизация,
+// динамика) требуют версии 2 и миграции. Не хранить полные U для каждого кандидата.
+// См. 05_Fractal/AUDIT.md, P0.5.
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
@@ -8,7 +11,7 @@ namespace Reinforcement.Aspirant
 {
     internal sealed class AspArchive
     {
-        public const int CurrentVersion = 1;
+        public const int CurrentVersion = 2;
         public int Version;
         public Guid SchemeId;
         public string Summary;
@@ -38,7 +41,7 @@ namespace Reinforcement.Aspirant
             model.Nodes.AddRange(Nodes.Select(node => node.Copy()));
             model.Bars.AddRange(Bars.Select(bar => bar.Copy()));
             bool sameSection = settings.SameSection(original);
-            bool rebuildSections = settings.UsePipeCatalog || original.UsePipeCatalog;
+            bool rebuildSections = settings.TrussMode || settings.UsePipeCatalog || original.UsePipeCatalog;
             bool recalculateLoads = !settings.SameLoads(original) ||
                 (settings.IncludeSelfWeight && (!sameSection || rebuildSections));
             double[] additionalLoads = null;
@@ -92,7 +95,7 @@ namespace Reinforcement.Aspirant
 
         internal void Validate()
         {
-            Require(Version == CurrentVersion, "Эта версия архива схемы не поддерживается.");
+            Require(Version == 1 || Version == CurrentVersion, "Эта версия архива схемы не поддерживается.");
             Require(SchemeId != Guid.Empty && !string.IsNullOrWhiteSpace(Settings), "Отсутствует идентификатор схемы или настройки.");
             var settings = CheckSettings(Settings);
             Require(Nodes?.Length > 0 && Bars?.Length > 0 && LoadFaces != null && Beams?.Length == Bars.Length &&
@@ -132,6 +135,10 @@ namespace Reinforcement.Aspirant
                         Finite(entry.Scale) && entry.Scale > 0 && (entry.Paths == null || entry.Paths.All(i => i >= 0 && i < Bars.Length)),
                         "Некорректный сценарий расчёта.");
                     var solution = entry.Solution;
+                    Require(Finite(solution.RemovedLoadZ) && (solution.RemovedNodes == null ||
+                        (solution.RemovedNodes.Distinct().Count() == solution.RemovedNodes.Length &&
+                         solution.RemovedNodes.All(i => i >= 0 && i < run.Nodes.Length && !run.Nodes[i].Fixed))),
+                        "Некорректный список утраченных узлов.");
                     if (!solution.Converged) continue;
                     Require(solution.U?.Length == checked(Nodes.Length * 6) && solution.U.All(Finite) &&
                         solution.AxialForces?.Length == Bars.Length && solution.AxialForces.All(Finite) &&
@@ -139,6 +146,7 @@ namespace Reinforcement.Aspirant
                         "Размеры или значения перемещений и усилий не соответствуют схеме.");
                 }
             }
+            Version = CurrentVersion; // Version 1 defaults to the historical frame and no removed joints.
         }
 
         private static AspFractalSettings CheckSettings(string value)
@@ -146,6 +154,7 @@ namespace Reinforcement.Aspirant
             Require(!string.IsNullOrWhiteSpace(value), "Отсутствуют параметры расчёта.");
             var settings = AspFractalSettings.FromText(value);
             settings.ValidateStiffness();
+            if (settings.TrussMode) settings.ValidateTruss();
             settings.GetSection(out _, out _, out _, out _);
             return settings;
         }

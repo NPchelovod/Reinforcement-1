@@ -1,9 +1,11 @@
-﻿<Window x:Class="Reinforcement.Aspirant.AspFractalWindow"
+<Window x:Class="Reinforcement.Aspirant.AspFractalWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Фрактальная схема" Width="1070" Height="680" MinWidth="720" MinHeight="440"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         TextOptions.TextFormattingMode="Display">
+    <!-- AUDIT 2026-12-19: нет вкладок проверок СП 16, оптимизации, динамики и импорта испытаний.
+         См. 05_Fractal/AUDIT.md. -->
     <Window.Resources>
         <Style x:Key="CommandButton" TargetType="Button">
             <Setter Property="Margin" Value="0,0,6,5"/>
@@ -116,6 +118,8 @@
                                  TextChanged="Filter_Changed" ToolTip="Номер стержня, ID Revit, роль, уровень (например L2), сечение или статус"/>
                         <Button x:Name="SelectModelButton" Style="{StaticResource CommandButton}" Content="Выбрать в модели"
                                 IsEnabled="False" Click="SelectModel_Click"/>
+                        <Button x:Name="FindModelBarsButton" Style="{StaticResource CommandButton}" Content="Найти стержни из Revit"
+                                IsEnabled="False" Click="FindModelBars_Click" ToolTip="Выделите одну или несколько балок схемы на виде Revit."/>
                     </WrapPanel>
                     <Expander x:Name="ColorLegend" DockPanel.Dock="Top" Visibility="Collapsed" IsExpanded="True"
                               Margin="0,0,0,8">
@@ -176,6 +180,10 @@
                             <DataGridTextColumn Header="E, МПа" Binding="{Binding Modulus, StringFormat=G7}" ElementStyle="{StaticResource NumberCell}" Width="78"/>
                             <DataGridTextColumn Header="Масса, кг" Binding="{Binding MassKg, StringFormat=F2}" ElementStyle="{StaticResource NumberCell}" Width="81"/>
                             <DataGridTextColumn Header="N, кН" Binding="{Binding AxialKn, StringFormat=F2}" ElementStyle="{StaticResource NumberCell}" Width="78"/>
+                            <DataGridTextColumn Header="Nмин, кН" Binding="{Binding MinimumKn, StringFormat=F2}" ElementStyle="{StaticResource NumberCell}" Width="80"/>
+                            <DataGridTextColumn Header="Nмакс, кН" Binding="{Binding MaximumKn, StringFormat=F2}" ElementStyle="{StaticResource NumberCell}" Width="80"/>
+                            <DataGridTextColumn Header="η фермы" Binding="{Binding Importance, StringFormat=F3}" ElementStyle="{StaticResource NumberCell}" Width="76"/>
+                            <DataGridTextColumn Header="Вес сжатия" Binding="{Binding CompressionPenalty, StringFormat=F2}" ElementStyle="{StaticResource NumberCell}" Width="90"/>
                             <DataGridTextColumn Header="|M|, кН·м" Binding="{Binding BendingKnm, StringFormat=F2}" ElementStyle="{StaticResource NumberCell}" Width="88"/>
                             <DataGridTextColumn Header="|Uz|, мм" Binding="{Binding VerticalMm, StringFormat=F2}" ElementStyle="{StaticResource NumberCell}" Width="78"/>
                             <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="145"/>

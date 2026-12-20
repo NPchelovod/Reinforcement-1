@@ -39,6 +39,10 @@ internal static class AspArchiveVerification
         Check(actual.Calculations.Select(run => run.Number).SequenceEqual(new[] { 1, 2 }), "Both calculation tabs");
         Check(actual.Calculations[1].Cases[0].ExcludedBar == 0 && actual.Calculations[1].Cases[0].Scale == 2, "Exclusion and view scale");
         Check(actual.Calculations[1].Cases[1].Solution.Residual == double.PositiveInfinity, "Nonconverged case");
+        var failed = actual.Calculations[1].Cases[1].Solution;
+        Check(failed.RemovedNodes.SequenceEqual(new[] { expected.Nodes.Length - 1 }) && failed.RemovedLoadZ == -1200,
+            "Lost nodes and loads survive JSON and spreadsheet round trips");
+        Check(actual.Calculations[1].Bars[0].Disabled, "Design exclusion survives JSON and spreadsheet round trips");
         Check(actual.Calculations[1].Bars[0].E == expected.Calculations[1].Bars[0].E, "Individual factor");
         var u = actual.Calculations[1].Cases[0].Solution.U;
         var original = expected.Calculations[1].Cases[0].Solution.U;
@@ -79,14 +83,22 @@ internal static class AspArchiveVerification
         var second = Calculate(archive, settings, 2, 0);
         second.Cases = second.Cases.Concat(new[]
         {
-            new AspResultCase("Равновесие не найдено", new FSolverResult { Residual = double.PositiveInfinity }, 1, null)
+            new AspResultCase("Равновесие не найдено", new FSolverResult
+            {
+                Residual = double.PositiveInfinity, RemovedNodes = new[] { archive.Nodes.Length - 1 }, RemovedLoadZ = -1200
+            }, 1, null)
         }).ToArray();
+        second.Bars[0].Disabled = true;
         archive.Calculations = new[] { first, second };
         Check(second.Bars[0].E == first.Bars[0].E * 1.5, "Individual factor affects next solve.");
         Check(second.Nodes.Sum(node => node.Fz) < first.Nodes.Sum(node => node.Fz), "New load applied without remeshing.");
         Check(second.Nodes.Sum(node => node.Fx) == 125, "A manually entered nodal load survives a pressure change.");
         Check(second.Nodes.Select(node => node.Z).SequenceEqual(first.Nodes.Select(node => node.Z)), "Coordinate consistency");
         archive.Validate();
+        var old = archive.Copy();
+        old.Version = 1;
+        old.Validate();
+        Check(old.Version == AspArchive.CurrentVersion, "Archive version 1 can be upgraded");
 
         foreach (bool excel in new[] { false, true })
         {

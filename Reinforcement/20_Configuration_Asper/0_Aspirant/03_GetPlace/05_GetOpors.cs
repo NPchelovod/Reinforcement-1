@@ -1,4 +1,4 @@
-﻿using Autodesk.Revit.DB;
+using Autodesk.Revit.DB;
 
 using System;
 using System.Collections.Generic;
@@ -19,33 +19,39 @@ namespace Reinforcement.Aspirant
         public static List<PlaceData> GetInitialPlaces() =>
             GetInitialPlaces(RevitAPI.Document, RevitAPI.GetActiveView());
 
-        internal static List<PlaceData> GetInitialPlaces(Document doc, View view, ElementId selectedFloor = null)
+        internal static List<PlaceData> GetInitialPlaces(Document doc, View view, ElementId selectedFloor = null, bool truss = false,
+            double trussToleranceMm = 200)
         {
             var dataFloors = FloorContourData.GetAllFloorsContoursInView(doc, view, selectedFloor);
             if (dataFloors.Count == 0) return new List<PlaceData>();
 
-            //получаем все колонны
-            var dataColumns=ColumnContourData.GetAllColumns(doc, view);
+            // Геометрия может пересекать плиту, даже если колонну обрезал активный вид.
+            var phaseId = truss ? view.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId() : null;
+            var dataColumns = truss ? ColumnContourData.GetAllColumns(doc, phaseId: phaseId)
+                : ColumnContourData.GetAllColumns(doc, view);
 
             var answer = new List<PlaceData>();
             foreach(var f in dataFloors)
             {
                 var pd = new PlaceData() { FloorContourData = f };
 
+                var floorOption = truss ? doc.GetElement(f.FloorId)?.DesignOption?.Id : null;
                 foreach (var c in dataColumns)
                 {
-                    if( GetColumnIntersectsFloor.ColumnIntersectsFloor(c, f, out XYZ intersectionMm))
+                    if (truss && c.DesignOptionId != null && c.DesignOptionId != floorOption) continue;
+                    if (GetColumnIntersectsFloor.ColumnIntersectsFloor(c, f, out XYZ intersectionMm,
+                        exteriorToleranceMm: truss ? trussToleranceMm : 0, supportFromBelow: truss))
                     {
                         pd.ColumnContourDatas.Add(c);
                         pd.OporsMm.Add(intersectionMm);
                     }
                 }
 
-                XYZListExtensions.DedupeInPlace(pd.OporsMm, MinDistanceBetweenOporsMM);//чистка от дублей колонных опор
+                XYZListExtensions.DedupeInPlace(pd.OporsMm, truss ? 0.5 : MinDistanceBetweenOporsMM);
                 
 
                 pd.ColumnSupportCount = pd.OporsMm.Count;
-                if (pd.OporsMm.Count< MinCountOpors)
+                if (!truss && pd.OporsMm.Count < MinCountOpors)
                 {
                     if (pd.ColumnContourDatas.Count != 0)
                     {

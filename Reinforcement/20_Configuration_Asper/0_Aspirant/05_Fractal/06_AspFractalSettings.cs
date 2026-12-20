@@ -1,4 +1,7 @@
-﻿using System;
+// AUDIT 2026-12-19. Здесь нет марок стали, Ry/Run, коэффициентов γc/γn, сочетаний
+// нагрузок, групп сечений и целевой массы. PipeCatalog — рабочая выборка, не полный ГОСТ.
+// UsePipeCatalog — не оптимизация. См. 05_Fractal/AUDIT.md, P0.1–P0.3.
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -28,6 +31,14 @@ namespace Reinforcement.Aspirant
         public double DiameterMm = 114;
         public double WallMm = 4;
         public bool UsePipeCatalog = true;
+        public bool TrussMode;
+        public double TrussSupportToleranceMm = 200;
+        public int TrussPipeTypesPerLevel = 1;
+        public bool TrussUseCatalog;
+        public double TrussLevelRatio = 0.65;
+        public double TrussResistanceMPa = 200;
+        public double TrussBucklingReserve = 2;
+        public double TrussDisplacementMm = 50;
 
         public bool IncludeSelfWeight = true;
         public double PermanentLoadKPa = 1.0;
@@ -59,6 +70,19 @@ namespace Reinforcement.Aspirant
             => diameterMm * Math.Sqrt(Math.Sqrt(stiffnessFactor));
 
         internal static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+        internal void ValidateTruss()
+        {
+            if (!IsFinite(TrussSupportToleranceMm) || TrussSupportToleranceMm < 0)
+                throw new InvalidOperationException("Допуск опор должен быть конечным неотрицательным числом.");
+            if (TrussPipeTypesPerLevel < 1 || TrussPipeTypesPerLevel > 16)
+                throw new InvalidOperationException("Число типоразмеров на уровень должно быть от 1 до 16.");
+            ValidateFactor(TrussLevelRatio);
+            ValidateFactor(TrussResistanceMPa);
+            ValidateFactor(TrussBucklingReserve);
+            ValidateFactor(TrussDisplacementMm);
+            if (TrussLevelRatio > 1 || TrussBucklingReserve < 1)
+                throw new InvalidOperationException("Для фермы требуется 0 < коэффициент вложенности ≤ 1 и запас к силе Эйлера ≥ 1.");
+        }
         private static double ValidateFactor(double factor)
         {
             if (!IsFinite(factor) || factor <= 0)
@@ -82,17 +106,20 @@ namespace Reinforcement.Aspirant
             }
         }
 
+        // AUDIT: выбор ближайшей трубы по EI — не оптимизация массы и не проверка
+        // прочности/устойчивости. Для P0.3 нужны группы и дискретный поиск.
         internal void SetBarSectionAndStiffness(FBar bar, double area, double inertia)
         {
             bar.StiffnessFactor = GetStiffnessFactor(bar.Level, bar.Role) * bar.MemberFactor;
-            if (UsePipeCatalog)
+            if (TrussMode) bar.StiffnessFactor = Math.Pow(TrussLevelRatio, bar.Level);
+            else if (UsePipeCatalog)
             {
                 // При общем E поиск по EI эквивалентен поиску по I.
                 var selected = FindNearestPipe(ValidateFactor(inertia * bar.StiffnessFactor));
                 area = selected.Area;
                 inertia = selected.Inertia;
             }
-            double materialFactor = UsePipeCatalog ? 1 : bar.StiffnessFactor;
+            double materialFactor = UsePipeCatalog && !TrussMode ? 1 : bar.StiffnessFactor;
             bar.E = E_MPa * materialFactor;
             bar.G = E_MPa / (2 * (1 + PoissonRatio)) * materialFactor;
             bar.A = area;
@@ -112,7 +139,7 @@ namespace Reinforcement.Aspirant
 
         internal bool SameMeshAndLoads(AspFractalSettings other) => SameGeometry(other) && SameSection(other) && SameLoads(other);
 
-        internal bool SameGeometry(AspFractalSettings other) => Geometry == other.Geometry && Depth == other.Depth &&
+        internal bool SameGeometry(AspFractalSettings other) => Geometry == other.Geometry && Depth == other.Depth && TrussMode == other.TrussMode &&
             (Geometry == FractalGeometry.Flat ? StructuralDepthMm == other.StructuralDepthMm : RiseMm == other.RiseMm);
 
         internal bool SameSection(AspFractalSettings other) =>
@@ -138,7 +165,7 @@ namespace Reinforcement.Aspirant
 
         internal static AspFractalSettings LoadFrom(string path)
         {
-            var settings = new AspFractalSettings();
+            var settings = new AspFractalSettings { TrussMode = true };
             try
             {
                 if (!File.Exists(path))
@@ -146,7 +173,7 @@ namespace Reinforcement.Aspirant
                     settings.SaveTo(path);
                     return settings;
                 }
-                return FromText(File.ReadAllText(path, Encoding.UTF8), defaultPipeCatalog: true);
+                return FromText(File.ReadAllText(path, Encoding.UTF8), defaultPipeCatalog: true, defaultTrussMode: true);
             }
             catch
             {
@@ -154,10 +181,10 @@ namespace Reinforcement.Aspirant
             return settings;
         }
 
-        internal static AspFractalSettings FromText(string text, bool defaultPipeCatalog = false)
+        internal static AspFractalSettings FromText(string text, bool defaultPipeCatalog = false, bool defaultTrussMode = false)
         {
             // В старом файле AreaLoadKPa была единственной нагрузкой по площади.
-            var settings = new AspFractalSettings { PermanentLoadKPa = 0, UsePipeCatalog = defaultPipeCatalog };
+            var settings = new AspFractalSettings { PermanentLoadKPa = 0, UsePipeCatalog = defaultPipeCatalog, TrussMode = defaultTrussMode };
             using (var reader = new StringReader(text))
             {
                 string line;
@@ -226,6 +253,30 @@ namespace Reinforcement.Aspirant
                 case "usepipecatalog":
                     if (bool.TryParse(value, out b)) UsePipeCatalog = b;
                     break;
+                case "trussmode":
+                    if (bool.TryParse(value, out b)) TrussMode = b;
+                    break;
+                case "trusssupporttolerancemm":
+                    if (TryReadDouble(value, out d)) TrussSupportToleranceMm = d;
+                    break;
+                case "trusspipetypesperlevel":
+                    if (int.TryParse(value, out i)) TrussPipeTypesPerLevel = i;
+                    break;
+                case "trussusecatalog":
+                    if (bool.TryParse(value, out b)) TrussUseCatalog = b;
+                    break;
+                case "trusslevelratio":
+                    if (TryReadDouble(value, out d)) TrussLevelRatio = d;
+                    break;
+                case "trussresistancempa":
+                    if (TryReadDouble(value, out d)) TrussResistanceMPa = d;
+                    break;
+                case "trussbucklingreserve":
+                    if (TryReadDouble(value, out d)) TrussBucklingReserve = d;
+                    break;
+                case "trussdisplacementmm":
+                    if (TryReadDouble(value, out d)) TrussDisplacementMm = d;
+                    break;
                 case "includeselfweight":
                     if (bool.TryParse(value, out b)) IncludeSelfWeight = b;
                     break;
@@ -277,6 +328,14 @@ namespace Reinforcement.Aspirant
             sb.AppendLine("Depth=" + Depth);
             sb.AppendLine("# Flat: два параллельных пояса. Dome: однослойный купол.");
             sb.AppendLine("Geometry=" + Geometry);
+            sb.AppendLine("TrussMode=" + (TrussMode ? "true" : "false"));
+            sb.AppendLine("TrussSupportToleranceMm=" + TrussSupportToleranceMm.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("TrussPipeTypesPerLevel=" + TrussPipeTypesPerLevel.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("TrussUseCatalog=" + (TrussUseCatalog ? "true" : "false"));
+            sb.AppendLine("TrussLevelRatio=" + TrussLevelRatio.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("TrussResistanceMPa=" + TrussResistanceMPa.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("TrussBucklingReserve=" + TrussBucklingReserve.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("TrussDisplacementMm=" + TrussDisplacementMm.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("StructuralDepthMm=" + StructuralDepthMm.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("# RiseMm используется только при Geometry=Dome.");
             sb.AppendLine("RiseMm=" + RiseMm.ToString("G17", CultureInfo.InvariantCulture));
@@ -339,7 +398,7 @@ namespace Reinforcement.Aspirant
 
         internal (double Diameter, double Wall) DisplayPipe(FBar bar)
         {
-            if (!UsePipeCatalog) return (DiameterMm, WallMm);
+            if (!UsePipeCatalog && !TrussMode) return (DiameterMm, WallMm);
             // В JSON/XLSX уже сохраняются A и Iy каждого стержня.
             double outerSquared = 8 * bar.Iy / bar.A + 2 * bar.A / Math.PI;
             double outer = Math.Sqrt(outerSquared);
@@ -354,8 +413,29 @@ namespace Reinforcement.Aspirant
             return (area, area * (diameter * diameter + inner * inner) / 16);
         }
 
+        // AUDIT: это рабочая выборка, а не полная таблица 1 ГОСТ 10704-91.
+        // Расширить до полного сортамента и проверить все D×t. См. AUDIT.md, P0.3.
         // Рабочая выборка D×t из таблицы 1 ГОСТ 10704-91.
         private static readonly (double Area, double Inertia)[] PipeCatalog = CreatePipeCatalog();
+        internal (double Area, double Inertia)[] GetTrussPipes()
+        {
+            var pipes = new List<(double Area, double Inertia)>(PipeCatalog);
+            if (!TrussUseCatalog)
+            {
+                // Исследовательский ряд размеров с возможностью оставить заданную базовую трубу.
+                for (int diameter = 20; diameter <= 430; diameter += 5)
+                    for (int halfMillimetres = 3; halfMillimetres <= 18 && halfMillimetres < diameter; halfMillimetres++)
+                        pipes.Add(PipeProperties(diameter, halfMillimetres / 2.0));
+                pipes.Add(PipeProperties(DiameterMm, WallMm));
+            }
+            var result = pipes.ToArray();
+            Array.Sort(result, (a, b) =>
+            {
+                int byArea = a.Area.CompareTo(b.Area);
+                return byArea != 0 ? byArea : a.Inertia.CompareTo(b.Inertia);
+            });
+            return result;
+        }
 
         private static (double Area, double Inertia)[] CreatePipeCatalog()
         {

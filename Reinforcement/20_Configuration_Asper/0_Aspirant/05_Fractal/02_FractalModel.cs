@@ -1,4 +1,7 @@
-﻿using System;
+// AUDIT 2026-12-19. Модель данных линейного расчёта. Для P0.3 нужны GroupId/SectionId,
+// для P0.2 — нагрузки по случаям, для P0.1 — полный вектор усилий по концам.
+// Подробности и порядок доработки: 05_Fractal/AUDIT.md.
+using System;
 using System.Collections.Generic;
 
 namespace Reinforcement.Aspirant
@@ -23,6 +26,8 @@ namespace Reinforcement.Aspirant
 
     public enum FBarRole { Surface, LowerChord, UpperChord, Vertical, Diagonal }
 
+    // AUDIT: для дискретной оптимизации нужны GroupId/SectionId. Сейчас есть только
+    // Level/Role/StiffnessFactor/MemberFactor; группы сечений не представлены.
     /// <summary>Стержень фрактальной схемы. Level задаёт уровень вложенности.</summary>
     public sealed class FBar
     {
@@ -33,6 +38,7 @@ namespace Reinforcement.Aspirant
         public FBarRole Role;
         public double StiffnessFactor = 1.0;
         public double MemberFactor = 1.0;
+        public bool Disabled;
 
         internal FBar Copy() => (FBar)MemberwiseClone();
 
@@ -104,6 +110,7 @@ namespace Reinforcement.Aspirant
             for (int i = 0; i < Bars.Count; i++)
             {
                 var b = Bars[i];
+                if (b.Disabled) continue;
                 double length = (Nodes[b.NodeB].Position - Nodes[b.NodeA].Position).Length;
                 mass += b.MassPerMm * length;
             }
@@ -120,6 +127,8 @@ namespace Reinforcement.Aspirant
             }
         }
 
+        // AUDIT: только силы в узлах. Для будущих моментных нагрузок и сочетаний
+        // потребуется расширение; сейчас один вектор на схему. См. AUDIT.md, P0.2.
         public double[] GetLoadVector()
         {
             var f = new double[DofCount];

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -148,7 +148,10 @@ internal static class FractalVerification
             File.WriteAllText(path, "E_MPa=210000");
             var settings = AspFractalSettings.LoadFrom(path);
             Check(settings.UsePipeCatalog, "old standalone settings enable pipe selection for new calculations");
+            Check(settings.TrussMode && !AspFractalSettings.FromText("E_MPa=210000").TrussMode,
+                "new builds default to hinged joints and old snapshots retain the frame");
             Check(!AspFractalSettings.FromText("E_MPa=210000").UsePipeCatalog, "old snapshots retain their stiffness model");
+            settings.TrussMode = false;
             settings.UsePipeCatalog = false;
             Near(settings.GetStiffnessFactor(0, FBarRole.LowerChord), 1, 0, "legacy stiffness");
             settings.Depth = 0;
@@ -281,6 +284,140 @@ internal static class FractalVerification
     }
 
 
+    private static void HingedTruss()
+    {
+        var settings = new AspFractalSettings { TrussMode = true, IncludeSelfWeight = false, FailureScenarioCount = 2 };
+        var model = new FModel();
+        model.AddNode(-1000, 0, 0).Fixed = true;
+        model.AddNode(1000, 0, 0).Fixed = true;
+        model.AddNode(0, -1000, 0).Fixed = true;
+        model.AddNode(0, 1000, 0).Fixed = true;
+        model.AddNode(0, 0, 1000).Fz = -10000;
+        settings.GetSection(out double area, out double inertia, out _, out _);
+        for (int i = 0; i < 4; i++)
+            settings.SetBarSectionAndStiffness(model.AddBar(i, 4, i / 2), area, inertia);
+        var baseline = AspTrussSolver.Solve(model, -1, null, false, CancellationToken.None);
+        Check(baseline.Converged && baseline.BendingMoments.All(m => m == 0), "hinged bars only carry N");
+        Near(baseline.TotalReactionZ, 10000, 1e-8, "truss force balance");
+        double verticalStiffness = model.Bars.Sum(b => b.E * b.A / Math.Sqrt(2e6) / 2);
+        Near(baseline.U[26], -10000 / verticalStiffness, 1e-8, "closed form displacement");
+        Near(baseline.AxialForces[0], -10000 / verticalStiffness * model.Bars[0].E * area / 2000, 1e-7,
+            "force follows axial stiffness and bar inclination");
+
+        var damaged = AspTrussSolver.Solve(model, 0, baseline, false, CancellationToken.None);
+        var direct = AspTrussSolver.Solve(model, 0, null, false, CancellationToken.None);
+        Check(damaged.Converged && direct.Converged && damaged.AxialForces[0] == 0, "one member removed");
+        for (int i = 0; i < direct.U.Length; i++)
+            Near(damaged.U[i], direct.U[i], 1e-9, "release and direct removal are equivalent");
+        var result = AspTrussOptimization.Run(model, settings, 0, false, null, CancellationToken.None);
+        Check(result.Initial != null && result.Baseline.Converged && result.Summary.Contains("подобран допустимый"),
+            "optimization obtains a feasible candidate");
+        Check(model.Bars.GroupBy(b => b.Level).All(g => g.Select(b => b.A).Distinct().Count() == 1),
+            "single section per level");
+        Check(result.Scenarios.All(c => c.Solution.Converged && c.Solution.RemovedNodes.Length == 0),
+            "final scenario retest does not silently drop joints");
+
+        var joint = model.AddNode(400, 200, 300);
+        joint.Fz = -1200;
+        settings.SetBarSectionAndStiffness(model.AddBar(4, joint.Index, 0), area, inertia);
+        var singular = AspTrussSolver.Solve(model, -1, null, false, CancellationToken.None);
+        Check(!singular.Converged, "mechanism with positive diagonal is detected");
+        var retained = AspTrussSolver.Solve(model, -1, null, true, CancellationToken.None);
+        Check(retained.Converged && retained.RemovedNodes.SequenceEqual(new[] { joint.Index }),
+            "null mode identifies the unstable joint");
+        Near(retained.RemovedLoadZ, -1200, 1e-8, "load lost with the joint is reported");
+        using (var writer = new StringWriter { NewLine = "\r\n" })
+        {
+            AspLiraExport.Write(writer, model.Nodes, model.Bars, -1, true, new HashSet<int>(retained.RemovedNodes));
+            var file = writer.ToString();
+            Check(file.Contains("2; 4 /") && file.Contains("( 1/\r\n4 "), "LIRA uses a space-truss element");
+            Check(file.Contains("( 5/\r\n1 1 2 3 /"), "LIRA restrains translations only");
+            Check(!file.Contains(" 5 6 /"), "LIRA omits lost joint and its incident member");
+        }
+        var contour = Square();
+        var built = FractalGridBuilder.Build(contour, new[]
+        {
+            contour[0], new FVec3(6170, 4000, 3000), new FVec3(1111, 2222, 3000), contour[3]
+        }, settings);
+        Check(built.Supports == 4 && built.Model.Nodes.Any(n => n.Fixed && n.X == 1111 && n.Y == 2222),
+            "interior columns are inserted at their coordinates");
+        Near(built.MaxSupportOffsetMm, 170, 1e-8, "default tolerance accepts a column 170 mm beyond the edge");
+        settings.TrussSupportToleranceMm = 150;
+        try
+        {
+            FractalGridBuilder.Build(contour, new[] { new FVec3(6170, 4000, 3000) }, settings);
+            Check(false, "a column outside the configured tolerance must be rejected");
+        }
+        catch (InvalidOperationException ex)
+        {
+            Check(ex.Message.Contains("150"), "the chosen support tolerance limits edge projection");
+        }
+        settings.TrussSupportToleranceMm = 200;
+        var grid = AspTrussSolver.Solve(built.Model, -1, null, false, CancellationToken.None);
+        Check(grid.Converged, "generated crossed-diagonal grid has full rank");
+        Check(built.Model.Bars.GroupBy(b => b.Level).All(g => g.All(b =>
+            Math.Abs(b.E / settings.E_MPa - Math.Pow(settings.TrussLevelRatio, g.Key)) < 1e-12)), "EA hierarchy for initial mesh");
+        var hexagon = Enumerable.Range(0, 6).Select(i =>
+            new FVec3(6000 * Math.Cos(i * Math.PI / 3), 6000 * Math.Sin(i * Math.PI / 3), 3000)).ToArray();
+        settings.IncludeSelfWeight = true;
+        settings.VariableLoadSector = 4;
+        var hex = FractalGridBuilder.Build(hexagon, hexagon, settings);
+        double externalLoad = hex.PermanentLoadN + hex.VariableLoadN;
+        var crossedPanels = AspTrussOptimization.FindCrossedDiagonals(hex.Model);
+        Check(crossedPanels.Length > 0, "initial truss includes crossed panels");
+        settings.TrussPipeTypesPerLevel = 4;
+        var savedSettings = AspFractalSettings.FromText(settings.ToText());
+        Check(savedSettings.TrussPipeTypesPerLevel == 4 && savedSettings.TrussSupportToleranceMm == 200 &&
+            !savedSettings.TrussUseCatalog, "new settings are retained in snapshots");
+        var cover = AspTrussOptimization.Run(hex.Model, settings, -1, false, null, CancellationToken.None);
+        Check(crossedPanels.All(pair => hex.Model.Bars[pair.First].Disabled != hex.Model.Bars[pair.Second].Disabled),
+            "the final cover retains exactly one diagonal per crossed panel");
+        Check(crossedPanels.All(pair => !cover.Initial.Model.Bars[pair.First].Disabled &&
+            !cover.Initial.Model.Bars[pair.Second].Disabled), "the first pass retains both diagonals");
+        var sizesByLevel = hex.Model.Bars.Where(b => !b.Disabled).GroupBy(b => b.Level)
+            .Select(g => g.Select(settings.DisplayPipe).Distinct().Count()).ToArray();
+        Check(sizesByLevel.All(count => count <= 4), "each level respects the four-size limit");
+        Check(cover.Baseline.Converged && cover.Scenarios.Count >= settings.FailureScenarioCount,
+            "generated six-support cover runs through optimization and final scenarios");
+        Near(-cover.Baseline.TotalAppliedLoadZ, externalLoad + hex.Model.GetMassKg() * 9.80665, 1e-6,
+            "optimized sections update self-weight while keeping the sector pressure");
+        Console.WriteLine($"Six-support truss: {hex.Model.Nodes.Count} joints, {hex.Model.Bars.Count} members. " +
+            $"{cover.Summary.Split('\n')[0]} {cover.Summary.Split('\n')[1]}");
+        Console.WriteLine($"Truss: uz={baseline.U[26]:F4} mm. {result.Summary.Split('\n')[1]}");
+    }
+
+    private static void MixedPipeSizes()
+    {
+        var settings = new AspFractalSettings
+        {
+            TrussMode = true, IncludeSelfWeight = false, FailureScenarioCount = 0
+        };
+        var model = new FModel();
+        settings.GetSection(out double area, out double inertia, out _, out _);
+        for (int bay = 0; bay < 2; bay++)
+        {
+            int first = model.Nodes.Count;
+            int offset = bay * 1600;
+            model.AddNode(offset - 500, 0, 0).Fixed = true;
+            model.AddNode(offset + 500, 0, 0).Fixed = true;
+            model.AddNode(offset, -500, 0).Fixed = true;
+            model.AddNode(offset, 500, 0).Fixed = true;
+            var top = model.AddNode(offset, 0, 500);
+            top.Fz = bay == 0 ? -250 : -150000;
+            for (int i = first; i < top.Index; i++)
+                settings.SetBarSectionAndStiffness(model.AddBar(i, top.Index, 0), area, inertia);
+        }
+        var uniform = new FModel();
+        uniform.Nodes.AddRange(model.Nodes.Select(n => n.Copy()));
+        uniform.Bars.AddRange(model.Bars.Select(b => b.Copy()));
+        AspTrussOptimization.Run(uniform, settings, -1, false, null, CancellationToken.None);
+        settings.TrussPipeTypesPerLevel = 4;
+        var mixed = AspTrussOptimization.Run(model, settings, -1, false, null, CancellationToken.None);
+        int sizes = model.Bars.Where(b => !b.Disabled).Select(settings.DisplayPipe).Distinct().Count();
+        Check(mixed.Baseline.Converged && sizes > 1 && sizes <= 4 && model.GetMassKg() < uniform.GetMassKg(),
+            "different demands on a level benefit from more than one pipe size");
+    }
+
     public static void Main(string[] args)
     {
         LiraExport(args.Length > 0 ? args[0] : null);
@@ -289,6 +426,8 @@ internal static class FractalVerification
         Cantilever();
         RelativeStiffness();
         CatalogSections();
+        HingedTruss();
+        MixedPipeSizes();
         Console.WriteLine($"Passed {_passed} checks.");
     }
 }

@@ -191,6 +191,8 @@
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\14_AspArchiveExcel.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\15_AspArchiveStorage.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\16_AspLiraExport.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\18_AspTrussSolver.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\19_AspTrussOptimization.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\00_BaseWallClasses.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\00_BaseParameters.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\01_CalcWalls.cs" />

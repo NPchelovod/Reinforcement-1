@@ -1,4 +1,4 @@
-﻿using Autodesk.Revit.DB;
+using Autodesk.Revit.DB;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -11,6 +11,7 @@ namespace Reinforcement.Aspirant
     {
         public ElementId ColumnId { get; set; }
         public string ColumnName { get; set; }
+        internal ElementId DesignOptionId { get; set; }
 
         /// <summary>Нижняя точка оси колонны в мм.</summary>
         public XYZ StartMm { get; set; }
@@ -28,7 +29,8 @@ namespace Reinforcement.Aspirant
         public static List<ColumnContourData> GetAllColumns(
         Document doc,
         View view = null,
-        bool structuralOnly = true)
+        bool structuralOnly = true,
+        ElementId phaseId = null)
         {
             var result = new List<ColumnContourData>();
             if (doc == null) return result;
@@ -51,12 +53,19 @@ namespace Reinforcement.Aspirant
             {
                 try
                 {
+                    if (phaseId != null && phaseId != ElementId.InvalidElementId && fi.HasPhases())
+                    {
+                        var status = fi.GetPhaseStatus(phaseId);
+                        if (status != ElementOnPhaseStatus.Existing && status != ElementOnPhaseStatus.New)
+                            continue;
+                    }
                     if (!TryGetColumnAxis(fi, out XYZ startFt, out XYZ endFt))
                         continue;
 
                     var data = new ColumnContourData
                     {
                         ColumnId = fi.Id,
+                        DesignOptionId = fi.DesignOption?.Id,
                         ColumnName = fi.Name ?? "?",
                         StartMm = ToMm(startFt),
                         EndMm = ToMm(endFt),
@@ -98,8 +107,9 @@ namespace Reinforcement.Aspirant
             var bb = column.get_BoundingBox(null);
             if (bb == null) return false;
 
-            double cx = (bb.Min.X + bb.Max.X) / 2.0;
-            double cy = (bb.Min.Y + bb.Max.Y) / 2.0;
+            var insertion = (column.Location as LocationPoint)?.Point;
+            double cx = insertion?.X ?? (bb.Min.X + bb.Max.X) / 2.0;
+            double cy = insertion?.Y ?? (bb.Min.Y + bb.Max.Y) / 2.0;
             start = new XYZ(cx, cy, bb.Min.Z);
             end = new XYZ(cx, cy, bb.Max.Z);
             return true;

@@ -23,13 +23,15 @@ namespace Reinforcement.Aspirant
 
         private AspViewColors(int barCount) { Bars = new Color[barCount]; }
 
-        internal static AspViewColors ByForce(AspResultCase scenario, int barCount)
+        internal static AspViewColors ByForce(AspResultCase scenario, FBar[] bars)
         {
+            int barCount = bars.Length;
             if (scenario?.Solution?.Converged != true || scenario.Solution.AxialForces?.Length != barCount)
                 throw new InvalidOperationException("Выберите расчётный сценарий со сходящимся решением.");
 
             double[] forces = scenario.Solution.AxialForces;
             int excluded = scenario.ExcludedBar;
+            var lost = scenario.Solution.RemovedNodes == null ? null : new HashSet<int>(scenario.Solution.RemovedNodes);
             double peak = 0;
             for (int i = 0; i < forces.Length; i++)
                 if (i != excluded) peak = Math.Max(peak, Math.Abs(forces[i]));
@@ -45,7 +47,7 @@ namespace Reinforcement.Aspirant
             }
             for (int i = 0; i < barCount; i++)
             {
-                if (i == excluded)
+                if (!AspTrussSolver.IsActive(bars[i], excluded, lost))
                 {
                     colors.Bars[i] = Excluded;
                     continue;
@@ -57,14 +59,16 @@ namespace Reinforcement.Aspirant
             if (peak > 0) colors.Legend.Add((Compression, $"Сжатие −{peak / 1000:G4} кН"));
             colors.Legend.Add((Neutral, "N ≈ 0"));
             if (peak > 0) colors.Legend.Add((Tension, $"Растяжение +{peak / 1000:G4} кН"));
-            if (excluded >= 0) colors.Legend.Add((Excluded, "Исключённый стержень"));
+            if (excluded >= 0 || lost?.Count > 0 || bars.Any(b => b.Disabled))
+                colors.Legend.Add((Excluded, "Исключённые стержни"));
             return colors;
         }
 
         internal static AspViewColors BySection(FBar[] bars, AspFractalSettings settings)
         {
             var sections = bars.Select(settings.DisplayPipe).ToArray();
-            var unique = sections.Distinct().OrderBy(pipe => pipe.Diameter).ThenBy(pipe => pipe.Wall).ToArray();
+            var unique = sections.Where((pipe, i) => !bars[i].Disabled).Distinct()
+                .OrderBy(pipe => pipe.Diameter).ThenBy(pipe => pipe.Wall).ToArray();
             var palette = new Dictionary<(double Diameter, double Wall), Color>(unique.Length);
             var colors = new AspViewColors(bars.Length);
             for (int i = 0; i < unique.Length; i++)
@@ -74,7 +78,8 @@ namespace Reinforcement.Aspirant
                 palette.Add(pipe, color);
                 colors.Legend.Add((color, AspBarRow.PipeName(pipe.Diameter, pipe.Wall) + " мм"));
             }
-            for (int i = 0; i < sections.Length; i++) colors.Bars[i] = palette[sections[i]];
+            for (int i = 0; i < sections.Length; i++) colors.Bars[i] = bars[i].Disabled ? Excluded : palette[sections[i]];
+            if (bars.Any(b => b.Disabled)) colors.Legend.Add((Excluded, "Удалённые при подборе"));
             return colors;
         }
 

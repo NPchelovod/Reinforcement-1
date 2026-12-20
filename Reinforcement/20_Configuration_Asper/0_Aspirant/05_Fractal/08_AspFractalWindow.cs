@@ -1,4 +1,7 @@
-﻿using System;
+// AUDIT 2026-12-19. UI покрывает геометрию, линейный расчёт, сценарии и показ.
+// Нет вкладок проверок, оптимизации, динамики и импорта испытаний.
+// См. 05_Fractal/AUDIT.md, P0.3–P0.4 и P1.
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -43,7 +46,7 @@ namespace Reinforcement.Aspirant
             Groups.ItemsSource = new[] { "Без группировки", "Роль", "Уровень", "Роль → уровень",
                 "Сечение", "Коэффициент", "Статус" };
             Groups.SelectedIndex = 3;
-            GeometryMode.ItemsSource = new[] { "Исходная схема", "Деформированная схема" };
+            GeometryMode.ItemsSource = new[] { "Исходная схема", "Деформированная схема", "Выбранный расчёт без деформаций" };
             GeometryMode.SelectedIndex = 0;
             LoadScheme(scheme);
             AspFractalSession.SchemeChanged += OnSchemeChanged;
@@ -78,11 +81,14 @@ namespace Reinforcement.Aspirant
             var geometry = new ComboBox { ItemsSource = new[] { "Плоская решётка", "Купол" }, SelectedIndex = (int)settings.Geometry };
             AddField(GeometryFields, "Форма", geometry);
             _readFields.Add(value => value.Geometry = (FractalGeometry)geometry.SelectedIndex);
+            AddCheck(GeometryFields, "Шарнирная ферма и оптимизация по уровням", settings.TrussMode, (s, v) => s.TrussMode = v);
 
             AddInteger(GeometryFields, "Глубина дробления (0–5)", settings.Depth, 0, 5, (s, v) => s.Depth = v);
             AddNumber(GeometryFields, "Строительная высота, мм", settings.StructuralDepthMm, 0, (s, v) => s.StructuralDepthMm = v);
             AddNumber(GeometryFields, "Стрела купола, мм (0 — авто)", settings.RiseMm, 0, (s, v) => s.RiseMm = v, true);
-            AddCheck(GeometryFields, "Подбирать трубу по сортаменту", settings.UsePipeCatalog, (s, v) => s.UsePipeCatalog = v);
+            AddNumber(GeometryFields, "Ферма: допуск опор, мм", settings.TrussSupportToleranceMm, 0,
+                (s, v) => s.TrussSupportToleranceMm = v, true);
+            AddCheck(GeometryFields, "Рама: подбирать трубу по сортаменту", settings.UsePipeCatalog, (s, v) => s.UsePipeCatalog = v);
             AddNumber(GeometryFields, "Базовый диаметр, мм", settings.DiameterMm, 1, (s, v) => s.DiameterMm = v);
             AddNumber(GeometryFields, "Базовая стенка, мм", settings.WallMm, 0.5, (s, v) => s.WallMm = v);
             AddNumber(GeometryFields, "Плотность, кг/м³", settings.DensityKgM3, 0, (s, v) => s.DensityKgM3 = v);
@@ -107,6 +113,14 @@ namespace Reinforcement.Aspirant
                     value.SetRoleFactor(Roles[i], ReadNumber(roles[i].Name, roles[i].Text, 0, false, double.PositiveInfinity));
             });
             AddInteger(CalculationFields, "Автосценарии отказа (0–12)", settings.FailureScenarioCount, 0, 12, (s, v) => s.FailureScenarioCount = v);
+            AddInteger(CalculationFields, "Ферма: максимум типоразмеров на уровень", settings.TrussPipeTypesPerLevel, 1, 16,
+                (s, v) => s.TrussPipeTypesPerLevel = v);
+            AddCheck(CalculationFields, "Ферма: ограничить подбор сортаментом", settings.TrussUseCatalog,
+                (s, v) => s.TrussUseCatalog = v);
+            AddNumber(CalculationFields, "Ферма: множитель EA соседнего уровня", settings.TrussLevelRatio, 0, (s, v) => s.TrussLevelRatio = v);
+            AddNumber(CalculationFields, "Ферма: сопротивление, МПа", settings.TrussResistanceMPa, 0, (s, v) => s.TrussResistanceMPa = v);
+            AddNumber(CalculationFields, "Ферма: запас к силе Эйлера", settings.TrussBucklingReserve, 0, (s, v) => s.TrussBucklingReserve = v);
+            AddNumber(CalculationFields, "Ферма: предел перемещения, мм", settings.TrussDisplacementMm, 0, (s, v) => s.TrussDisplacementMm = v);
             AddCheck(CalculationFields, "Покадровая анимация деформации", settings.AnimateDeformation, (s, v) => s.AnimateDeformation = v);
             AddInteger(CalculationFields, "Кадры (0 — без показа)", settings.Frames, 0, 200, (s, v) => s.Frames = v);
             AddNumber(CalculationFields, "Интервал кадров, с", settings.IntervalSeconds, 0.2, (s, v) => s.IntervalSeconds = v,
@@ -173,6 +187,7 @@ namespace Reinforcement.Aspirant
             foreach (var read in _readFields) read(settings);
             settings.GetSection(out _, out _, out _, out _);
             settings.ValidateStiffness();
+            if (settings.TrussMode) settings.ValidateTruss();
             return settings;
         }
 
@@ -263,11 +278,14 @@ namespace Reinforcement.Aspirant
         private void ShowGeometry_Click(object sender, RoutedEventArgs args)
         {
             var scheme = _scheme;
-            var run = GeometryMode.SelectedIndex == 1 ? ActiveRun : null;
+            var run = GeometryMode.SelectedIndex == 0 ? null : ActiveRun;
+            bool deformed = GeometryMode.SelectedIndex == 1;
             var entry = run == null ? null : Cases.SelectedItem as AspResultCase;
-            Run(document => AspFractalSession.ShowGeometry(document.Document, scheme, run, entry), skipped =>
+            Run(document => AspFractalSession.ShowGeometry(document.Document, scheme, run, entry, deformed), skipped =>
             {
-                string shown = run == null ? "Исходная схема." : $"{run.Title} / {entry.Name}. Показ ×{entry.Scale:G4}.";
+                string shown = run == null ? "Исходная схема." :
+                    deformed ? $"{run.Title} / {entry.Name}. Показ ×{entry.Scale:G4}." :
+                    $"{run.Title}. Недеформированная геометрия выбранного варианта.";
                 StatusText.Text = skipped == 0 ? shown : shown + $" Пропущено балок: {skipped}.";
             });
         }
@@ -344,11 +362,14 @@ namespace Reinforcement.Aspirant
 
             await ExportFileAsync("Текстовая задача ЛИРА-САПР (*.txt)|*.txt", ".txt", "ЛИРА - " + variant, path =>
             {
-                if (run != null) AspArchiveFiles.SaveLira(path, run.Nodes, run.Bars, scenario?.ExcludedBar ?? -1);
+                if (run != null)
+                    AspArchiveFiles.SaveLira(path, run.Nodes, run.Bars, scenario?.ExcludedBar ?? -1,
+                        AspFractalSettings.FromText(run.Settings).TrussMode,
+                        scenario?.Solution.RemovedNodes == null ? null : new HashSet<int>(scenario.Solution.RemovedNodes));
                 else
                 {
                     var model = archive.CreateModel(settings);
-                    AspArchiveFiles.SaveLira(path, model.Nodes, model.Bars, -1);
+                    AspArchiveFiles.SaveLira(path, model.Nodes, model.Bars, -1, settings.TrussMode);
                 }
             });
         }
@@ -432,12 +453,49 @@ namespace Reinforcement.Aspirant
                 : $"Выбрано балок в Revit: {count} из {selected.Length}. Остальные недоступны.");
         }
 
+        private void FindModelBars_Click(object sender, RoutedEventArgs args)
+        {
+            var scheme = _scheme;
+            if (scheme == null) return;
+            Run(document =>
+            {
+                var selected = document.Selection.GetElementIds();
+                return (Total: selected.Count, Indices: AspFractalSession.ResolveBarIndices(document.Document, scheme, selected));
+            }, result =>
+            {
+                if (_scheme != scheme) return;
+                if (result.Indices.Count == 0)
+                {
+                    StatusText.Text = result.Total == 0 ? "Выделите стержни схемы в Revit." :
+                        "Среди выделенных элементов нет стержней открытой схемы.";
+                    return;
+                }
+
+                Tabs.SelectedItem = BarsTab;
+                var matches = Bars.Items.OfType<AspBarRow>().Where(row => result.Indices.Contains(row.Number - 1)).ToList();
+                if (matches.Count < result.Indices.Count && !string.IsNullOrWhiteSpace(BarFilter.Text))
+                {
+                    BarFilter.Clear();
+                    matches = Bars.Items.OfType<AspBarRow>().Where(row => result.Indices.Contains(row.Number - 1)).ToList();
+                }
+
+                Bars.SelectedItems.Clear();
+                foreach (var row in matches) Bars.SelectedItems.Add(row);
+                if (matches.Count > 0)
+                {
+                    Bars.Focus();
+                    Bars.ScrollIntoView(matches[0]);
+                }
+                StatusText.Text = $"Найдено строк стержней: {matches.Count} из {result.Total} выделенных элементов.";
+            });
+        }
+
         private void Run<T>(Func<UIDocument, T> work, Action<T> complete) =>
             _revit.Run(work, complete, busy => { _requestPending = busy; UpdateActions(); }, ShowError);
 
         private void UpdateActions()
         {
-            if (BuildButton == null || SelectModelButton == null || Bars == null) return;
+            if (BuildButton == null || SelectModelButton == null || FindModelBarsButton == null || Bars == null) return;
             bool running = _calculationActive || _buildActive;
             bool ready = !_requestPending && !_fileBusy;
             bool hasScheme = _scheme != null;
@@ -448,11 +506,13 @@ namespace Reinforcement.Aspirant
             SupportButton.IsEnabled = BuildButton.IsEnabled;
             PointsButton.IsEnabled = ready && !_buildActive;
             SelectModelButton.IsEnabled = ready && !_buildActive && Bars.SelectedItems.Count > 0;
+            FindModelBarsButton.IsEnabled = ready && !_buildActive && hasScheme;
             ExportJson.IsEnabled = ExportExcel.IsEnabled = ExportLira.IsEnabled = ready && !running && hasScheme;
             ImportJson.IsEnabled = ImportExcel.IsEnabled = ready && !running;
             MemberFactorButton.IsEnabled = ready && !running && ActiveRun == null && Bars.SelectedItems.Count > 0;
             ShowGeometryButton.IsEnabled = ready && !running && hasScheme &&
-                (GeometryMode.SelectedIndex == 0 || (ActiveRun != null && (Cases.SelectedItem as AspResultCase)?.Solution.Converged == true));
+                (GeometryMode.SelectedIndex == 0 || (ActiveRun != null &&
+                    (GeometryMode.SelectedIndex == 2 || (Cases.SelectedItem as AspResultCase)?.Solution.Converged == true)));
             ColorBySectionButton.IsEnabled = ready && !running && hasScheme;
             ColorByForceButton.IsEnabled = ColorBySectionButton.IsEnabled && ActiveRun != null &&
                 (Cases.SelectedItem as AspResultCase)?.Solution?.Converged == true;
