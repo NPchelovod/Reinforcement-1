@@ -1,304 +1,210 @@
-﻿using Autodesk.Revit.Attributes;
-using Autodesk.Revit.DB;
-using Autodesk.Revit.DB.Visual;
-using Autodesk.Revit.UI;
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Windows;
-using System.Windows.Controls;
-using static System.Net.Mime.MediaTypeNames;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
 
 namespace Reinforcement
 {
     public partial class PileSettingsWindow2 : Window
     {
-        // Свойства (без изменений)
+        private readonly UIDocument uiDocument;
+        private static readonly Dictionary<string, string> PreviousNumbers = new Dictionary<string, string>();
 
-        public bool GetOneFamilyName = false;
+        internal List<Element> FoundElements { get; private set; }
+        internal bool ApplyChanges { get; private set; }
+        internal bool UstanNumPile => ustanNumPileCheckBox.IsChecked == true;
+        internal bool BoolNumPileIandex => boolNumPileIandex.IsChecked == true;
+        internal bool AlternateRows => alternateRowsCheckBox.IsChecked == true;
+        internal bool GroupPiles => GroupPilesCheckBox.IsChecked == true;
+        internal bool SetNumComment => setNumCommentCheckBox.IsChecked == true;
+        internal bool UstanUGO => ustanUGOCheckBox.IsChecked == true;
+        internal bool KeepManualSymbols => keepManualSymbolsCheckBox.IsChecked == true;
+        internal bool ReloadUGO => reloadUGOCheckBox.IsChecked == true;
+        internal bool RotorPiles => rotatePilesCheckBox.IsChecked == true;
+        internal bool AdjustPilePositions => adjustPositionsCheckBox.IsChecked == true;
+        internal bool AdjustPositionsRound => adjustPositionsRoundCheckBox.IsChecked == true;
+        internal bool AdjustPositionsRoundZ => adjustPositionsRoundZCheckBox.IsChecked == true;
+        internal bool RecreateAllPiles => recreateAllPilesCheckBox.IsChecked == true;
+        internal bool HasChanges => UstanNumPile || SetNumComment || UstanUGO || ReloadUGO
+            || RotorPiles || AdjustPilePositions || AdjustPositionsRound || RecreateAllPiles;
 
-        public bool GetFamilyNotType=true;
-        public static double SectorStep { get; set; } = 1051;//"Шаг группировки свай в КУСТ (мм):"
-        public static double SectorStepPile { get; set; } = 510;//"Шаг округления рядов свай (мм):"
-        public static double SectorStepZ { get; set; } = 10;
-        public static int PredelGroup { get; set; } = 150;
-        public static bool UstanNumPile { get; set; } = true;
-        public static bool BoolNumPileIandex { get; set; } = true;
-        public bool UstanUGO { get; set; }
-        public bool GroupPiles { get; set; } = true;
-        public bool SetNumComment { get; set; }
-        
-        public static string SortCode { get; set; } ="1403859";
-        public static string SortCodeUGO { get; set; } = "123";
-        
-        
-        public bool AdjustPilePositions { get; set; }//"Корректировать положения свай от соседей 3*d:"
-        public bool AdjustPositionsRound { get; set; }//"Корректировать положения свай кратно шагу округл координат:"
-        public bool AdjustPositionsRoundZ { get; set; }
-        public static double MinDistanceBetweenPiles { get; set; } = 900;
-        public static double CoordinateRoundingStep { get; set; } = 25;
-        public bool RecreateAllPiles { get; set; }
-        public bool RotorPiles { get; set; } = false;
-        public bool ReloadUGO { get; set; }
-        public int MarkStart { get; set; } = 1;
-        public string MarkPrefix = "";
-        public string MarkPostfix = "";
+        internal string CutoffParameter => cutoffParameterTextBox.Text.Trim();
+        internal string MarkPrefix => markPrefixTextBox.Text.Trim();
+        internal string MarkPostfix => markPostfixTextBox.Text.Trim();
+        internal string SortCode => sortCodeTextBox.Text.Trim();
+        internal string SortCodeUGO => sortCodeUGOTextBox.Text.Trim();
+        internal double SectorStep { get; private set; }
+        internal double SectorStepPile { get; private set; }
+        internal double SectorStepZ { get; private set; }
+        internal double MinDistanceBetweenPiles { get; private set; }
+        internal double CoordinateRoundingStep { get; private set; }
+        internal int PredelGroup { get; private set; }
+        internal int MarkStart { get; private set; }
 
-        public bool ContinueExecution { get; set; }
-        public ExternalCommandData CommandData { get; set; }
-        NumPiles NumPiles;
-        public PileSettingsWindow2(ExternalCommandData commandData, NumPiles numPiles)
+        internal PileSettingsWindow2(UIDocument uiDocument)
         {
+            this.uiDocument = uiDocument;
             InitializeComponent();
-
-            CommandData = commandData;
-            NumPiles = numPiles;
-            SeachPiles();
-
-            WriterData();
-
-
-        }
-        private void WriterData()
-        {
-            nameFamilies.Text = String.Join(",", FamilyPiles);
-            getFamilyNotType.IsChecked = GetFamilyNotType;
-            // Заполняем поля текущими значениями
-            adjustPositionsCheckBox.IsChecked = AdjustPilePositions;
-            adjustPositionsRoundCheckBox.IsChecked = AdjustPositionsRound;
-            getOneFamilyName.IsChecked =GetOneFamilyName;
-            recreateAllPilesCheckBox.IsChecked = RecreateAllPiles;
-            rotatePilesCheckBox.IsChecked = RotorPiles;
-            minDistanceTextBox.Text = MinDistanceBetweenPiles.ToString();
-            coordinateRoundingTextBox.Text = CoordinateRoundingStep.ToString();
-
-            ustanNumPileCheckBox.IsChecked = UstanNumPile;
-            markStartTextBox.Text = MarkStart.ToString();
-            markPrefixTextBox.Text = MarkPrefix;
-            markPostfixTextBox.Text = MarkPostfix;
-
-            boolNumPileIandex.IsChecked = BoolNumPileIandex;
-            GroupPilesCheckBox.IsChecked = GroupPiles;
-            setNumCommentCheckBox.IsChecked = SetNumComment;
-
-
-            sectorStepTextBox.Text = SectorStep.ToString();
-            sectorStepPileTextBox.Text = SectorStepPile.ToString();
-            sectorStepZTextBox.Text = SectorStepZ.ToString();
-            predelGroupTextBox.Text = PredelGroup.ToString();
-
-
-            ustanUGOCheckBox.IsChecked = UstanUGO;
-            sortCodeTextBox.Text = SortCode.ToString();
-            
-            sortCodeUGOTextBox.Text = SortCodeUGO.ToString();
-            reloadUGOCheckBox.IsChecked = ReloadUGO;
+            nameFamilies.Text = "ADSK_Свая_, ЕС_Буронабивная, ЕС_Свая, Свая";
+            useSelectionCheckBox.IsChecked = uiDocument.Selection.GetElementIds().Count > 0;
+            getFamilyNotType.IsChecked = true;
+            ustanNumPileCheckBox.IsChecked = true;
+            GroupPilesCheckBox.IsChecked = true;
+            boolNumPileIandex.IsChecked = true;
+            alternateRowsCheckBox.IsChecked = true;
+            keepManualSymbolsCheckBox.IsChecked = true;
+            Fill(minDistanceTextBox, "900");
+            Fill(coordinateRoundingTextBox, "25");
+            Fill(markStartTextBox, "1");
+            Fill(sectorStepTextBox, "1051");
+            Fill(sectorStepPileTextBox, "510");
+            Fill(sectorStepZTextBox, "10");
+            Fill(predelGroupTextBox, "150");
+            Fill(sortCodeTextBox, "1403859");
+            Fill(sortCodeUGOTextBox, "123");
+            Fill(cutoffParameterTextBox, "");
+            RefreshElements();
         }
 
-        public static HashSet<Element> Seacher = new HashSet<Element>();
-        public int FoundPilesCount => Seacher.Count;
-        private void SeachPiles()
+        private static void Fill(System.Windows.Controls.TextBox field, string initial) =>
+            field.Text = PreviousNumbers.TryGetValue(field.Name, out string value) ? value : initial;
+
+        private void RefreshElements()
         {
-            UIDocument uidoc = RevitAPI.UiDocument;
-            Document doc = RevitAPI.Document;
-
-            Seacher = HelperSeachAllElements.SeachSelectElements(CommandData);//выбранные обьекты смотрим сколько выбрали
-
-            // 1. Находим сваи
-
-            if (GetOneFamilyName && FoundPilesCount>0)
+            Document document = uiDocument.Document;
+            var selection = uiDocument.Selection.GetElementIds().Select(document.GetElement)
+                .Where(element => element != null).ToList();
+            bool expand = getOneFamilyName.IsChecked == true;
+            bool onlySelection = !expand && useSelectionCheckBox.IsChecked == true;
+            if (onlySelection)
             {
-                //по выделенному обьекту все обьекты находит
-                Seacher = HelperSeachAllElements.SeachSelectElementOneToAll(CommandData, GetFamilyNotType);
-                if (HelperSeachAllElements.familiesNames.Count > 0)
-                {
-                    FamilyPiles = HelperSeachAllElements.familiesNames;
-                    WriterData();
-                }
+                FoundElements = selection.Where(IsPointElement).OrderBy(element => element.Id.Value).ToList();
+                pilesCountText.Text = $"Выделение · {FoundElements.Count} элементов";
+                return;
             }
-            else if (FoundPilesCount < 3)//значит мы специально не выделяли
+
+            Autodesk.Revit.DB.View view = uiDocument.ActiveView;
+            if (view == null || !FilteredElementCollector.IsViewValidForElementIteration(document, view.Id))
             {
-                Seacher = HelperSeachAllElements.SeachAllElements(FamilyPiles , CommandData, true);
+                FoundElements = new List<Element>();
+                pilesCountText.Text = "На текущем виде поиск недоступен. Выберите вид модели.";
+                return;
+            }
+
+            var instances = new FilteredElementCollector(document, view.Id).OfClass(typeof(FamilyInstance))
+                .WhereElementIsNotElementType().Cast<FamilyInstance>();
+            if (expand)
+            {
+                bool entireFamily = getFamilyNotType.IsChecked == true;
+                var keys = new HashSet<ElementId>(selection.OfType<FamilyInstance>()
+                    .Select(element => entireFamily ? element.Symbol.Family.Id : element.Symbol.Id));
+                instances = instances.Where(element => keys.Contains(entireFamily ? element.Symbol.Family.Id : element.Symbol.Id));
             }
             else
             {
-                //мы первым шагом их смтрим
-                //Seacher = HelperSeachAllElements.SeachSelectElements(CommandData);
-            }
-
-             pilesCountText.Text = $"Найдено свай/объектов (на виде или были выделены более 3 шт): {FoundPilesCount} шт.";
-        }
-        private  HashSet<string> FamilyPiles = new HashSet<string>()
-        {
-            //"ЕС_Буронабивная свая",  "ЕС_Буронабивная Свая"
-            "ADSK_Свая_", "ЕС_Буронабивная, ЕС_Свая", "Свая", "свая"
-        };
-
-        private void SeachButton_Click(object sender, RoutedEventArgs e)
-        {
-            FamilyPiles = new HashSet<string>(nameFamilies.Text.Split(','));
-            ReadData();
-            SeachPiles();
-            
-        }
-        private void f_Click(object sender, RoutedEventArgs e)
-        {
-
-        }
-        private void ReadData()
-        {
-
-            GetOneFamilyName = getOneFamilyName.IsChecked ?? false;
-            GetFamilyNotType = getFamilyNotType.IsChecked ?? false;
-            AdjustPilePositions = adjustPositionsCheckBox.IsChecked ?? false;
-            AdjustPositionsRound = adjustPositionsRoundCheckBox.IsChecked ?? false;
-            AdjustPositionsRoundZ = adjustPositionsRoundZCheckBox.IsChecked ?? false;
-            RecreateAllPiles = recreateAllPilesCheckBox.IsChecked ?? false;
-
-            RotorPiles = rotatePilesCheckBox.IsChecked ?? false;
-            if(!ValidateNumber(minDistanceTextBox.Text, out double value, 0))
-            {
-                MinDistanceBetweenPiles = value;
-            }
-            if (!ValidateNumber(coordinateRoundingTextBox.Text, out value, 0))
-            {
-                CoordinateRoundingStep = value;
-            }
-
-            UstanNumPile = ustanNumPileCheckBox.IsChecked ?? false;
-
-            if (!ValidateNumber(markStartTextBox.Text, out value, 0))
-            {
-                MarkStart = (int) value;
-            }
-
-            MarkPrefix = markPrefixTextBox.Text;
-            MarkPostfix = markPostfixTextBox.Text;
-
-            BoolNumPileIandex = boolNumPileIandex.IsChecked ?? false;
-            GroupPiles = GroupPilesCheckBox.IsChecked ?? false;
-            SetNumComment = setNumCommentCheckBox.IsChecked ?? false;
-
-
-
-            if (!ValidateNumber(sectorStepTextBox.Text, out value, 0))
-            {
-                SectorStep = value;
-            }
-            if (!ValidateNumber(sectorStepPileTextBox.Text, out value, 0))
-            {
-                SectorStepPile = value;
-            }
-            if (!ValidateNumber(sectorStepZTextBox.Text, out value, 0))
-            {
-                SectorStepZ = value;
-            }
-            if (!ValidateNumber(predelGroupTextBox.Text, out value, 0))
-            {
-                PredelGroup = (int)value;
-            }
-            SortCode = sortCodeTextBox.Text;    
-            UstanUGO = ustanUGOCheckBox.IsChecked ?? false;
-            SortCodeUGO = sortCodeUGOTextBox.Text;
-            ReloadUGO = reloadUGOCheckBox.IsChecked ?? false;
-            CorrectData();
-            WriterData();
-        }
-
-
-
-
-
-        private void OkButton_Click(object sender, RoutedEventArgs e)
-        {
-            ReadData();
-
-            ContinueExecution = true;
-            DialogResult = true;
-            Close();
-        }
-
-        private void CancelButton_Click(object sender, RoutedEventArgs e)
-        {
-            ContinueExecution = false;
-            DialogResult = false;
-            Close();
-        }
-        public void CorrectData()
-        {
-     
-            if (SectorStepPile < 1)
-            {
-                SectorStepPile = 1;
-            }
-            if (SectorStep < 1)
-            {
-                SectorStep = 1;
-            }
-            if (SectorStepZ < 1)
-            {
-                SectorStepZ = 1;
-            }
-            if (PredelGroup < 1)
-            {
-                PredelGroup = 1;
-            }
-            if(CoordinateRoundingStep<1)
-            {
-                CoordinateRoundingStep = 1;
-            }
-        }
-        // Вспомогательные методы валидации – идентичны исходным
-        private bool ValidateNumber(string text, out double value, double minValue = 0)
-        {
-            if (!double.TryParse(text, out value) || value <= minValue)
-            {
-                //MessageBox.Show(
-                //    minValue == 0
-                //        ? $"{fieldName} должен быть положительным числом!"
-                //        : $"{fieldName} должен быть числом больше {minValue}!",
-                //    "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-                return false;
-            }
-            return true;
-        }
-
-        private bool ValidateInteger(string text, string fieldName, out int value, int minValue = 0)
-        {
-            if (!int.TryParse(text, out value) || value < minValue)
-            {
-                MessageBox.Show(
-                    minValue == 0
-                        ? $"{fieldName} должен быть неотрицательным целым числом!"
-                        : $"{fieldName} должен быть целым числом не менее {minValue}!",
-                    "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-                return false;
-            }
-            return true;
-        }
-
-        private bool IsValidSortCode(string code, string codeType, char[] allowedDigits)
-        {
-            if (string.IsNullOrEmpty(code))
-                return true;
-            foreach (char c in code)
-            {
-                if (!allowedDigits.Contains(c))
+                string[] terms = nameFamilies.Text.Split(new[] { ',', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(term => term.Trim()).Where(term => term.Length > 0).ToArray();
+                var matchByType = new Dictionary<long, bool>();
+                instances = instances.Where(element =>
                 {
-                    MessageBox.Show(
-                        $"Код сортировки {codeType} содержит недопустимый символ '{c}'.\nДопустимы только цифры: {string.Join(", ", allowedDigits)}",
-                        "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-                    return false;
+                    long key = element.GetTypeId().Value;
+                    if (!matchByType.TryGetValue(key, out bool matches))
+                    {
+                        string family = element.Symbol.FamilyName;
+                        string type = element.Symbol.Name;
+                        matches = terms.Any(term => family.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0
+                            || type.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0);
+                        matchByType.Add(key, matches);
+                    }
+                    return matches;
+                });
+            }
+            FoundElements = instances.Where(IsPointElement).OrderBy(element => element.Id.Value).Cast<Element>().ToList();
+            pilesCountText.Text = expand
+                ? $"Типы или семейства выделенных элементов на виде · {FoundElements.Count}"
+                : $"По именам на виде · {FoundElements.Count} элементов";
+        }
+
+        private static bool IsPointElement(Element element) => element.Location is LocationPoint;
+
+        private void SeachButton_Click(object sender, RoutedEventArgs e) => RefreshElements();
+        private void CheckButton_Click(object sender, RoutedEventArgs e) => Complete(false);
+        private void OkButton_Click(object sender, RoutedEventArgs e) => Complete(true);
+        private void CancelButton_Click(object sender, RoutedEventArgs e) => DialogResult = false;
+
+        private void Complete(bool apply)
+        {
+            RefreshElements();
+            if (FoundElements.Count == 0)
+            {
+                MessageBox.Show(this, "Сваи и другие точечные элементы не найдены.", "Нумерация свай",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            try
+            {
+                MinDistanceBetweenPiles = ReadDouble(minDistanceTextBox, "Минимальная дистанция", 0);
+                SectorStep = ReadDouble(sectorStepTextBox, "Шаг группировки", 1);
+                SectorStepPile = ReadDouble(sectorStepPileTextBox, "Шаг рядов", 1);
+                SectorStepZ = ReadDouble(sectorStepZTextBox, "Шаг по Z", 1);
+                if (apply)
+                {
+                    CoordinateRoundingStep = AdjustPositionsRound ? ReadDouble(coordinateRoundingTextBox, "Шаг округления", 1) : 25;
+                    PredelGroup = UstanNumPile && GroupPiles ? ReadInteger(predelGroupTextBox, "Лимит свай в кусте", 0) : 0;
+                    MarkStart = UstanNumPile ? ReadInteger(markStartTextBox, "Начальный номер", 1) : 1;
+                    if (UstanNumPile || SetNumComment || UstanUGO)
+                        ValidateCode(SortCode, "0123456789", "Код сортировки свай");
+                    if (UstanUGO)
+                    {
+                        ValidateCode(SortCodeUGO, "1234", "Код сортировки УГО");
+                        if (SortCodeUGO.Contains('3') && SortCodeUGO.Contains('4'))
+                            throw new ArgumentException("В коде УГО выберите одно направление сортировки по Z.");
+                    }
+                    if (UstanNumPile && SortCode.Contains('5') && SortCode.Contains('6'))
+                        throw new ArgumentException("В коде сортировки свай выберите одно направление рядов, 5 или 6.");
                 }
             }
-            if (code.Distinct().Count() != code.Length)
+            catch (ArgumentException error)
             {
-                MessageBox.Show(
-                    $"Код сортировки {codeType} содержит повторяющиеся цифры.\nКаждая цифра должна быть уникальной.",
-                    "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-                return false;
+                MessageBox.Show(this, error.Message, "Нумерация свай", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
             }
-            return true;
+            foreach (var field in new[] { minDistanceTextBox, sectorStepTextBox, sectorStepPileTextBox, sectorStepZTextBox, cutoffParameterTextBox })
+                PreviousNumbers[field.Name] = field.Text;
+            if (apply)
+            {
+                foreach (var field in new[] { coordinateRoundingTextBox, predelGroupTextBox, markStartTextBox,
+                    sortCodeTextBox, sortCodeUGOTextBox })
+                    PreviousNumbers[field.Name] = field.Text;
+            }
+            ApplyChanges = apply;
+            DialogResult = true;
+        }
+
+        private static double ReadDouble(System.Windows.Controls.TextBox field, string label, double min)
+        {
+            string value = field.Text.Trim();
+            bool parsed = double.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out double number)
+                || double.TryParse(value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out number);
+            if (!parsed || double.IsNaN(number) || double.IsInfinity(number) || number < min)
+                throw new ArgumentException($"«{label}» — введите число не меньше {min}.");
+            return number;
+        }
+
+        private static int ReadInteger(System.Windows.Controls.TextBox field, string label, int min)
+        {
+            if (!int.TryParse(field.Text, out int number) || number < min)
+                throw new ArgumentException($"«{label}» — введите целое число не меньше {min}.");
+            return number;
+        }
+
+        private static void ValidateCode(string code, string allowed, string label)
+        {
+            if (code.Any(digit => !allowed.Contains(digit)) || code.Distinct().Count() != code.Length)
+                throw new ArgumentException($"«{label}» — введите цифры {allowed} без повторов.");
         }
     }
 }

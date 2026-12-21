@@ -1,6 +1,5 @@
 ﻿using Autodesk.Revit.UI;
-using System.Drawing;
-using System.Windows.Media;
+
 
 namespace Reinforcement
 {
@@ -17,10 +16,12 @@ namespace Reinforcement
         private static void FillPullDown(RibbonPanel ribbonPanel, PulldownButtonData data)
         {
             var item = ribbonPanel.AddItem(data) as PulldownButton;
-            Image icon = Properties.Resources.Properties;
-            //предполагается тест и так далее
+            if (item == null) return;
 
-            App_Helper_Button.AddMenuButton(item, "Настройки", "Reinforcement.SettingsAllEx", $"Настройки плагина\n {SettingsWindow.GetDatePluginText}", icon);
+            var settings = App_Helper_Button.CreateButtonDataOnWhiteTile(
+                "Настройки", "Настройки", "Reinforcement.SettingsAllEx", Properties.Resources.Properties,
+                $"Настройки плагина\n {SettingsWindow.GetDatePluginText}");
+            item.AddPushButton(settings);
 
             App_Helper_Button.AddMenuButton(item, "Сброс", "Reinforcement.PropertiesSbros",
                 "Очищает запомненные имена и результаты поиска семейств для команд плагина.", Properties.Resources.OptionsRibbonResetFamily, text: "Сбросить подбор семейств");
@@ -39,10 +40,8 @@ namespace Reinforcement
 
             App_Helper_Button.AddMenuButton(item, "Раб.Наборы", "Reinforcement.Worksets.CmdWorksetManager",
                 "Открывает инструменты распределения элементов по рабочим наборам.", Properties.Resources.OptionsRibbonWorksets, text: "Рабочие наборы");
-            // Устанавливаем иконку для самой PulldownButton
-            ImageSource imageSource = App_Helper_Button.Convert(icon);
-
-            item.LargeImage = imageSource;
+            item.Image = settings.Image;
+            item.LargeImage = settings.LargeImage;
         }
 
     }

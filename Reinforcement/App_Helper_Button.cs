@@ -53,11 +53,24 @@ namespace Reinforcement
         public static PushButtonData CreateButtonData(string name, string text, string className, Image img, string toolTip,
             string longDescription)
         {
-            PushButtonData buttonData =
-                new PushButtonData(name, text, AssemblyPath, className);
             ImageSource imageSource = Convert(img);
-            buttonData.LargeImage = imageSource;
-            buttonData.Image = imageSource;
+            return CreateButtonDataWithIcons(name, text, className, imageSource, imageSource, toolTip, longDescription);
+        }
+
+        internal static PushButtonData CreateButtonDataOnWhiteTile(string name, string text, string className,
+            Image image, string toolTip, string longDescription = null)
+        {
+            return CreateButtonDataWithIcons(name, text, className,
+                RibbonImageHelper.CreateWhiteTile(image, 16), RibbonImageHelper.CreateWhiteTile(image, 32),
+                toolTip, longDescription);
+        }
+
+        internal static PushButtonData CreateButtonDataWithIcons(string name, string text, string className,
+            ImageSource image, ImageSource largeImage, string toolTip, string longDescription)
+        {
+            var buttonData = new PushButtonData(name, text, AssemblyPath, className);
+            buttonData.LargeImage = largeImage;
+            buttonData.Image = image;
             buttonData.ToolTip = toolTip;
             if (!string.IsNullOrEmpty(longDescription)) buttonData.LongDescription = longDescription;
             return buttonData;

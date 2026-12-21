@@ -1,8 +1,5 @@
 ﻿using Autodesk.Revit.UI;
 
-using System.Collections.Generic;
-
-using AW = Autodesk.Windows;
 
 namespace Reinforcement
 {
@@ -10,22 +7,14 @@ namespace Reinforcement
     {
         public static void KR_Drawing(RibbonPanel panelDrawing, string tabName)
         {
-            //4. PanelDrawing
-            //Create buttons for changing colors of elements on the active view
-            RibbonItemData reinfColors = App_Helper_Button.CreateButtonData("Цвета арматуры", "Цвета арматуры", "Reinforcement.ReinforcementColors", Properties.Resources.ES_RColors,
-               "Применение фильтров для цвета арматуры", "Команда не срабатывает при уже назначенных цветовых фильтров на вид");
-            RibbonItemData openColors = App_Helper_Button.CreateButtonData("Цвета отверстий", "Цвета отверстий", "Reinforcement.OpeningsColors", Properties.Resources.ES_OpColors,
-               "Применение фильтров для цвета отверстий", "Команда не срабатывает при уже назначенных цветовых фильтров на вид");
-            IList<RibbonItem> stackedItems = panelDrawing.AddStackedItems(openColors, reinfColors);
-
-            var btnReinfColors = App_Helper_Button.GetButton(tabName, panelDrawing.Name, "Цвета арматуры");
-            var btnOpenColors = App_Helper_Button.GetButton(tabName, panelDrawing.Name, "Цвета отверстий");
-
-            btnReinfColors.Size = AW.RibbonItemSize.Large;
-            btnReinfColors.ShowText = false;
-
-            btnOpenColors.Size = AW.RibbonItemSize.Large;
-            btnOpenColors.ShowText = false;
+            var reinfColors = App_Helper_Button.CreateButtonDataOnWhiteTile(
+                "Цвета арматуры", "Цвета арматуры", "Reinforcement.ReinforcementColors", Properties.Resources.ES_RColors,
+                "Применение фильтров для цвета арматуры", "Команда не срабатывает при уже назначенных цветовых фильтров на вид");
+            var openColors = App_Helper_Button.CreateButtonDataOnWhiteTile(
+                "Цвета отверстий", "Цвета отверстий", "Reinforcement.OpeningsColors", Properties.Resources.ES_OpColors,
+                "Применение фильтров для цвета отверстий", "Команда не срабатывает при уже назначенных цветовых фильтров на вид");
+            App_Helper_Button.CreateStackedItems(panelDrawing, openColors, reinfColors,
+                openColors.Name, reinfColors.Name, tabName);
 
             AddDrawingMenu(panelDrawing);
             AddSchedulesMenu(panelDrawing);

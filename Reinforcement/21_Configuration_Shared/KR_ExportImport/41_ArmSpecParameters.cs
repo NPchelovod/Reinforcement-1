@@ -125,14 +125,18 @@ namespace Reinforcement
     public static class ArmParamReader
     {
         /// <summary>Параметр по имени: GUID → имя как в ФОП → имя без префикса.</summary>
-        public static Parameter Find(Element instance, Element type, string name)
+        public static Parameter Find(Element instance, Element type, string name) =>
+            Find(instance, type, name, null);
+
+        internal static Parameter Find(Element instance, Element type, string name, TypeParameterLookup typeLookup)
         {
             if (string.IsNullOrWhiteSpace(name)) return null;
 
             Guid guid = ArmSpecParameters.GuidOf(name);
             if (guid != Guid.Empty)
             {
-                Parameter byGuid = GetByGuid(instance, guid) ?? GetByGuid(type, guid);
+                Parameter byGuid = GetByGuid(instance, guid) ??
+                    (typeLookup == null ? GetByGuid(type, guid) : typeLookup.ByGuid(guid));
                 if (byGuid != null && byGuid.HasValue) return byGuid;
             }
 
@@ -140,11 +144,39 @@ namespace Reinforcement
             {
                 Parameter parameter = Lookup(instance, variant);
                 if (parameter != null && parameter.HasValue) return parameter;
-                parameter = Lookup(type, variant);
+                parameter = typeLookup == null ? Lookup(type, variant) : typeLookup.ByName(variant);
                 if (parameter != null && parameter.HasValue) return parameter;
             }
 
             return null;
+        }
+
+        internal sealed class TypeParameterLookup
+        {
+            private readonly Element _type;
+            private readonly Dictionary<Guid, Parameter> _byGuid = new Dictionary<Guid, Parameter>();
+            private readonly Dictionary<string, Parameter> _byName = new Dictionary<string, Parameter>(StringComparer.Ordinal);
+
+            internal TypeParameterLookup(Element type)
+            {
+                _type = type;
+            }
+
+            internal Parameter ByGuid(Guid guid)
+            {
+                if (_byGuid.TryGetValue(guid, out Parameter parameter)) return parameter;
+                parameter = GetByGuid(_type, guid);
+                _byGuid.Add(guid, parameter);
+                return parameter;
+            }
+
+            internal Parameter ByName(string name)
+            {
+                if (_byName.TryGetValue(name, out Parameter parameter)) return parameter;
+                parameter = Lookup(_type, name);
+                _byName.Add(name, parameter);
+                return parameter;
+            }
         }
 
         private static IEnumerable<string> NameVariants(string name)
@@ -185,9 +217,11 @@ namespace Reinforcement
         }
 
         /// <summary>Строковое значение параметра.</summary>
-        public static string ReadString(Element instance, Element type, string name)
+        public static string ReadString(Element instance, Element type, string name) =>
+            ReadParameterString(Find(instance, type, name));
+
+        internal static string ReadParameterString(Parameter parameter)
         {
-            Parameter parameter = Find(instance, type, name);
             if (parameter == null || !parameter.HasValue) return string.Empty;
 
             try
@@ -274,9 +308,11 @@ namespace Reinforcement
         }
 
         /// <summary>Да/нет параметра «• Учет в спецификации». Нет параметра — «да».</summary>
-        public static bool ReadYesNo(Element instance, Element type, string name)
+        public static bool ReadYesNo(Element instance, Element type, string name) =>
+            ReadParameterYesNo(Find(instance, type, name));
+
+        internal static bool ReadParameterYesNo(Parameter parameter)
         {
-            Parameter parameter = Find(instance, type, name);
             if (parameter == null || !parameter.HasValue) return true;
 
             try

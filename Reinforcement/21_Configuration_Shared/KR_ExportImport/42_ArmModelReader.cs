@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -67,6 +68,8 @@ namespace Reinforcement
 
             var marks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var typeElementCache = new Dictionary<long, Element>();
+            var typeReads = new Dictionary<long, TypeReadInfo>();
+            var timer = Stopwatch.StartNew();
 
             int total = 0;
             int done = 0;
@@ -76,67 +79,71 @@ namespace Reinforcement
 
             try
             {
-                FilteredElementCollector collector = new FilteredElementCollector(doc)
+                using (var collector = new FilteredElementCollector(doc)
                     .WherePasses(new ElementMulticategoryFilter(Categories))
-                    .WhereElementIsNotElementType();
-
-                try
+                    .WhereElementIsNotElementType())
                 {
-                    total = collector.GetElementCount();
-                }
-                catch
-                {
-                    total = 0;
-                }
-
-                if (progress != null) progress(0, total);
-
-                foreach (Element element in collector)
-                {
-                    done++;
-
-                    ArmSpecElement armElement;
                     try
                     {
-                        armElement = ReadElement(doc, element, typeElementCache);
+                        total = collector.GetElementCount();
                     }
                     catch
                     {
-                        armElement = null;
-                        readErrors++;
+                        total = 0;
                     }
 
-                    if (armElement != null)
+                    if (progress != null) progress(0, total);
+
+                    foreach (Element element in collector)
                     {
-                        if (string.IsNullOrWhiteSpace(armElement.ConstructionMark))
+                        done++;
+
+                        ArmSpecElement armElement;
+                        try
                         {
-                            withoutMark++;
+                            armElement = ReadElement(doc, element, typeElementCache, typeReads: typeReads);
                         }
-                        else
+                        catch
                         {
-                            data.Elements.Add(armElement);
-                            marks.Add(armElement.ConstructionMark.Trim());
+                            armElement = null;
+                            readErrors++;
+                        }
+
+                        if (armElement != null)
+                        {
+                            if (string.IsNullOrWhiteSpace(armElement.ConstructionMark))
+                            {
+                                withoutMark++;
+                            }
+                            else
+                            {
+                                data.Elements.Add(armElement);
+                                marks.Add(armElement.ConstructionMark.Trim());
+                            }
+                        }
+
+                        if (progress != null && done % 250 == 0) progress(done, total);
+
+                        if (cancel != null && done % 250 == 0 && cancel())
+                        {
+                            cancelled = true;
+                            data.Warnings.Add(string.Format(
+                                "Загрузка прервана: прочитано {0} из {1}.", done, total));
+                            break;
                         }
                     }
 
-                    if (progress != null && done % 250 == 0) progress(done, total);
-
-                    if (cancel != null && done % 250 == 0 && cancel())
-                    {
-                        cancelled = true;
-                        data.Warnings.Add(string.Format(
-                            "Загрузка прервана: прочитано {0} из {1}.", done, total));
-                        break;
-                    }
+                    if (progress != null) progress(done, total);
                 }
-
-                if (progress != null) progress(done, total);
             }
             catch (Exception ex)
             {
                 data.IsComplete = false;
                 data.Warnings.Add("Ошибка чтения арматуры: " + ex.Message);
             }
+
+            data.DetailReadSeconds = timer.Elapsed.TotalSeconds;
+            timer.Restart();
 
             if (readErrors > 0)
                 data.Warnings.Add($"Не удалось прочитать деталей: {readErrors}.");
@@ -152,6 +159,7 @@ namespace Reinforcement
                     data.IsComplete = false;
                     data.Warnings.Add("Не удалось прочитать список спецификаций Revit. " + ex.Message);
                 }
+                data.ScheduleIndexSeconds = timer.Elapsed.TotalSeconds;
                 marks.UnionWith(data.PublishedViews.Keys);
             }
             else
@@ -191,7 +199,8 @@ namespace Reinforcement
         }
 
         internal static ArmSpecElement ReadElement(
-            Document doc, Element element, Dictionary<long, Element> typeElementCache = null, string constructionMark = null)
+            Document doc, Element element, Dictionary<long, Element> typeElementCache = null, string constructionMark = null,
+            Dictionary<long, TypeReadInfo> typeReads = null)
         {
             Element type = null;
             ElementId typeId = element.GetTypeId();
@@ -202,28 +211,40 @@ namespace Reinforcement
                 if (typeElementCache != null) typeElementCache[typeId.Value] = type;
             }
 
+            TypeReadInfo typeRead = null;
+            if (type != null && typeReads != null && !typeReads.TryGetValue(typeId.Value, out typeRead))
+            {
+                typeRead = new TypeReadInfo(type);
+                typeReads.Add(typeId.Value, typeRead);
+            }
+
+            Parameter Find(string name) => ArmParamReader.Find(element, type, name, typeRead?.Parameters);
+            string Text(string name) => ArmParamReader.ReadParameterString(Find(name));
+            double Number(string name, double fallback = 0) => ArmParamReader.ReadParameterNumber(Find(name), fallback);
+            double Length(string name) => ArmParamReader.ReadInUnits(Find(name), UnitTypeId.Millimeters);
+
             var result = new ArmSpecElement
             {
-                ConstructionMark = constructionMark ?? ArmParamReader.ReadString(element, type, ArmSpecParameters.ConstructionMark),
+                ConstructionMark = constructionMark ?? Text(ArmSpecParameters.ConstructionMark),
             };
             if (string.IsNullOrWhiteSpace(result.ConstructionMark)) return result;
 
             result.ElementId = element.Id.Value;
             result.UniqueId = SafeUniqueId(element);
-            result.AssemblyMark = ArmParamReader.ReadString(element, type, ArmSpecParameters.AssemblyMark);
-            result.Section = ArmParamReader.ReadString(element, type, ArmSpecParameters.Section);
-            result.AssemblyCount = ArmParamReader.ReadNumber(element, type, ArmSpecParameters.AssemblyCount, 1);
-            result.ConstructionCount = ArmParamReader.ReadNumber(element, type, ArmSpecParameters.ConstructionCount);
-            result.ElementType = ArmParamReader.ReadString(element, type, ArmSpecParameters.ElementType);
-            result.ElementMark = ArmParamReader.ReadString(element, type, ArmSpecParameters.ElementMark);
+            result.AssemblyMark = Text(ArmSpecParameters.AssemblyMark);
+            result.Section = Text(ArmSpecParameters.Section);
+            result.AssemblyCount = Number(ArmSpecParameters.AssemblyCount, 1);
+            result.ConstructionCount = Number(ArmSpecParameters.ConstructionCount);
+            result.ElementType = Text(ArmSpecParameters.ElementType);
+            result.ElementMark = Text(ArmSpecParameters.ElementMark);
             result.SteelClass = EArmElementConstants.NormalizeClass(
-                ArmParamReader.ReadString(element, type, ArmSpecParameters.SteelClass));
-            result.DiameterMm = Math.Round(ArmParamReader.ReadLengthMm(element, type, ArmSpecParameters.Diameter), 3);
-            result.LengthMm = ArmParamReader.ReadLengthMm(element, type, ArmSpecParameters.Length);
-            result.Quantity = ArmParamReader.ReadNumber(element, type, ArmSpecParameters.Quantity);
-            result.Included = ArmParamReader.ReadYesNo(element, type, ArmSpecParameters.IncludeInSpec);
-            result.Name = ArmParamReader.ReadString(element, type, ArmSpecParameters.Naimenovanie);
-            result.Manufacturer = ArmParamReader.ReadString(element, type, ArmSpecParameters.Manufacturer);
+                Text(ArmSpecParameters.SteelClass));
+            result.DiameterMm = Math.Round(Length(ArmSpecParameters.Diameter), 3);
+            result.LengthMm = Length(ArmSpecParameters.Length);
+            result.Quantity = Number(ArmSpecParameters.Quantity);
+            result.Included = ArmParamReader.ReadParameterYesNo(Find(ArmSpecParameters.IncludeInSpec));
+            result.Name = Text(ArmSpecParameters.Naimenovanie);
+            result.Manufacturer = Text(ArmSpecParameters.Manufacturer);
 
             EArmSpecGroup group = ArmSpecGroupNames.FromElementType(result.ElementType);
 
@@ -231,7 +252,7 @@ namespace Reinforcement
             // каркас распознаём по составу «ЕС_m…» — такие параметры есть только у каркасов.
             if (group == EArmSpecGroup.None || ArmSpecGroupNames.IsKarkas(group))
             {
-                result.InnerMasses = ReadInnerMasses(element, type);
+                result.InnerMasses = ReadInnerMasses(element, type, typeRead);
                 if (group == EArmSpecGroup.None && result.HasInnerMasses)
                     group = EArmSpecGroup.Supporting;
             }
@@ -239,10 +260,10 @@ namespace Reinforcement
 
             if (ArmSpecGroupNames.IsKarkas(group))
             {
-                result.ProjectNumber = ArmParamReader.ReadString(element, type, ArmSpecParameters.ProjectNumber);
+                result.ProjectNumber = Text(ArmSpecParameters.ProjectNumber);
                 if (result.ProjectNumber.Length == 0) result.ProjectNumber = doc.ProjectInformation.Number;
 
-                result.Number = ArmParamReader.ReadNumber(element, type, ArmSpecParameters.Number, 1);
+                result.Number = Number(ArmSpecParameters.Number, 1);
                 if (group == EArmSpecGroup.Supporting)
                     result.Quantity = ArmParamReader.ReadNumber(element, null, "◦ Количество", result.Quantity);
             }
@@ -253,8 +274,8 @@ namespace Reinforcement
                              || group == EArmSpecGroup.Punching
                              || group == EArmSpecGroup.Column
                              || group == EArmSpecGroup.Diaphragm
-                ? ArmParamReader.Find(element, type, "◦ Масса")
-                : ArmParamReader.Find(element, type, ArmSpecParameters.Mass);
+                ? Find("◦ Масса")
+                : Find(ArmSpecParameters.Mass);
             result.MassKg = ArmParamReader.ReadInUnits(mass, UnitTypeId.Kilograms);
             return result;
         }
@@ -302,6 +323,9 @@ namespace Reinforcement
                 // Наши спецификации называются с номера: «21_АРМ_Дж1_Каркасы», «21_Пм1_4. Гнутые».
                 if (!char.IsDigit(name[0])) continue;
 
+                EArmSpecGroup group = ArmScheduleNames.GroupFromScheduleName(name);
+                if (group == EArmSpecGroup.None) continue;
+
                 // Марка по имени — это дёшево. Тело спецификации (дорогое чтение
                 // GetTableData/GetCellText) читаем ТОЛЬКО когда имя неоднозначно:
                 // «Дж4» и «Дж4*» — одна марка является префиксом другой.
@@ -316,11 +340,6 @@ namespace Reinforcement
                     mark = MatchMarkFromBody(view, marks) ?? mark;
                 }
                 if (string.IsNullOrEmpty(mark)) continue;
-
-                EArmSpecGroup group = ArmScheduleNames.GroupFromScheduleName(name);
-
-                // Не спецификация арматуры (нет ни номера группы, ни вида арматуры) — пропускаем.
-                if (group == EArmSpecGroup.None) continue;
 
                 // Уточняем «каркасную» группу по модели: диафрагма это или колонна.
                 if (group == EArmSpecGroup.Supporting
@@ -463,21 +482,83 @@ namespace Reinforcement
         /// <summary>
         /// Внутренняя арматура каркаса: параметры «ЕС_m{диаметр} {класс}».
         /// </summary>
-        public static List<ArmInnerMass> ReadInnerMasses(Element instance, Element type)
+        public static List<ArmInnerMass> ReadInnerMasses(Element instance, Element type) =>
+            ReadInnerMasses(instance, type, null);
+
+        private static List<ArmInnerMass> ReadInnerMasses(Element instance, Element type, TypeReadInfo typeRead)
         {
             var result = new List<ArmInnerMass>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            ReadOwnInnerMasses(instance, seen, result);
 
-            foreach (Parameter parameter in ArmParamReader.AllParameters(instance, type))
+            if (typeRead == null)
+            {
+                ReadOwnInnerMasses(type, seen, result);
+            }
+            else
+            {
+                foreach (ArmInnerMass mass in typeRead.InnerMasses)
+                {
+                    if (seen.Contains(mass.ParameterName)) continue;
+                    result.Add(new ArmInnerMass
+                    {
+                        ParameterName = mass.ParameterName,
+                        DiameterMm = mass.DiameterMm,
+                        SteelClass = mass.SteelClass,
+                        MassKg = mass.MassKg
+                    });
+                }
+            }
+            return result;
+        }
+
+        internal sealed class TypeReadInfo
+        {
+            private readonly Element _type;
+            private List<ArmInnerMass> _innerMasses;
+            internal ArmParamReader.TypeParameterLookup Parameters { get; }
+
+            internal TypeReadInfo(Element type)
+            {
+                _type = type;
+                Parameters = new ArmParamReader.TypeParameterLookup(type);
+            }
+
+            internal List<ArmInnerMass> InnerMasses
+            {
+                get
+                {
+                    if (_innerMasses != null) return _innerMasses;
+                    var masses = new List<ArmInnerMass>();
+                    ReadOwnInnerMasses(_type, new HashSet<string>(StringComparer.OrdinalIgnoreCase), masses);
+                    return _innerMasses = masses;
+                }
+            }
+        }
+
+        private static void ReadOwnInnerMasses(Element element, HashSet<string> seen, List<ArmInnerMass> result)
+        {
+            if (element == null) return;
+
+            ParameterSet parameters;
+            try { parameters = element.Parameters; }
+            catch { return; }
+            if (parameters == null) return;
+
+            foreach (Parameter parameter in parameters)
             {
                 string name;
                 try
                 {
-                    name = parameter.Definition.Name ?? string.Empty;
+                    name = parameter?.Definition?.Name ?? string.Empty;
                 }
                 catch
                 {
                     continue;
                 }
+
+                if (name.IndexOf("_m", StringComparison.OrdinalIgnoreCase) < 0 ||
+                    !parameter.HasValue || !seen.Add(name)) continue;
 
                 Match match = InnerMassRegex.Match(name);
                 if (!match.Success) continue;
@@ -503,8 +584,6 @@ namespace Reinforcement
                     MassKg = mass,
                 });
             }
-
-            return result;
         }
     }
 

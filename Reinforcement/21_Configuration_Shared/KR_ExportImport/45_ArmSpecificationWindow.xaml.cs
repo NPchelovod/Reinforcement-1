@@ -279,7 +279,7 @@ namespace Reinforcement
 
             LoadStatusTextBlock.Text = !hasSnapshot ? "Данные не загружены"
                 : _state?.IsStale == true ? "Модель изменилась. Обновите данные."
-                : $"Данные в памяти · деталей: {_data.Elements.Count}";
+                : $"Деталей: {_data.Elements.Count:N0} · чтение: {_data.DetailReadSeconds:0.0} с · поиск спец.: {_data.ScheduleIndexSeconds:0.0} с";
         }
 
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)

@@ -9,14 +9,14 @@
                   Padding="0">
         <StackPanel Margin="20,10,20,20">
             <!-- Заголовок -->
-            <TextBlock Text="Параметры группировки и корректировки свай и не только"
+            <TextBlock Text="Нумерация и проверка свай"
                        FontSize="18" FontWeight="Bold"
                        HorizontalAlignment="Center"
                        Margin="0,0,0,20" TextWrapping="Wrap"/>
 
             <!-- Информация о найденных сваях -->
             <TextBlock x:Name="pilesCountText"
-                       Text="Найдено свай/объектов (на виде или были выделены более 3 шт): 0"
+                       Text="Найдено элементов · 0"
                        FontSize="14" HorizontalAlignment="Left"
                        Margin="0,0,0,20" FontWeight="Bold"
                        Foreground="DarkGreen"/>
@@ -34,11 +34,13 @@
              ToolTip="Имена семейств нумеровать которые будем"/>
             </StackPanel>
 
+            <CheckBox x:Name="useSelectionCheckBox" Margin="0,0,0,8"
+                      Content="Только выделенные элементы"/>
             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                <TextBlock Text="Или взять семейство с выделенного объекта (1шт выдели до этого):" Width="320"
+                <TextBlock Text="Найти на виде типы или семейства выделенных:" Width="320"
                VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12"/>
                 <CheckBox x:Name="getOneFamilyName" VerticalAlignment="Center" Margin="5,0,0,0"
-              ToolTip="До открытия окна выделите 1 объект, его семейство найдет программа"/>
+              ToolTip="Поиск по выделенным образцам на активном виде"/>
             </StackPanel>
             
             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
@@ -51,14 +53,10 @@
             <!-- Кнопки -->
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"
             Margin="0,20,0,10">
-                <Button x:Name="seachButton" Content="✅ Вгрузить"
+                <Button x:Name="seachButton" Content="Обновить выбор"
             Width="150" Height="35" Margin="10,5,10,5"
-            FontWeight="Bold" FontSize="13" IsDefault="True"
+            FontWeight="Bold" FontSize="13"
             Click="SeachButton_Click"/>
-                <Button x:Name="cButton" Content="❌ Не работает"
-            Width="150" Height="35" Margin="10,5,10,5"
-            FontSize="13" IsCancel="True"
-            Click="f_Click"/>
             </StackPanel>
             <!-- === КОРРЕКТИРОВКА КООРДИНАТ === -->
             <TextBlock Text="Корректировка координат свай, лучше на 3D виде, где все сваи видны"
@@ -150,12 +148,15 @@
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                <TextBlock Text="Нумеровать сваи алгоритм Яндекс карт?:" Width="320"
+                <TextBlock Text="Нумеровать по короткому маршруту:" Width="320"
                            VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12"/>
                 <CheckBox x:Name="boolNumPileIandex" VerticalAlignment="Center" Margin="5,0,0,0"
-                          ToolTip="Установить номера свай по алгоритму Яндекс карт?"/>
+                          ToolTip="Выбирает вход в куст по фактической позиции последней сваи и сокращает переходы."/>
             </StackPanel>
 
+            <CheckBox x:Name="alternateRowsCheckBox" Margin="0,0,0,8"
+                      Content="Чередовать направление соседних рядов"
+                      ToolTip="При обходе по рядам соседние ряды проходят в противоположных направлениях."/>
             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                 <TextBlock Text="Группировать сваи в нумерации (по шагу группировки в куст):" Width="320"
                            VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12"/>
@@ -223,6 +224,13 @@
                 <CheckBox x:Name="ustanUGOCheckBox" VerticalAlignment="Center" Margin="5,0,0,0"
               ToolTip="Установить УГО для групп свай"/>
             </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                <TextBlock Text="Параметр срубки (необязательно)" Width="240" VerticalAlignment="Center"/>
+                <TextBox x:Name="cutoffParameterTextBox" Width="250" Margin="5,0,0,0"
+                         ToolTip="Имя параметра экземпляра. Его значения разделяют группы УГО при одинаковом Z."/>
+            </StackPanel>
+            <CheckBox x:Name="keepManualSymbolsCheckBox" Margin="0,0,0,8"
+                      Content="Сохранить УГО_Нет у свай с ручным обозначением"/>
             <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                 <TextBlock Text="Код сортировки УГО:" Width="240"
                            VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12"/>
@@ -245,19 +253,14 @@
                 <TextBlock FontSize="11" FontStyle="Italic" TextWrapping="Wrap"
                            Margin="5" LineHeight="16">
                     <![CDATA[
-• Если выключена галка нумеровать сваи (и другие галки действия: поворот свай и тд) - будет просто диагностика свай   
-• Корректировать положения свай: если включено, сваи, расположенные ближе минимальной дистанции, будут автоматически смещены
-• Пересоздать все сваи: удалить все найденные сваи и создать их заново с учетом новых координат и параметров (может ускорить процесс при большом количестве изменений)
-• Минимальная дистанция между сваями: расстояние, меньше которого считается пересечением (рекомендуется 900 мм для стандартных свай)
-• Шаг округления координат: координаты свай будут округляться до ближайшего кратного значения
-• Нумеровать сваи: установит марки свай (1, 2...)
-• Установить УГО: установит графическое обозначение сваям
-• Не перенумеровывать нумерованные сваи: если свая уже имеет маркировку, не изменять ее
-• Не менять УГО если он есть: если у сваи уже установлено УГО, не изменять его
-• Шаг группировки свай в КУСТ: расстояние между соседними сваями для группировки в КУСТ и поиска соседей (чуть больше шага свай или 100 для игнора)
-• Шаг рядов свай: точность расположения свай в 1 ряд
-• Шаг по высоте Z: для группировки свай по УГО
-• Лимит свай в КУСТе: максимальное количество свай в КУСТе для нумерации в КУСТе (1 - без кустов, 0 - без лимита)
+• «Проверить» открывает отчёт по существующим маркам, расстояниям и УГО.
+• «Применить» выполняет отмеченные операции. Поворот и сдвиг меняют положение свай в модели.
+• При совместной корректировке координаты сначала округляются, затем выдерживается минимальная дистанция.
+• При пересоздании меняются Id свай. Если у сваи есть зависимые элементы, команда отменяет пересоздание.
+• Шаг рядов объединяет близкие положения в ряды или колонки. Шаг по Z задаёт группировку отметок.
+• «Чередовать направление соседних рядов» сокращает возвраты к началу ряда.
+• Короткий маршрут ищет ближайшие входы в кусты. В обоих режимах сохраняется последовательность групп по коду сортировки.
+• Лимит свай в кусте. 1 — по одной свае, 0 — без лимита.
 • Код сортировки свай: пользовательский код для порядка сортировки свай (1346)
   0 - сортировка по УГО (чтобы табл свай была не огромной, бывает полезно группировать по УГО)
   1 - сортировка по комментарию (номер пусто, 0, 1...)
@@ -271,7 +274,7 @@
   9 - сортировка по Z
 • Код сортировки УГО:
   1 - сортировка по типу
-  2 - по количеству свай в типе
+  2 - по количеству свай в группе
   3 - по убыванию Z
   4 - по возрастанию Z
                     ]]>
@@ -281,11 +284,13 @@
             <!-- Кнопки -->
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"
                         Margin="0,20,0,10">
-                <Button x:Name="okButton" Content="✅ Продолжить"
+                <Button Content="Проверить" Width="140" Height="35" Margin="10,5,10,5"
+                        FontWeight="Bold" FontSize="13" IsDefault="True" Click="CheckButton_Click"/>
+                <Button x:Name="okButton" Content="Применить"
                         Width="150" Height="35" Margin="10,5,10,5"
-                        FontWeight="Bold" FontSize="13" IsDefault="True"
+                        FontWeight="Bold" FontSize="13"
                         Click="OkButton_Click"/>
-                <Button x:Name="cancelButton" Content="❌ Отмена"
+                <Button x:Name="cancelButton" Content="Отмена"
                         Width="150" Height="35" Margin="10,5,10,5"
                         FontSize="13" IsCancel="True"
                         Click="CancelButton_Click"/>

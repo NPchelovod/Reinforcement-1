@@ -371,6 +371,8 @@ namespace Reinforcement
     public class ArmSpecificationData
     {
         internal bool IsComplete { get; set; } = true;
+        internal double DetailReadSeconds { get; set; }
+        internal double ScheduleIndexSeconds { get; set; }
 
         /// <summary>Доступные марки конструкций («Пм1», «Стм1»…).</summary>
         public List<string> ConstructionMarks { get; set; } = new List<string>();

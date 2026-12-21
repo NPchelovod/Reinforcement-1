@@ -1,175 +1,59 @@
-﻿using System.Linq;
-using System;
-using System.Collections;
-using System.Collections.Generic;
+﻿using System;
+using System.Linq;
 using Autodesk.Revit.DB;
-using Autodesk.Revit.UI;
-using System.Text.RegularExpressions;
 
 namespace Reinforcement
 {
     public partial class NumPiles
     {
-        public HashSet<string> AllUgoName { get; set; } = new HashSet<string>();
-        public void ReloadUGOM()
+        private int RefreshedSymbolCount { get; set; }
+
+        private ILookup<string, FamilySymbol> GetPileSymbolCatalog() => new FilteredElementCollector(Document)
+            .OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
+            .Where(symbol => symbol.Name.StartsWith("УГО_", StringComparison.OrdinalIgnoreCase))
+            .ToLookup(symbol => symbol.Name, StringComparer.OrdinalIgnoreCase);
+
+        private static Parameter FindUgoParameter(Element element) =>
+            element.LookupParameter(nameYGO) ?? element.LookupParameter(nameYGO2);
+
+        private void RefreshPileSymbols()
         {
-            var listPilesChangeUGO = AllPiles.Where(x => !string.IsNullOrEmpty(x.UGOPast)).OrderBy(x => x.UGOPast).ToList();
-            if (listPilesChangeUGO.Count == 0) { return; }
-            //все варианты угошек
-            AllUgoName = listPilesChangeUGO.Select(x => x.UGOPast).ToHashSet();
-            if (AllUgoName.Count <= 1) {  return; } // недостаточно
-
-            foreach (var pile in listPilesChangeUGO)
+            var byFamily = GetPileSymbolCatalog().SelectMany(group => group)
+                .OrderBy(symbol => symbol.Name, StringComparer.OrdinalIgnoreCase).ThenBy(symbol => symbol.Id.Value)
+                .ToLookup(symbol => symbol.Family.Id.Value);
+            var changes = AllPiles.Select(pile =>
             {
-                foreach (var ugo in AllUgoName)
-                {
-                    if (ugo != pile.UGOPast)
-                    {
-                        pile.UGONew = ugo;
-                        break;
-                    }
-                }
-            }
-            SetUGOCircle(listPilesChangeUGO);
+                Parameter parameter = FindUgoParameter(pile.Element);
+                if (parameter?.StorageType != StorageType.ElementId || parameter.IsReadOnly)
+                    return (Pile: pile, Parameter: parameter, Current: (FamilySymbol)null, Alternate: (FamilySymbol)null);
+                var current = Document.GetElement(parameter.AsElementId()) as FamilySymbol;
+                var alternate = current == null ? null : byFamily[current.Family.Id.Value]
+                    .FirstOrDefault(symbol => symbol.Id != current.Id);
+                return (Pile: pile, Parameter: parameter, Current: current, Alternate: alternate);
+            }).Where(change => change.Alternate != null).ToList();
 
-            //возврат
-            foreach (var pile in listPilesChangeUGO)
+            if (changes.Count == 0) return;
+            InTransaction("Временное обновление УГО", () =>
             {
-                pile.UGONew = pile.UGOPast;
-            }
-            SetUGOCircle(listPilesChangeUGO);
-
-
+                foreach (var change in changes)
+                    SetUgoSymbol(change.Pile, change.Parameter, change.Alternate.Id);
+            });
+            InTransaction("Восстановление исходных УГО", () =>
+            {
+                foreach (var change in changes)
+                    SetUgoSymbol(change.Pile, change.Parameter, change.Current.Id);
+            });
+            RefreshedSymbolCount = changes.Count;
         }
 
-
-        private void SetUGOCircle(List<PileData> listPilesChangeUGO)
+        private static void SetUgoSymbol(PileData pile, Parameter parameter, ElementId id)
         {
-            using (Transaction trans1 = new Transaction(Document, "Установка УГО"))
-            {
-                try
-                {
-                    trans1.Start();
-                    foreach(var pile in listPilesChangeUGO)
-                    {
-                        bool ustan = SetUGOValue(Document, pile.Element, 0, pile.UGONew);
-                    }
-
-                    trans1.Commit();
-                }
-                catch (Exception ex)
-                {
-                   AppErrors.LogError(ex);
-                    trans1.RollBack();
-                    TaskDialog.Show("Ошибка транзакции", $"Ошибка при установке УГО: {ex.Message}");
-                    return;
-                }
-            }
+            if (parameter.AsElementId() == id) return;
+            if (parameter.IsReadOnly || !parameter.Set(id))
+                throw UgoError(pile, pile.Element.Document.GetElement(id)?.Name ?? id.Value.ToString());
         }
 
-
-        // 3. ОПТИМИЗИРОВАННЫЙ МЕТОД SetUGOValue
-        private bool SetUGOValue(Document doc, Element pileElement, int ygoIndex, string targetUgoName="")
-        {
-            // Убедимся, что кэш инициализирован (делаем это один раз за запуск)
-            string prefix = "УГО_";
-            if (_ugoTypeCache == null)
-            {
-                
-                if (targetUgoName.Length > 0 && !targetUgoName.Contains(prefix))
-                {
-                    prefix = targetUgoName;
-                    Match match = Regex.Match(targetUgoName, @"\d+");
-                    if (match.Success)
-                    {
-                        prefix = prefix.Replace(int.Parse(match.Value).ToString(), "");
-
-                    }
-                    if (string.IsNullOrEmpty(prefix))
-                    {
-                        prefix = "УГО_";
-                    }
-                }
-                if (string.IsNullOrEmpty(prefix))
-                {
-                    InitializeUgoCache(doc);
-                }
-                else
-                {
-                    InitializeUgoCache(doc, prefix);
-                }
-            }
-
-            // 1. Формируем имя типа
-            if (string.IsNullOrEmpty(targetUgoName))
-            {
-                targetUgoName = prefix + ygoIndex;
-            }
-
-            // 2. Пытаемся получить ID типа ИЗ КЭША (мгновенно!)
-            if (!_ugoTypeCache.TryGetValue(targetUgoName, out ElementId targetTypeId))
-            {
-                // Если не нашли в кэше, значит, такого типа действительно нет в проекте
-                //TaskDialog.Show("Ошибка",
-                //    $"Тип '{targetUgoName}' не найден в проекте.\n" +
-                //    $"Возможно, в проекте нет типов УГО, или их имена отличаются.\n" +
-                //    $"Доступные имена в кэше: {string.Join(", ", _ugoTypeCache.Keys.OrderBy(k => k))}");
-                return false;
-            }
-
-            // 3. Нашли ID! Теперь находим и устанавливаем параметр на свае.
-            Parameter ugoParam = pileElement.LookupParameter("ADSK_Типоразмер элемента узла");
-
-            if (ugoParam == null || ugoParam.IsReadOnly)
-            {
-                // Можно не показывать диалог для каждой ошибки, а просто вернуть false
-                // и вести статистику в основном методе
-                return false;
-            }
-
-            // 4. Устанавливаем значение
-            try
-            {
-                return ugoParam.Set(targetTypeId);
-            }
-            catch
-            {
-                return false;
-            }
-        }
-        // 1. ОБЪЯВЛЯЕМ СТАТИЧЕСКИЙ СЛОВАРЬ ДЛЯ КЭШИРОВАНИЯ
-        // Ключ: Имя типа (например, "УГО_1"), Значение: ElementId этого типа
-        private static Dictionary<string, ElementId> _ugoTypeCache = null;
-
-        // 2. МЕТОД ДЛЯ ИНИЦИАЛИЗАЦИИ (ЗАПОЛНЕНИЯ) СЛОВАРЯ
-        private static void InitializeUgoCache(Document doc, string prefix = "УГО_")
-        {
-            //if (_ugoTypeCache != null) return; // Уже инициализирован
-
-            _ugoTypeCache = new Dictionary<string, ElementId>();
-
-            FilteredElementCollector collector = new FilteredElementCollector(doc)
-                .OfClass(typeof(FamilySymbol));
-
-            //foreach (FamilySymbol symbol in collector)
-            //{
-            //    string symbolName = symbol.Name;
-            //    // Сохраняем ВСЕ типы, которые могут быть УГО (или начинаются на "УГО_")
-            //    // Это позволит быстро находить их позже.
-            //    _ugoTypeCache[symbolName] = symbol.Id;
-
-            //    // Опционально: можно добавить логирование для отладки
-            //    // TaskDialog.Show("Кэш", $"Добавлено в кэш: {symbolName} -> {symbol.Id.IntegerValue}");
-            //}
-
-            // Если вы точно знаете, что нужны только типы, начинающиеся с "УГО_",
-            // можно фильтровать сразу здесь, уменьшив размер словаря:
-            // var ugoSymbols = collector.Cast<FamilySymbol>().Where(s => s.Name.StartsWith("УГО_"));
-            // foreach (var symbol in ugoSymbols) { _ugoTypeCache[symbol.Name] = symbol.Id; }
-            var ugoSymbols = collector.Cast<FamilySymbol>().Where(s => s.Name.StartsWith(prefix));
-            foreach (var symbol in ugoSymbols) { _ugoTypeCache[symbol.Name] = symbol.Id; }
-
-
-        }
+        private static InvalidOperationException UgoError(PileData pile, string name) =>
+            new InvalidOperationException($"Не удалось назначить «{name}» элементу Id {pile.IdValue}. Проверьте параметр УГО.");
     }
 }

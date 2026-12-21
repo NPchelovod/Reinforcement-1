@@ -311,12 +311,15 @@ namespace Reinforcement
 
                         case EPanels.СПДС:
                             App_Panel_11_0_KR_SPDS.KR_SPDS(panel, TabName);
+                            RibbonImageHelper.StyleKr1Panel(panel);
                             break;
                         case EPanels.СхематичноеАрмирование:
                             App_Panel_11_1_KR_SketchReinf.KR_SketchReinf(panel, TabName);
+                            RibbonImageHelper.StyleKr1Panel(panel);
                             break;
                         case EPanels.ДетальноеАрмирование:
                             App_Panel_11_2_KR_DetailReinf.KR_DetailReinf(panel, TabName);
+                            RibbonImageHelper.StyleKr1Panel(panel);
                             break;
 
                         case EPanels.Оформление:
@@ -385,10 +388,10 @@ namespace Reinforcement
             }
             //определяем пользователя: сохранённый в настройках рабочий набор главнее логина
             EUserOtdel = ResolveUserOtdel();
-            
 
 
 
+            ReMainPanel();//сменяем начальную панель
             //создаем начальную панель
             App_Helper_Panels.CreatePanelConfiguration(MainEPanel);
 
@@ -401,6 +404,29 @@ namespace Reinforcement
             AppActive = true;
             return Result.Succeeded;
         }
+
+        /// <summary>
+        /// установка для начального открытия панели
+        /// </summary>
+        public static void ReMainPanel()
+        {
+            return;// так как не получится кнопку конфигурации также выставить на соответствующие панели
+            switch (EUserOtdel)
+            {
+                case EUserOtdel.KR:
+                    MainEPanel = EPanelSelf.KR;
+                    break;
+                case EUserOtdel.AR:
+                    MainEPanel = EPanelSelf.AR;
+                    break;
+                case EUserOtdel.EL:
+                    MainEPanel = EPanelSelf.EL;
+                    break;
+            }
+
+           
+        }
+
         /// <summary>
         /// Рабочий набор (отдел) пользователя на эту сессию.
         ///

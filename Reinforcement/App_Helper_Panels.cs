@@ -44,6 +44,7 @@ namespace Reinforcement
         {
             EPanels.Конфигурация,
             EPanels.СПДС,
+            EPanels.Выбор,
             EPanels.ОВпанель, // Обратите внимание, что в словаре DPanels это значение записано как "ОВ панель"
             EPanels.Опции,
             EPanels.Сюрприз,
@@ -52,6 +53,7 @@ namespace Reinforcement
         {
             EPanels.Конфигурация,
             EPanels.СПДС,
+            EPanels.Выбор,
             EPanels.Опции,
             EPanels.Сюрприз,
         };
@@ -59,6 +61,7 @@ namespace Reinforcement
         {
             EPanels.Конфигурация,
             EPanels.СПДС,
+            EPanels.Выбор,
             EPanels.ЭЛпанель,
             EPanels.ИмпортЭкспорт,
             EPanels.Опции,

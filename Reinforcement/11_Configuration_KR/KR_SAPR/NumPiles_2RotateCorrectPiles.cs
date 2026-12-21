@@ -77,11 +77,12 @@ namespace Reinforcement
                     Line axis = Line.CreateBound(origin, origin + XYZ.BasisZ);
 
                     // Выполняем поворот
-                    locationPoint.Rotate(axis, deltaRad);
+                    if (!locationPoint.Rotate(axis, deltaRad))
+                        throw new InvalidOperationException($"Не удалось повернуть сваю Id {element.Id.Value}.");
                 }
-                trans.Commit();
+                if (trans.Commit() != TransactionStatus.Committed) return Result.Failed;
             }
-             return Result.Succeeded;
+            return Result.Succeeded;
         }
         public static ForgeTypeId units => NumPiles.units;
         public static double e = 0.00001;
@@ -290,7 +291,7 @@ namespace Reinforcement
                         contains = true;
                     }
                     //должны соседей проверить с новыми нашими координатами чтобы было всё по уму
-                    if(!contains && correct3d)
+                    if (!contains && correct3d && element.Neighbours.Count > 0)
                     {
                         double d1 = element.Neighbours.Select(x=>Math.Sqrt((x.X- newX1)* (x.X - newX1) + (newY - x.Y)* (newY - x.Y))).Min();
                         double d2 = element.Neighbours.Select(x => Math.Sqrt((x.X - newX2) * (x.X - newX2) + (newY - x.Y) * (newY - x.Y))).Min();
@@ -320,7 +321,7 @@ namespace Reinforcement
                         contains = true;
                     }
                     //должны соседей проверить с новыми нашими координатами
-                    if (!contains && correct3d)
+                    if (!contains && correct3d && element.Neighbours.Count > 0)
                     {
                         double d1 = element.Neighbours.Select(x => Math.Sqrt((x.X - newX) * (x.X - newX) + (newY1 - x.Y)* (newY1 - x.Y))).Min();
                         double d2 = element.Neighbours.Select(x => Math.Sqrt((x.X - newX) * (x.X - newX) + (newY2 - x.Y) * (newY2 - x.Y))).Min();
@@ -338,11 +339,11 @@ namespace Reinforcement
                 {
                     double newZ1 = Math.Floor(Z / round) * round;
                     double newZ2 = Math.Ceiling(Z / round) * round;
-                    if (XCoords.Contains((int)newZ1))
+                    if (ZCoords.Contains((int)newZ1))
                     {
                         newZ = newZ1;
                     }
-                    else if (XCoords.Contains((int)newZ2))
+                    else if (ZCoords.Contains((int)newZ2))
                     {
                         newZ = newZ2;
                     }
@@ -460,20 +461,14 @@ namespace Reinforcement
         }
         public static void GetSosedCoordElement(List<CoordCorrectData> coordElements, double sosedDistance)
         {
-            //поиск соседей
-            coordElements.ForEach(x=>x.Neighbours.Clear());
-            for (int i = 0; i < coordElements.Count; i++)
+            foreach (var element in coordElements) element.Neighbours.Clear();
+            foreach (var pair in PileNeighbors.Find(coordElements, sosedDistance))
             {
-                var e1 = coordElements[i];
-                for(int j = i+1; j< coordElements.Count; j++)
-                {
-                    var e2 = coordElements[j];
-                    if(e1.Dist(e2)< sosedDistance)
-                    {
-                        e1.Neighbours.Add(e2);
-                        e2.Neighbours.Add(e1);
-                    }
-                }
+                if (pair.SquaredDistance >= sosedDistance * sosedDistance) continue;
+                var first = coordElements[pair.Left];
+                var second = coordElements[pair.Right];
+                first.Neighbours.Add(second);
+                second.Neighbours.Add(first);
             }
         }
         private static (HashSet<CoordCorrectData>, double distanceMaxCorrect) OneCorrectMinDistPiles(List<CoordCorrectData> coordElements, double minDist)
@@ -521,6 +516,7 @@ namespace Reinforcement
                 while (a < attempt)
                 {
                     a++;
+                    correct = false;
                     //теперь определяем смещение
                     foreach (var sosed in coordElement.Neighbours)
                     {

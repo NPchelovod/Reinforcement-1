@@ -1,77 +1,101 @@
-﻿using System.Linq;
-using System.IO;
-using System;
-using System.Collections;
-using System.Collections.Generic;
+﻿using System;
+using System.Globalization;
+using System.Linq;
 using Autodesk.Revit.DB;
-using Autodesk.Revit.UI;
-using System.Text;
-using System.Windows.Forms;
-using System.Diagnostics;
-using Newtonsoft.Json.Linq;
 
 namespace Reinforcement
 {
     public partial class NumPiles
     {
-        private void UstanUGOProcess()
+        private void PlanPileSymbols()
         {
-            //надо установить угошку при этом надо отсортировать как-то...
-
-            var sortedGroups = AllPiles
-            .GroupBy(x => x.netrogat).ToList();
-
-            if (sortCodeEnums.Contains(SortCodeEnum.SortNumComment))
+            bool byComment = SortRules.Contains(SortCodeEnum.SortNumComment);
+            bool byAdsk = !byComment && SortRules.Contains(SortCodeEnum.SortADSKGroup);
+            var piles = AllPiles.Where(pile => !Settings.KeepManualSymbols
+                || !pile.UgoName.EndsWith("УГО_Нет", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (!string.IsNullOrWhiteSpace(Settings.CutoffParameter))
             {
-                 sortedGroups = AllPiles
-                .GroupBy(x => x.CommentaryNum)
-                .OrderBy(g => g.Key) // Сортируем группы по возрастанию CommentaryNum (ключ группы)
-                .ToList();
+                var missing = piles.FirstOrDefault(pile => string.IsNullOrWhiteSpace(pile.Cutoff));
+                if (missing != null)
+                    throw new InvalidOperationException($"У сваи Id {missing.IdValue} не заполнен параметр срубки «{Settings.CutoffParameter}».");
             }
-            else if(sortCodeEnums.Contains(SortCodeEnum.SortADSKGroup))
+            int number = 0;
+            foreach (var section in piles.GroupBy(pile => (
+                byComment ? pile.CommentaryNum : byAdsk ? pile.AdskGroupNumber : 0,
+                byComment ? pile.Commentary : byAdsk ? pile.AdskGroup : ""))
+                .OrderBy(group => group.Key.Item1).ThenBy(group => group.Key.Item2))
             {
-                sortedGroups = AllPiles
-               .GroupBy(x => x.ADSK_GroupNum)
-               .OrderBy(g => g.Key) // Сортируем группы по возрастанию CommentaryNum (ключ группы)
-               .ToList();
-            }
-
-
-
-            int ugo = 0;
-            foreach (var group1 in sortedGroups) 
-            {
-                //а группы на всякий случай группируем по типу и количеству
-                var pilesGroup2 = group1.GroupBy(x => new { x.Zs, x.TypePile }).OrderBy(x => x.Key.TypePile).ToList();
-                foreach (var pileg in pilesGroup2)
+                var groups = section.GroupBy(pile => (Name: pile.TypePile, Type: pile.TypeId.Value, Z: pile.Zs, Cutoff: pile.Cutoff));
+                IOrderedEnumerable<IGrouping<(string Name, long Type, double Z, string Cutoff), PileData>> ordered = null;
+                foreach (char rule in Settings.SortCodeUGO)
                 {
-                    ugo++;
-                    foreach (var pile in pileg)
+                    switch (rule)
                     {
-                        pile.UGONewNum = ugo;
+                        case '1': ordered = AddOrder(groups, ordered, g => g.Key.Name); break;
+                        case '2': ordered = AddOrder(groups, ordered, g => -g.Count()); break;
+                        case '3': ordered = AddOrder(groups, ordered, g => -g.Key.Z); break;
+                        case '4': ordered = AddOrder(groups, ordered, g => g.Key.Z); break;
                     }
                 }
-            }
-            using (Transaction trans1 = new Transaction(Document, "Установка УГО"))
-            {
-                try
+                foreach (var group in AddOrder(groups, ordered, g => g.Key.Name)
+                    .ThenBy(g => g.Key.Z).ThenBy(g => g.Key.Cutoff).ThenBy(g => g.Key.Type))
                 {
-                    trans1.Start();
-                    foreach (var pile in AllPiles)
-                    {
-                        bool ustan = SetUGOValue(Document, pile.Element, pile.UGONewNum);
-                    }
+                    number++;
+                    foreach (var pile in group) pile.PlannedUgoNumber = number;
+                }
+            }
+        }
 
-                    trans1.Commit();
-                }
-                catch (Exception ex)
+        private void ApplyPileSymbols()
+        {
+            var plan = AllPiles.Where(pile => pile.PlannedUgoNumber > 0).ToList();
+            if (plan.Count == 0) return;
+
+            var catalog = GetPileSymbolCatalog();
+            foreach (PileData pile in plan)
+            {
+                Parameter parameter = FindUgoParameter(pile.Element);
+                string number = pile.PlannedUgoNumber.ToString(CultureInfo.InvariantCulture);
+                string name = "УГО_" + number;
+                switch (parameter?.StorageType)
                 {
-                   AppErrors.LogError(ex);
-                    trans1.RollBack();
-                    TaskDialog.Show("Ошибка транзакции", $"Ошибка при установке УГО: {ex.Message}");
-                    return;
+                    case StorageType.ElementId:
+                        FamilySymbol symbol = ResolveUgoSymbol(catalog[name], parameter.AsElementId(), name, pile);
+                        SetUgoSymbol(pile, parameter, symbol.Id);
+                        break;
+                    case StorageType.String:
+                        string oldText = (parameter.AsString() ?? "").Trim();
+                        string updated = int.TryParse(oldText, out _) ? number : name;
+                        if (oldText != updated && (parameter.IsReadOnly || !parameter.Set(updated)))
+                            throw UgoError(pile, name);
+                        break;
+                    case StorageType.Integer:
+                        if (parameter.AsInteger() != pile.PlannedUgoNumber
+                            && (parameter.IsReadOnly || !parameter.Set(pile.PlannedUgoNumber)))
+                            throw UgoError(pile, name);
+                        break;
+                    default:
+                        throw UgoError(pile, name);
                 }
             }
+        }
+
+        private static FamilySymbol ResolveUgoSymbol(System.Collections.Generic.IEnumerable<FamilySymbol> candidates,
+            ElementId currentId, string name, PileData pile)
+        {
+            var options = candidates.ToList();
+            var current = pile.Element.Document.GetElement(currentId) as FamilySymbol;
+            if (current != null)
+            {
+                var sameFamily = options.Where(symbol => symbol.Family.Id == current.Family.Id).ToList();
+                if (sameFamily.Count == 1) return sameFamily[0];
+                if (current.Name.StartsWith("УГО_", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"В семействе «{current.FamilyName}» отсутствует однозначный тип «{name}» для сваи Id {pile.IdValue}.");
+            }
+            var standard = options.Where(symbol => symbol.FamilyName == "ADSK_ЭУ_УсловноеОбозначениеСваи").ToList();
+            if (standard.Count == 1) return standard[0];
+            if (options.Count == 1) return options[0];
+            throw new InvalidOperationException($"Для сваи Id {pile.IdValue} тип «{name}» отсутствует или встречается в нескольких семействах.");
         }
     }
 }
