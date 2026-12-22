@@ -10,7 +10,8 @@ using System.Text;
 namespace Reinforcement.Aspirant
 {
     public enum FractalGeometry { Flat, Dome }
-    public enum AspSolverKind { Fractal, Exhaustive }
+    public enum AspSolverKind { Fractal, Exhaustive, Neighborhood }
+    public enum AspNodeLossMode { PreserveAll, AllowLocalLoss }
 
     /// <summary>
     /// Параметры фрактальной схемы. Файл: %APPDATA%\Reinforcement\AspFractalSettings.txt
@@ -51,6 +52,28 @@ namespace Reinforcement.Aspirant
 
         // 0 отключает автоматические сценарии. Выбранный в Revit стержень проверяется отдельно.
         public int FailureScenarioCount = 3;
+        public bool IntactOnly;
+        public AspNodeLossMode NodeLossMode;
+        public int MaxLostNodes = 2;
+        public double MaxLostVerticalLoadPercent = 5;
+
+        internal bool AllowLocalLoss => NodeLossMode == AspNodeLossMode.AllowLocalLoss;
+
+        internal bool AcceptsLoss(FModel model, FSolverResult solution)
+        {
+            if (!solution.Converged) return false;
+            var removed = solution.RemovedNodes;
+            if (removed.Length == 0) return true;
+            if (!AllowLocalLoss || removed.Length > MaxLostNodes) return false;
+            double lost = 0, total = 0;
+            foreach (var node in model.Nodes) total += Math.Abs(node.Fz);
+            foreach (int index in removed) lost += Math.Abs(model.Nodes[index].Fz);
+            return lost <= total * MaxLostVerticalLoadPercent / 100;
+        }
+
+        internal string FailureCriterion => IntactOnly ? "Только целая схема. Одиночные отказы отключены." :
+            AllowLocalLoss ? $"Допустимая локальная потеря: до {MaxLostNodes} узл., до {MaxLostVerticalLoadPercent:G}% вертикальной нагрузки за сценарий."
+                : "Сохранение всех узлов при проверяемых отказах.";
         public AspSolverKind Solver = AspSolverKind.Fractal;
         public int ExhaustiveSeconds = 30;
         public int ExhaustiveWorkers;
@@ -82,6 +105,9 @@ namespace Reinforcement.Aspirant
         {
             if (!IsFinite(TrussSupportToleranceMm) || TrussSupportToleranceMm < 0)
                 throw new InvalidOperationException("Допуск опор должен быть конечным неотрицательным числом.");
+            if (MaxLostNodes < 1 || MaxLostNodes > AspTrussSolver.LocalLossLimit ||
+                !IsFinite(MaxLostVerticalLoadPercent) || MaxLostVerticalLoadPercent < 0 || MaxLostVerticalLoadPercent > 100)
+                throw new InvalidOperationException("Проверьте пределы локальной потери узлов и вертикальной нагрузки.");
             if (TrussPipeTypesPerLevel < 1 || TrussPipeTypesPerLevel > 16)
                 throw new InvalidOperationException("Число типоразмеров на уровень должно быть от 1 до 16.");
             ValidateFactor(TrussLevelRatio);
@@ -235,6 +261,19 @@ namespace Reinforcement.Aspirant
                     if (Enum.TryParse(value, true, out AspSolverKind solver) && Enum.IsDefined(typeof(AspSolverKind), solver))
                         Solver = solver;
                     break;
+                case "intactonly":
+                    if (bool.TryParse(value, out b)) IntactOnly = b;
+                    break;
+                case "nodelossmode":
+                    if (Enum.TryParse(value, true, out AspNodeLossMode mode) && Enum.IsDefined(typeof(AspNodeLossMode), mode))
+                        NodeLossMode = mode;
+                    break;
+                case "maxlostnodes":
+                    if (int.TryParse(value, out i) && i >= 1 && i <= AspTrussSolver.LocalLossLimit) MaxLostNodes = i;
+                    break;
+                case "maxlostverticalloadpercent":
+                    if (TryReadDouble(value, out d) && d >= 0 && d <= 100) MaxLostVerticalLoadPercent = d;
+                    break;
                 case "exhaustiveseconds":
                     if (int.TryParse(value, out i) && i >= 0 && i <= 86400) ExhaustiveSeconds = i;
                     break;
@@ -384,6 +423,10 @@ namespace Reinforcement.Aspirant
             sb.AppendLine("VariableLoadSector=" + VariableLoadSector);
             sb.AppendLine("NodeLoadN=" + NodeLoadN.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("FailureScenarioCount=" + FailureScenarioCount);
+            sb.AppendLine("IntactOnly=" + IntactOnly);
+            sb.AppendLine("NodeLossMode=" + NodeLossMode);
+            sb.AppendLine("MaxLostNodes=" + MaxLostNodes);
+            sb.AppendLine("MaxLostVerticalLoadPercent=" + MaxLostVerticalLoadPercent.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("Solver=" + Solver);
             sb.AppendLine("ExhaustiveSeconds=" + ExhaustiveSeconds);
             sb.AppendLine("ExhaustiveWorkers=" + ExhaustiveWorkers);

@@ -123,8 +123,9 @@ namespace Reinforcement.Aspirant
         {
             var token = cancellation.Token;
             bool saved = false;
-            bool exhaustive = settings.TrussMode && settings.Solver == AspSolverKind.Exhaustive;
-            var resultsToken = exhaustive ? CancellationToken.None : token;
+            var method = AspTrussMethods.Get(settings.Solver);
+            bool budgeted = settings.TrussMode && method.SupportsBudget;
+            var resultsToken = budgeted ? CancellationToken.None : token;
             try
             {
                 var calculationWatch = Stopwatch.StartNew();
@@ -138,9 +139,7 @@ namespace Reinforcement.Aspirant
                 FSolverResult baseline;
                 if (settings.TrussMode)
                 {
-                    truss = exhaustive
-                        ? AspExhaustiveTruss.Run(model, settings, window.SetDetail, token)
-                        : AspTrussOptimization.Run(model, settings, selectedBar, exclude, window.SetDetail, token);
+                    truss = method.Solve(model, settings, selectedBar, exclude, window.SetDetail, token);
                     baseline = truss.Baseline;
                 }
                 else
@@ -156,14 +155,14 @@ namespace Reinforcement.Aspirant
                 }
 
                 var lost = baseline.RemovedNodes == null ? null : new HashSet<int>(baseline.RemovedNodes);
-                var paths = baseline.Converged && !(exhaustive && token.IsCancellationRequested)
+                var paths = baseline.Converged && !(budgeted && token.IsCancellationRequested)
                     ? FFractalAnalysis.FindLoadPaths(model, baseline.AxialForces, resultsToken, excluded, lost) : null;
                 var cases = new List<AspResultCase>
                 {
                     MakeCase(model, settings, baseline, excluded, paths)
                 };
                 IList<FBarFailureResult> scenarios = truss?.Scenarios ?? Array.Empty<FBarFailureResult>();
-                if (truss == null && baseline.Converged && !exclude)
+                if (truss == null && baseline.Converged && !exclude && !settings.IntactOnly)
                 {
                     scenarios = FFractalAnalysis.CheckBarFailures(model, baseline, paths, settings.FailureScenarioCount, selectedBar,
                         (number, bar) => window.SetDetail($"Сценарий {number}. Проверяется стержень №{bar + 1}."), token);
@@ -210,7 +209,7 @@ namespace Reinforcement.Aspirant
                 window.PublishCalculation(scheme, run);
 
                 string saveTime = $" Запись: {saveWatch.Elapsed.TotalSeconds:F2} с.";
-                if (exhaustive && (!truss.SearchCompleted || !baseline.Converged || token.IsCancellationRequested))
+                if (budgeted && (truss.Interrupted || !baseline.Converged || token.IsCancellationRequested))
                 {
                     window.SetStatus(truss.Summary.Split('\n')[0].TrimEnd('\r') + " " + run.Title + " сохранён." + saveTime);
                     return;

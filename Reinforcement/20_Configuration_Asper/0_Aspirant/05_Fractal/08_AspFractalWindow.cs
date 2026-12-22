@@ -93,7 +93,7 @@ namespace Reinforcement.Aspirant
                     throw new InvalidOperationException("Укажите имя загруженного семейства стержней.");
             });
             _readFields.Add(value => value.Geometry = (FractalGeometry)geometry.SelectedIndex);
-            AddCheck(GeometryFields, "Шарнирная ферма и оптимизация по уровням", settings.TrussMode, (s, v) => s.TrussMode = v);
+            var trussMode = AddCheck(GeometryFields, "Шарнирная ферма и оптимизация по уровням", settings.TrussMode, (s, v) => s.TrussMode = v);
 
             AddInteger(GeometryFields, "Глубина дробления (0–5)", settings.Depth, 0, 5, (s, v) => s.Depth = v);
             AddNumber(GeometryFields, "Строительная высота, мм", settings.StructuralDepthMm, 0, (s, v) => s.StructuralDepthMm = v);
@@ -128,29 +128,53 @@ namespace Reinforcement.Aspirant
             });
             var solver = new ComboBox
             {
-                ItemsSource = new[] { "Фрактальный", "Полный перебор" }, SelectedIndex = (int)settings.Solver
+                ItemsSource = AspTrussMethods.All, DisplayMemberPath = nameof(AspTrussMethod.Name),
+                SelectedValuePath = nameof(AspTrussMethod.Kind), SelectedValue = settings.Solver
             };
-            AddField(CalculationFields, "Решатели", solver, 150);
-            _readFields.Add(value => value.Solver = (AspSolverKind)solver.SelectedIndex);
-            var timeLimit = AddInteger(CalculationFields, "Лимит перебора, с (0 — без лимита)", settings.ExhaustiveSeconds, 0, 86400,
+            AddField(CalculationFields, "Решатели", solver, 200);
+            _readFields.Add(value => value.Solver = (AspSolverKind)solver.SelectedValue);
+            var timeLimit = AddInteger(CalculationFields, "Лимит поиска, с (0 — без лимита)", settings.ExhaustiveSeconds, 0, 86400,
                 (s, v) => s.ExhaustiveSeconds = v, 78);
             timeLimit.ToolTip = "1800 секунд = 30 минут. Лимит включает фрактальный старт.";
-            var workers = AddInteger(CalculationFields, "Потоки перебора (0 — авто)", settings.ExhaustiveWorkers, 0, 256,
+            var workers = AddInteger(CalculationFields, "Потоки поиска (0 — авто)", settings.ExhaustiveWorkers, 0, 256,
                 (s, v) => s.ExhaustiveWorkers = v, 78);
-            workers.ToolTip = "1 — последовательный перебор. Авто использует до четырёх логических процессоров.";
-            var seed = AddCheck(CalculationFields, "Перебор: начать с фрактального варианта", settings.ExhaustiveUseFractalSeed,
+            workers.ToolTip = "1 — последовательный поиск. Авто использует до четырёх логических процессоров.";
+            var seed = AddCheck(CalculationFields, "Начать с фрактального варианта", settings.ExhaustiveUseFractalSeed,
                 (s, v) => s.ExhaustiveUseFractalSeed = v);
-            var removal = AddCheck(CalculationFields, "Перебор: разрешить удаление прочих стержней", settings.ExhaustiveRemoveOtherBars,
+            var removal = AddCheck(CalculationFields, "Разрешить удаление прочих стержней", settings.ExhaustiveRemoveOtherBars,
                 (s, v) => s.ExhaustiveRemoveOtherBars = v);
+            var intact = AddCheck(CalculationFields, "Только целая схема (без отказов)", settings.IntactOnly,
+                (s, v) => s.IntactOnly = v);
+            var lossMode = new ComboBox
+            {
+                ItemsSource = new[] { "Сохранение всех узлов", "Допустимая локальная потеря" },
+                SelectedIndex = (int)settings.NodeLossMode
+            };
+            AddField(CalculationFields, "Критерий отказа", lossMode, 200);
+            _readFields.Add(value => value.NodeLossMode = (AspNodeLossMode)lossMode.SelectedIndex);
+            var maxLostNodes = AddInteger(CalculationFields, "Потерянных узлов, максимум", settings.MaxLostNodes, 1,
+                AspTrussSolver.LocalLossLimit, (s, v) => s.MaxLostNodes = v, 72);
+            var maxLostLoad = AddNumber(CalculationFields, "Потерянная нагрузка, %", settings.MaxLostVerticalLoadPercent,
+                0, (s, v) => s.MaxLostVerticalLoadPercent = v, true, 100, 72, true);
+            maxLostLoad.ToolTip = "Доля суммы модулей вертикальных узловых нагрузок, снятой при потере узлов. От 0 до 100%.";
             var autoScenarios = AddInteger(CalculationFields, "Автосценарии отказа (0–12)", settings.FailureScenarioCount, 0, 12,
                 (s, v) => s.FailureScenarioCount = v);
             void UpdateSolverFields()
             {
-                bool exhaustive = solver.SelectedIndex == (int)AspSolverKind.Exhaustive;
-                timeLimit.IsEnabled = workers.IsEnabled = seed.IsEnabled = removal.IsEnabled = exhaustive;
-                autoScenarios.IsEnabled = !exhaustive;
+                var method = solver.SelectedItem as AspTrussMethod;
+                bool budgeted = method?.SupportsBudget == true;
+                timeLimit.IsEnabled = workers.IsEnabled = seed.IsEnabled = removal.IsEnabled = budgeted;
+                bool checkFailures = intact.IsChecked != true;
+                autoScenarios.IsEnabled = checkFailures && !budgeted;
+                lossMode.IsEnabled = checkFailures && trussMode.IsChecked == true;
+                maxLostNodes.IsEnabled = maxLostLoad.IsEnabled = lossMode.IsEnabled && lossMode.SelectedIndex == (int)AspNodeLossMode.AllowLocalLoss;
             }
             solver.SelectionChanged += (sender, args) => UpdateSolverFields();
+            lossMode.SelectionChanged += (sender, args) => UpdateSolverFields();
+            trussMode.Checked += (sender, args) => UpdateSolverFields();
+            trussMode.Unchecked += (sender, args) => UpdateSolverFields();
+            intact.Checked += (sender, args) => UpdateSolverFields();
+            intact.Unchecked += (sender, args) => UpdateSolverFields();
             UpdateSolverFields();
             AddInteger(CalculationFields, "Ферма: максимум типоразмеров на уровень", settings.TrussPipeTypesPerLevel, 1, 16,
                 (s, v) => s.TrussPipeTypesPerLevel = v);
@@ -168,12 +192,13 @@ namespace Reinforcement.Aspirant
             AddNumber(CalculationFields, "Предел масштаба", settings.MaxScale, 0, (s, v) => s.MaxScale = v);
         }
 
-        private void AddNumber(Panel panel, string label, double initial, double minimum, Action<AspFractalSettings, double> apply,
-            bool includeMinimum = false, double maximum = double.PositiveInfinity)
+        private TextBox AddNumber(Panel panel, string label, double initial, double minimum, Action<AspFractalSettings, double> apply,
+            bool includeMinimum = false, double maximum = double.PositiveInfinity, double width = 122, bool includeMaximum = false)
         {
             var input = new TextBox { Text = initial.ToString("R", CultureInfo.CurrentCulture), Padding = new Thickness(4, 2, 4, 2) };
-            AddField(panel, label, input);
-            _readFields.Add(settings => apply(settings, ReadNumber(label, input.Text, minimum, includeMinimum, maximum)));
+            AddField(panel, label, input, width);
+            _readFields.Add(settings => apply(settings, ReadNumber(label, input.Text, minimum, includeMinimum, maximum, includeMaximum)));
+            return input;
         }
 
         private TextBox AddInteger(Panel panel, string label, int initial, int minimum, int maximum,
@@ -209,15 +234,17 @@ namespace Reinforcement.Aspirant
             panel.Children.Add(row);
         }
 
-        private static double ReadNumber(string label, string input, double minimum, bool includeMinimum, double maximum)
+        private static double ReadNumber(string label, string input, double minimum, bool includeMinimum, double maximum,
+            bool includeMaximum = false)
         {
             double number;
             if ((!double.TryParse(input, NumberStyles.Float, CultureInfo.CurrentCulture, out number) &&
                  !double.TryParse(input, NumberStyles.Float, CultureInfo.InvariantCulture, out number)) ||
-                !AspFractalSettings.IsFinite(number) || (includeMinimum ? number < minimum : number <= minimum) || number >= maximum)
+                !AspFractalSettings.IsFinite(number) || (includeMinimum ? number < minimum : number <= minimum) ||
+                (includeMaximum ? number > maximum : number >= maximum))
             {
                 string range = (includeMinimum ? "не меньше " : "больше ") + minimum.ToString(CultureInfo.CurrentCulture);
-                if (!double.IsPositiveInfinity(maximum)) range += " и меньше " + maximum.ToString(CultureInfo.CurrentCulture);
+                if (!double.IsPositiveInfinity(maximum)) range += (includeMaximum ? " и не больше " : " и меньше ") + maximum.ToString(CultureInfo.CurrentCulture);
                 throw new InvalidOperationException($"«{label}» требует числа {range}.");
             }
             return number;
@@ -291,11 +318,16 @@ namespace Reinforcement.Aspirant
             var selected = new HashSet<ElementId>(document.Selection.GetElementIds());
             var picked = scheme.Bindings.Where(binding => selected.Contains(binding.BeamId)).Take(2).ToList();
             bool exclude = ExcludePicked.IsChecked == true;
-            if (settings.Solver == AspSolverKind.Exhaustive && (!settings.TrussMode || exclude))
-                throw new InvalidOperationException("Для полного перебора включите режим шарнирной фермы и отключите ручное исключение стержня.");
-            if (settings.Solver == AspSolverKind.Fractal && (picked.Count > 1 || (exclude && picked.Count != 1)))
+            if (settings.IntactOnly && exclude)
+                throw new InvalidOperationException("Для целой схемы отключите ручное исключение стержня.");
+            var method = AspTrussMethods.Get(settings.Solver);
+            if (method.SupportsBudget && !settings.TrussMode)
+                throw new InvalidOperationException($"Для метода «{method.Name}» включите режим шарнирной фермы.");
+            if (exclude && !method.SupportsManualFailure)
+                throw new InvalidOperationException($"Для метода «{method.Name}» отключите ручное исключение стержня.");
+            if (method.SupportsManualFailure && !settings.IntactOnly && (picked.Count > 1 || (exclude && picked.Count != 1)))
                 throw new InvalidOperationException("Для сценария со стержнем выделите одну балку схемы в Revit. Для автоподбора снимите выделение и отключите исключение.");
-            AspFractalRunner.Start(document.Document, scheme, settings, picked.Count == 1 ? picked[0].BarIndex : -1, exclude, this);
+            AspFractalRunner.Start(document.Document, scheme, settings, !settings.IntactOnly && picked.Count == 1 ? picked[0].BarIndex : -1, exclude, this);
             scheme.LastSettings = settings;
             _calculationActive = true;
             Progress.Value = 0;

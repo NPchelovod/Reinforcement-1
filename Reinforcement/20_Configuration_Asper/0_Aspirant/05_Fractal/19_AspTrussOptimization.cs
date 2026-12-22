@@ -46,6 +46,7 @@ namespace Reinforcement.Aspirant
         internal string Summary;
         internal AspTrussRun Initial;
         internal bool SearchCompleted;
+        internal bool Interrupted;
         internal FModel Model;
     }
 
@@ -72,12 +73,12 @@ namespace Reinforcement.Aspirant
             if (onlySelected)
                 return new AspTrussRun
                 {
-                    Baseline = AspTrussSolver.Solve(model, selected, seed, true, token),
+                    Baseline = AspTrussSolver.Solve(model, selected, seed, settings.AllowLocalLoss, token, settings.MaxLostNodes),
                     Summary = "Ручной отказ при исходной условной жёсткости. Запустите полный расчёт для подбора труб."
                 };
 
-            var paths = SelectScenarios(model, seed, settings.FailureScenarioCount, selected, token).ToArray();
-            var seedCases = EvaluateFailures(model, seed, paths, true, token);
+            var paths = SelectScenarios(model, seed, settings, selected, token).ToArray();
+            var seedCases = EvaluateFailures(model, seed, paths, settings, token);
             var hierarchy = new AspTrussEnvelope(model, seed, seedCases, settings);
             var original = new FModel();
             original.Nodes.AddRange(model.Nodes.Select(n => n.Copy()));
@@ -91,7 +92,7 @@ namespace Reinforcement.Aspirant
             var layout = hasCrossings ? ChooseSingleDiagonals(model, settings, pairs, planGroups, hierarchy,
                 external, selected, status, token) : seed;
             var layoutCases = layout.Converged
-                ? EvaluateFailures(model, layout, SelectScenarios(model, layout, settings.FailureScenarioCount, selected, token), false, token)
+                ? EvaluateFailures(model, layout, SelectScenarios(model, layout, settings, selected, token), settings, token)
                 : Array.Empty<FBarFailureResult>();
             if (layout.Converged && hasCrossings)
                 hierarchy = new AspTrussEnvelope(model, layout, layoutCases, settings);
@@ -118,12 +119,12 @@ namespace Reinforcement.Aspirant
             var layoutActive = (bool[])active.Clone();
             int evaluations = 0;
             var required = new HashSet<int>(hasCrossings ? layoutCases.Select(c => c.BarIndex) : paths);
-            var accepted = Evaluate(indices, active, required, false);
+            var accepted = Evaluate(indices, active, required);
             if (!accepted.Feasible)
             {
                 // Large uniform seed; subsequent downward search chooses distinct sections per level.
                 for (int i = 0; i < indices.Length; i++) indices[i] = catalog.Length - 1;
-                accepted = Evaluate(indices, active, required, false);
+                accepted = Evaluate(indices, active, required);
             }
             Reduce(accepted, 100, pruneOtherBars);
 
@@ -144,7 +145,7 @@ namespace Reinforcement.Aspirant
                         {
                             if (evaluations >= budget) break;
                             indices[g] = candidate;
-                            var trial = Evaluate(indices, active, required, false);
+                            var trial = Evaluate(indices, active, required);
                             if (trial.Feasible && trial.Mass < candidateResult.Mass - 1e-6)
                             {
                                 candidateResult = trial;
@@ -162,7 +163,7 @@ namespace Reinforcement.Aspirant
                         {
                             if (evaluations >= budget) break;
                             active[bar] = false;
-                            var trial = Evaluate(indices, active, required, false);
+                            var trial = Evaluate(indices, active, required);
                             if (trial.Feasible && trial.Mass < candidateResult.Mass - 1e-6) candidateResult = trial;
                             else active[bar] = true;
                         }
@@ -172,31 +173,31 @@ namespace Reinforcement.Aspirant
                 return candidateResult;
             }
 
-            var final = Evaluate(indices, active, required, true);
+            var final = Evaluate(indices, active, required);
             if (final.Baseline.Converged)
             {
-                foreach (int bar in SelectScenarios(model, final.Baseline, settings.FailureScenarioCount, selected, token))
+                foreach (int bar in SelectScenarios(model, final.Baseline, settings, selected, token))
                     required.Add(bar);
-                final = Evaluate(indices, active, required, true);
+                final = Evaluate(indices, active, required);
                 // A newly selected failure can expose a force path lost during pruning.
                 // A section change alone cannot restore that path.
                 foreach (int bar in Enumerable.Range(0, active.Length).Where(i => layoutActive[i] && !active[i])
                     .OrderByDescending(i => hierarchy.Importance[i]).ToArray())
                 {
-                    if (final.Baseline.Converged && final.Scenarios.All(s => s.Solution.Converged && s.Solution.RemovedNodes.Length == 0))
+                    if (final.Baseline.Converged && final.Scenarios.All(s => settings.AcceptsLoss(model, s.Solution)))
                         break;
                     active[bar] = true;
-                    final = Evaluate(indices, active, required, true);
+                    final = Evaluate(indices, active, required);
                 }
                 // Re-check updated force paths. Search for a strengthening that retains previously tested scenarios.
                 for (int step = 0; !final.Feasible && step < groups.Length; step++)
                 {
-                    if (final.Scenarios.Any(s => !s.Solution.Converged || s.Solution.RemovedNodes.Length > 0)) break;
+                    if (final.Scenarios.Any(s => !settings.AcceptsLoss(model, s.Solution))) break;
                     int group = Enumerable.Range(0, groups.Length).Where(i => indices[i] < catalog.Length - 1)
                         .OrderByDescending(i => groups[i].Max(b => final.Envelope.Importance[b.Index])).DefaultIfEmpty(-1).First();
                     if (group < 0) break;
                     indices[group] = catalog.Length - 1;
-                    final = Evaluate(indices, active, required, true);
+                    final = Evaluate(indices, active, required);
                 }
             }
             if (final.Feasible && settings.TrussPipeTypesPerLevel > 1)
@@ -212,19 +213,19 @@ namespace Reinforcement.Aspirant
                     groups = refinedGroups;
                     indices = groups.Select(g => byLevel[g[0].Level]).ToArray();
                     Reduce(final, evaluations + 100, false);
-                    final = Evaluate(indices, active, required, false);
+                    final = Evaluate(indices, active, required);
                     if (final.Feasible && final.Mass < uniformMass - 1e-6)
                     {
-                        foreach (int bar in SelectScenarios(model, final.Baseline, settings.FailureScenarioCount, selected, token))
+                        foreach (int bar in SelectScenarios(model, final.Baseline, settings, selected, token))
                             required.Add(bar);
-                        final = Evaluate(indices, active, required, true);
+                        final = Evaluate(indices, active, required);
                     }
                     if (!final.Feasible || final.Mass >= uniformMass - 1e-6)
                     {
                         groups = uniformGroups;
                         indices = uniformIndices;
                         required = uniformScenarios;
-                        final = Evaluate(indices, active, required, true);
+                        final = Evaluate(indices, active, required);
                     }
                 }
             }
@@ -234,12 +235,15 @@ namespace Reinforcement.Aspirant
                     "Подбор не подтвердил допустимый вариант. Ниже последний проверенный вариант для диагностики.")
                 .AppendFormat("Масса исходная / итоговая: {0:F1} / {1:F1} кг. Пробных расчётов сечений: {2}. Стержней исключено из итогового варианта: {3}.\n",
                     initialMass, final.Mass, evaluations, active.Count(a => !a))
+                .AppendLine(settings.FailureCriterion)
                 .AppendFormat("Прямоугольных ячеек с одним направлением в плане: {0}.\n", planGroups.Length)
                 .AppendFormat("Вертикальных панелей с одним раскосом: {0}. Максимум типоразмеров на уровень: {1}. {2}\n",
                     pairs.Count(pair => active[pair.First] != active[pair.Second]), settings.TrussPipeTypesPerLevel, settings.TrussUseCatalog ?
                         "Подбор по рабочему сортаменту." : "Подбор по параметрическому ряду диаметров и толщин.")
                 .AppendFormat("Предел перемещения {0:F1} мм, сопротивление {1:F1} МПа, запас к силе Эйлера {2:F2}.\n",
                     settings.TrussDisplacementMm, settings.TrussResistanceMPa, settings.TrussBucklingReserve);
+            summary.AppendFormat("Проверено сценариев отказа: {0}. Макс. потеря узлов за сценарий: {1}.\n",
+                final.Scenarios.Count, final.Scenarios.Select(item => item.Solution.RemovedNodes.Length).DefaultIfEmpty().Max());
             if (final.Envelope != null)
             {
                 foreach (var level in model.Bars.Where(b => !b.Disabled).GroupBy(b => b.Level).OrderBy(g => g.Key))
@@ -264,7 +268,7 @@ namespace Reinforcement.Aspirant
                 }
             };
 
-            Candidate Evaluate(int[] pipes, bool[] enabled, ISet<int> failures, bool allowLocalLoss)
+            Candidate Evaluate(int[] pipes, bool[] enabled, ISet<int> failures)
             {
                 token.ThrowIfCancellationRequested();
                 evaluations++;
@@ -282,10 +286,10 @@ namespace Reinforcement.Aspirant
                 var baseline = AspTrussSolver.Solve(model, -1, null, false, token);
                 var result = new Candidate { Baseline = baseline, Mass = model.GetMassKg() };
                 if (!baseline.Converged) return result;
-                result.Scenarios = EvaluateFailures(model, baseline, failures, allowLocalLoss, token);
+                result.Scenarios = EvaluateFailures(model, baseline, failures, settings, token);
                 result.Envelope = new AspTrussEnvelope(model, baseline, result.Scenarios, settings);
                 result.Feasible = baseline.MaxTranslation <= settings.TrussDisplacementMm &&
-                    result.Scenarios.All(s => s.Solution.Converged && s.Solution.RemovedNodes.Length == 0 &&
+                    result.Scenarios.All(s => settings.AcceptsLoss(model, s.Solution) &&
                         s.Solution.MaxTranslation <= settings.TrussDisplacementMm) &&
                     result.Envelope.Importance.All(value => value <= 1);
                 return result;
@@ -377,9 +381,9 @@ namespace Reinforcement.Aspirant
                 int failures = int.MaxValue;
                 if (baseline.Converged)
                 {
-                    var check = SelectScenarios(model, baseline, settings.FailureScenarioCount, selected, token);
-                    failures = EvaluateFailures(model, baseline, check, false, token)
-                        .Count(s => !s.Solution.Converged || s.Solution.RemovedNodes.Length != 0);
+                    var check = SelectScenarios(model, baseline, settings, selected, token);
+                    failures = EvaluateFailures(model, baseline, check, settings, token)
+                        .Count(s => !settings.AcceptsLoss(model, s.Solution));
                 }
                 if (best == null || failures < fewestFailures)
                 {
@@ -435,21 +439,22 @@ namespace Reinforcement.Aspirant
             ApplyWeight(model, settings, null, 1);
         }
 
-        private static IEnumerable<int> SelectScenarios(FModel model, FSolverResult baseline, int count, int selected,
+        private static IEnumerable<int> SelectScenarios(FModel model, FSolverResult baseline, AspFractalSettings settings, int selected,
             CancellationToken token)
         {
+            if (settings.IntactOnly || (settings.FailureScenarioCount == 0 && selected < 0)) yield break;
             var path = FFractalAnalysis.FindLoadPaths(model, baseline.AxialForces, token);
             if (selected >= 0 && !model.Bars[selected].Disabled) yield return selected;
             foreach (var bar in model.Bars.Where(b => !b.Disabled && b.Index != selected)
                 .OrderByDescending(b => path.Contains(b.Index)).ThenByDescending(b => Math.Abs(baseline.AxialForces[b.Index]))
-                .ThenBy(b => b.Index).Take(count))
+                .ThenBy(b => b.Index).Take(settings.FailureScenarioCount))
                 yield return bar.Index;
         }
 
         private static IList<FBarFailureResult> EvaluateFailures(FModel model, FSolverResult baseline,
-            IEnumerable<int> indices, bool allowLocalLoss, CancellationToken token) =>
+            IEnumerable<int> indices, AspFractalSettings settings, CancellationToken token) =>
             indices.Distinct().OrderBy(i => i).Select(i => new FBarFailureResult(i,
-                AspTrussSolver.Solve(model, i, baseline, allowLocalLoss, token))).ToArray();
+                AspTrussSolver.Solve(model, i, baseline, settings.AllowLocalLoss, token, settings.MaxLostNodes))).ToArray();
 
         internal static void ApplyWeight(FModel model, AspFractalSettings settings, double[] vector, int sign)
         {

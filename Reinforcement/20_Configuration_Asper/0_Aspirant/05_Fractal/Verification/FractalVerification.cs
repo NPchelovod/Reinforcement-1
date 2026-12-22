@@ -557,6 +557,103 @@ internal static class FractalVerification
         }
     }
 
+    private static void FailurePolicies()
+    {
+        var settings = new AspFractalSettings
+        {
+            TrussMode = true, TrussUseCatalog = true, IncludeSelfWeight = false,
+            ExhaustiveSeconds = 0, ExhaustiveWorkers = 1, ExhaustiveUseFractalSeed = false,
+            ExhaustiveRemoveOtherBars = false, MaxLostNodes = 1, MaxLostVerticalLoadPercent = 5
+        };
+        FModel Build()
+        {
+            var model = new FModel();
+            settings.GetSection(out double area, out double inertia, out _, out _);
+            for (int bay = 0; bay < 2; bay++)
+            {
+                int start = model.Nodes.Count;
+                double x = bay * 3000;
+                model.AddNode(x - 500, 0, 0).Fixed = true;
+                model.AddNode(x + 500, 0, 0).Fixed = true;
+                model.AddNode(x, -500, 0).Fixed = true;
+                model.AddNode(x, 500, 0).Fixed = true;
+                var joint = model.AddNode(x, 0, 500);
+                joint.Fz = bay == 0 ? -500 : -20;
+                for (int i = 0; i < (bay == 0 ? 4 : 3); i++)
+                    settings.SetBarSectionAndStiffness(model.AddBar(start + i, joint.Index, 0), area, inertia);
+            }
+            return model;
+        }
+
+        var strict = AspExhaustiveTruss.Run(Build(), settings, null, CancellationToken.None);
+        Check(strict.SearchCompleted && !strict.Baseline.Converged,
+            "strict mode rejects a joint that loses equilibrium after one bar is removed");
+        settings.NodeLossMode = AspNodeLossMode.AllowLocalLoss;
+        var local = AspExhaustiveTruss.Run(Build(), settings, null, CancellationToken.None);
+        Check(local.SearchCompleted && local.Baseline.Converged && local.Scenarios.Count == 7 &&
+            local.Scenarios.Count(c => c.Solution.RemovedNodes.Length == 1) == 3,
+            "local mode reassembles the residual truss and keeps all seven diagnosed scenarios");
+        settings.MaxLostVerticalLoadPercent = 3;
+        var tooMuchLoss = AspExhaustiveTruss.Run(Build(), settings, null, CancellationToken.None);
+        Check(tooMuchLoss.SearchCompleted && !tooMuchLoss.Baseline.Converged,
+            "equilibrium after local loss alone does not satisfy the load-loss cap");
+
+        settings.IntactOnly = true;
+        var intactExact = AspExhaustiveTruss.Run(Build(), settings, null, CancellationToken.None);
+        Check(intactExact.SearchCompleted && intactExact.Baseline.Converged && intactExact.Scenarios.Count == 0,
+            "intact-only exact search skips every failure even with a local-loss policy configured");
+        var intactFractal = AspTrussOptimization.Run(Build(), settings, 0, false, null, CancellationToken.None);
+        Check(intactFractal.Baseline.Converged && intactFractal.Initial.Scenarios.Count == 0 && intactFractal.Scenarios.Count == 0,
+            "intact-only fractal sizing ignores the selected member and the configured number of failures");
+        var restored = AspFractalSettings.FromText(settings.ToText());
+        Check(restored.IntactOnly && restored.AllowLocalLoss && restored.MaxLostNodes == 1 &&
+            restored.MaxLostVerticalLoadPercent == 3, "failure criteria and limits survive settings round trip");
+    }
+
+    private static void NeighborhoodSearch()
+    {
+        var settings = new AspFractalSettings
+        {
+            Solver = AspSolverKind.Neighborhood, TrussMode = true, IntactOnly = true, TrussUseCatalog = true,
+            IncludeSelfWeight = false, ExhaustiveWorkers = 1, ExhaustiveSeconds = 1
+        };
+        var method = AspTrussMethods.Get(settings.Solver);
+        Check(method.SupportsBudget && !method.SupportsManualFailure && AspTrussMethods.All.Count == 3 &&
+            AspFractalSettings.FromText(settings.ToText()).Solver == AspSolverKind.Neighborhood,
+            "the neighborhood method is registered and persists in settings");
+
+        var model = new FModel();
+        model.AddNode(-500, 0, 0).Fixed = true;
+        model.AddNode(500, 0, 0).Fixed = true;
+        model.AddNode(0, -500, 0).Fixed = true;
+        model.AddNode(0, 500, 0).Fixed = true;
+        model.AddNode(0, 0, 500).Fz = -300;
+        settings.GetSection(out double area, out double inertia, out _, out _);
+        for (int i = 0; i < 4; i++) settings.SetBarSectionAndStiffness(model.AddBar(i, 4, 0), area, inertia);
+        var copy = new FModel();
+        copy.Nodes.AddRange(model.Nodes.Select(n => n.Copy()));
+        copy.Bars.AddRange(model.Bars.Select(b => b.Copy()));
+        var warm = AspTrussOptimization.Run(copy, settings, -1, false, null, CancellationToken.None);
+        Check(warm.Baseline.Converged, "small neighborhood test has a feasible seed");
+        var result = method.Solve(model, settings, -1, false, null, CancellationToken.None);
+        Check(result.Baseline.Converged && result.Scenarios.Count == 0 && !result.SearchCompleted &&
+            result.Summary.IndexOf("глобальный минимум", StringComparison.OrdinalIgnoreCase) >= 0,
+            "neighborhood search returns a verified intact candidate without claiming a proof");
+        Check(model.GetMassKg() <= copy.GetMassKg() + 1e-8, "neighborhood search retains its feasible warm start or improves it");
+        Check(model.Bars.Where(b => !b.Disabled).Select(b => b.A).Distinct().Count() == 1,
+            "neighborhood candidates respect the configured number of sections per level");
+        using (var stop = new CancellationTokenSource())
+        {
+            var stopped = method.Solve(copy, settings, -1, false, status =>
+            {
+                if (status.Contains("Проверенная масса фрактального варианта")) stop.Cancel();
+            }, stop.Token);
+            Check(stopped.Interrupted && stopped.Baseline.Converged && !stopped.SearchCompleted,
+                "manual stop preserves the verified start of the neighborhood method");
+        }
+        Console.WriteLine($"Neighborhood pyramid: {model.GetMassKg():F3} kg.");
+    }
+
     private static void MixedPipeSizes()
     {
         var settings = new AspFractalSettings
@@ -600,6 +697,8 @@ internal static class FractalVerification
         HingedTruss();
         RectangularTruss();
         ExhaustiveTruss();
+        FailurePolicies();
+        NeighborhoodSearch();
         MixedPipeSizes();
         Console.WriteLine($"Passed {_passed} checks.");
     }

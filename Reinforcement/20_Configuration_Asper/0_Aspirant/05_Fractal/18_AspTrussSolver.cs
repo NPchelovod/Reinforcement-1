@@ -16,7 +16,7 @@ namespace Reinforcement.Aspirant
             !bar.Disabled && bar.Index != excluded && (lost == null || (!lost.Contains(bar.NodeA) && !lost.Contains(bar.NodeB)));
 
         internal static FSolverResult Solve(FModel model, int excluded, FSolverResult reference,
-            bool allowLocalLoss, CancellationToken token)
+            bool allowLocalLoss, CancellationToken token, int maxLostNodes = LocalLossLimit)
         {
             var watch = Stopwatch.StartNew();
             var lost = new HashSet<int>();
@@ -37,7 +37,7 @@ namespace Reinforcement.Aspirant
                     break;
                 }
                 int node = system.MechanismNode(pivot);
-                if (!allowLocalLoss || lost.Count >= LocalLossLimit)
+                if (!allowLocalLoss || lost.Count >= maxLostNodes)
                 {
                     result = new FSolverResult
                     {
