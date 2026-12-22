@@ -80,11 +80,25 @@ namespace Reinforcement.Aspirant
                 section.Children.Clear();
             var geometry = new ComboBox { ItemsSource = new[] { "Плоская решётка", "Купол" }, SelectedIndex = (int)settings.Geometry };
             AddField(GeometryFields, "Форма", geometry);
+            var familyName = new TextBox
+            {
+                Text = settings.BeamFamilyName, Padding = new Thickness(4, 2, 4, 2),
+                ToolTip = "Имя загруженного семейства в браузере проекта."
+            };
+            AddField(GeometryFields, "Имя семейства стержней", familyName, 150);
+            _readFields.Add(value =>
+            {
+                value.BeamFamilyName = familyName.Text.Trim();
+                if (value.BeamFamilyName.Length == 0)
+                    throw new InvalidOperationException("Укажите имя загруженного семейства стержней.");
+            });
             _readFields.Add(value => value.Geometry = (FractalGeometry)geometry.SelectedIndex);
             AddCheck(GeometryFields, "Шарнирная ферма и оптимизация по уровням", settings.TrussMode, (s, v) => s.TrussMode = v);
 
             AddInteger(GeometryFields, "Глубина дробления (0–5)", settings.Depth, 0, 5, (s, v) => s.Depth = v);
             AddNumber(GeometryFields, "Строительная высота, мм", settings.StructuralDepthMm, 0, (s, v) => s.StructuralDepthMm = v);
+            AddCheck(GeometryFields, "Строить вниз, опоры в верхнем поясе", settings.BuildDownward,
+                (s, v) => s.BuildDownward = v);
             AddNumber(GeometryFields, "Стрела купола, мм (0 — авто)", settings.RiseMm, 0, (s, v) => s.RiseMm = v, true);
             AddNumber(GeometryFields, "Ферма: допуск опор, мм", settings.TrussSupportToleranceMm, 0,
                 (s, v) => s.TrussSupportToleranceMm = v, true);
@@ -112,7 +126,32 @@ namespace Reinforcement.Aspirant
                 for (int i = 0; i < roles.Length; i++)
                     value.SetRoleFactor(Roles[i], ReadNumber(roles[i].Name, roles[i].Text, 0, false, double.PositiveInfinity));
             });
-            AddInteger(CalculationFields, "Автосценарии отказа (0–12)", settings.FailureScenarioCount, 0, 12, (s, v) => s.FailureScenarioCount = v);
+            var solver = new ComboBox
+            {
+                ItemsSource = new[] { "Фрактальный", "Полный перебор" }, SelectedIndex = (int)settings.Solver
+            };
+            AddField(CalculationFields, "Решатели", solver, 150);
+            _readFields.Add(value => value.Solver = (AspSolverKind)solver.SelectedIndex);
+            var timeLimit = AddInteger(CalculationFields, "Лимит перебора, с (0 — без лимита)", settings.ExhaustiveSeconds, 0, 86400,
+                (s, v) => s.ExhaustiveSeconds = v, 78);
+            timeLimit.ToolTip = "1800 секунд = 30 минут. Лимит включает фрактальный старт.";
+            var workers = AddInteger(CalculationFields, "Потоки перебора (0 — авто)", settings.ExhaustiveWorkers, 0, 256,
+                (s, v) => s.ExhaustiveWorkers = v, 78);
+            workers.ToolTip = "1 — последовательный перебор. Авто использует до четырёх логических процессоров.";
+            var seed = AddCheck(CalculationFields, "Перебор: начать с фрактального варианта", settings.ExhaustiveUseFractalSeed,
+                (s, v) => s.ExhaustiveUseFractalSeed = v);
+            var removal = AddCheck(CalculationFields, "Перебор: разрешить удаление прочих стержней", settings.ExhaustiveRemoveOtherBars,
+                (s, v) => s.ExhaustiveRemoveOtherBars = v);
+            var autoScenarios = AddInteger(CalculationFields, "Автосценарии отказа (0–12)", settings.FailureScenarioCount, 0, 12,
+                (s, v) => s.FailureScenarioCount = v);
+            void UpdateSolverFields()
+            {
+                bool exhaustive = solver.SelectedIndex == (int)AspSolverKind.Exhaustive;
+                timeLimit.IsEnabled = workers.IsEnabled = seed.IsEnabled = removal.IsEnabled = exhaustive;
+                autoScenarios.IsEnabled = !exhaustive;
+            }
+            solver.SelectionChanged += (sender, args) => UpdateSolverFields();
+            UpdateSolverFields();
             AddInteger(CalculationFields, "Ферма: максимум типоразмеров на уровень", settings.TrussPipeTypesPerLevel, 1, 16,
                 (s, v) => s.TrussPipeTypesPerLevel = v);
             AddCheck(CalculationFields, "Ферма: ограничить подбор сортаментом", settings.TrussUseCatalog,
@@ -137,10 +176,11 @@ namespace Reinforcement.Aspirant
             _readFields.Add(settings => apply(settings, ReadNumber(label, input.Text, minimum, includeMinimum, maximum)));
         }
 
-        private void AddInteger(Panel panel, string label, int initial, int minimum, int maximum, Action<AspFractalSettings, int> apply)
+        private TextBox AddInteger(Panel panel, string label, int initial, int minimum, int maximum,
+            Action<AspFractalSettings, int> apply, double width = 122)
         {
             var input = new TextBox { Text = initial.ToString(CultureInfo.CurrentCulture), Padding = new Thickness(4, 2, 4, 2) };
-            AddField(panel, label, input);
+            AddField(panel, label, input, width);
             _readFields.Add(settings =>
             {
                 int number;
@@ -148,19 +188,21 @@ namespace Reinforcement.Aspirant
                     throw new InvalidOperationException($"«{label}» требует целого числа от {minimum} до {maximum}.");
                 apply(settings, number);
             });
+            return input;
         }
 
-        private void AddCheck(Panel panel, string label, bool initial, Action<AspFractalSettings, bool> apply)
+        private CheckBox AddCheck(Panel panel, string label, bool initial, Action<AspFractalSettings, bool> apply)
         {
             var input = new CheckBox { Content = label, IsChecked = initial, Margin = new Thickness(0, 3, 0, 5) };
             panel.Children.Add(input);
             _readFields.Add(settings => apply(settings, input.IsChecked == true));
+            return input;
         }
 
-        private static void AddField(Panel panel, string label, Control input)
+        private static void AddField(Panel panel, string label, Control input, double width = 122)
         {
             var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
-            input.Width = 122;
+            input.Width = width;
             DockPanel.SetDock(input, Dock.Right);
             row.Children.Add(input);
             row.Children.Add(new Label { Content = label, Target = input, Padding = new Thickness(0, 2, 4, 2) });
@@ -249,7 +291,9 @@ namespace Reinforcement.Aspirant
             var selected = new HashSet<ElementId>(document.Selection.GetElementIds());
             var picked = scheme.Bindings.Where(binding => selected.Contains(binding.BeamId)).Take(2).ToList();
             bool exclude = ExcludePicked.IsChecked == true;
-            if (picked.Count > 1 || (exclude && picked.Count != 1))
+            if (settings.Solver == AspSolverKind.Exhaustive && (!settings.TrussMode || exclude))
+                throw new InvalidOperationException("Для полного перебора включите режим шарнирной фермы и отключите ручное исключение стержня.");
+            if (settings.Solver == AspSolverKind.Fractal && (picked.Count > 1 || (exclude && picked.Count != 1)))
                 throw new InvalidOperationException("Для сценария со стержнем выделите одну балку схемы в Revit. Для автоподбора снимите выделение и отключите исключение.");
             AspFractalRunner.Start(document.Document, scheme, settings, picked.Count == 1 ? picked[0].BarIndex : -1, exclude, this);
             scheme.LastSettings = settings;

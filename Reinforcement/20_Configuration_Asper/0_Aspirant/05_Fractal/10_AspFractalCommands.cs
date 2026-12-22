@@ -78,10 +78,12 @@ namespace Reinforcement.Aspirant
             report.AppendLine("Плита: " + input.FloorName);
             if (settings.TrussMode) report.AppendLine("Шарнирные узлы. Опоры от колонн закрепляют только X, Y, Z.");
             report.AppendLine(built.Geometry == FractalGeometry.Flat
-                ? $"Плоская двухпоясная решётка, строительная высота {built.StructuralDepthMm:F0} мм."
+                ? $"Плоская двухпоясная решётка, строительная высота {built.StructuralDepthMm:F0} мм. " +
+                    (settings.BuildDownward ? "Построение вниз, опоры в верхнем поясе." : "Построение вверх, опоры в нижнем поясе.")
                 : "Однослойный купол.");
-            report.AppendFormat("Площадь в плане {0:F1} м². Треугольников {1}, глубина {2}.\n",
-                built.AreaMm2 / 1e6, built.Triangles, built.MaxLevel);
+            report.AppendFormat("Площадь в плане {0:F1} м². {1} {2}, глубина {3}.\n", built.AreaMm2 / 1e6,
+                built.RectangularCells > 0 ? "Прямоугольных ячеек" : "Треугольников",
+                built.RectangularCells > 0 ? built.RectangularCells : built.Triangles, built.MaxLevel);
             report.AppendFormat("Узлов {0}, стержней {1}, закреплённых узлов {2}. Масса {3:F2} т.\n",
                 built.Model.Nodes.Count, built.Model.Bars.Count, built.Supports, built.Model.GetMassKg() / 1000);
             if (settings.TrussMode) report.AppendFormat("Допуск распознавания опор: {0:F1} мм.\n", settings.TrussSupportToleranceMm);

@@ -114,6 +114,8 @@ namespace Reinforcement.Aspirant
             foreach (var face in LoadFaces)
                 Require(face != null && face.A >= 0 && face.A < Nodes.Length && face.B >= 0 && face.B < Nodes.Length &&
                     face.C >= 0 && face.C < Nodes.Length && face.A != face.B && face.B != face.C && face.A != face.C &&
+                    (face.D == -1 || (face.D >= 0 && face.D < Nodes.Length &&
+                        face.D != face.A && face.D != face.B && face.D != face.C)) &&
                     face.Sector >= 0 && face.Sector <= 6, "Неверная грузовая грань.");
             var numbers = new HashSet<int>();
             foreach (var run in Calculations)
@@ -125,7 +127,8 @@ namespace Reinforcement.Aspirant
                 CheckModel(run.Nodes, run.Bars);
                 CheckBarsDepth(run.Bars, runSettings.Depth);
                 for (int i = 0; i < Bars.Length; i++)
-                    Require(Bars[i].NodeA == run.Bars[i].NodeA && Bars[i].NodeB == run.Bars[i].NodeB,
+                    Require(Bars[i].NodeA == run.Bars[i].NodeA && Bars[i].NodeB == run.Bars[i].NodeB &&
+                        Bars[i].PlanCrossing == run.Bars[i].PlanCrossing && Bars[i].CrossesAnother == run.Bars[i].CrossesAnother,
                         "Связность стержней отличается от сохранённого расчёта.");
                 var excludedBars = new HashSet<int>();
                 foreach (var entry in run.Cases)
@@ -184,6 +187,7 @@ namespace Reinforcement.Aspirant
         {
             Require(bar.NodeA >= 0 && bar.NodeA < nodes && bar.NodeB >= 0 && bar.NodeB < nodes && bar.NodeA != bar.NodeB
                 && bar.Level >= 0 && bar.Level <= 5 && Enum.IsDefined(typeof(FBarRole), bar.Role)
+                && (bar.PlanCrossing == 0 || (bar.PlanCrossing != int.MinValue && bar.CrossesAnother))
                 && Positive(bar.E) && Positive(bar.G) && Positive(bar.A) && Positive(bar.Iy) && Positive(bar.Iz) && Positive(bar.J)
                 && Positive(bar.StiffnessFactor) && Positive(bar.MemberFactor) && Finite(bar.MassPerMm) && bar.MassPerMm >= 0,
                 "Некорректные свойства стержня №" + (bar.Index + 1) + ".");

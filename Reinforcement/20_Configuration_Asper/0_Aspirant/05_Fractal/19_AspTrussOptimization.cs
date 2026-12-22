@@ -45,13 +45,14 @@ namespace Reinforcement.Aspirant
         internal IList<FBarFailureResult> Scenarios = Array.Empty<FBarFailureResult>();
         internal string Summary;
         internal AspTrussRun Initial;
+        internal bool SearchCompleted;
         internal FModel Model;
     }
 
     internal static class AspTrussOptimization
     {
         internal static AspTrussRun Run(FModel model, AspFractalSettings settings, int selected, bool onlySelected,
-            Action<string> status, CancellationToken token)
+            Action<string> status, CancellationToken token, bool pruneOtherBars = true)
         {
             settings.ValidateTruss();
             var prototype = model.Bars.Select(b => b.Copy()).ToArray();
@@ -83,13 +84,16 @@ namespace Reinforcement.Aspirant
             original.Bars.AddRange(model.Bars.Select(b => b.Copy()));
             var pairs = settings.Geometry == FractalGeometry.Flat
                 ? FindCrossedDiagonals(model) : Array.Empty<(int First, int Second)>();
+            var planGroups = FindPlanCrossings(model);
+            bool hasCrossings = pairs.Length > 0 || planGroups.Length > 0;
             var protectedDiagonals = new HashSet<int>(pairs.SelectMany(pair => new[] { pair.First, pair.Second }));
-            var layout = pairs.Length == 0 ? seed : ChooseSingleDiagonals(model, settings, pairs, hierarchy,
-                external, selected, status, token);
+            protectedDiagonals.UnionWith(planGroups.SelectMany(group => group.Select(b => b.Index)));
+            var layout = hasCrossings ? ChooseSingleDiagonals(model, settings, pairs, planGroups, hierarchy,
+                external, selected, status, token) : seed;
             var layoutCases = layout.Converged
                 ? EvaluateFailures(model, layout, SelectScenarios(model, layout, settings.FailureScenarioCount, selected, token), false, token)
                 : Array.Empty<FBarFailureResult>();
-            if (layout.Converged && pairs.Length > 0)
+            if (layout.Converged && hasCrossings)
                 hierarchy = new AspTrussEnvelope(model, layout, layoutCases, settings);
 
             var groups = MakePipeGroups(model, hierarchy, 1);
@@ -113,7 +117,7 @@ namespace Reinforcement.Aspirant
             bool[] active = model.Bars.Select(b => !b.Disabled).ToArray();
             var layoutActive = (bool[])active.Clone();
             int evaluations = 0;
-            var required = new HashSet<int>(pairs.Length == 0 ? paths : layoutCases.Select(c => c.BarIndex));
+            var required = new HashSet<int>(hasCrossings ? layoutCases.Select(c => c.BarIndex) : paths);
             var accepted = Evaluate(indices, active, required, false);
             if (!accepted.Feasible)
             {
@@ -121,7 +125,7 @@ namespace Reinforcement.Aspirant
                 for (int i = 0; i < indices.Length; i++) indices[i] = catalog.Length - 1;
                 accepted = Evaluate(indices, active, required, false);
             }
-            Reduce(accepted, 100, true);
+            Reduce(accepted, 100, pruneOtherBars);
 
             Candidate Reduce(Candidate candidateResult, int budget, bool prune)
             {
@@ -230,8 +234,9 @@ namespace Reinforcement.Aspirant
                     "Подбор не подтвердил допустимый вариант. Ниже последний проверенный вариант для диагностики.")
                 .AppendFormat("Масса исходная / итоговая: {0:F1} / {1:F1} кг. Пробных расчётов сечений: {2}. Стержней исключено из итогового варианта: {3}.\n",
                     initialMass, final.Mass, evaluations, active.Count(a => !a))
-                .AppendFormat("Ячеек с одним оставленным раскосом: {0}. Максимум типоразмеров на уровень: {1}. {2}\n",
-                    pairs.Length, settings.TrussPipeTypesPerLevel, settings.TrussUseCatalog ?
+                .AppendFormat("Прямоугольных ячеек с одним направлением в плане: {0}.\n", planGroups.Length)
+                .AppendFormat("Вертикальных панелей с одним раскосом: {0}. Максимум типоразмеров на уровень: {1}. {2}\n",
+                    pairs.Count(pair => active[pair.First] != active[pair.Second]), settings.TrussPipeTypesPerLevel, settings.TrussUseCatalog ?
                         "Подбор по рабочему сортаменту." : "Подбор по параметрическому ряду диаметров и толщин.")
                 .AppendFormat("Предел перемещения {0:F1} мм, сопротивление {1:F1} МПа, запас к силе Эйлера {2:F2}.\n",
                     settings.TrussDisplacementMm, settings.TrussResistanceMPa, settings.TrussBucklingReserve);
@@ -270,13 +275,7 @@ namespace Reinforcement.Aspirant
                     var pipe = catalog[pipes[g]];
                     foreach (var bar in groups[g])
                     {
-                        bar.StiffnessFactor = 1;
-                        bar.E = settings.E_MPa;
-                        bar.G = settings.E_MPa / (2 * (1 + settings.PoissonRatio));
-                        bar.A = pipe.Area;
-                        bar.Iy = bar.Iz = pipe.Inertia;
-                        bar.J = 2 * pipe.Inertia;
-                        bar.MassPerMm = settings.DensityKgM3 * pipe.Area * 1e-9;
+                        SetPipe(bar, settings, pipe);
                     }
                 }
                 RestoreLoads(model, settings, external);
@@ -291,6 +290,21 @@ namespace Reinforcement.Aspirant
                     result.Envelope.Importance.All(value => value <= 1);
                 return result;
             }
+        }
+
+        internal static IGrouping<int, FBar>[] FindPlanCrossings(FModel model) =>
+            model.Bars.Where(b => !b.Disabled && b.PlanCrossing != 0)
+                .GroupBy(b => Math.Abs(b.PlanCrossing)).OrderBy(group => group.Key).ToArray();
+
+        internal static void SetPipe(FBar bar, AspFractalSettings settings, (double Area, double Inertia) pipe)
+        {
+            bar.StiffnessFactor = 1;
+            bar.E = settings.E_MPa;
+            bar.G = settings.E_MPa / (2 * (1 + settings.PoissonRatio));
+            bar.A = pipe.Area;
+            bar.Iy = bar.Iz = pipe.Inertia;
+            bar.J = 2 * pipe.Inertia;
+            bar.MassPerMm = settings.DensityKgM3 * pipe.Area * 1e-9;
         }
 
         internal static (int First, int Second)[] FindCrossedDiagonals(FModel model)
@@ -319,28 +333,44 @@ namespace Reinforcement.Aspirant
         }
 
         private static FSolverResult ChooseSingleDiagonals(FModel model, AspFractalSettings settings,
-            (int First, int Second)[] pairs, AspTrussEnvelope hierarchy, double[] external, int selected,
-            Action<string> status, CancellationToken token)
+            (int First, int Second)[] pairs, IGrouping<int, FBar>[] planGroups, AspTrussEnvelope hierarchy,
+            double[] external, int selected, Action<string> status, CancellationToken token)
         {
-            var chosen = new int[pairs.Length];
-            var trial = new int[pairs.Length];
+            var initialDisabled = model.Bars.Select(b => b.Disabled).ToArray();
+            var planChoices = planGroups.Select(group =>
+            {
+                var positive = group.Where(b => b.PlanCrossing > 0).ToArray();
+                var negative = group.Where(b => b.PlanCrossing < 0).ToArray();
+                bool preferPositive = positive.Any(b => b.Index == selected) ||
+                    (!negative.Any(b => b.Index == selected) &&
+                    positive.Select(b => hierarchy.Importance[b.Index]).DefaultIfEmpty(-1).Max() >=
+                    negative.Select(b => hierarchy.Importance[b.Index]).DefaultIfEmpty(-1).Max());
+                return (Positive: positive, Negative: negative, PreferPositive: preferPositive);
+            }).ToArray();
+            bool[] chosen = null;
             FSolverResult best = null;
             int fewestFailures = int.MaxValue;
             for (int variant = 0; variant < 6; variant++)
             {
                 token.ThrowIfCancellationRequested();
-                status?.Invoke($"Выбор одного раскоса на ячейку. Вариант {variant + 1}.");
+                status?.Invoke($"Выбор раскосов в плане и в вертикальных панелях. Вариант {variant + 1}.");
+                foreach (var bar in model.Bars) bar.Disabled = initialDisabled[bar.Index];
+                for (int i = 0; i < planChoices.Length; i++)
+                {
+                    var cell = planChoices[i];
+                    if (cell.Positive.Length == 0 || cell.Negative.Length == 0) continue;
+                    bool positive = ChooseOrientation(cell.PreferPositive, i, variant);
+                    foreach (var bar in positive ? cell.Negative : cell.Positive) bar.Disabled = true;
+                }
                 for (int i = 0; i < pairs.Length; i++)
                 {
-                    var pair = pairs[i];
-                    bool first = pair.First == selected || (pair.Second != selected &&
-                        hierarchy.Importance[pair.First] >= hierarchy.Importance[pair.Second]);
-                    if (variant == 1) first = !first;
-                    if (variant >= 2)
-                        first = (((uint)i * 2654435761u) >> (27 + variant - 2) & 1u) == 0;
-                    model.Bars[pair.First].Disabled = !first;
-                    model.Bars[pair.Second].Disabled = first;
-                    trial[i] = first ? pair.First : pair.Second;
+                    var first = model.Bars[pairs[i].First];
+                    var second = model.Bars[pairs[i].Second];
+                    if (first.Disabled || second.Disabled) continue;
+                    bool preferFirst = first.Index == selected || (second.Index != selected &&
+                        hierarchy.Importance[first.Index] >= hierarchy.Importance[second.Index]);
+                    if (ChooseOrientation(preferFirst, i + planChoices.Length, variant)) second.Disabled = true;
+                    else first.Disabled = true;
                 }
                 RestoreLoads(model, settings, external);
                 var baseline = AspTrussSolver.Solve(model, -1, null, false, token);
@@ -353,20 +383,23 @@ namespace Reinforcement.Aspirant
                 }
                 if (best == null || failures < fewestFailures)
                 {
-                    Array.Copy(trial, chosen, trial.Length);
+                    chosen = model.Bars.Select(b => b.Disabled).ToArray();
                     best = baseline;
                     fewestFailures = failures;
                 }
                 if (fewestFailures == 0) break;
             }
 
-            for (int i = 0; i < pairs.Length; i++)
-            {
-                model.Bars[pairs[i].First].Disabled = chosen[i] != pairs[i].First;
-                model.Bars[pairs[i].Second].Disabled = chosen[i] != pairs[i].Second;
-            }
+            foreach (var bar in model.Bars) bar.Disabled = chosen[bar.Index];
             RestoreLoads(model, settings, external);
             return best;
+        }
+
+        private static bool ChooseOrientation(bool preferred, int index, int variant)
+        {
+            if (variant == 0) return preferred;
+            if (variant == 1) return !preferred;
+            return (((uint)index * 2654435761u) >> (27 + variant - 2) & 1u) == 0;
         }
 
         private static FBar[][] MakePipeGroups(FModel model, AspTrussEnvelope envelope, int limit)
@@ -390,7 +423,7 @@ namespace Reinforcement.Aspirant
             return groups.ToArray();
         }
 
-        private static void RestoreLoads(FModel model, AspFractalSettings settings, double[] external)
+        internal static void RestoreLoads(FModel model, AspFractalSettings settings, double[] external)
         {
             foreach (var node in model.Nodes)
             {
@@ -418,7 +451,7 @@ namespace Reinforcement.Aspirant
             indices.Distinct().OrderBy(i => i).Select(i => new FBarFailureResult(i,
                 AspTrussSolver.Solve(model, i, baseline, allowLocalLoss, token))).ToArray();
 
-        private static void ApplyWeight(FModel model, AspFractalSettings settings, double[] vector, int sign)
+        internal static void ApplyWeight(FModel model, AspFractalSettings settings, double[] vector, int sign)
         {
             if (!settings.IncludeSelfWeight) return;
             foreach (var bar in model.Bars.Where(b => !b.Disabled))

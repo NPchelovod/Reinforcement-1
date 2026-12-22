@@ -10,6 +10,7 @@ using Autodesk.Revit.Creation;
 using Autodesk.Revit.DB;
 using Document = Autodesk.Revit.DB.Document;
 using Autodesk.Revit.DB.ExtensibleStorage;
+using Autodesk.Revit.DB.Structure;
 using Autodesk.Revit.UI;
 
 namespace Reinforcement.Aspirant
@@ -20,11 +21,13 @@ namespace Reinforcement.Aspirant
         public ElementId BeamId = ElementId.InvalidElementId;
         public ElementId PointA = ElementId.InvalidElementId;
         public ElementId PointB = ElementId.InvalidElementId;
+        internal bool IsLinearFraming;
     }
 
     public static class AspFractalSession
     {
         private const int PlacementBatchSize = 128;
+        private const double EndpointToleranceFt = 1e-5 / 304.8;
         private static readonly Dictionary<Document, DocumentScheme> Schemes = new Dictionary<Document, DocumentScheme>();
         private static readonly object RequestLock = new object();
         private static ExternalEvent _externalEvent;
@@ -103,6 +106,8 @@ namespace Reinforcement.Aspirant
             var positions = archive.Nodes.Select(node => ToRevitPosition(node.Position)).ToArray();
             token.ThrowIfCancellationRequested();
             FamilySymbol symbol = null;
+            Level beamLevel = null;
+            double referenceZ = positions[archive.Nodes.FirstOrDefault(node => node.Fixed)?.Index ?? 0].Z;
             bool batchPlacement = storage == null && input.Beams.All(identity => identity == null);
             (FamilyInstance Beam, FBeamBinding Binding)[] batch = null;
             int batchStart = 0;
@@ -124,10 +129,10 @@ namespace Reinforcement.Aspirant
                     var bar = archive.Bars[i];
                     if (batchPlacement && (batch == null || i == batchStart + batch.Length))
                     {
-                        if (symbol == null) symbol = ActivateSymbol(doc);
+                        if (symbol == null) symbol = ActivateSymbol(doc, settings.BeamFamilyName, referenceZ, out beamLevel);
                         batchStart = i;
                         int count = Math.Min(PlacementBatchSize, archive.Bars.Length - i);
-                        batch = TryPlaceBatch(doc, symbol, archive, positions, i, count, token);
+                        batch = TryPlaceBatch(doc, symbol, beamLevel, archive, positions, i, count, token);
                         batchPlacement = batch != null;
                     }
 
@@ -144,30 +149,22 @@ namespace Reinforcement.Aspirant
                         beam = FindBeam(doc, archive.SchemeId, i, local?.Beams[i]) ??
                             FindBeam(doc, archive.SchemeId, i, input.Beams[i]);
                         bool newBeam = beam == null;
-                        if (newBeam)
-                        {
-                            if (symbol == null) symbol = ActivateSymbol(doc);
-                            beam = AdaptiveComponentInstanceUtils.CreateAdaptiveComponentInstance(doc, symbol);
-                            if (beam == null)
-                                throw new InvalidOperationException("Не удалось создать стержень №" + (i + 1) + ".");
-                            AspArchiveStorage.Bind(beam, archive.SchemeId, i);
-                            created++;
-                        }
-                        binding = ReadBinding(doc, beam, i, out var first, out var last);
-                        if (binding.PointA == ElementId.InvalidElementId)
-                            throw new InvalidOperationException("Стержень №" + (i + 1) + " должен иметь две адаптивные точки.");
                         var a = positions[bar.NodeA];
                         var b = positions[bar.NodeB];
                         if (newBeam)
                         {
-                            first.Position = a;
-                            last.Position = b;
+                            if (symbol == null) symbol = ActivateSymbol(doc, settings.BeamFamilyName, referenceZ, out beamLevel);
+                            beam = beamLevel == null
+                                ? AdaptiveComponentInstanceUtils.CreateAdaptiveComponentInstance(doc, symbol)
+                                : CreateFraming(doc, symbol, beamLevel, bar, a, b);
+                            if (beam == null)
+                                throw new InvalidOperationException($"Не удалось создать стержень №{i + 1} семейства «{settings.BeamFamilyName}».");
+                            AspArchiveStorage.Bind(beam, archive.SchemeId, i);
+                            created++;
                         }
-                        else
-                        {
-                            SetPosition(first, a);
-                            SetPosition(last, b);
-                        }
+                        binding = ReadBinding(doc, beam, i);
+                        if (!Position(doc, beam, binding, a, b))
+                            throw new InvalidOperationException($"Не удалось привязать концы стержня №{i + 1} семейства «{beam.Symbol.FamilyName}» к узлам сетки.");
                     }
                     if (!AspBeamParameters.Write(beam, archive.SchemeId, bar, settings, null, null))
                         missingSections++;
@@ -188,17 +185,20 @@ namespace Reinforcement.Aspirant
         }
 
         private static (FamilyInstance Beam, FBeamBinding Binding)[] TryPlaceBatch(
-            Document doc, FamilySymbol symbol, AspArchive archive, XYZ[] positions,
+            Document doc, FamilySymbol symbol, Level beamLevel, AspArchive archive, XYZ[] positions,
             int start, int count, CancellationToken token)
         {
-            if (count == 1 || AdaptiveComponentFamilyUtils.GetNumberOfPlacementPoints(symbol.Family) != 2)
-                return null;
+            if (count == 1) return null;
 
             var requests = new List<FamilyInstanceCreationData>(count);
             for (int i = start; i < start + count; i++)
             {
                 var bar = archive.Bars[i];
-                requests.Add(new FamilyInstanceCreationData(symbol, new[] { positions[bar.NodeA], positions[bar.NodeB] }));
+                var a = positions[bar.NodeA];
+                var b = positions[bar.NodeB];
+                requests.Add(beamLevel == null
+                    ? new FamilyInstanceCreationData(symbol, new[] { a, b })
+                    : new FamilyInstanceCreationData(Line.CreateBound(a, b), symbol, beamLevel, FramingType(bar)));
             }
 
             using (var batch = new SubTransaction(doc))
@@ -219,18 +219,31 @@ namespace Reinforcement.Aspirant
                     token.ThrowIfCancellationRequested();
                     var beam = doc.GetElement(id) as FamilyInstance;
                     var binding = ReadBinding(doc, beam, -1, out var first, out var last);
-                    if (binding.PointA == ElementId.InvalidElementId) return null;
+                    XYZ a, b;
+                    if (beamLevel != null && binding.IsLinearFraming)
+                    {
+                        DisallowEndJoins(beam);
+                        if (!((beam.Location as LocationCurve)?.Curve is Line axis)) return null;
+                        a = axis.GetEndPoint(0);
+                        b = axis.GetEndPoint(1);
+                    }
+                    else if (beamLevel == null && first != null && last != null)
+                    {
+                        a = first.Position;
+                        b = last.Position;
+                    }
+                    else return null;
 
                     // Порядок идентификаторов API не используется как номер стержня.
-                    var a = ToMillimeters(first.Position);
-                    var b = ToMillimeters(last.Position);
                     int offset = 0;
                     for (; offset < count; offset++)
                     {
                         if (result[offset].Beam != null) continue;
                         var expected = archive.Bars[start + offset];
-                        if ((a - archive.Nodes[expected.NodeA].Position).Length > 1e-5 ||
-                            (b - archive.Nodes[expected.NodeB].Position).Length > 1e-5) continue;
+                        var startPoint = positions[expected.NodeA];
+                        var endPoint = positions[expected.NodeB];
+                        if (!SameEndpoints(a, b, startPoint, endPoint) &&
+                            !(binding.IsLinearFraming && SameEndpoints(a, b, endPoint, startPoint))) continue;
                         break;
                     }
                     if (offset == count) return null;
@@ -244,12 +257,36 @@ namespace Reinforcement.Aspirant
             }
         }
 
-        private static FVec3 ToMillimeters(XYZ point) =>
-            new FVec3(point.X * 304.8, point.Y * 304.8, point.Z * 304.8);
+        private static bool SameEndpoints(XYZ a, XYZ b, XYZ start, XYZ end) =>
+            a.DistanceTo(start) <= EndpointToleranceFt && b.DistanceTo(end) <= EndpointToleranceFt;
 
-        private static FamilySymbol ActivateSymbol(Document doc)
+        private static bool IsCurveDrivenFraming(FamilySymbol symbol) =>
+            symbol.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralFraming &&
+            symbol.Family.FamilyPlacementType == FamilyPlacementType.CurveDrivenStructural;
+
+        private static FamilySymbol ActivateSymbol(Document doc, string familyName, double referenceZ, out Level beamLevel)
         {
-            var symbol = FindSymbol(doc);
+            var symbol = new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
+                .Where(item => string.Equals(item.FamilyName, familyName, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(item => item.Id.Value).FirstOrDefault();
+            if (symbol == null)
+                throw new InvalidOperationException($"Загрузите семейство «{familyName}» или укажите имя загруженного семейства.");
+
+            beamLevel = null;
+            if (AdaptiveComponentFamilyUtils.IsAdaptiveComponentFamily(symbol.Family))
+            {
+                if (AdaptiveComponentFamilyUtils.GetNumberOfPlacementPoints(symbol.Family) != 2)
+                    throw new InvalidOperationException($"У семейства «{familyName}» должны быть две адаптивные точки размещения.");
+            }
+            else
+            {
+                if (!IsCurveDrivenFraming(symbol))
+                    throw new InvalidOperationException($"Семейство «{familyName}» должно быть двухточечным адаптивным или линейным семейством категории «Несущий каркас».");
+                beamLevel = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
+                    .OrderBy(level => Math.Abs(level.ProjectElevation - referenceZ)).ThenBy(level => level.Id.Value).FirstOrDefault();
+                if (beamLevel == null)
+                    throw new InvalidOperationException("Для размещения стержней несущего каркаса в проекте нужен уровень.");
+            }
             if (!symbol.IsActive)
             {
                 symbol.Activate();
@@ -258,10 +295,21 @@ namespace Reinforcement.Aspirant
             return symbol;
         }
 
-        private static FamilySymbol FindSymbol(Document doc) =>
-            new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
-                .Where(item => item.FamilyName == AspBeam.FamilyName).OrderBy(item => item.Id.Value).FirstOrDefault()
-                ?? throw new InvalidOperationException("Загрузите адаптивное семейство «" + AspBeam.FamilyName + "».");
+        private static StructuralType FramingType(FBar bar) =>
+            bar.Role == FBarRole.Diagonal || bar.Role == FBarRole.Vertical ? StructuralType.Brace : StructuralType.Beam;
+
+        private static FamilyInstance CreateFraming(Document doc, FamilySymbol symbol, Level level, FBar bar, XYZ a, XYZ b)
+        {
+            var beam = doc.Create.NewFamilyInstance(Line.CreateBound(a, b), symbol, level, FramingType(bar));
+            if (beam != null) DisallowEndJoins(beam);
+            return beam;
+        }
+
+        private static void DisallowEndJoins(FamilyInstance beam)
+        {
+            StructuralFramingUtils.DisallowJoinAtEnd(beam, 0);
+            StructuralFramingUtils.DisallowJoinAtEnd(beam, 1);
+        }
 
         private static FamilyInstance FindBeam(Document doc, Guid scheme, int bar, AspBeamIdentity identity)
         {
@@ -283,6 +331,11 @@ namespace Reinforcement.Aspirant
             var binding = new FBeamBinding { BarIndex = index };
             if (beam == null) return binding;
             binding.BeamId = beam.Id;
+            if (!AdaptiveComponentInstanceUtils.IsAdaptiveComponentInstance(beam))
+            {
+                binding.IsLinearFraming = IsCurveDrivenFraming(beam.Symbol);
+                return binding;
+            }
             var points = AdaptiveComponentInstanceUtils.GetInstancePlacementPointElementRefIds(beam);
             if (points?.Count == 2)
             {
@@ -559,7 +612,7 @@ namespace Reinforcement.Aspirant
                         continue;
                     }
                     visibility?.Add((beam, bar.Disabled));
-                    if (!Position(doc, binding, positions[bar.NodeA], positions[bar.NodeB]))
+                    if (!Position(doc, beam, binding, positions[bar.NodeA], positions[bar.NodeB]))
                     {
                         skipped++;
                         continue;
@@ -582,9 +635,24 @@ namespace Reinforcement.Aspirant
             return u == null ? position : position + new FVec3(u[d], u[d + 1], u[d + 2]) * scale;
         }
 
-        private static bool Position(Document doc, FBeamBinding binding, XYZ a, XYZ b)
+        private static bool Position(Document doc, FamilyInstance beam, FBeamBinding binding, XYZ a, XYZ b)
         {
-            if (!(doc.GetElement(binding.PointA) is ReferencePoint first) || !(doc.GetElement(binding.PointB) is ReferencePoint last))
+            if (binding.IsLinearFraming)
+            {
+                if (!(beam.Location is LocationCurve location) || !(location.Curve is Line axis))
+                    return false;
+                var start = axis.GetEndPoint(0);
+                var end = axis.GetEndPoint(1);
+                if (SameEndpoints(start, end, a, b) || SameEndpoints(start, end, b, a))
+                    return true;
+                if (a.DistanceTo(b) <= doc.Application.ShortCurveTolerance) return false;
+                // Сохраняем направление оси, чтобы не менять начало и конец экземпляра.
+                bool reversed = start.DistanceTo(b) + end.DistanceTo(a) < start.DistanceTo(a) + end.DistanceTo(b);
+                location.Curve = reversed ? Line.CreateBound(b, a) : Line.CreateBound(a, b);
+                return true;
+            }
+            if (binding.PointA == ElementId.InvalidElementId ||
+                !(doc.GetElement(binding.PointA) is ReferencePoint first) || !(doc.GetElement(binding.PointB) is ReferencePoint last))
                 return false;
             SetPosition(first, a);
             SetPosition(last, b);

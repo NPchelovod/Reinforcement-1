@@ -10,6 +10,7 @@ using System.Text;
 namespace Reinforcement.Aspirant
 {
     public enum FractalGeometry { Flat, Dome }
+    public enum AspSolverKind { Fractal, Exhaustive }
 
     /// <summary>
     /// Параметры фрактальной схемы. Файл: %APPDATA%\Reinforcement\AspFractalSettings.txt
@@ -20,7 +21,9 @@ namespace Reinforcement.Aspirant
         public int Depth = 2;
 
         public FractalGeometry Geometry = FractalGeometry.Flat;
+        public string BeamFamilyName = "ЕСБалкаАдапV1";
         public double StructuralDepthMm = 1000;
+        public bool BuildDownward;
 
         /// <summary>Стрела подъёма в режиме Dome. При 0 выбирается автоматически.</summary>
         public double RiseMm = 0;
@@ -48,6 +51,11 @@ namespace Reinforcement.Aspirant
 
         // 0 отключает автоматические сценарии. Выбранный в Revit стержень проверяется отдельно.
         public int FailureScenarioCount = 3;
+        public AspSolverKind Solver = AspSolverKind.Fractal;
+        public int ExhaustiveSeconds = 30;
+        public int ExhaustiveWorkers;
+        public bool ExhaustiveUseFractalSeed = true;
+        public bool ExhaustiveRemoveOtherBars = true;
 
         public double IntervalSeconds = 10;
         public int Frames = 10;
@@ -140,7 +148,8 @@ namespace Reinforcement.Aspirant
         internal bool SameMeshAndLoads(AspFractalSettings other) => SameGeometry(other) && SameSection(other) && SameLoads(other);
 
         internal bool SameGeometry(AspFractalSettings other) => Geometry == other.Geometry && Depth == other.Depth && TrussMode == other.TrussMode &&
-            (Geometry == FractalGeometry.Flat ? StructuralDepthMm == other.StructuralDepthMm : RiseMm == other.RiseMm);
+            (Geometry == FractalGeometry.Flat ? StructuralDepthMm == other.StructuralDepthMm && BuildDownward == other.BuildDownward
+                : RiseMm == other.RiseMm);
 
         internal bool SameSection(AspFractalSettings other) =>
             DiameterMm == other.DiameterMm && WallMm == other.WallMm && DensityKgM3 == other.DensityKgM3 &&
@@ -222,8 +231,27 @@ namespace Reinforcement.Aspirant
             }
             switch (key.ToLowerInvariant())
             {
+                case "solver":
+                    if (Enum.TryParse(value, true, out AspSolverKind solver) && Enum.IsDefined(typeof(AspSolverKind), solver))
+                        Solver = solver;
+                    break;
+                case "exhaustiveseconds":
+                    if (int.TryParse(value, out i) && i >= 0 && i <= 86400) ExhaustiveSeconds = i;
+                    break;
+                case "exhaustiveworkers":
+                    if (int.TryParse(value, out i) && i >= 0 && i <= 256) ExhaustiveWorkers = i;
+                    break;
+                case "exhaustiveusefractalseed":
+                    if (bool.TryParse(value, out b)) ExhaustiveUseFractalSeed = b;
+                    break;
+                case "exhaustiveremoveotherbars":
+                    if (bool.TryParse(value, out b)) ExhaustiveRemoveOtherBars = b;
+                    break;
                 case "depth":
                     if (int.TryParse(value, out i) && i >= 0 && i <= 5) Depth = i;
+                    break;
+                case "beamfamilyname":
+                    if (!string.IsNullOrWhiteSpace(value)) BeamFamilyName = value;
                     break;
                 case "geometry":
                     if (string.Equals(value, "Flat", StringComparison.OrdinalIgnoreCase)) Geometry = FractalGeometry.Flat;
@@ -231,6 +259,9 @@ namespace Reinforcement.Aspirant
                     break;
                 case "structuraldepthmm":
                     if (TryReadDouble(value, out d) && d > 0) StructuralDepthMm = d;
+                    break;
+                case "builddownward":
+                    if (bool.TryParse(value, out b)) BuildDownward = b;
                     break;
                 case "risemm":
                     if (TryReadDouble(value, out d) && d >= 0) RiseMm = d;
@@ -328,6 +359,7 @@ namespace Reinforcement.Aspirant
             sb.AppendLine("Depth=" + Depth);
             sb.AppendLine("# Flat: два параллельных пояса. Dome: однослойный купол.");
             sb.AppendLine("Geometry=" + Geometry);
+            sb.AppendLine("BeamFamilyName=" + BeamFamilyName);
             sb.AppendLine("TrussMode=" + (TrussMode ? "true" : "false"));
             sb.AppendLine("TrussSupportToleranceMm=" + TrussSupportToleranceMm.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("TrussPipeTypesPerLevel=" + TrussPipeTypesPerLevel.ToString(CultureInfo.InvariantCulture));
@@ -337,6 +369,7 @@ namespace Reinforcement.Aspirant
             sb.AppendLine("TrussBucklingReserve=" + TrussBucklingReserve.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("TrussDisplacementMm=" + TrussDisplacementMm.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("StructuralDepthMm=" + StructuralDepthMm.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("BuildDownward=" + (BuildDownward ? "true" : "false"));
             sb.AppendLine("# RiseMm используется только при Geometry=Dome.");
             sb.AppendLine("RiseMm=" + RiseMm.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("E_MPa=" + E_MPa.ToString("G17", CultureInfo.InvariantCulture));
@@ -351,6 +384,11 @@ namespace Reinforcement.Aspirant
             sb.AppendLine("VariableLoadSector=" + VariableLoadSector);
             sb.AppendLine("NodeLoadN=" + NodeLoadN.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("FailureScenarioCount=" + FailureScenarioCount);
+            sb.AppendLine("Solver=" + Solver);
+            sb.AppendLine("ExhaustiveSeconds=" + ExhaustiveSeconds);
+            sb.AppendLine("ExhaustiveWorkers=" + ExhaustiveWorkers);
+            sb.AppendLine("ExhaustiveUseFractalSeed=" + ExhaustiveUseFractalSeed);
+            sb.AppendLine("ExhaustiveRemoveOtherBars=" + ExhaustiveRemoveOtherBars);
             sb.AppendLine("IntervalSeconds=" + IntervalSeconds.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("Frames=" + Frames);
             sb.AppendLine("AnimateDeformation=" + (AnimateDeformation ? "true" : "false"));

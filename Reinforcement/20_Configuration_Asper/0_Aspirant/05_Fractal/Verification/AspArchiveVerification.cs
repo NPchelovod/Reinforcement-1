@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -141,6 +141,29 @@ internal static class AspArchiveVerification
             var pipe = settingsFromArchive.DisplayPipe(recovered.Bars[0]);
             var expected = catalogSettings.DisplayPipe(catalogRun.Bars[0]);
             Check(settingsFromArchive.UsePipeCatalog && pipe == expected, "Catalog pipe survives archive round trip.");
+        }
+
+        var rectangularSettings = new AspFractalSettings { Depth = 0, TrussMode = true, BuildDownward = true,
+            IncludeSelfWeight = false, PermanentLoadKPa = 1, AreaLoadKPa = 0 };
+        var rectangular = AspArchive.Create(FractalGridBuilder.Build(corners, corners, rectangularSettings),
+            rectangularSettings, "Прямоугольная схема");
+        for (int i = 0; i < rectangular.Beams.Length; i++)
+            rectangular.Beams[i] = new AspBeamIdentity { RevitId = i + 1, UniqueId = "rectangular-" + i };
+        foreach (bool excel in new[] { false, true })
+        {
+            string path = Path.Combine(args[0], excel ? "rectangular.xlsx" : "rectangular.json");
+            AspArchiveFiles.Save(path, rectangular, excel);
+            var restored = AspArchiveFiles.Load(path, excel);
+            Check(restored.Bars.Select(b => (b.CrossesAnother, b.PlanCrossing))
+                .SequenceEqual(rectangular.Bars.Select(b => (b.CrossesAnother, b.PlanCrossing))),
+                "Crossing flags and signed plan groups survive archive round trip.");
+            Check(restored.LoadFaces.Single().D == rectangular.LoadFaces.Single().D && restored.LoadFaces.Single().D >= 0,
+                "The fourth load corner survives archive round trip.");
+            var restoredSettings = AspFractalSettings.FromText(restored.Settings);
+            var restoredModel = restored.CreateModel(restoredSettings);
+            Check(restoredSettings.BuildDownward && restoredModel.Nodes.Where(n => n.Fixed).All(n => n.Z == 3000) &&
+                Math.Abs(restoredModel.Nodes.Sum(n => n.Fz) + 36000) < 1e-7,
+                "Recalculating the archive preserves upper supports and the rectangular pressure.");
         }
 
         var broken = archive.Copy();

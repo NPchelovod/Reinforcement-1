@@ -147,6 +147,12 @@ internal static class FractalVerification
             var path = Path.Combine(folder, "settings.txt");
             File.WriteAllText(path, "E_MPa=210000");
             var settings = AspFractalSettings.LoadFrom(path);
+            Check(settings.BeamFamilyName == "ЕСБалкаАдапV1" &&
+                AspFractalSettings.FromText("BeamFamilyName=   ").BeamFamilyName == "ЕСБалкаАдапV1",
+                "settings and old snapshots use the adaptive family by default");
+            settings.BeamFamilyName = "ЕСБалка Труба";
+            Check(AspFractalSettings.FromText(settings.ToText()).BeamFamilyName == settings.BeamFamilyName,
+                "custom family name survives scenario snapshots");
             Check(settings.UsePipeCatalog, "old standalone settings enable pipe selection for new calculations");
             Check(settings.TrussMode && !AspFractalSettings.FromText("E_MPa=210000").TrussMode,
                 "new builds default to hinged joints and old snapshots retain the frame");
@@ -161,6 +167,7 @@ internal static class FractalVerification
             settings.SaveTo(path);
 
             var restored = AspFractalSettings.LoadFrom(path);
+            Check(restored.BeamFamilyName == settings.BeamFamilyName, "custom family name survives saving and reloading");
             Near(restored.PoissonRatio, 0.27, 0, "Poisson ratio persists");
             Near(restored.GetStiffnessFactor(0, FBarRole.LowerChord), 1.5, 0, "levels and roles multiply after reloading");
             restored.SetRoleFactor(FBarRole.UpperChord, 3);
@@ -386,6 +393,170 @@ internal static class FractalVerification
         Console.WriteLine($"Truss: uz={baseline.U[26]:F4} mm. {result.Summary.Split('\n')[1]}");
     }
 
+    private static void RectangularTruss()
+    {
+        var settings = new AspFractalSettings
+        {
+            Depth = 2, TrussMode = true, StructuralDepthMm = 1000, IncludeSelfWeight = false,
+            PermanentLoadKPa = 1, AreaLoadKPa = 0, FailureScenarioCount = 3
+        };
+        var contour = new[] { new FVec3(0, 0, 3000), new FVec3(12000, 0, 3000),
+            new FVec3(12000, 10000, 3000), new FVec3(0, 10000, 3000) };
+        var upward = FractalGridBuilder.Build(contour, contour, settings);
+        settings.BuildDownward = true;
+        var downward = FractalGridBuilder.Build(contour, contour, settings);
+        var model = downward.Model;
+        var panels = AspTrussOptimization.FindCrossedDiagonals(model);
+        var cells = model.Bars.Where(b => b.PlanCrossing != 0).GroupBy(b => Math.Abs(b.PlanCrossing)).ToArray();
+        Check(downward.RectangularCells == 16 && cells.Length == 16 && panels.Length == 72,
+            "12 by 10 m grid has sixteen plan crosses and seventy-two candidate vertical panels");
+        Check(cells.All(cell => cell.GroupBy(b => b.PlanCrossing).Count() == 2 &&
+            cell.GroupBy(b => b.PlanCrossing).All(side => side.Count() == 4 && side.All(b => b.CrossesAnother && !b.Disabled))),
+            "both axes in each plan cell have two chords and two crossing webs");
+        Check(panels.All(pair => model.Bars[pair.First].CrossesAnother && model.Bars[pair.Second].CrossesAnother) &&
+            model.Bars.Where(b => b.Role == FBarRole.Vertical).All(b => !b.CrossesAnother),
+            "crossing marker covers the pairs but leaves the posts unmarked");
+        Check(downward.Supports == 4 && model.Nodes.Where(n => n.Fixed).All(n => n.Z == 3000) &&
+            upward.Supports == 4 && upward.Model.Nodes.Where(n => n.Fixed).All(n => n.Z == 3000),
+            "supports stay on the slab plane in both directions");
+        Check(model.Nodes.Take(model.Nodes.Count / 2).All(n => n.Z == 2000 && !n.Fixed && n.Fz == 0) &&
+            model.Nodes.Skip(model.Nodes.Count / 2).All(n => n.Z == 3000 && n.Fz < 0) &&
+            upward.Model.Nodes.Skip(upward.Model.Nodes.Count / 2).All(n => n.Z == 4000 && !n.Fixed),
+            "downward mode fixes and loads the upper chord above the lower chord");
+        Near(model.Nodes.Sum(n => n.Fz), -120000, 1e-7, "the rectangular mesh conserves the area load");
+        Near(model.Nodes.Single(n => n.X == 0 && n.Y == 0 && n.Z == 3000).Fz, -1875, 1e-7,
+            "the load from one rectangular cell is divided into four equal nodal forces");
+        var stored = AspFractalSettings.FromText(settings.ToText());
+        Check(stored.BuildDownward && settings.SameGeometry(stored), "build direction is stored");
+        stored.BuildDownward = false;
+        Check(!settings.SameGeometry(stored), "reversing the build direction requires a new geometry");
+        double angle = Math.PI / 7;
+        var rotated = contour.Reverse().Select(p => new FVec3(p.X * Math.Cos(angle) - p.Y * Math.Sin(angle),
+            p.X * Math.Sin(angle) + p.Y * Math.Cos(angle), p.Z)).ToArray();
+        var rotatedGrid = FractalGridBuilder.Build(rotated, rotated, settings);
+        Check(rotatedGrid.RectangularCells == 16 && rotatedGrid.Supports == 4,
+            "rectangle recognition works with rotated axes and reversed perimeter");
+
+        var result = AspTrussOptimization.Run(model, settings, -1, false, null, CancellationToken.None);
+        Check(result.Initial.Baseline.Converged && result.Baseline.Converged && result.Scenarios.Count >= 3 &&
+            result.Scenarios.All(c => c.Solution.Converged && c.Solution.RemovedNodes.Length == 0),
+            "rectangular layouts with upper supports pass intact and selected single-member removal solves");
+        Check(cells.All(cell =>
+        {
+            var retained = cell.Where(b => !b.Disabled).ToArray();
+            return retained.Length == 3 && retained.Select(b => b.PlanCrossing).Distinct().Count() == 1 &&
+                retained.Count(b => b.Role == FBarRole.Diagonal) == 1;
+        }), "each cell retains two chords and only one web along its surviving plan axis");
+        Check(panels.All(pair =>
+        {
+            var first = model.Bars[pair.First];
+            var second = model.Bars[pair.Second];
+            return first.Disabled != second.Disabled || (first.Disabled && first.PlanCrossing != 0 &&
+                cells.Single(cell => cell.Key == Math.Abs(first.PlanCrossing))
+                    .All(b => b.PlanCrossing != first.PlanCrossing || b.Disabled));
+        }), "each retained side panel keeps exactly one brace");
+        Check(result.Initial.Model.Bars.All(b => !b.Disabled), "the first calculation retains all candidates");
+        Console.WriteLine($"Rectangular truss: {downward.RectangularCells} plan cells, " +
+            $"{panels.Count(p => !model.Bars[p.First].Disabled || !model.Bars[p.Second].Disabled)} retained side panels. " +
+            result.Summary.Split('\n')[0]);
+    }
+
+    private static void ExhaustiveTruss()
+    {
+        var settings = new AspFractalSettings
+        {
+            Solver = AspSolverKind.Exhaustive, ExhaustiveSeconds = 0, ExhaustiveWorkers = 1, ExhaustiveUseFractalSeed = false,
+            TrussMode = true, TrussUseCatalog = true, IncludeSelfWeight = false, TrussPipeTypesPerLevel = 1
+        };
+        var stored = AspFractalSettings.FromText(settings.ToText());
+        Check(stored.Solver == AspSolverKind.Exhaustive && stored.ExhaustiveSeconds == 0 && !stored.ExhaustiveUseFractalSeed &&
+            stored.ExhaustiveWorkers == 1 && stored.ExhaustiveRemoveOtherBars &&
+            AspFractalSettings.FromText("Depth=2").Solver == AspSolverKind.Fractal,
+            "solver mode and exhaustive settings persist and old settings use the fractal solver");
+        var model = new FModel();
+        model.AddNode(-1000, 0, 0).Fixed = true;
+        model.AddNode(1000, 0, 0).Fixed = true;
+        model.AddNode(0, -1000, 0).Fixed = true;
+        model.AddNode(0, 1000, 0).Fixed = true;
+        model.AddNode(0, 0, 500).Fz = -100;
+        settings.GetSection(out double area, out double inertia, out _, out _);
+        for (int i = 0; i < 4; i++)
+            settings.SetBarSectionAndStiffness(model.AddBar(i, 4, 0), area, inertia);
+        // This bar only connects supports. Its removal cannot change any free displacement or bar force.
+        settings.SetBarSectionAndStiffness(model.AddBar(0, 1, 0), area, inertia);
+        var exact = AspExhaustiveTruss.Run(model, settings, null, CancellationToken.None);
+        Check(exact.SearchCompleted && exact.Baseline.Converged && exact.Scenarios.Count == 4 &&
+            exact.Scenarios.All(c => c.Solution.Converged), "complete optimum covers all four individual failures");
+        Check(model.Bars[4].Disabled && model.Bars.Take(4).All(b => !b.Disabled),
+            "only the mechanically redundant member can be left out");
+        double minArea = settings.GetTrussPipes().Min(pipe => pipe.Area);
+        double expected = 4 * Math.Sqrt(1250000) * minArea * settings.DensityKgM3 * 1e-9;
+        Near(model.GetMassKg(), expected, 1e-8, "enumeration reaches a separately calculated minimum mass");
+        Console.WriteLine($"Exact pyramid: known optimum {expected:F3} kg, pool {settings.GetTrussPipes().Length} entries.");
+        settings.ExhaustiveRemoveOtherBars = false;
+        settings.ExhaustiveWorkers = 4;
+        var sectionParallel = AspExhaustiveTruss.Run(model, settings, null, CancellationToken.None);
+        Check(sectionParallel.SearchCompleted && sectionParallel.Scenarios.Count == 4,
+            "workers can split the section ranges of a single topology");
+        Near(model.GetMassKg(), expected, 1e-8, "partitioned sections preserve the minimum");
+        settings.ExhaustiveRemoveOtherBars = true;
+        settings.ExhaustiveWorkers = 1;
+
+        model.Bars[0].Disabled = true;
+        var impossible = AspExhaustiveTruss.Run(model, settings, null, CancellationToken.None);
+        Check(impossible.SearchCompleted && !impossible.Baseline.Converged && impossible.Scenarios.Count == 0,
+            "three members at a free joint cannot survive any single-member loss");
+
+        settings.Depth = 0;
+        settings.StructuralDepthMm = 700;
+        settings.PermanentLoadKPa = 0.25;
+        settings.AreaLoadKPa = 0;
+        settings.ExhaustiveUseFractalSeed = true;
+        settings.ExhaustiveRemoveOtherBars = false;
+        var contour = new[] { new FVec3(0, 0, 3000), new FVec3(3600, 0, 3000),
+            new FVec3(3600, 3000, 3000), new FVec3(0, 3000, 3000) };
+        var rectangle = FractalGridBuilder.Build(contour, contour, settings).Model;
+        // Extra supports on the upper layer make this tiny test exercise both crossing rules
+        // while retaining full rank after removal of any single active member.
+        int upper = rectangle.Nodes.Count / 2;
+        rectangle.Nodes[upper].Fixed = true;
+        rectangle.Nodes[upper + 3].Fixed = true;
+        var parallelRectangle = new FModel();
+        parallelRectangle.Nodes.AddRange(rectangle.Nodes.Select(node => node.Copy()));
+        parallelRectangle.Bars.AddRange(rectangle.Bars.Select(bar => bar.Copy()));
+        var stoppedRectangle = new FModel();
+        stoppedRectangle.Nodes.AddRange(rectangle.Nodes.Select(node => node.Copy()));
+        stoppedRectangle.Bars.AddRange(rectangle.Bars.Select(bar => bar.Copy()));
+        var pairs = AspTrussOptimization.FindCrossedDiagonals(rectangle);
+        var optimum = AspExhaustiveTruss.Run(rectangle, settings, null, CancellationToken.None);
+        Console.WriteLine(optimum.Summary);
+        Check(optimum.SearchCompleted && optimum.Baseline.Converged &&
+            optimum.Scenarios.Count == rectangle.Bars.Count(b => !b.Disabled),
+            "a rectangular layout is optimized against every surviving bar failure");
+        Check(rectangle.Bars.Where(b => !b.Disabled && b.PlanCrossing != 0).GroupBy(b => b.PlanCrossing).Single().Count() == 3,
+            "a single plan diagonal retains both chords and exactly one web");
+        Check(pairs.Where(p => rectangle.Bars[p.First].PlanCrossing == 0)
+            .All(p => rectangle.Bars[p.First].Disabled != rectangle.Bars[p.Second].Disabled),
+            "each vertical side retains one diagonal");
+        settings.ExhaustiveWorkers = 4;
+        var parallel = AspExhaustiveTruss.Run(parallelRectangle, settings, null, CancellationToken.None);
+        Check(parallel.SearchCompleted && parallel.Scenarios.Count == optimum.Scenarios.Count,
+            "parallel search exhausts partitioned topologies and validates the winner");
+        Near(parallelRectangle.GetMassKg(), rectangle.GetMassKg(), 1e-8, "parallel layouts preserve the serial minimum");
+
+        using (var stop = new CancellationTokenSource())
+        {
+            var stopped = AspExhaustiveTruss.Run(stoppedRectangle, settings, status =>
+            {
+                if (status.Contains("Проверенная масса фрактального варианта")) stop.Cancel();
+            }, stop.Token);
+            Check(!stopped.SearchCompleted && stopped.Baseline.Converged &&
+                stopped.Summary.Contains("остановлен пользователем") && stopped.Scenarios.Count == optimum.Scenarios.Count,
+                "manual stop returns the last fully verified candidate");
+            Near(stoppedRectangle.GetMassKg(), rectangle.GetMassKg(), 1e-8, "cancellation cannot lose the verified incumbent");
+        }
+    }
+
     private static void MixedPipeSizes()
     {
         var settings = new AspFractalSettings
@@ -427,6 +598,8 @@ internal static class FractalVerification
         RelativeStiffness();
         CatalogSections();
         HingedTruss();
+        RectangularTruss();
+        ExhaustiveTruss();
         MixedPipeSizes();
         Console.WriteLine($"Passed {_passed} checks.");
     }

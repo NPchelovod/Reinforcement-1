@@ -39,6 +39,9 @@ namespace Reinforcement.Aspirant
         public double StiffnessFactor = 1.0;
         public double MemberFactor = 1.0;
         public bool Disabled;
+        // Отмечает наличие альтернативы в исходной схеме. Знак PlanCrossing задаёт направление в плане.
+        public bool CrossesAnother;
+        public int PlanCrossing;
 
         internal FBar Copy() => (FBar)MemberwiseClone();
 
@@ -56,6 +59,7 @@ namespace Reinforcement.Aspirant
         public int A;
         public int B;
         public int C;
+        public int D = -1;
         public int Sector;
     }
 

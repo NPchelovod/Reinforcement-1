@@ -123,6 +123,8 @@ namespace Reinforcement.Aspirant
         {
             var token = cancellation.Token;
             bool saved = false;
+            bool exhaustive = settings.TrussMode && settings.Solver == AspSolverKind.Exhaustive;
+            var resultsToken = exhaustive ? CancellationToken.None : token;
             try
             {
                 var calculationWatch = Stopwatch.StartNew();
@@ -136,7 +138,9 @@ namespace Reinforcement.Aspirant
                 FSolverResult baseline;
                 if (settings.TrussMode)
                 {
-                    truss = AspTrussOptimization.Run(model, settings, selectedBar, exclude, window.SetDetail, token);
+                    truss = exhaustive
+                        ? AspExhaustiveTruss.Run(model, settings, window.SetDetail, token)
+                        : AspTrussOptimization.Run(model, settings, selectedBar, exclude, window.SetDetail, token);
                     baseline = truss.Baseline;
                 }
                 else
@@ -152,7 +156,8 @@ namespace Reinforcement.Aspirant
                 }
 
                 var lost = baseline.RemovedNodes == null ? null : new HashSet<int>(baseline.RemovedNodes);
-                var paths = baseline.Converged ? FFractalAnalysis.FindLoadPaths(model, baseline.AxialForces, token, excluded, lost) : null;
+                var paths = baseline.Converged && !(exhaustive && token.IsCancellationRequested)
+                    ? FFractalAnalysis.FindLoadPaths(model, baseline.AxialForces, resultsToken, excluded, lost) : null;
                 var cases = new List<AspResultCase>
                 {
                     MakeCase(model, settings, baseline, excluded, paths)
@@ -200,11 +205,16 @@ namespace Reinforcement.Aspirant
                 updated.Validate();
                 var saveWatch = Stopwatch.StartNew();
                 var payload = AspArchiveFiles.Pack(updated);
-                await AspFractalSession.StoreCalculationAsync(document, scheme, updated, payload, token).ConfigureAwait(false);
+                await AspFractalSession.StoreCalculationAsync(document, scheme, updated, payload, resultsToken).ConfigureAwait(false);
                 saved = true;
                 window.PublishCalculation(scheme, run);
 
                 string saveTime = $" Запись: {saveWatch.Elapsed.TotalSeconds:F2} с.";
+                if (exhaustive && (!truss.SearchCompleted || !baseline.Converged || token.IsCancellationRequested))
+                {
+                    window.SetStatus(truss.Summary.Split('\n')[0].TrimEnd('\r') + " " + run.Title + " сохранён." + saveTime);
+                    return;
+                }
                 if (!baseline.Converged)
                 {
                     window.SetStatus(run.Title + " сохранён. Равновесие не подтверждено." + saveTime);

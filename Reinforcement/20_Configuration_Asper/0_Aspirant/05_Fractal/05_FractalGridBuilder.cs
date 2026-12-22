@@ -3,6 +3,7 @@
 // См. 05_Fractal/AUDIT.md.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 
 namespace Reinforcement.Aspirant
@@ -15,6 +16,7 @@ namespace Reinforcement.Aspirant
         public int Supports;
         public double AreaMm2;
         public int Triangles;
+        public int RectangularCells;
         public int MaxLevel;
         public readonly List<string> Warnings = new List<string>();
         public int[] BarsByLevel;
@@ -29,9 +31,9 @@ namespace Reinforcement.Aspirant
 
     /// <summary>
     /// Перекрытие → пространственная фрактальная решётка:
-    /// триангуляция контура, рекурсивное дробление треугольников (1 → 4),
+    /// рекурсивное дробление прямоугольных либо треугольных ячеек,
     /// параллельные пояса с решёткой или однослойный купол,
-    /// ближайшие опорные узлы и нагрузки по грузовым площадям.
+    /// закрепление опорных узлов и нагрузки по грузовым площадям.
     /// </summary>
     public static class FractalGridBuilder
     {
@@ -90,6 +92,12 @@ namespace Reinforcement.Aspirant
             {
                 StartAtEastVertex(polygon);
                 center = ContourCenter(polygon);
+            }
+
+            if (flat && settings.TrussMode && TryRectangle(polygon, out var origin, out var sideU, out var sideV))
+            {
+                settings.ValidateTruss();
+                return BuildRectangle(origin, sideU, sideV, supportsMm, settings, result, token);
             }
 
             var model = new FModel();
@@ -160,14 +168,7 @@ namespace Reinforcement.Aspirant
             if (!flat) RaiseDome(model, center, maxR, settings.RiseMm, areaMm2, settings.TrussMode);
 
             int baseNodeCount = model.Nodes.Count;
-            if (flat)
-            {
-                for (int i = 0; i < baseNodeCount; i++)
-                {
-                    var node = model.Nodes[i];
-                    model.AddNode(node.X, node.Y, node.Z + settings.StructuralDepthMm);
-                }
-            }
+            if (flat) AddSecondChord(model, baseNodeCount, settings);
 
             settings.GetSection(out double area, out double inertia, out _, out _);
             settings.ValidateStiffness();
@@ -175,15 +176,16 @@ namespace Reinforcement.Aspirant
             var nodesByLevel = new int[baseNodeCount];
             for (int i = 0; i < nodesByLevel.Length; i++) nodesByLevel[i] = depth;
 
-            void AddMember(int a, int b, int level, FBarRole role)
+            void AddMember(int a, int b, int level, FBarRole role, bool crossing = false)
             {
                 var bar = model.AddBar(a, b, level);
                 bar.Role = role;
+                bar.CrossesAnother = crossing;
                 settings.SetBarSectionAndStiffness(bar, area, inertia);
                 barsByLevel[level]++;
             }
 
-            // Конечные рёбра задают оба пояса. На каждое ребро приходится один раскос.
+            // Конечные рёбра задают оба пояса и вертикальные панели с раскосами.
             int processedEdges = 0;
             foreach (long key in edgeOrder)
             {
@@ -199,15 +201,15 @@ namespace Reinforcement.Aspirant
                 var first = model.Nodes[a];
                 var second = model.Nodes[b];
                 if (first.X < second.X || (first.X == second.X && first.Y <= second.Y))
-                    AddMember(a, b + baseNodeCount, level, FBarRole.Diagonal);
+                    AddMember(a, b + baseNodeCount, level, FBarRole.Diagonal, settings.TrussMode);
                 else
-                    AddMember(b, a + baseNodeCount, level, FBarRole.Diagonal);
+                    AddMember(b, a + baseNodeCount, level, FBarRole.Diagonal, settings.TrussMode);
                 if (settings.TrussMode)
                 {
-                    // Crossed diagonals meet only at their end joints. They give a second force path.
+                    // Пересечение раскосов в середине панели не образует узла.
                     if (first.X < second.X || (first.X == second.X && first.Y <= second.Y))
-                        AddMember(b, a + baseNodeCount, level, FBarRole.Diagonal);
-                    else AddMember(a, b + baseNodeCount, level, FBarRole.Diagonal);
+                        AddMember(b, a + baseNodeCount, level, FBarRole.Diagonal, settings.TrussMode);
+                    else AddMember(a, b + baseNodeCount, level, FBarRole.Diagonal, settings.TrussMode);
                 }
 
                 nodesByLevel[a] = Math.Min(nodesByLevel[a], level);
@@ -218,8 +220,11 @@ namespace Reinforcement.Aspirant
                     AddMember(i, i + baseNodeCount, nodesByLevel[i], FBarRole.Vertical);
             result.BarsByLevel = barsByLevel;
 
-            // Плоскость исходной плиты задаёт нижний пояс и отметки закреплений.
-            if (!settings.TrussMode) result.Supports = AssignSupports(model, baseNodeCount, supportsMm, result, token);
+            if (!settings.TrussMode)
+            {
+                int supportOffset = flat && settings.BuildDownward ? baseNodeCount : 0;
+                result.Supports = AssignSupports(model, supportOffset, baseNodeCount, supportsMm, result, token);
+            }
             int loadOffset = flat ? baseNodeCount : 0;
             for (int i = 0; i < current.Count; i++)
             {
@@ -235,12 +240,183 @@ namespace Reinforcement.Aspirant
             return result;
         }
 
+        private static bool TryRectangle(List<FVec3> polygon, out FVec3 origin, out FVec3 u, out FVec3 v)
+        {
+            var corners = new List<FVec3>(4);
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                var prev = polygon[(i + polygon.Count - 1) % polygon.Count];
+                var next = polygon[(i + 1) % polygon.Count];
+                var incoming = (polygon[i] - prev).Normalized();
+                var outgoing = (next - polygon[i]).Normalized();
+                if (incoming.Dot(outgoing) < 1 - 1e-12) corners.Add(polygon[i]);
+            }
+
+            origin = u = v = FVec3.Zero;
+            if (corners.Count != 4) return false;
+            StartAtEastVertex(corners);
+            origin = corners[0];
+            u = corners[1] - origin;
+            v = corners[3] - origin;
+            return Math.Abs(u.Normalized().Dot(v.Normalized())) <= 1e-9 &&
+                (corners[2] - origin - u - v).Length <= 1e-9 * Math.Max(u.Length, v.Length);
+        }
+
+        private static FractalBuildResult BuildRectangle(FVec3 origin, FVec3 u, FVec3 v, IList<FVec3> supports,
+            AspFractalSettings settings, FractalBuildResult result, CancellationToken token)
+        {
+            double width = u.Length;
+            double height = v.Length;
+            var alongU = u.Normalized();
+            var alongV = v.Normalized();
+            var uCuts = new List<double> { 0, width };
+            var vCuts = new List<double> { 0, height };
+            var supportPoints = new List<(double U, double V)>();
+            if (supports != null)
+            {
+                foreach (var support in supports)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var local = support - origin;
+                    double x = local.Dot(alongU);
+                    double y = local.Dot(alongV);
+                    double clampedU = Math.Max(0, Math.Min(width, x));
+                    double clampedV = Math.Max(0, Math.Min(height, y));
+                    double outside = new FVec3(x - clampedU, y - clampedV, 0).Length;
+                    if (outside > settings.TrussSupportToleranceMm + 0.01)
+                        throw new InvalidOperationException($"Опора находится дальше {settings.TrussSupportToleranceMm:0.##} мм от внешнего контура.");
+                    double snappedU = AddCut(uCuts, clampedU);
+                    double snappedV = AddCut(vCuts, clampedV);
+                    result.MaxSupportOffsetMm = Math.Max(result.MaxSupportOffsetMm,
+                        new FVec3(x - snappedU, y - snappedV, 0).Length);
+                    supportPoints.Add((snappedU, snappedV));
+                }
+            }
+
+            int depth = Math.Max(0, Math.Min(settings.Depth, 5));
+            var axisU = RefineAxis(uCuts, depth);
+            var axisV = RefineAxis(vCuts, depth);
+            var uIndices = axisU.Select((entry, i) => (entry.Coordinate, Index: i)).ToDictionary(e => e.Coordinate, e => e.Index);
+            var vIndices = axisV.Select((entry, i) => (entry.Coordinate, Index: i)).ToDictionary(e => e.Coordinate, e => e.Index);
+            var model = new FModel();
+            int columns = axisU.Count;
+            int rows = axisV.Count;
+
+            int Node(int x, int y) => y * columns + x;
+            for (int y = 0; y < rows; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                for (int x = 0; x < columns; x++)
+                {
+                    var point = origin + alongU * axisU[x].Coordinate + alongV * axisV[y].Coordinate;
+                    model.AddNode(point.X, point.Y, point.Z);
+                }
+            }
+
+            foreach (var point in supportPoints)
+            {
+                var node = model.Nodes[Node(uIndices[point.U], vIndices[point.V])];
+                if (!node.Fixed) result.Supports++;
+                node.Fixed = true;
+            }
+
+            int upper = model.Nodes.Count;
+            AddSecondChord(model, upper, settings);
+            settings.GetSection(out double area, out double inertia, out _, out _);
+            settings.ValidateStiffness();
+            result.BarsByLevel = new int[depth + 1];
+            result.MaxLevel = depth;
+
+            void Add(int a, int b, int level, FBarRole role, bool crosses = false, int planCrossing = 0)
+            {
+                var bar = model.AddBar(a, b, level);
+                bar.Role = role;
+                bar.CrossesAnother = crosses;
+                bar.PlanCrossing = planCrossing;
+                settings.SetBarSectionAndStiffness(bar, area, inertia);
+                result.BarsByLevel[level]++;
+            }
+
+            void AddPanel(int a, int b, int level, int planCrossing = 0)
+            {
+                bool crosses = planCrossing != 0;
+                Add(a, b, level, FBarRole.LowerChord, crosses, planCrossing);
+                Add(a + upper, b + upper, level, FBarRole.UpperChord, crosses, planCrossing);
+                Add(a, b + upper, level, FBarRole.Diagonal, true, planCrossing);
+                Add(b, a + upper, level, FBarRole.Diagonal, true, planCrossing);
+            }
+
+            for (int y = 0; y < rows; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                for (int x = 0; x < columns; x++)
+                {
+                    int a = Node(x, y);
+                    Add(a, a + upper, Math.Min(axisU[x].Level, axisV[y].Level), FBarRole.Vertical);
+                    if (x + 1 < columns) AddPanel(a, Node(x + 1, y), axisV[y].Level);
+                    if (y + 1 < rows) AddPanel(a, Node(x, y + 1), axisU[x].Level);
+                    if (x + 1 >= columns || y + 1 >= rows) continue;
+
+                    int b = Node(x + 1, y);
+                    int c = Node(x + 1, y + 1);
+                    int d = Node(x, y + 1);
+                    int cell = ++result.RectangularCells;
+                    AddPanel(a, c, depth, cell);
+                    AddPanel(b, d, depth, -cell);
+                    result.LoadFaces.Add(new AspLoadFace { A = a + upper, B = b + upper, C = c + upper, D = d + upper });
+                }
+            }
+            AssignLoads(model, result.LoadFaces, settings, result, token);
+            result.Model = model;
+            return result;
+        }
+
+        private static double AddCut(List<double> cuts, double coordinate)
+        {
+            foreach (double cut in cuts)
+                if (Math.Abs(cut - coordinate) <= 0.01) return cut;
+            cuts.Add(coordinate);
+            return coordinate;
+        }
+
+        private static List<(double Coordinate, int Level)> RefineAxis(List<double> cuts, int depth)
+        {
+            cuts.Sort();
+            var current = cuts.Select(value => (Coordinate: value, Level: 0)).ToList();
+            for (int level = 1; level <= depth; level++)
+            {
+                var next = new List<(double Coordinate, int Level)>(current.Count * 2 - 1);
+                for (int i = 0; i + 1 < current.Count; i++)
+                {
+                    next.Add(current[i]);
+                    next.Add(((current[i].Coordinate + current[i + 1].Coordinate) * 0.5, level));
+                }
+                next.Add(current[current.Count - 1]);
+                current = next;
+            }
+            return current;
+        }
+
+        private static void AddSecondChord(FModel model, int count, AspFractalSettings settings)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var lower = model.Nodes[i];
+                double originalZ = lower.Z;
+                var upper = model.AddNode(lower.X, lower.Y, originalZ + (settings.BuildDownward ? 0 : settings.StructuralDepthMm));
+                if (!settings.BuildDownward) continue;
+                lower.Z = originalZ - settings.StructuralDepthMm;
+                upper.Fixed = lower.Fixed;
+                lower.Fixed = false;
+            }
+        }
+
         internal static void AssignLoads(FModel model, IReadOnlyList<AspLoadFace> faces,
             AspFractalSettings settings, FractalBuildResult result, CancellationToken token = default)
         {
             if (faces.Count == 0 && (settings.PermanentLoadKPa > 0 || settings.AreaLoadKPa > 0))
                 throw new InvalidOperationException("В схеме отсутствуют грузовые грани для нагрузки по площади.");
-            if (settings.VariableLoadSector != 0 && !System.Linq.Enumerable.Any(faces, face => face.Sector == settings.VariableLoadSector))
+            if (settings.VariableLoadSector != 0 && !faces.Any(face => face.Sector == settings.VariableLoadSector))
                 throw new InvalidOperationException("В схеме отсутствует заданный сектор временной нагрузки.");
 
             model.ClearLoads();
@@ -262,24 +438,27 @@ namespace Reinforcement.Aspirant
             for (int i = 0; i < faces.Count; i++)
             {
                 if ((i & 255) == 0) token.ThrowIfCancellationRequested();
-                var triangle = faces[i];
-                var a = model.Nodes[triangle.A];
-                var b = model.Nodes[triangle.B];
-                var c = model.Nodes[triangle.C];
-                double triangleArea = 0.5 * Sign(a.Position, b.Position, c.Position);
-                if (!(triangleArea > 0))
-                    throw new InvalidOperationException("В расчётной сетке найден вырожденный треугольник.");
-                sumArea += triangleArea;
-                bool variableLoadApplies = settings.VariableLoadSector == 0 || triangle.Sector == settings.VariableLoadSector;
-                double permanentForce = settings.PermanentLoadKPa * 1e-3 * triangleArea;
-                double variableForce = variableLoadApplies ? settings.AreaLoadKPa * 1e-3 * triangleArea : 0;
+                var face = faces[i];
+                var a = model.Nodes[face.A];
+                var b = model.Nodes[face.B];
+                var c = model.Nodes[face.C];
+                var d = face.D >= 0 ? model.Nodes[face.D] : null;
+                double faceArea = 0.5 * Sign(a.Position, b.Position, c.Position);
+                if (d != null) faceArea += 0.5 * Sign(a.Position, c.Position, d.Position);
+                if (!(faceArea > 0))
+                    throw new InvalidOperationException("В расчётной сетке найдена вырожденная грузовая грань.");
+                sumArea += faceArea;
+                bool variableLoadApplies = settings.VariableLoadSector == 0 || face.Sector == settings.VariableLoadSector;
+                double permanentForce = settings.PermanentLoadKPa * 1e-3 * faceArea;
+                double variableForce = variableLoadApplies ? settings.AreaLoadKPa * 1e-3 * faceArea : 0;
                 result.PermanentLoadN += permanentForce;
                 result.VariableLoadN += variableForce;
-                if (variableLoadApplies) result.VariableLoadedAreaMm2 += triangleArea;
-                double forcePerNode = (permanentForce + variableForce) / 3.0;
+                if (variableLoadApplies) result.VariableLoadedAreaMm2 += faceArea;
+                double forcePerNode = (permanentForce + variableForce) / (d == null ? 3.0 : 4.0);
                 a.Fz -= forcePerNode;
                 b.Fz -= forcePerNode;
                 c.Fz -= forcePerNode;
+                if (d != null) d.Fz -= forcePerNode;
             }
             if (result.AreaMm2 > 0 && Math.Abs(sumArea - result.AreaMm2) > 1e-8 * result.AreaMm2)
                 throw new InvalidOperationException("Площади расчётной сетки и контура не совпадают.");
@@ -410,7 +589,7 @@ namespace Reinforcement.Aspirant
                 Sign(model.Nodes[t.C].Position, model.Nodes[t.A].Position, p) >= -1e-6;
         }
 
-        private static int AssignSupports(FModel model, int supportNodeLimit, IList<FVec3> supportsMm, FractalBuildResult result, CancellationToken token)
+        private static int AssignSupports(FModel model, int offset, int countOfNodes, IList<FVec3> supportsMm, FractalBuildResult result, CancellationToken token)
         {
             var warnings = result.Warnings;
             if (supportsMm == null || supportsMm.Count == 0)
@@ -434,7 +613,7 @@ namespace Reinforcement.Aspirant
                 var support = supportsMm[s];
                 int nearest = -1;
                 double best = double.MaxValue;
-                for (int i = 0; i < supportNodeLimit; i++)
+                for (int i = offset; i < offset + countOfNodes; i++)
                 {
                     var node = model.Nodes[i];
                     // опоры ищем в плане: узлы подняты на купол, отметка не должна влиять

@@ -21,6 +21,7 @@ namespace Reinforcement.Aspirant
         private const string PackageRel = "http://schemas.openxmlformats.org/package/2006/relationships";
         private const string NodeColumns = "Index X Y Z Fixed Fx Fy Fz";
         private const string BarColumns = "Index NodeA NodeB Level Role MemberFactor StiffnessFactor E G A Iy Iz J MassPerMm Disabled";
+        private const string CrossingColumns = " CrossesAnother PlanCrossing";
         private const string SolutionColumns = "Converged Message Iterations Residual MaxTranslation MaxVerticalDisplacement TotalAppliedLoadZ " +
             "VerticalEquilibriumError MaxReaction TotalReactionZ MaxAxialForce MaxBendingMoment ElapsedMs";
         private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
@@ -38,19 +39,19 @@ namespace Reinforcement.Aspirant
                         ["Summary"] = archive.Summary, ["Settings"] = archive.Settings
                     }}),
                 new Sheet("Узлы", NodeColumns, archive.Nodes.Select(node => Object(node, serializer))),
-                new Sheet("Стержни", BarColumns + " RevitId UniqueId", archive.Bars.Select((bar, index) =>
+                new Sheet("Стержни", BarColumns + " RevitId UniqueId" + CrossingColumns, archive.Bars.Select((bar, index) =>
                 {
                     var row = Object(bar, serializer);
                     row["RevitId"] = archive.Beams[index].RevitId.ToString(Invariant);
                     row["UniqueId"] = archive.Beams[index].UniqueId;
                     return row;
                 })),
-                new Sheet("Грани нагрузки", "A B C Sector", archive.LoadFaces.Select(face => Object(face, serializer))),
+                new Sheet("Грани нагрузки", "A B C Sector D", archive.LoadFaces.Select(face => Object(face, serializer))),
                 new Sheet("Расчёты", "Run Summary Settings", runs.Select(run => new JObject
                     { ["Run"] = run.Number, ["Summary"] = run.Summary, ["Settings"] = run.Settings })),
                 new Sheet("Узлы расчётов", "Run " + NodeColumns, runs.SelectMany(run =>
                     run.Nodes.Select(node => WithKey(Object(node, serializer), run.Number)))),
-                new Sheet("Стержни расчётов", "Run " + BarColumns, runs.SelectMany(run =>
+                new Sheet("Стержни расчётов", "Run " + BarColumns + CrossingColumns, runs.SelectMany(run =>
                     run.Bars.Select(bar => WithKey(Object(bar, serializer), run.Number)))),
                 new Sheet("Сценарии", "Run Case Name ExcludedBar Scale RemovedNodes RemovedLoadZ " + SolutionColumns, cases.Select(item =>
                 {
@@ -172,12 +173,12 @@ namespace Reinforcement.Aspirant
                 Version = meta.Value<int>("Version"), SchemeId = Guid.Parse(meta.Value<string>("SchemeId")),
                 Summary = meta.Value<string>("Summary"), Settings = meta.Value<string>("Settings"),
                 Nodes = nodeRows.Select(row => Data<FNode>(row, NodeColumns, serializer)).ToArray(),
-                Bars = barRows.Select(row => Data<FBar>(row, BarColumns, serializer)).ToArray(),
+                Bars = barRows.Select(row => Data<FBar>(row, BarColumns + CrossingColumns, serializer)).ToArray(),
                 Beams = barRows.Select(row => new AspBeamIdentity
                 {
                     RevitId = long.Parse(row.Value<string>("RevitId"), Invariant), UniqueId = row.Value<string>("UniqueId")
                 }).ToArray(),
-                LoadFaces = Rows("Грани нагрузки").Select(row => Data<AspLoadFace>(row, "A B C Sector", serializer)).ToArray(),
+                LoadFaces = Rows("Грани нагрузки").Select(row => Data<AspLoadFace>(row, "A B C Sector D", serializer)).ToArray(),
                 Calculations = Rows("Расчёты").Select(row =>
                 {
                     int number = row.Value<int>("Run");
@@ -185,7 +186,7 @@ namespace Reinforcement.Aspirant
                     {
                         Number = number, Summary = row.Value<string>("Summary"), Settings = row.Value<string>("Settings"),
                         Nodes = Ordered(Take(runNodes, number), "Index").Select(item => Data<FNode>(item, NodeColumns, serializer)).ToArray(),
-                        Bars = Ordered(Take(runBars, number), "Index").Select(item => Data<FBar>(item, BarColumns, serializer)).ToArray(),
+                        Bars = Ordered(Take(runBars, number), "Index").Select(item => Data<FBar>(item, BarColumns + CrossingColumns, serializer)).ToArray(),
                         Cases = Ordered(Take(scenarios, number), "Case").Select((item, caseIndex) =>
                         {
                             var solution = Data<FSolverResult>(item, SolutionColumns, serializer);
@@ -219,7 +220,8 @@ namespace Reinforcement.Aspirant
         private static T Data<T>(JObject row, string fields, JsonSerializer serializer)
         {
             foreach (string field in fields.Split(' '))
-                AspArchive.Require(row[field] != null || field == "Message" || field == "Disabled", "В книге не заполнено поле " + field + ".");
+                AspArchive.Require(row[field] != null || field == "Message" || field == "Disabled" ||
+                    field == "CrossesAnother" || field == "PlanCrossing" || field == "D", "В книге не заполнено поле " + field + ".");
             var data = new JObject();
             foreach (string field in fields.Split(' '))
                 if (row[field] != null) data[field] = row[field].DeepClone();

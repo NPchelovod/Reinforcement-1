@@ -83,7 +83,7 @@
                                         <ItemsControl x:Name="RoleFactors" ItemTemplate="{StaticResource FactorInput}"/>
                                     </StackPanel>
                                 </GroupBox>
-                                <GroupBox Header="Сценарии и показ деформаций" Padding="8">
+                                <GroupBox Header="Решатели, сценарии и показ" Padding="8">
                                     <StackPanel x:Name="CalculationFields"/>
                                 </GroupBox>
                             </StackPanel>
