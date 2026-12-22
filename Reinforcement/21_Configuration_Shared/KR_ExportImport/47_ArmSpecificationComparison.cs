@@ -21,7 +21,7 @@ namespace Reinforcement
         public double? CalculatedUnitMass => Calculated?.UnitMass;
         public double? PublishedUnitMass => Published?.UnitMass;
         public double? CalculatedMass => Calculated?.Mass;
-        public double? PublishedMass { get; internal set; }
+        public double? PublishedMass => Published?.Mass;
         public string ScheduleName => Published?.Row.ScheduleName;
         public string Status { get; set; }
         public bool IsDifference { get; set; }
@@ -42,21 +42,18 @@ namespace Reinforcement
         internal double Quantity { get; }
         internal double UnitMass { get; }
         internal double Mass { get; }
-        internal double? PublishedTotalMass { get; }
         internal string PositionKey { get; }
         internal string DesignationKey { get; }
         internal string NameKey { get; }
         internal string UnitKey { get; }
         internal string QuantityText => string.Format(CultureInfo.CurrentCulture, "{0:0.###} {1}", Quantity, Row.Unit).TrimEnd();
 
-        internal ArmSpecComparisonSide(ArmSpecRow row, double quantity, double unitMass, double mass,
-            double? publishedTotalMass)
+        internal ArmSpecComparisonSide(ArmSpecRow row, double quantity, double unitMass, double mass)
         {
             Row = row;
             Quantity = quantity;
             UnitMass = unitMass;
             Mass = mass;
-            PublishedTotalMass = publishedTotalMass;
             PositionKey = ArmSpecificationComparison.TextKey(row.Position);
             DesignationKey = ArmSpecificationComparison.TextKey(row.Designation);
             NameKey = ArmSpecificationComparison.TextKey(row.Name);
@@ -127,19 +124,13 @@ namespace Reinforcement
             return rows.GroupBy(row => (TextKey(row.Position), TextKey(row.Designation),
                     TextKey(row.Name), TextKey(row.Unit),
                     Mass: Round(published ? row.PublishedUnitMassKg ?? row.MassEdKg : row.MassEdKg, 2)))
-                .Select(group =>
-                {
-                    double? publishedTotalMass = published && group.Any(row => row.PublishedTotalMassKg.HasValue)
-                        ? Round(group.Sum(row => row.PublishedTotalMassKg.GetValueOrDefault()), 2)
-                        : (double?)null;
-                    return new ArmSpecComparisonSide(group.First(),
-                        Round(group.Sum(row => published ? row.PublishedQuantity ?? row.Count : row.Count), 3),
-                        group.Key.Mass,
-                        Round(group.Sum(row => published
-                            ? row.PublishedTotalMassKg ?? Round((row.PublishedQuantity ?? row.Count) * group.Key.Mass, 2)
-                            : row.MassKg), 2),
-                        publishedTotalMass);
-                })
+                .Select(group => new ArmSpecComparisonSide(group.First(),
+                    Round(group.Sum(row => published ? row.PublishedQuantity ?? row.Count : row.Count), 3),
+                    group.Key.Mass,
+                    Round(group.Sum(row => published
+                        ? row.PublishedTotalMassKg ?? Round((row.PublishedQuantity ?? row.Count)
+                            * (row.PublishedUnitMassKg ?? row.MassEdKg), 2)
+                        : row.MassKg), 2)))
                 .ToList();
         }
 
@@ -203,24 +194,23 @@ namespace Reinforcement
                     continue;
                 }
 
-                double? publishedMass = onlyMass ? pair.Published?.PublishedTotalMass : pair.Published?.Mass;
-                if (onlyMass && pair.CalculatedMass.GetValueOrDefault() == 0 && publishedMass.GetValueOrDefault() == 0)
+                if (onlyMass && pair.CalculatedMass.GetValueOrDefault() == 0 && pair.PublishedMass.GetValueOrDefault() == 0)
                     continue;
 
-                rows.Add(ComparePair(pair, publishedMass, onlyMass));
+                rows.Add(ComparePair(pair, onlyMass));
             }
 
             return rows;
         }
 
-        private static ArmSpecComparisonRow ComparePair(ArmSpecComparisonRow pair, double? publishedMass, bool onlyMass)
+        private static ArmSpecComparisonRow ComparePair(ArmSpecComparisonRow pair, bool onlyMass)
         {
             var calculated = pair.Calculated;
             var published = pair.Published;
             var differences = new List<string>();
             if (onlyMass)
             {
-                if (pair.CalculatedMass != publishedMass) differences.Add("общая масса");
+                if (pair.CalculatedMass != pair.PublishedMass) differences.Add("общая масса");
             }
             else if (calculated == null) differences.Add("Только в Revit");
             else if (published == null) differences.Add("Только в расчёте");
@@ -241,7 +231,6 @@ namespace Reinforcement
                 Group = pair.Group,
                 Calculated = calculated,
                 Published = published,
-                PublishedMass = publishedMass,
                 IsDifference = differences.Count > 0,
                 Status = differences.Count == 0 ? "Совпадает" : string.Join(", ", differences)
             };

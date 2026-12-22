@@ -33,11 +33,11 @@ namespace Reinforcement
             App_Helper_Button.AddMenuButton(schedules, "Групповая правка\nспецификаций", "Reinforcement.GroupSpecification",
                 "Задаёт общее назначение выбранным спецификациям. При вводе марки обновляет их существующие фильтры марки конструкции.", Properties.Resources.SaprGroupSchedules, text: "Правка\nспецификаций");
 
-            App_Helper_Button.AddMenuButton(schedules, "Марки элементов", "Reinforcement.ArmMarksRename",
-                "Открывает окно просмотра и переименования марок элементов арматуры.", Properties.Resources.ES_Specification,
-                text: "Марки\nэлементов",
-                longDescription: "Фильтр по «Раздел» и «Марка конструкции». Таблица показывает марки элементов " +
-                "с длинами, диаметром и количеством; марки можно переименовать и применить в проекте.");
+            schedules.AddPushButton(App_Helper_Button.CreateButtonDataOnWhiteTile(
+                "Марки элементов", "Марки\nэлементов", "Reinforcement.ArmMarksRename", Properties.Resources.ES_Specification,
+                "Открывает окно просмотра и переименования марок элементов арматуры.",
+                "Фильтр по «Раздел» и «Марка конструкции». Таблица показывает марки элементов " +
+                "с длинами, диаметром и количеством; марки можно переименовать и применить в проекте."));
         }
 
         private static void AddDrawingMenu(RibbonPanel panelDrawing)

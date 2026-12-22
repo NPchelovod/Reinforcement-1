@@ -16,7 +16,12 @@ namespace Reinforcement
         //Запуск автообновления
 
         public static bool UpdaterIsStart = false;//запущен ли апдейтер
-        public static void StartUpdateENS()
+        public static string LastStartUpdateError { get; private set; }
+        public static string LastStartUpdateStatus { get; private set; }
+
+        public static void StartUpdateENS() => StartUpdateENS(refreshSources: false);
+
+        internal static void StartUpdateENS(bool refreshSources)
         {
             try
             {
@@ -25,13 +30,27 @@ namespace Reinforcement
                     App_Folders.Initializator();
                 }
 
-                if (!AutomaticUpdatesEnabled || App_Folders.IsExistProcessCurent(App_Folders.UpdaterNameProcess))
+                if (!AutomaticUpdatesEnabled)
+                {
+                    LastStartUpdateStatus = "Автоматическое обновление отключено.";
                     return;
+                }
+                if (App_Folders.IsExistProcessCurent(App_Folders.UpdaterNameProcess))
+                {
+                    LastStartUpdateStatus = "Процесс UpdaterENS уже запущен.";
+                    return;
+                }
 
-                var pluginSource = App_Folders.PluginSourceAtStartup;
-                string updaterSource = App_Folders.UpdaterSourceDirectoryAtStartup;
+                UpdaterIsStart = false;
+                var pluginSource = refreshSources ? App_Folders.ResolvePluginSource() : App_Folders.PluginSourceAtStartup;
+                string updaterSource = refreshSources ? App_Folders.ResolveUpdaterSource() : App_Folders.UpdaterSourceDirectoryAtStartup;
                 if (pluginSource.Directory == null || updaterSource == null)
+                {
+                    LastStartUpdateStatus = pluginSource.Directory == null
+                        ? "Источник Reinforcement.dll недоступен."
+                        : "Источник UpdaterENS.exe недоступен.";
                     return;
+                }
 
                 // Разные источники EXE не используют общую копию зависимостей.
                 string workingDirectory = GetUpdaterCacheDirectory(updaterSource);
@@ -80,11 +99,18 @@ namespace Reinforcement
                     UseShellExecute = false
                 }))
                 {
-                    UpdaterIsStart = updater != null;
+                    if (updater == null) throw new InvalidOperationException("Windows не запустила UpdaterENS.exe.");
+
+                    UpdaterIsStart = true;
+                    LastStartUpdateError = null;
+                    LastStartUpdateStatus = "Процесс UpdaterENS запущен.";
                 }
             }
             catch (Exception ex)
             {
+                UpdaterIsStart = false;
+                LastStartUpdateError = ex.Message;
+                LastStartUpdateStatus = "Запуск UpdaterENS завершился ошибкой.";
                 AppErrors.LogError(ex);
                 TaskDialog.Show("Ошибка запуска обновления", ex.Message);
             }

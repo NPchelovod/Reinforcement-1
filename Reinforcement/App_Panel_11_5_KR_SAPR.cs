@@ -35,6 +35,10 @@ namespace Reinforcement
             App_Helper_Button.AddMenuButton(item, "Сваи по DWG", "Reinforcement.SetPilesByDWG",
                 "Расставляет сваи по точкам расчётной DWG-подложки на активном виде.", Properties.Resources.SaprPilesFromDwg);
 
+            App_Helper_Button.AddMenuButton(item, "Заливка УГО свай", "Reinforcement.PileSymbolOverlayCommand",
+                "Перерисовывает условные обозначения свай областями заливки на открытом плане по УГО или по номерам.",
+                Properties.Resources.SaprPileNumber);
+
             App_Helper_Button.AddMenuButton(item, "Грунт Колонка", "Reinforcement.Aspirant.CreateGroundColumn",
                 "Создаёт колонку грунта из адаптивного семейства «ЕС_Балка».", Properties.Resources.SaprSoilColumn, text: "Создать колонку грунта");
             App_Helper_Button.AddMenuButton(item, "Грунт Слои", "Reinforcement.Aspirant.ConnectGroundColumns2",

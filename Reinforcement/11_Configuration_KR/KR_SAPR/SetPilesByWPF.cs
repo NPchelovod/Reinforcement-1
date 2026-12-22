@@ -1,288 +1,351 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using Binding = System.Windows.Data.Binding;
+using Autodesk.Revit.DB;
+using RevitCancelled = Autodesk.Revit.Exceptions.OperationCanceledException;
 
 namespace Reinforcement
 {
-    public partial class PileDWGSettingsWindow : Window
+    public sealed class PileDWGSettingsWindow : Window
     {
-        public bool AdjustPilePositions { get; set; }
-        public double RoundingStep { get; set; }
-        public bool CorrectDistance3DPiles { get; set; }
-        public double MinDistanceBetweenPiles { get; set; }
-        public bool ContinueExecution { get; set; }
+        private readonly RevitModelessWindow session;
+        private readonly ComboBox underlay = Choices();
+        private readonly ComboBox layer = new ComboBox { MinWidth = 130 };
+        private readonly ComboBox pileType = Choices();
+        private readonly ComboBox level = Choices();
+        private readonly ComboBox elevation = new ComboBox { MinWidth = 220 };
+        private readonly TextBox offset = NumberBox("0");
+        private readonly TextBox roundStep = NumberBox("25");
+        private readonly TextBox distance = NumberBox("900");
+        private readonly TextBox tolerance = NumberBox("1");
+        private readonly CheckBox roundXY = new CheckBox { Content = "Округлить X и Y" };
+        private readonly CheckBox adjustSpacing = new CheckBox { Content = "Сместить точки с малым расстоянием по XY" };
+        private readonly CheckBox skipExisting = new CheckBox
+            { Content = "Пропустить существующие сваи выбранного типа", IsChecked = true };
+        private readonly TextBlock viewText = new TextBlock();
+        private readonly TextBlock status = new TextBlock { TextWrapping = TextWrapping.Wrap, MinHeight = 40 };
+        private readonly DataGrid preview = new DataGrid
+            { AutoGenerateColumns = false, IsReadOnly = true, EnableRowVirtualization = true, MinHeight = 110 };
+        private readonly Button analyze;
+        private readonly Button create;
+        private readonly DockPanel layout = new DockPanel { Margin = new Thickness(14) };
+        private DwgPileChoices choices;
+        private bool updating;
+        private bool busy;
 
-        public PileDWGSettingsWindow(
-        bool currentAdjustPilePositions,
-        bool currentCorrectDistance3DPiles,
-        double currentRoundingStep,
-        double currentMinDistanceBetweenPiles)
+        internal PileDWGSettingsWindow(RevitModelessWindow session, DwgPileChoices choices)
         {
-            InitializeComponent();
+            this.session = session;
+            Title = "Сваи по DWG";
+            Width = 725;
+            Height = 660;
+            MinWidth = 585;
+            MinHeight = 540;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            Content = layout;
 
-            AdjustPilePositions = currentAdjustPilePositions;
-            CorrectDistance3DPiles = currentCorrectDistance3DPiles;   // было пропущено
-            RoundingStep = currentRoundingStep;
-            MinDistanceBetweenPiles = currentMinDistanceBetweenPiles;
-            ContinueExecution = false;
+            var form = new StackPanel();
+            DockPanel.SetDock(form, Dock.Top);
+            layout.Children.Add(form);
 
-            adjustPositionsCheckBox.IsChecked = currentAdjustPilePositions;
-            correctDistance3DPilesCheckBox.IsChecked = currentCorrectDistance3DPiles; // теперь корректно
-            roundingStepTextBox.Text = currentRoundingStep.ToString("F0");
-            minDistanceTextBox.Text = currentMinDistanceBetweenPiles.ToString("F0");
+            var sourceRow = new DockPanel { LastChildFill = true };
+            var sourceButtons = new StackPanel { Orientation = Orientation.Horizontal };
+            sourceButtons.Children.Add(ActionButton("Обновить", Refresh));
+            sourceButtons.Children.Add(ActionButton("Указать на виде", PickUnderlay));
+            DockPanel.SetDock(sourceButtons, Dock.Right);
+            sourceRow.Children.Add(sourceButtons);
+            sourceRow.Children.Add(underlay);
+            AddRow(form, "DWG-подложка", sourceRow);
+            AddRow(form, "Вид подложки", viewText);
+            AddRow(form, "Слой точек POINT", layer);
+            AddRow(form, "Тип сваи", pileType);
+            AddRow(form, "Уровень", level);
+
+            elevation.ItemsSource = new[] { "Z каждой точки из DWG", "Уровень + смещение" };
+            elevation.SelectedIndex = 0;
+            AddRow(form, "Отметка сваи", elevation);
+            AddRow(form, "Смещение от уровня, мм", offset);
+            AddRow(form, "Шаг округления, мм", roundStep, roundXY);
+            AddRow(form, "Минимум по XY, мм", distance, adjustSpacing);
+            AddRow(form, "Допуск совпадения, мм", tolerance, skipExisting);
+
+            var footer = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            DockPanel.SetDock(footer, Dock.Bottom);
+            layout.Children.Add(footer);
+            footer.Children.Add(status);
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            analyze = ActionButton("Проверить точки", () => RunPlan(false));
+            create = ActionButton("Создать сваи", () => RunPlan(true));
+            actions.Children.Add(analyze);
+            actions.Children.Add(create);
+            actions.Children.Add(ActionButton("Закрыть", Close));
+            footer.Children.Add(actions);
+
+            preview.Columns.Add(Column("№", nameof(PreviewRow.Index), 50));
+            preview.Columns.Add(Column("X, мм", nameof(PreviewRow.X), 126));
+            preview.Columns.Add(Column("Y, мм", nameof(PreviewRow.Y), 126));
+            preview.Columns.Add(Column("Z, мм", nameof(PreviewRow.Z), 112));
+            preview.Columns.Add(Column("Сдвиг XY, мм", nameof(PreviewRow.Shift), 114));
+            layout.Children.Add(preview);
+
+            underlay.SelectionChanged += (sender, args) =>
+            {
+                if (updating) return;
+                ResetPreview();
+                LoadLayers();
+            };
+            foreach (ComboBox box in new[] { layer, pileType, level, elevation })
+                box.SelectionChanged += (sender, args) => { if (!updating) ResetPreview(); };
+            foreach (TextBox box in new[] { offset, roundStep, distance, tolerance })
+                box.TextChanged += (sender, args) => ResetPreview();
+            foreach (CheckBox box in new[] { roundXY, adjustSpacing, skipExisting })
+            {
+                box.Checked += (sender, args) => ResetPreview();
+                box.Unchecked += (sender, args) => ResetPreview();
+            }
+
+            SetChoices(choices, null);
+            Loaded += (sender, args) =>
+            {
+                if (underlay.SelectedItem != null) LoadLayers();
+            };
         }
 
-        private void InitializeComponent()
+        private void Refresh()
         {
-            this.Width = 500;
-            this.Height = 570;
-            this.Title = "Настройки расстановки свай по DWG";
-            this.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            this.ResizeMode = ResizeMode.NoResize;
-
-            var mainStackPanel = new StackPanel
+            var selected = (underlay.SelectedItem as DwgPileChoice)?.Id;
+            session.Run(DwgPileService.ReadChoices, result =>
             {
-                Margin = new Thickness(20),
-                Orientation = Orientation.Vertical
-            };
-
-            // Заголовок
-            var titleText = new TextBlock
-            {
-                Text = "Параметры расстановки свай",
-                FontSize = 16,
-                FontWeight = FontWeights.Bold,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 20)
-            };
-            mainStackPanel.Children.Add(titleText);
-
-
-            // Строка 1: Округление координат свай
-            var roundingRow = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(0, 0, 0, 10)
-            };
-            var roundingLabel = new TextBlock
-            {
-                Text = "Округлять координаты свай кратно:",
-                FontSize = 12,
-                Width = 220,
-                VerticalAlignment = VerticalAlignment.Center,
-                FontWeight = FontWeights.Bold
-            };
-            adjustPositionsCheckBox = new CheckBox
-            {
-                IsChecked = AdjustPilePositions,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(5, 0, 0, 0),
-                ToolTip = "Округлять координаты свай кратно шагу округления"
-            };
-            roundingRow.Children.Add(roundingLabel);
-            roundingRow.Children.Add(adjustPositionsCheckBox);
-            mainStackPanel.Children.Add(roundingRow);
-
-            // Строка 2: Корректировка положений свай друг от друга
-            var distanceRow = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(0, 0, 0, 15)
-            };
-            var distanceLabel = new TextBlock
-            {
-                Text = "Корректировать положения свай друг от друга:",
-                FontSize = 12,
-                Width = 220,
-                VerticalAlignment = VerticalAlignment.Center,
-                FontWeight = FontWeights.Bold
-            };
-            correctDistance3DPilesCheckBox = new CheckBox
-            {
-                IsChecked = CorrectDistance3DPiles,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(5, 0, 0, 0),
-                ToolTip = "Смещать сваи, находящиеся ближе минимальной дистанции"
-            };
-            distanceRow.Children.Add(distanceLabel);
-            distanceRow.Children.Add(correctDistance3DPilesCheckBox);
-            mainStackPanel.Children.Add(distanceRow);
-
-
-
-            // Разделитель
-            var separator = new Separator
-            {
-                Margin = new Thickness(0, 0, 0, 20)
-            };
-            mainStackPanel.Children.Add(separator);
-
-            // Поле для шага округления
-            var roundingStepPanel = CreateNumberInputPanel(
-                "Шаг округления координат (мм):",
-                RoundingStep.ToString("F0"),
-                out roundingStepTextBox,
-                "Координаты свай будут округляться кратно этому числу (например, 25)"
-            );
-            mainStackPanel.Children.Add(roundingStepPanel);
-
-            // Поле для минимальной дистанции
-            var minDistancePanel = CreateNumberInputPanel(
-                "Минимальная дистанция между сваями (мм):",
-                MinDistanceBetweenPiles.ToString("F0"),
-                out minDistanceTextBox,
-                "Минимальное расстояние между центрами свай. При меньшем расстоянии будет выполнена корректировка"
-            );
-            mainStackPanel.Children.Add(minDistancePanel);
-
-            // Подсказки
-            var hintsText = new TextBlock
-            {
-                Text = "Подсказки:\n" +
-            "• Округлять координаты свай кратно — если включено, координаты из DWG округляются до значения, кратного шагу округления\n" +
-            "• Корректировать положения свай друг от друга — если включено, сваи, расположенные ближе минимальной дистанции, будут автоматически смещены\n" +
-            "• Шаг округления координат — координаты из DWG будут округляться до ближайшего кратного значения\n" +
-            "• Минимальная дистанция между сваями — расстояние, меньше которого считается пересечением (рекомендуется 900 мм для стандартных свай)",
-                FontSize = 10,
-                FontStyle = FontStyles.Italic,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 20, 0, 20),
-                Padding = new Thickness(10),
-            };
-            mainStackPanel.Children.Add(hintsText);
-
-            // Кнопки
-            var buttonPanel = CreateButtonPanel();
-            mainStackPanel.Children.Add(buttonPanel);
-
-            // Устанавливаем фокус
-            roundingStepTextBox.Focus();
-            roundingStepTextBox.SelectAll();
-
-            this.Content = mainStackPanel;
+                SetChoices(result, selected);
+                Dispatcher.BeginInvoke(new Action(LoadLayers));
+            }, SetBusy, ShowError);
         }
 
-        // Вспомогательный метод для создания панели с числовым вводом
-        private StackPanel CreateNumberInputPanel(string label, string defaultValue, out TextBox textBox, string tooltip)
+        private void PickUnderlay()
         {
-            var panel = new StackPanel
+            session.Run(uiDocument =>
             {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(0, 0, 0, 15)
-            };
-
-            var labelControl = new TextBlock
+                Hide();
+                try
+                {
+                    var selected = DwgPileService.PickUnderlay(uiDocument);
+                    var result = DwgPileService.ReadChoices(uiDocument);
+                    if (!result.Imports.Any(item => item.Id == selected.Id)) result.Imports.Add(selected);
+                    return (Choices: result, Selected: selected);
+                }
+                catch (RevitCancelled)
+                {
+                    return (Choices: (DwgPileChoices)null, Selected: (DwgPileChoice)null);
+                }
+                finally
+                {
+                    Show();
+                    Activate();
+                }
+            }, result =>
             {
-                Text = label,
-                FontSize = 12,
-                Width = 220,
-                VerticalAlignment = VerticalAlignment.Center,
-                FontWeight = FontWeights.Bold
-            };
-
-            textBox = new TextBox
-            {
-                Text = defaultValue,
-                FontSize = 12,
-                Width = 100,
-                VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = tooltip
-            };
-
-            panel.Children.Add(labelControl);
-            panel.Children.Add(textBox);
-
-            return panel;
+                if (result.Choices == null)
+                {
+                    status.Text = "Выбор подложки отменён.";
+                    return;
+                }
+                SetChoices(result.Choices, result.Selected.Id);
+                Dispatcher.BeginInvoke(new Action(LoadLayers));
+            }, SetBusy, ShowError);
         }
 
-        // Метод для создания панели с кнопками
-        private StackPanel CreateButtonPanel()
+        private void SetChoices(DwgPileChoices result, ElementId importId)
         {
-            var buttonPanel = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 10, 0, 0)
-            };
-
-            var okButton = new Button
-            {
-                Content = "Продолжить",
-                Width = 120,
-                Height = 30,
-                Margin = new Thickness(5),
-                FontWeight = FontWeights.Bold,
-                IsDefault = true
-            };
-            okButton.Click += OkButton_Click;
-
-            var cancelButton = new Button
-            {
-                Content = "Отмена",
-                Width = 120,
-                Height = 30,
-                Margin = new Thickness(5),
-                IsCancel = true
-            };
-            cancelButton.Click += CancelButton_Click;
-
-            buttonPanel.Children.Add(okButton);
-            buttonPanel.Children.Add(cancelButton);
-
-            return buttonPanel;
+            var typeId = (pileType.SelectedItem as DwgPileChoice)?.Id ?? result.SuggestedType;
+            var levelId = (level.SelectedItem as DwgPileChoice)?.Id ?? result.CurrentLevel;
+            choices = result;
+            updating = true;
+            underlay.ItemsSource = result.Imports;
+            pileType.ItemsSource = result.Types;
+            level.ItemsSource = result.Levels;
+            underlay.SelectedItem = Find(result.Imports, importId) ?? Find(result.Imports, result.CurrentImport)
+                ?? (result.Imports.Count == 1 ? result.Imports[0] : null);
+            pileType.SelectedItem = Find(result.Types, typeId);
+            level.SelectedItem = Find(result.Levels, levelId);
+            viewText.Text = result.ViewName;
+            updating = false;
+            ResetPreview();
+            status.Text = result.Imports.Count == 0
+                ? "Откройте вид с DWG-подложкой и обновите список."
+                : result.Types.Count == 0 ? "В проекте нет загруженных типов фундамента с размещением по уровню." : "";
         }
 
-        private CheckBox adjustPositionsCheckBox;
-        private CheckBox correctDistance3DPilesCheckBox;
-        private TextBox roundingStepTextBox;
-        private TextBox minDistanceTextBox;
-
-        private void OkButton_Click(object sender, RoutedEventArgs e)
+        private void LoadLayers()
         {
-            // Валидация введенных данных
-            if (!ValidateNumber(roundingStepTextBox.Text, "Шаг округления", out double roundingStep, 0))
+            updating = true;
+            layer.ItemsSource = null;
+            updating = false;
+            var selected = underlay.SelectedItem as DwgPileChoice;
+            ElementId viewId = choices.ViewId;
+            if (selected == null || viewId == null)
+            {
+                UpdateControls();
                 return;
+            }
 
-            if (!ValidateNumber(minDistanceTextBox.Text, "Минимальная дистанция", out double minDistance, 0))
-                return;
-
-            AdjustPilePositions = adjustPositionsCheckBox.IsChecked ?? false;
-            CorrectDistance3DPiles = correctDistance3DPilesCheckBox.IsChecked ?? false;
-            RoundingStep = roundingStep;
-            MinDistanceBetweenPiles = minDistance;
-
-            ContinueExecution = true;
-            this.DialogResult = true;
-            this.Close();
+            session.Run(ui => DwgPileService.ReadLayers(ui.Document, selected.Id, viewId), names =>
+            {
+                updating = true;
+                layer.ItemsSource = new[] { "Все слои" }.Concat(names).ToArray();
+                layer.SelectedIndex = 0;
+                updating = false;
+                status.Text = $"Слоёв с объектами POINT · {names.Length}";
+            }, SetBusy, ShowError);
         }
 
-        private bool ValidateNumber(string text, string fieldName, out double value, double minValue = 0)
+        private void RunPlan(bool apply)
         {
-            if (!double.TryParse(text, out value) || value <= minValue)
+            if (!TryReadRequest(out var request, out string issue))
             {
-                string message = minValue == 0 ?
-                    $"{fieldName} должен быть положительным числом!" :
-                    $"{fieldName} должен быть числом больше {minValue}!";
+                ShowError(issue);
+                return;
+            }
+            session.Run(uiDocument =>
+            {
+                Document document = uiDocument.Document;
+                var plan = DwgPileService.Analyze(document, request);
+                if (apply && plan.BlockReason == null) DwgPileService.Create(document, request, plan);
+                return plan;
+            }, plan =>
+            {
+                preview.ItemsSource = plan.Positions.Take(100).Select((point, index) => new PreviewRow(point, index + 1)).ToList();
+                string counts = $"Точек в DWG · {plan.ReadCount}    Дубли в DWG · {plan.SourceDuplicates}    Существующие · {plan.ExistingCount}";
+                string displacements = $"Сдвинуто по XY · {plan.MovedCount}, максимум {plan.MaximumShift:0.##} мм    Пар ближе минимума · {plan.ClosePairs}";
+                string result = plan.BlockReason ?? (apply ? $"Создано свай · {plan.Count}" : $"К созданию · {plan.Count}");
+                string heights = plan.Count == 0 ? "" :
+                    $"    Z новых свай от {plan.Positions.Min(point => point.Z):0.##} до {plan.Positions.Max(point => point.Z):0.##} мм";
+                status.Text = result + heights + "\n" + counts + "\n" + displacements
+                    + (plan.Count > 100 ? "\nВ таблице показаны первые 100 позиций." : "");
+            }, SetBusy, ShowError);
+        }
 
-                MessageBox.Show(message, "Ошибка",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-
-                if (fieldName.Contains("округления"))
-                    roundingStepTextBox.Focus();
-                else if (fieldName.Contains("дистанция"))
-                    minDistanceTextBox.Focus();
-
+        private bool TryReadRequest(out DwgPileRequest request, out string issue)
+        {
+            request = null;
+            issue = "";
+            if (!(underlay.SelectedItem is DwgPileChoice dwg) || choices.ViewId == null || layer.SelectedIndex < 0)
+            {
+                issue = "Выберите DWG-подложку с точками.";
                 return false;
             }
+            if (!(pileType.SelectedItem is DwgPileChoice type) || !(level.SelectedItem is DwgPileChoice place))
+            {
+                issue = "Выберите тип сваи и уровень.";
+                return false;
+            }
+
+            bool fromDwg = elevation.SelectedIndex == 0;
+            bool round = roundXY.IsChecked == true;
+            double step = 25, elevationOffset = 0;
+            if ((round && !ReadNumber(roundStep, 0.01, out step)) || !ReadNumber(distance, 0.01, out double minimum)
+                || !ReadNumber(tolerance, 0.01, out double duplicateTolerance)
+                || (!fromDwg && !ReadNumber(offset, double.MinValue, out elevationOffset)))
+            {
+                issue = "Введите числовые параметры. Для шага, минимального расстояния и допуска требуется не меньше 0,01 мм.";
+                return false;
+            }
+            request = new DwgPileRequest
+            {
+                ImportId = dwg.Id, ViewId = choices.ViewId, TypeId = type.Id, LevelId = place.Id,
+                Layer = layer.SelectedIndex > 0 ? layer.SelectedItem as string : null,
+                UseDwgZ = fromDwg, LevelOffset = elevationOffset,
+                RoundXY = round, RoundStep = step, MinimumSpacing = minimum,
+                AdjustSpacing = adjustSpacing.IsChecked == true, SkipExisting = skipExisting.IsChecked == true,
+                DuplicateTolerance = duplicateTolerance
+            };
             return true;
         }
 
-        private void CancelButton_Click(object sender, RoutedEventArgs e)
+        private static bool ReadNumber(TextBox box, double minimum, out double value) =>
+            double.TryParse(box.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+            && value >= minimum && !double.IsInfinity(value);
+
+        private void ResetPreview()
         {
-            ContinueExecution = false;
-            this.DialogResult = false;
-            this.Close();
+            preview.ItemsSource = null;
+            status.Text = "";
+            UpdateControls();
+        }
+
+        private void SetBusy(bool value)
+        {
+            busy = value;
+            layout.IsEnabled = !value;
+            if (value) status.Text = "Запрос к Revit…";
+            UpdateControls();
+        }
+
+        private void UpdateControls()
+        {
+            offset.IsEnabled = elevation.SelectedIndex == 1;
+            roundStep.IsEnabled = roundXY.IsChecked == true;
+            bool ready = !busy && underlay.SelectedItem != null && layer.SelectedIndex >= 0
+                && level.SelectedItem != null && pileType.SelectedItem != null;
+            analyze.IsEnabled = ready;
+            create.IsEnabled = ready;
+        }
+
+        private void ShowError(string message) => status.Text = message;
+        private static DwgPileChoice Find(IEnumerable<DwgPileChoice> items, ElementId id) =>
+            id == null ? null : items.FirstOrDefault(item => item.Id == id);
+
+        private static ComboBox Choices() => new ComboBox { DisplayMemberPath = nameof(DwgPileChoice.Label), MinWidth = 130 };
+        private static TextBox NumberBox(string value) => new TextBox { Text = value, Width = 100, HorizontalAlignment = HorizontalAlignment.Left };
+
+        private static Button ActionButton(string title, Action run)
+        {
+            var button = new Button { Content = title, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(6, 0, 0, 0) };
+            button.Click += (sender, args) => run();
+            return button;
+        }
+
+        private static void AddRow(System.Windows.Controls.Panel form, string title, FrameworkElement input, FrameworkElement option = null)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var label = new TextBlock { Text = title, Width = 175, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(label, Dock.Left);
+            row.Children.Add(label);
+            if (option != null)
+            {
+                option.Margin = new Thickness(6, 0, 0, 0);
+                option.VerticalAlignment = VerticalAlignment.Center;
+                DockPanel.SetDock(input, Dock.Left);
+            }
+            row.Children.Add(input);
+            if (option != null) row.Children.Add(option);
+            form.Children.Add(row);
+        }
+
+        private static DataGridTextColumn Column(string title, string property, double width) =>
+            new DataGridTextColumn { Header = title, Width = new DataGridLength(width),
+                Binding = new Binding(property) { StringFormat = "0.###" } };
+
+        private sealed class PreviewRow
+        {
+            public int Index { get; }
+            public double X { get; }
+            public double Y { get; }
+            public double Z { get; }
+            public double Shift { get; }
+
+            internal PreviewRow(CoordElement point, int index)
+            {
+                Index = index;
+                X = point.X;
+                Y = point.Y;
+                Z = point.Z;
+                double dx = point.X - point.pX, dy = point.Y - point.pY;
+                Shift = Math.Sqrt(dx * dx + dy * dy);
+            }
         }
     }
 }

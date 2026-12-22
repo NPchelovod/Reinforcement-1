@@ -66,6 +66,7 @@ namespace Reinforcement
                 // ведёт себя как дочернее, но не блокирует его
                 var helper = new WindowInteropHelper(window);
                 helper.Owner = RevitAPI.UiApplication.MainWindowHandle;
+                window.EnableRevitActions();
 
                 window.Closed += (s, args) => { _window = null; };
 

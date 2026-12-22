@@ -199,7 +199,7 @@
                     <DataGrid x:Name="ComparisonGrid" IsReadOnly="True" AutoGenerateColumns="False"
                               CanUserAddRows="False" CanUserDeleteRows="False" HeadersVisibility="Column"
                               GridLinesVisibility="Horizontal"
-                              FrozenColumnCount="2" EnableRowVirtualization="True" EnableColumnVirtualization="True">
+                              FrozenColumnCount="4" EnableRowVirtualization="True" EnableColumnVirtualization="True">
                         <DataGrid.RowStyle>
                             <Style TargetType="DataGridRow">
                                 <Style.Triggers>

@@ -20,9 +20,14 @@ namespace Reinforcement
             ElementSet elements)
         {
             RevitAPI.Initialize(commandData);
+            ExportJournal();
+            return Result.Succeeded;
+        }
+
+        internal static void ExportJournal()
+        {
             App.ExportStat(false);
             UpdaterCheck.GetResult(true);
-            return Result.Succeeded;
         }
     }
 

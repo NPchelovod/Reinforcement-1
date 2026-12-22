@@ -1,10 +1,14 @@
 using System;
 using System.Globalization;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using Autodesk.Revit.UI;
+using TextBox = System.Windows.Controls.TextBox;
 
 namespace Reinforcement
 {
@@ -17,6 +21,7 @@ namespace Reinforcement
     ///  • «Заполнения» — что заполнять автоматически (автор, согласование кубиков,
     ///    «№ кубика» по Id, ширина полки выноски) и параметры расчёта ширины полки;
     ///  • «Пути» — запасной источник обновления и общая рабочая папка.
+    ///  • «Обновление» — запуск обновлятора и диагностика автозапуска.
     ///
     /// Настройки вкладки «Заполнения» и выбранный рабочий набор сохраняются в файл
     /// (см. <see cref="PluginSettings"/>) и живут между запусками Revit.
@@ -25,7 +30,11 @@ namespace Reinforcement
     /// </summary>
     public partial class SettingsWindow : Window
     {
+        private const string ManualUpdaterPath = @"Y:\Revit\_ЕС BIM_Плагин\Обновлятор ENS.exe";
         private Autodesk.Revit.DB.Document _document;
+        private ExternalEvent _settingsEvent;
+        private Action<UIApplication> _pendingRevitAction;
+        private Action<string> _revitActionCompleted;
 
         public SettingsWindow() : this(null)
         {
@@ -40,6 +49,13 @@ namespace Reinforcement
             _document = document;
             InitializeComponent();
             Loaded += SettingsWindow_Loaded;
+            Closed += (sender, args) =>
+            {
+                _settingsEvent?.Dispose();
+                _settingsEvent = null;
+                _pendingRevitAction = null;
+                _revitActionCompleted = null;
+            };
         }
 
         /// <summary>
@@ -114,6 +130,150 @@ namespace Reinforcement
             sborStatAndErrors.IsChecked = StatUsers.SborStat;
 
             UpdateShelfPreview();
+            if (tabUpdater.IsSelected) RefreshUpdaterState();
+        }
+
+        internal void EnableRevitActions()
+        {
+            try
+            {
+                _settingsEvent = ExternalEvent.Create(new SettingsEventHandler(this));
+                SetRevitActionsEnabled(true);
+            }
+            catch (Exception error)
+            {
+                txtUpdaterAction.Text = error.Message;
+                txtExportErrorsStatus.Text = error.Message;
+                AppErrors.LogError(error);
+            }
+        }
+
+        private void SettingsTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (ReferenceEquals(e.OriginalSource, sender) && tabUpdater?.IsSelected == true)
+                RefreshUpdaterState();
+        }
+
+        private void RefreshUpdaterState()
+        {
+            if (txtUpdaterStartError == null) return;
+
+            txtUpdaterIsStart.Text = "UpdaterIsStart = " + UpdaterPlagina.UpdaterIsStart.ToString().ToLowerInvariant();
+            txtUpdaterProcess.Text = App_Folders.IsExistProcessCurent(App_Folders.UpdaterNameProcess)
+                ? "Процесс UpdaterENS обнаружен."
+                : "Процесс UpdaterENS не обнаружен.";
+            txtUpdaterStartStatus.Text = UpdaterPlagina.LastStartUpdateStatus ?? "Попытка запуска ещё не зарегистрирована.";
+            txtUpdaterStartError.Text = UpdaterPlagina.LastStartUpdateError ?? "Нет сохранённой ошибки запуска.";
+        }
+
+        private void OpenManualUpdater_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (!File.Exists(ManualUpdaterPath))
+                    throw new FileNotFoundException("Обновлятор недоступен по пути " + ManualUpdaterPath, ManualUpdaterPath);
+
+                using (var process = Process.Start(new ProcessStartInfo
+                {
+                    FileName = ManualUpdaterPath,
+                    WorkingDirectory = Path.GetDirectoryName(ManualUpdaterPath),
+                    UseShellExecute = true
+                }))
+                {
+                    txtManualUpdaterStatus.Text = "Передана команда открытия обновлятора.";
+                }
+            }
+            catch (Exception error)
+            {
+                txtManualUpdaterStatus.Text = error.Message;
+                AppErrors.LogError(error);
+            }
+        }
+
+        private void StartUpdater_Click(object sender, RoutedEventArgs e)
+        {
+            txtUpdaterAction.Text = "Ожидание запуска в Revit…";
+            RunRevitAction(_ => UpdaterPlagina.StartUpdateENS(refreshSources: true), error =>
+            {
+                txtUpdaterAction.Text = error ?? "";
+                RefreshUpdaterState();
+            });
+        }
+
+        private void ExportErrors_Click(object sender, RoutedEventArgs e)
+        {
+            txtExportErrorsStatus.Text = "Ожидание выгрузки в Revit…";
+            RunRevitAction(application =>
+            {
+                RevitAPI.Initialize(application);
+                FlushOut.ExportJournal();
+            }, error => txtExportErrorsStatus.Text = error ?? "Команда «Выгрузить журнал» выполнена.");
+        }
+
+        private void RunRevitAction(Action<UIApplication> action, Action<string> completed)
+        {
+            if (_settingsEvent == null || _pendingRevitAction != null) return;
+
+            _pendingRevitAction = action;
+            _revitActionCompleted = completed;
+            SetRevitActionsEnabled(false);
+            try
+            {
+                ExternalEventRequest request = _settingsEvent.Raise();
+                if (request == ExternalEventRequest.Accepted || request == ExternalEventRequest.Pending) return;
+                FinishRevitAction("Revit не принял запрос. Повторите попытку.");
+            }
+            catch (Exception error)
+            {
+                FinishRevitAction(error.Message);
+                AppErrors.LogError(error);
+            }
+        }
+
+        private void FinishRevitAction(string error)
+        {
+            if (_settingsEvent == null) return;
+            var completed = _revitActionCompleted;
+            _pendingRevitAction = null;
+            _revitActionCompleted = null;
+            SetRevitActionsEnabled(true);
+            completed?.Invoke(error);
+        }
+
+        private void SetRevitActionsEnabled(bool enabled)
+        {
+            btnStartUpdater.IsEnabled = enabled;
+            btnExportErrors.IsEnabled = enabled;
+        }
+
+        private sealed class SettingsEventHandler : IExternalEventHandler
+        {
+            private readonly SettingsWindow window;
+
+            internal SettingsEventHandler(SettingsWindow window)
+            {
+                this.window = window;
+            }
+
+            public void Execute(UIApplication application)
+            {
+                string error = null;
+                try
+                {
+                    window._pendingRevitAction?.Invoke(application);
+                }
+                catch (Exception exception)
+                {
+                    error = exception.Message;
+                    AppErrors.LogError(exception);
+                }
+                finally
+                {
+                    window.Dispatcher.BeginInvoke(new Action(() => window.FinishRevitAction(error)));
+                }
+            }
+
+            public string GetName() => "Команды окна настроек";
         }
 
         private void ControlVersion(UpdaterCheck.CheckResult check)

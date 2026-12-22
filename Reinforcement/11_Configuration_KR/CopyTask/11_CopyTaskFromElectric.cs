@@ -1,763 +1,464 @@
-﻿using Autodesk.Revit.Attributes;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
-using Autodesk.Revit.DB.Structure;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
-using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Linq;
-using System.Windows.Controls;
-using System.Windows.Forms;
-using View = Autodesk.Revit.DB.View;
 
 namespace Reinforcement
 {
     [Transaction(TransactionMode.Manual)]
     public class CopyTaskFromElectric : IExternalCommand
     {
+        internal const string ViewNameFilter = "40_ЭЛ";
+        private const BuiltInCategory BoxCategory = BuiltInCategory.OST_ConduitFitting;
+        private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+
+        internal enum DuplicateBoxes
+        {
+            Skip,
+            Replace,
+            CopyAll
+        }
+
+        internal sealed class Options
+        {
+            internal ElementId LinkId;
+            internal HashSet<string> Families;
+            internal bool CopyBoxes;
+            internal DuplicateBoxes Duplicates;
+            internal bool VisibleOnly;
+            internal double ToleranceMm;
+            internal double RoundStepMm;
+            internal HashSet<string> RoundDimensions;
+            internal bool CopyViews;
+            internal string ViewFilter = ViewNameFilter;
+            internal bool CopyLines = true;
+            internal bool CopyViewAppearance = true;
+            internal bool SetDirectory = true;
+            internal bool ReplaceViews;
+        }
+
+        internal sealed class LinkChoice
+        {
+            internal ElementId Id { get; set; }
+            public string Label { get; set; }
+            internal bool IsPreferred { get; set; }
+        }
+
+        internal sealed class FamilyChoice
+        {
+            public string Name { get; set; }
+            public int Count { get; set; }
+            public bool Selected { get; set; }
+        }
+
+        internal sealed class CopyReport
+        {
+            internal int BoxesCopied;
+            internal int ExistingSkipped;
+            internal int ExistingReplaced;
+            internal int OutsideView;
+            internal int Rounded;
+            internal int ViewsCopied;
+            internal readonly List<string> Warnings = new List<string>();
+
+            public override string ToString() =>
+                $"Скопировано коробок: {BoxesCopied} · пропущено совпадений: {ExistingSkipped} · заменено старых: {ExistingReplaced}\n"
+                + $"Вне текущего вида: {OutsideView} · округлено размеров: {Rounded} · скопировано видов: {ViewsCopied}"
+                + (Warnings.Count == 0 ? "" : "\n" + string.Join("\n", Warnings));
+        }
+
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
-            // Инициализация Revit API
-            RevitAPI.Initialize(commandData);
-            UIApplication uiapp = commandData.Application;
-            UIDocument uidoc = uiapp.ActiveUIDocument;
-            Document doc = uidoc.Document;
-            Selection sel = uidoc.Selection;
-            View activeView = doc.ActiveView;
-
-            // Проверка активного вида
-            if (!(activeView is View3D))
-            {
-                TaskDialog.Show("Ошибка", "Необходимо активировать 3D вид перед выполнением команды");
-                return Result.Failed;
-            }
-
-            // Выбор связанной модели
-            ISelectionFilter selFilter = new SelectionFilter();
-            TransparentNotificationWindow.ShowNotification("Выберите связанную модель ЭЛ", uidoc, 5);
-
-            Reference selection;
-            try
-            {
-                selection = sel.PickObject(ObjectType.Element, selFilter);
-            }
-            catch
-            {
-                return Result.Cancelled;
-            }
-
-            RevitLinkInstance linkedModel = doc.GetElement(selection.ElementId) as RevitLinkInstance;
-            Document linkedDoc = linkedModel.GetLinkDocument();
-
-            // Список требуемых семейств
-            var requiredFamilies = new List<string>()
-            {
-                "Коробка ЭЛ_Л251",
-                "Коробка ЭЛ_КУ1301",
-            };
-
-            var projectFamilies = new FilteredElementCollector(doc)
-            .OfClass(typeof(Family))
-            .Cast<Family>()
-            .Select(f => f.Name)
-            .ToList();
-
-            // Локальная функция — соответствует ли имя семейства хотя бы одному префиксу
-            bool MatchesRequiredFamily(string familyName) =>
-                requiredFamilies.Any(prefix =>
-                    familyName != null &&
-                    familyName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-
-            // Проверка наличия семейств в проекте
-            // Семейство считается найденным, если есть хотя бы одно, чьё имя начинается с требуемого префикса
-            var missingFamilies = requiredFamilies
-                .Where(prefix => !projectFamilies.Any(name =>
-                    name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-
-            if (missingFamilies.Any())
-            {
-                TaskDialog.Show("Ошибка", $"Отсутствуют следующие семейства:\n{string.Join("\n", missingFamilies)}");
-                return Result.Failed;
-            }
-
-            // Удаление существующих коробок на активном виде
-            FilteredElementCollector collector = new FilteredElementCollector(doc, activeView.Id)
-                .OfClass(typeof(FamilyInstance));
-                
-
-            var boxesToDelete = collector
-                .Cast<FamilyInstance>()
-                .Where(fi => MatchesRequiredFamily(fi.Symbol.Family.Name))
-                .ToList();
-
-            // УДАЛЕНИЕ СУЩЕСТВУЮЩИХ ВИДОВ
-            var viewsToDelete = new FilteredElementCollector(doc)
-                .OfClass(typeof(View))
-                .Cast<View>()
-                .Where(v => !v.IsTemplate && v.Name.Contains("40_ЭЛ"))
-                .ToList();
-
-
-
-            // Диалог подтверждения удаления
-            if (boxesToDelete.Any())
-            {
-                string messageText = "";
-                
-                if (boxesToDelete.Any())
-                {
-                    messageText += $"Найдено {boxesToDelete.Count} коробок на активном виде.\n";
-                    messageText += "Удалить их перед копированием новых?";
-                }
-                TaskDialogResult dialogResult = TaskDialog.Show(
-                    "Подтверждение",
-                    messageText,
-                    TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No
-                );
-                
-
-                if (dialogResult == TaskDialogResult.Yes)
-                {
-                    using (Transaction t = new Transaction(doc, "Удаление элементов1"))
-                    {
-                        t.Start();
-
-                        // Удаление коробок
-                        foreach (Element box in boxesToDelete)
-                        {
-                            try
-                            {
-                                doc.Delete(box.Id);
-                            }
-                            catch { }
-                        }
-
-                        t.Commit();
-                    }
-                }
-            }
-
-
-
-
-
-            // Диалог подтверждения удаления
-            if (viewsToDelete.Any())
-            {
-                
-                string messageText = "";
-
-                if (viewsToDelete.Any())
-                {
-                    messageText += $"Найдено {viewsToDelete.Count} видов с заданием ЭЛ.\n";
-                }
-                messageText += "Удалить их перед копированием новых?";
-                TaskDialogResult dialogResult2 = TaskDialog.Show(
-                    "Подтверждение",
-                    messageText,
-                    TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No
-                );
-
-
-                if (dialogResult2 == TaskDialogResult.Yes)
-                {
-                    using (Transaction t = new Transaction(doc, "Удаление элементов2"))
-                    {
-                        t.Start();
-
-                        // Удаление видов
-                        foreach (View view in viewsToDelete)
-                        {
-                            try
-                            {
-                                doc.Delete(view.Id);
-                            }
-                            catch (Exception ex) {AppErrors.LogError(ex); }
-                        }
-
-                        t.Commit();
-                    }
-                }
-            }
-
-            // Сбор коробок из связанной модели
-            var allConduitFittings = new FilteredElementCollector(linkedDoc)
-                .WhereElementIsNotElementType()
-                .OfCategory(BuiltInCategory.OST_ConduitFitting)
-                .Cast<FamilyInstance>()
-                .ToList();
-
-            
-
-            var elementsToCopy = allConduitFittings
-                .Where(x => MatchesRequiredFamily(x.Symbol.Family.Name))
-                .ToList();
-
-            var excludedElements = allConduitFittings
-                .Where(x => !MatchesRequiredFamily(x.Symbol.Family.Name))
-                .ToList();
-
-
+            UIApplication application = commandData.Application;
+            UIDocument uiDocument = application.ActiveUIDocument;
+            if (uiDocument == null || uiDocument.Document.IsFamilyDocument) return Result.Cancelled;
 
             try
             {
-               
-                using (Transaction t = new Transaction(doc, "Копирование задания ЭЛ"))
-                {
-                    t.Start();
-
-                    // Настройки копирования
-                    var copyOptions = new CopyPasteOptions();
-                    copyOptions.SetDuplicateTypeNamesHandler(new DuplicateTypeHandler());
-
-                    // КОПИРОВАНИЕ КОРОБОК
-                    if (elementsToCopy.Count > 0)
-                    {
-                        Transform transform = linkedModel.GetTotalTransform();
-                        ICollection<ElementId> copiedElementIds = ElementTransformUtils.CopyElements(
-                            linkedDoc,
-                            elementsToCopy.Select(e => e.Id).ToList(),
-                            doc,
-                            transform,
-                            copyOptions);
-
-                        // Проверить видимость скопированных элементов в активном виде
-                        // Используем более специфичный фильтр для повышения производительности
-                        var visibleElements = new FilteredElementCollector(doc, activeView.Id)
-                            .OfCategory(BuiltInCategory.OST_ConduitFitting) // Фильтр по категории
-                            .WhereElementIsNotElementType()
-                            .ToElementIds()
-                            .ToHashSet();
-
-                       
-
-                        var elementsToRemove = copiedElementIds
-                            .Where(id => !visibleElements.Contains(id))
-                            .ToList();
-
-                        // Диалог: удалять невидимые коробки?
-                        if (elementsToRemove.Any())
-                        {
-                            TaskDialog td = new TaskDialog("Невидимые коробки");
-                            td.MainInstruction = $"Найдено {elementsToRemove.Count} скопированных коробок, не видимых на активном виде";
-                            td.MainContent =
-                                "Рекомендуется удалить их, чтобы на виде не остались невидимые элементы.\n\n" +
-                                "Если оставить — они будут присутствовать в модели, но не отображаться на текущем виде " +
-                                "(возможно, из-за настроек вида, секционного бокса, фильтров или рабочих наборов).";
-                            td.CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No;
-                            td.DefaultButton = TaskDialogResult.Yes;
-
-                            TaskDialogResult removeResult = td.Show();
-
-                            if (removeResult == TaskDialogResult.Yes)
-                            {
-                                try
-                                {
-                                    Debug.WriteLine($"Удаление {elementsToRemove.Count} невидимых элементов");
-                                    doc.Delete(elementsToRemove);
-                                }
-                                catch (Exception ex)
-                                {
-                                    AppErrors.LogError(ex);
-                                    Debug.WriteLine($"Ошибка при удалении элементов: {ex.Message}");
-                                }
-                            }
-                            else
-                            {
-                                // Пользователь отказался удалять — оставляем элементы в модели
-                                Debug.WriteLine($"Оставлено {elementsToRemove.Count} невидимых элементов по выбору пользователя");
-                            }
-                        }
-
-                        // Проверка дубликатов: старые коробки, совпадающие по координатам с новыми (допуск 10 мм)
-                        const double toleranceMm = 15.0;
-                        double toleranceFt = toleranceMm / 304.8; // мм -> футы (внутренние единицы Revit)
-
-                        var copiedIdSet = new HashSet<ElementId>(copiedElementIds);
-
-                        var allBoxesOnView = new FilteredElementCollector(doc, activeView.Id)
-                            .OfClass(typeof(FamilyInstance))
-                            .OfCategory(BuiltInCategory.OST_ConduitFitting)
-                            .Cast<FamilyInstance>()
-                            .Where(fi => MatchesRequiredFamily(fi.Symbol.Family.Name))
-                            .ToList();
-
-                        var newBoxes = allBoxesOnView.Where(fi => copiedIdSet.Contains(fi.Id)).ToList();
-                        var oldBoxes = allBoxesOnView.Where(fi => !copiedIdSet.Contains(fi.Id)).ToList();
-
-                        var duplicatesToDelete = new HashSet<ElementId>();
-                        foreach (var newBox in newBoxes)
-                        {
-                            var newPt = (newBox.Location as LocationPoint)?.Point;
-                            if (newPt == null) continue;
-
-                            foreach (var oldBox in oldBoxes)
-                            {
-                                if (duplicatesToDelete.Contains(oldBox.Id)) continue;
-
-                                var oldPt = (oldBox.Location as LocationPoint)?.Point;
-                                if (oldPt == null) continue;
-
-                                if (newPt.DistanceTo(oldPt) <= toleranceFt)
-                                {
-                                    duplicatesToDelete.Add(oldBox.Id);
-                                    break; // этот старый уже помечен — переходим к следующему новому
-                                }
-                            }
-                        }
-
-                        if (duplicatesToDelete.Any())
-                        {
-                            TaskDialog tdDup = new TaskDialog("Дубликаты коробок");
-                            tdDup.MainInstruction = $"Найдено {duplicatesToDelete.Count} старых коробок, " +
-                                                    $"совпадающих по координатам с новыми (допуск {toleranceMm:0} мм)";
-                            tdDup.MainContent =
-                                "По этим координатам уже были коробки в модели.\n\n" +
-                                "Удалить старые коробки, оставив только что скопированные из связи?\n\n" +
-                                "• «Да» — старые будут удалены, останутся новые (из связи);\n" +
-                                "• «Нет» — в модели будут обе коробки в одной точке.";
-                            tdDup.CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No;
-                            tdDup.DefaultButton = TaskDialogResult.Yes;
-
-                            if (tdDup.Show() == TaskDialogResult.Yes)
-                            {
-                                try
-                                {
-                                    Debug.WriteLine($"Удаление {duplicatesToDelete.Count} старых коробок-дубликатов");
-                                    doc.Delete(duplicatesToDelete.ToList());
-                                }
-                                catch (Exception ex)
-                                {
-                                    AppErrors.LogError(ex);
-                                    Debug.WriteLine($"Ошибка при удалении дубликатов: {ex.Message}");
-                                }
-                            }
-                            else
-                            {
-                                Debug.WriteLine($"Оставлено {duplicatesToDelete.Count} старых коробок (пользователь отказался удалять)");
-                            }
-                        }
-
-                        
-
-
-                    }
-
-                    t.Commit();
-                }
-
-
-                // Вывод информации о не скопированных элементах
-                if (excludedElements.Count > 0)
-                {
-                    TaskDialog.Show("Предупреждение",
-                        $"Не скопировано элементов (неподходящие семейства): {excludedElements.Count}\n" +
-                        $"ID элементов: {string.Join(", ", excludedElements.Select(x => x.Id.ToString()))}");
-                }
-                
+                RevitModelessWindow.Show(application, session => new CopyTaskFromElectricWindow(session, ReadLinks(uiDocument)));
+                return Result.Succeeded;
             }
-            catch (Exception ex)
+            catch (Exception error)
             {
-
-               AppErrors.LogError(ex);
-                TaskDialog.Show("Ошибка", $"Произошла ошибка: {ex.Message}");
+                AppErrors.LogError(error);
+                message = error.Message;
                 return Result.Failed;
             }
-
-            bool rr = CopyView(doc, linkedDoc );
-            if(!rr)
-            {
-                TaskDialog.Show("Ошибка","Копирование уровней не выполнено");
-
-            }
-
-            return Result.Succeeded;
         }
-        // Вспомогательная функция: проверка пересечения с новыми коробками
-        
 
-        public static bool CopyView(Document doc, Document linkedDoc, string prefix = "40_ЭЛ")
+        internal static List<LinkChoice> ReadLinks(UIDocument uiDocument)
         {
-            // Получение видов из связи
-            var linkedViews = new FilteredElementCollector(linkedDoc)
-                .OfClass(typeof(View))
-                .Cast<View>()
-                .Where(x => !x.IsTemplate && x.Name.Contains(prefix))
-                .ToList();
-            if (linkedViews.Count == 0) { return false; }
-            // Подготовка данных для копирования линий
-            
-
-            if (linkedViews.Count > 0)
-            {
-                using (Transaction t = new Transaction(doc, "Копирование видов"))
+            var selection = new HashSet<ElementId>(uiDocument.Selection.GetElementIds());
+            return new FilteredElementCollector(uiDocument.Document).OfClass(typeof(RevitLinkInstance))
+                .Cast<RevitLinkInstance>()
+                .Where(link => link.GetLinkDocument() != null)
+                .Select(link => new LinkChoice
                 {
-                    t.Start();
-                    // Настройки копирования
-                    var copyOptions = new CopyPasteOptions();
-                    copyOptions.SetDuplicateTypeNamesHandler(new DuplicateTypeHandler());
+                    Id = link.Id,
+                    Label = $"{link.Name} [Id {link.Id.Value}]",
+                    IsPreferred = selection.Contains(link.Id)
+                })
+                .OrderByDescending(link => link.IsPreferred)
+                .ThenBy(link => link.Label, Names).ToList();
+        }
 
-                    foreach (View linkedView in linkedViews)
-                    {
-                        try
-                        {
-                            if (linkedView is ViewSection)// || linkedView is View3D)
-                            {
-                                // Для разрезов и 3D видов - прямое копирование
-                                ICollection<ElementId> copiedViewIds = ElementTransformUtils.CopyElements(
-                                    linkedDoc,
-                                    new List<ElementId> { linkedView.Id },
-                                    doc,
-                                    Transform.Identity,
-                                    copyOptions);
+        internal static List<FamilyChoice> ReadFamilies(Document document, ElementId linkId)
+        {
+            Document source = GetLink(document, linkId).GetLinkDocument();
+            return Boxes(source).GroupBy(box => box.Symbol.FamilyName, Names)
+                .OrderBy(group => group.Key, Names)
+                .Select(group => new FamilyChoice
+                {
+                    Name = group.Key,
+                    Count = group.Count(),
+                    Selected = group.Key.StartsWith("Коробка ЭЛ_Л251", StringComparison.OrdinalIgnoreCase)
+                        || group.Key.StartsWith("Коробка ЭЛ_КУ1301", StringComparison.OrdinalIgnoreCase)
+                }).ToList();
+        }
 
-                                // Проверяем результат копирования
-                                if (copiedViewIds == null || copiedViewIds.Count == 0)
-                                {
-                                    TaskDialog.Show("Ошибка", $"Не удалось скопировать вид {linkedView.Name}");
-                                    continue;
-                                }
+        internal static CopyReport Copy(UIDocument uiDocument, Options options)
+        {
+            Document target = uiDocument.Document;
+            RevitLinkInstance link = GetLink(target, options.LinkId);
+            Document source = link.GetLinkDocument();
+            Transform transform = link.GetTotalTransform();
+            View view = uiDocument.ActiveView;
+            if (options.CopyBoxes && (!(view is View3D) || view.IsTemplate))
+                throw new InvalidOperationException("Для копирования коробок откройте 3D-вид.");
 
-                                // Получаем скопированный вид в текущем документе
-                                View copiedView = doc.GetElement(copiedViewIds.First()) as View;
-                                if (copiedView == null) continue;
+            var sourceBoxes = options.CopyBoxes
+                ? Boxes(source).Where(box => options.Families.Contains(box.Symbol.FamilyName)).ToList()
+                : new List<FamilyInstance>();
+            var sourceViews = options.CopyViews ? ReadViews(source, options.ViewFilter) : new List<View>();
+            var report = new CopyReport();
+            if (options.CopyBoxes && sourceBoxes.Count == 0)
+                report.Warnings.Add("В связи не найдено экземпляров выбранных семейств.");
+            if (options.CopyViews && sourceViews.Count == 0)
+                report.Warnings.Add($"В связи не найдено поддерживаемых видов по строке «{options.ViewFilter}».");
+            if (sourceBoxes.Count == 0 && sourceViews.Count == 0) return report;
 
-                                // Копирование деталей
-                                var lines = new FilteredElementCollector(linkedDoc, linkedView.Id)
-                                    .OfClass(typeof(CurveElement))
-                                    .ToElementIds()
-                                    .ToList();
+            using (var transaction = new Transaction(target, "Копирование задания ЭЛ"))
+            using (CopyPasteOptions paste = MakePasteOptions())
+            {
+                if (transaction.Start() != TransactionStatus.Started)
+                    throw new InvalidOperationException("Не удалось начать копирование задания ЭЛ.");
+                if (sourceBoxes.Count != 0)
+                    CopyBoxes(target, source, view, transform, sourceBoxes, options, paste, report);
+                if (sourceViews.Count != 0)
+                    CopyViews(target, sourceViews, transform, options, paste, report);
+                if (transaction.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не сохранил копирование задания ЭЛ.");
+            }
+            return report;
+        }
 
-                                if (lines.Count > 0)
-                                {
-                                    try
-                                    {
-                                        // Используем скопированный вид как целевой
-                                        ElementTransformUtils.CopyElements(
-                                            linkedView,
-                                            lines,
-                                            copiedView,
-                                            Transform.Identity,
-                                            copyOptions);
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                       AppErrors.LogError(ex);
-                                        TaskDialog.Show("Ошибка копирования",
-                                            $"Не удалось скопировать линии в вид {copiedView.Name}: {ex.Message}");
-                                    }
-                                }
+        private static RevitLinkInstance GetLink(Document document, ElementId linkId)
+        {
+            var link = document.GetElement(linkId) as RevitLinkInstance;
+            if (link?.GetLinkDocument() == null)
+                throw new InvalidOperationException("Выбранная связь недоступна. Обновите список связей.");
+            return link;
+        }
 
-                                SetViewParameter(copiedView, "Задание ЭЛ");
+        private static IEnumerable<FamilyInstance> Boxes(Document document, View view = null)
+        {
+            using (var collector = view == null ? new FilteredElementCollector(document) : new FilteredElementCollector(document, view.Id))
+            {
+                return collector.OfCategory(BoxCategory).OfClass(typeof(FamilyInstance))
+                    .Cast<FamilyInstance>().Where(box => box.Symbol != null).ToList();
+            }
+        }
 
+        private static void CopyBoxes(Document target, Document source, View view, Transform transform,
+            List<FamilyInstance> boxes, Options options, CopyPasteOptions paste, CopyReport report)
+        {
+            double tolerance = UnitUtils.ConvertToInternalUnits(options.ToleranceMm, UnitTypeId.Millimeters);
+            ExistingBoxes existing = options.Duplicates == DuplicateBoxes.CopyAll ? null
+                : new ExistingBoxes(Boxes(target, view).Where(box => options.Families.Contains(box.Symbol.FamilyName)), tolerance);
+            var ids = new List<ElementId>(boxes.Count);
+            foreach (FamilyInstance box in boxes)
+            {
+                if (options.Duplicates == DuplicateBoxes.Skip && box.Location is LocationPoint point
+                    && existing.At(box.Symbol.FamilyName, transform.OfPoint(point.Point), transform.Multiply(box.GetTransform())).Any())
+                {
+                    report.ExistingSkipped++;
+                    continue;
+                }
+                ids.Add(box.Id);
+            }
+            if (ids.Count == 0) return;
 
-                            }
-                            else if (linkedView is ViewPlan linkedViewPlan)
-                            {
-                                // Для планов - копирование с подбором уровней
-                                Level linkedLevel = linkedViewPlan.GenLevel;
-                                if (linkedLevel == null) continue;
+            ICollection<ElementId> copiedIds = ElementTransformUtils.CopyElements(source, ids, target, transform, paste);
+            target.Regenerate();
+            var copied = copiedIds.Select(id => target.GetElement(id)).OfType<FamilyInstance>()
+                .Where(box => box.Category?.Id.Value == (long)BoxCategory && options.Families.Contains(box.Symbol?.FamilyName ?? ""))
+                .ToList();
+            if (copied.Count == 0)
+                throw new InvalidOperationException("Revit не вернул скопированные экземпляры выбранных семейств.");
 
-                                // Поиск ближайшего уровня
-                                Level targetLevel = FindClosestLevel(doc, linkedLevel.Elevation);
-                                if (targetLevel == null) continue;
-
-                                // Создание плана
-                                ViewPlan newViewPlan = CreateViewPlan(doc, linkedViewPlan, targetLevel);
-                                if (newViewPlan == null) continue;
-
-                                // Копирование деталей
-                                var lines = new FilteredElementCollector(linkedDoc, linkedView.Id)
-                                    .OfClass(typeof(CurveElement))
-                                    .ToElementIds()
-                                    .ToList();
-
-                                if (lines.Count > 0)
-                                {
-                                    ElementTransformUtils.CopyElements(
-                                        linkedView,
-                                        lines,
-                                        newViewPlan,
-                                        Transform.Identity,
-                                        copyOptions);
-                                }
-
-                                SetViewParameter(newViewPlan, "Задание ЭЛ");
-                            }
-                            else if (linkedView is ViewDrafting linkedViewDrafting)
-                            {
-                                // Для чертежных видов
-                                ViewDrafting newView = CreateViewDrafting(doc, linkedViewDrafting);
-                                if (newView == null) continue;
-
-                                var lines = new FilteredElementCollector(linkedDoc, linkedView.Id)
-                                    .OfClass(typeof(CurveElement))
-                                    .ToElementIds()
-                                    .ToList();
-
-                                if (lines.Count > 0)
-                                {
-                                    ElementTransformUtils.CopyElements(
-                                        linkedView,
-                                        lines,
-                                        newView,
-                                        Transform.Identity,
-                                        copyOptions);
-                                }
-
-                                SetViewParameter(newView, "Задание ЭЛ");
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                           AppErrors.LogError(ex);
-                            TaskDialog.Show("Ошибка копирования вида",
-                                $"Не удалось скопировать вид {linkedView.Name}: {ex.Message}");
-                        }
-                    }
-
-                    t.Commit();
-
-
+            if (options.VisibleOnly)
+            {
+                var visible = new HashSet<ElementId>(new FilteredElementCollector(target, view.Id)
+                    .OfCategory(BoxCategory).WhereElementIsNotElementType().ToElementIds());
+                List<ElementId> outside = copied.Where(box => !visible.Contains(box.Id)).Select(box => box.Id).ToList();
+                if (outside.Count > 0)
+                {
+                    copied.RemoveAll(box => !visible.Contains(box.Id));
+                    target.Delete(outside);
+                    report.OutsideView = outside.Count;
                 }
             }
-            
-            return true;
 
+            if (options.Duplicates == DuplicateBoxes.Replace)
+            {
+                var replaced = new HashSet<ElementId>();
+                foreach (FamilyInstance box in copied)
+                {
+                    if (box.Location is LocationPoint point)
+                        replaced.UnionWith(existing.At(box.Symbol.FamilyName, point.Point, box.GetTransform()));
+                }
+                if (replaced.Count > 0) target.Delete(replaced);
+                report.ExistingReplaced = replaced.Count;
+            }
+
+            report.BoxesCopied = copied.Count;
+            if (options.RoundStepMm > 0)
+                RoundDimensions(copied, options, report);
         }
-        // Фильтр выбора (только связи)
+
+        private static void RoundDimensions(IEnumerable<FamilyInstance> copied, Options options, CopyReport report)
+        {
+            double step = UnitUtils.ConvertToInternalUnits(options.RoundStepMm, UnitTypeId.Millimeters);
+            int skipped = 0;
+            int available = 0;
+            foreach (FamilyInstance box in copied)
+            {
+                foreach (Parameter parameter in box.Parameters)
+                {
+                    if (parameter.IsReadOnly || !parameter.HasValue || parameter.Id.Value <= 0 ||
+                        parameter.StorageType != StorageType.Double || parameter.Definition.GetDataType() != SpecTypeId.Length)
+                        continue;
+                    string name = parameter.Definition.Name.TrimStart('◦', '•', '*', ' ').Trim();
+                    if (name.StartsWith("ADSK_Размер_", StringComparison.OrdinalIgnoreCase))
+                        name = name.Substring("ADSK_Размер_".Length);
+                    else if (name.StartsWith("ADSK_", StringComparison.OrdinalIgnoreCase))
+                        name = name.Substring("ADSK_".Length);
+                    if (!options.RoundDimensions.Contains(name)) continue;
+                    available++;
+
+                    double value = parameter.AsDouble();
+                    if (value <= 0) continue;
+                    double rounded = Math.Ceiling(value / step - 1e-9) * step;
+                    if (rounded - value <= 1e-8) continue;
+                    try
+                    {
+                        if (parameter.Set(rounded)) report.Rounded++;
+                        else skipped++;
+                    }
+                    catch (Autodesk.Revit.Exceptions.InvalidOperationException) { skipped++; }
+                    catch (Autodesk.Revit.Exceptions.ArgumentException) { skipped++; }
+                }
+            }
+            if (available == 0 && report.BoxesCopied > 0)
+                report.Warnings.Add("У новых коробок не найдены доступные параметры выбранных размеров экземпляра.");
+            if (skipped > 0) report.Warnings.Add($"Revit не позволил изменить размеров: {skipped}.");
+        }
+
+        private sealed class ExistingBoxes
+        {
+            private readonly double tolerance;
+            private readonly ILookup<(long X, long Y, long Z), FamilyInstance> cells;
+
+            internal ExistingBoxes(IEnumerable<FamilyInstance> boxes, double tolerance)
+            {
+                this.tolerance = tolerance;
+                cells = boxes.Where(box => box.Location is LocationPoint)
+                    .ToLookup(box => Cell(((LocationPoint)box.Location).Point));
+            }
+
+            internal IEnumerable<ElementId> At(string family, XYZ point, Transform orientation)
+            {
+                const double axisCosine = 0.999390827; // 2°
+                var cell = Cell(point);
+                for (long x = cell.X - 1; x <= cell.X + 1; x++)
+                for (long y = cell.Y - 1; y <= cell.Y + 1; y++)
+                for (long z = cell.Z - 1; z <= cell.Z + 1; z++)
+                {
+                    foreach (FamilyInstance box in cells[(x, y, z)])
+                    {
+                        if (Names.Equals(family, box.Symbol.FamilyName)
+                            && ((LocationPoint)box.Location).Point.DistanceTo(point) <= tolerance)
+                        {
+                            Transform existing = box.GetTransform();
+                            if (existing.BasisX.DotProduct(orientation.BasisX) >= axisCosine
+                                && existing.BasisY.DotProduct(orientation.BasisY) >= axisCosine)
+                                yield return box.Id;
+                        }
+                    }
+                }
+            }
+
+            private (long X, long Y, long Z) Cell(XYZ point) =>
+                ((long)Math.Floor(point.X / tolerance), (long)Math.Floor(point.Y / tolerance),
+                    (long)Math.Floor(point.Z / tolerance));
+        }
+
+        private static List<View> ReadViews(Document source, string prefix) =>
+            new FilteredElementCollector(source).OfClass(typeof(View)).Cast<View>()
+                .Where(view => !view.IsTemplate && view.Name.IndexOf(prefix, StringComparison.OrdinalIgnoreCase) >= 0)
+                .Where(view => view is ViewSection || view is ViewDrafting ||
+                    view is ViewPlan && (view.ViewType == ViewType.FloorPlan || view.ViewType == ViewType.CeilingPlan
+                        || view.ViewType == ViewType.EngineeringPlan))
+                .OrderBy(view => view.Name, Names).ToList();
+
+        public static bool CopyView(Document doc, Document linkedDoc, string prefix = ViewNameFilter)
+        {
+            var views = ReadViews(linkedDoc, prefix);
+            if (views.Count == 0) return false;
+            var report = new CopyReport();
+            using (var transaction = new Transaction(doc, "Копирование видов ЭЛ"))
+            using (CopyPasteOptions paste = MakePasteOptions())
+            {
+                if (transaction.Start() != TransactionStatus.Started) return false;
+                CopyViews(doc, views, Transform.Identity, new Options(), paste, report);
+                return transaction.Commit() == TransactionStatus.Committed && report.ViewsCopied > 0;
+            }
+        }
+
+        private static void CopyViews(Document target, IEnumerable<View> views, Transform transform,
+            Options options, CopyPasteOptions paste, CopyReport report)
+        {
+            var targetViews = new FilteredElementCollector(target).OfClass(typeof(View)).Cast<View>()
+                .ToLookup(view => view.Name, Names);
+            var usedNames = new HashSet<string>(targetViews.Select(group => group.Key), Names);
+
+            foreach (View source in views)
+            {
+                using (var edit = new SubTransaction(target))
+                {
+                    try
+                    {
+                        if (edit.Start() != TransactionStatus.Started)
+                            throw new InvalidOperationException("Не удалось начать копирование вида.");
+                        View old = targetViews[source.Name].FirstOrDefault(view => !view.IsTemplate && view.ViewType == source.ViewType);
+                        bool rename = options.ReplaceViews && old != null;
+                        if (rename && old.Id == target.ActiveView.Id)
+                            throw new InvalidOperationException("Переключитесь на другой вид перед заменой активного вида.");
+
+                        View result = CreateView(target, source, transform, paste);
+                        if (options.CopyViewAppearance && !(source is ViewSection))
+                        {
+                            try
+                            {
+                                result.Scale = source.Scale;
+                                result.DisplayStyle = source.DisplayStyle;
+                            }
+                            catch (Autodesk.Revit.Exceptions.ArgumentException)
+                            {
+                                report.Warnings.Add($"«{source.Name}»: не удалось перенести масштаб или стиль отображения.");
+                            }
+                            catch (Autodesk.Revit.Exceptions.InvalidOperationException)
+                            {
+                                report.Warnings.Add($"«{source.Name}»: не удалось перенести масштаб или стиль отображения.");
+                            }
+                        }
+                        if (options.CopyLines)
+                        {
+                            var lines = new FilteredElementCollector(source.Document).OwnedByView(source.Id)
+                                .OfClass(typeof(CurveElement)).ToElementIds();
+                            if (lines.Count > 0)
+                                ElementTransformUtils.CopyElements(source, lines, result, Transform.Identity, paste);
+                        }
+                        if (options.SetDirectory) SetViewDirectory(result);
+                        if (rename) target.Delete(old.Id);
+
+                        string name = source.Name;
+                        if (!rename && (result is ViewPlan || result is ViewDrafting || !Names.Equals(result.Name, source.Name)))
+                        {
+                            for (int suffix = 2; usedNames.Contains(name); suffix++) name = $"{source.Name} ({suffix})";
+                        }
+                        if (!Names.Equals(result.Name, name)) result.Name = name;
+                        if (edit.Commit() != TransactionStatus.Committed)
+                            throw new InvalidOperationException("Revit не сохранил вид.");
+                        usedNames.Add(result.Name);
+                        report.ViewsCopied++;
+                    }
+                    catch (Exception error)
+                    {
+                        if (edit.GetStatus() == TransactionStatus.Started) edit.RollBack();
+                        AppErrors.LogError(error);
+                        report.Warnings.Add($"«{source.Name}»: {error.Message}");
+                    }
+                }
+            }
+        }
+
+        private static View CreateView(Document target, View source, Transform transform, CopyPasteOptions paste)
+        {
+            if (source is ViewSection)
+            {
+                var copied = ElementTransformUtils.CopyElements(source.Document, new[] { source.Id },
+                    target, Transform.Identity, paste).Select(id => target.GetElement(id)).OfType<View>().FirstOrDefault();
+                return copied ?? throw new InvalidOperationException("Revit не вернул скопированный разрез.");
+            }
+
+            View result;
+            if (source is ViewPlan plan)
+            {
+                Level sourceLevel = plan.GenLevel ?? throw new InvalidOperationException("У плана связи нет уровня.");
+                double elevation = transform.OfPoint(new XYZ(0, 0, sourceLevel.ProjectElevation)).Z;
+                double tolerance = UnitUtils.ConvertToInternalUnits(500, UnitTypeId.Millimeters);
+                Level level = new FilteredElementCollector(target).OfClass(typeof(Level)).Cast<Level>()
+                    .Where(item => Math.Abs(item.ProjectElevation - elevation) <= tolerance)
+                    .OrderBy(item => Math.Abs(item.ProjectElevation - elevation)).FirstOrDefault();
+                if (level == null) level = Level.Create(target, elevation);
+
+                ViewFamily family = plan.ViewType == ViewType.CeilingPlan ? ViewFamily.CeilingPlan
+                    : plan.ViewType == ViewType.EngineeringPlan ? ViewFamily.StructuralPlan : ViewFamily.FloorPlan;
+                result = ViewPlan.Create(target, ViewTypeId(target, family), level.Id);
+            }
+            else
+            {
+                result = ViewDrafting.Create(target, ViewTypeId(target, ViewFamily.Drafting));
+            }
+
+            return result;
+        }
+
+        private static ElementId ViewTypeId(Document document, ViewFamily family) =>
+            new FilteredElementCollector(document).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>()
+                .FirstOrDefault(type => type.ViewFamily == family)?.Id
+                ?? throw new InvalidOperationException($"В проекте нет типа вида {family}.");
+
+        private static void SetViewDirectory(View view)
+        {
+            Parameter parameter = view.get_Parameter(new Guid("f3ce110c-806b-4581-82fa-17fe5fd900b2"))
+                ?? view.LookupParameter("Директория") ?? view.LookupParameter("Directory")
+                ?? view.LookupParameter("Project Directory");
+            if (parameter != null && !parameter.IsReadOnly && parameter.StorageType == StorageType.String)
+                parameter.Set("Задание ЭЛ");
+        }
+
+        private static CopyPasteOptions MakePasteOptions()
+        {
+            var options = new CopyPasteOptions();
+            options.SetDuplicateTypeNamesHandler(new DuplicateTypeHandler());
+            return options;
+        }
+
         public class SelectionFilter : ISelectionFilter
         {
             public bool AllowElement(Element element) => element is RevitLinkInstance;
             public bool AllowReference(Reference reference, XYZ point) => false;
         }
 
-        // Обработчик дублирования типов
         public class DuplicateTypeHandler : IDuplicateTypeNamesHandler
         {
-            public DuplicateTypeAction OnDuplicateTypeNamesFound(DuplicateTypeNamesHandlerArgs args)
-            {
-                return DuplicateTypeAction.UseDestinationTypes;
-            }
-        }
-       
-        // Поиск ближайшего уровня (допуск 500 мм)
-        // Поиск ближайшего уровня (допуск 500 мм)
-        private static Level FindClosestLevel(Document doc, double sourceElevation)
-        {
-            const double tolerance = 0.5; // 500 мм
-            Level closestLevel = null;
-            double minDifference = double.MaxValue;
-
-            var levels = new FilteredElementCollector(doc)
-                .OfClass(typeof(Level))
-                .Cast<Level>()
-                .ToList();
-
-            foreach (Level level in levels)
-            {
-                double diff = Math.Abs(level.Elevation - sourceElevation);
-                if (diff < tolerance && diff < minDifference)
-                {
-                    minDifference = diff;
-                    closestLevel = level;
-                }
-            }
-
-            // Если не найдено - создать новый уровень
-            if (closestLevel == null)
-            {
-                using (Transaction t = new Transaction(doc, "Создание уровня"))
-                {
-                    t.Start();
-                    closestLevel = Level.Create(doc, sourceElevation);
-                    closestLevel.Name = $"Уровень {sourceElevation:0.000}";
-                    t.Commit();
-                }
-            }
-
-            return closestLevel;
-        }
-        private static List<Level> _levelsCache;
-        // Создание плана
-
-        private static ViewPlan CreateViewPlan(Document doc, ViewPlan sourceView, Level targetLevel)
-        {
-            try
-            {
-                // Получаем тип исходного вида
-                ElementId sourceViewTypeId = sourceView.GetTypeId();
-                if (sourceViewTypeId == ElementId.InvalidElementId)
-                {
-                    TaskDialog.Show("Ошибка", $"Исходный вид '{sourceView.Name}' не имеет типа вида");
-                    return null;
-                }
-
-                // Определяем семейство вида на основе ViewType
-                ViewFamily viewFamily;
-                switch (sourceView.ViewType)
-                {
-                    case ViewType.FloorPlan:
-                        viewFamily = ViewFamily.FloorPlan;
-                        break;
-                    case ViewType.CeilingPlan:
-                        viewFamily = ViewFamily.CeilingPlan;
-                        break;
-                    case ViewType.EngineeringPlan:
-                        viewFamily = ViewFamily.StructuralPlan;
-                        break;
-                    case ViewType.AreaPlan:
-                        viewFamily = ViewFamily.AreaPlan;
-                        break;
-                    default:
-                        TaskDialog.Show("Неподдерживаемый тип",
-                            $"Тип вида {sourceView.ViewType} не поддерживается для копирования");
-                        return null;
-                }
-
-                // Поиск типа вида с кешированием для производительности
-                ViewFamilyType viewFamilyType = new FilteredElementCollector(doc)
-                    .OfClass(typeof(ViewFamilyType))
-                    .Cast<ViewFamilyType>()
-                    .FirstOrDefault(vft => vft.ViewFamily == viewFamily);
-
-                if (viewFamilyType == null)
-                {
-                    TaskDialog.Show("Ошибка",
-                        $"Не найден тип вида для семейства {viewFamily} в целевом документе");
-                    return null;
-                }
-
-                // Проверка существования вида с таким именем
-                string newViewName = sourceView.Name;
-                if (new FilteredElementCollector(doc)
-                    .OfClass(typeof(View))
-                    .Any(v => v.Name.Equals(newViewName)))
-                {
-                    // Генерация уникального имени
-                    int counter = 1;
-                    do
-                    {
-                        newViewName = $"{sourceView.Name} ({counter++})";
-                    } while (new FilteredElementCollector(doc)
-                        .OfClass(typeof(View))
-                        .Any(v => v.Name.Equals(newViewName)));
-                }
-
-                // Создание плана
-                ViewPlan newView = ViewPlan.Create(doc, viewFamilyType.Id, targetLevel.Id);
-                newView.Name = newViewName;
-
-                // Копирование основных параметров
-                try
-                {
-                    // Обязательные параметры
-                    newView.Scale = sourceView.Scale;
-                    newView.DisplayStyle = sourceView.DisplayStyle;
-
-                    // Дополнительные параметры (с проверкой доступности)
-                    /*
-                    if (sourceView.CropBoxActive && newView.CanModifyCropBox)
-                    {
-                        newView.CropBoxActive = true;
-                        newView.CropBox = sourceView.CropBox;
-                    }
-                    */
-                    // Копирование параметра "Масштаб"
-                    Parameter sourceScaleParam = sourceView.get_Parameter(BuiltInParameter.VIEW_SCALE);
-                    Parameter targetScaleParam = newView.get_Parameter(BuiltInParameter.VIEW_SCALE);
-                    if (sourceScaleParam != null && targetScaleParam != null && !targetScaleParam.IsReadOnly)
-                    {
-                        targetScaleParam.Set(sourceScaleParam.AsInteger());
-                    }
-
-                }
-                catch (Exception ex)
-                {
-                   AppErrors.LogError(ex);
-                    TaskDialog.Show("Предупреждение",
-                        $"Не удалось скопировать все параметры вида: {ex.Message}");
-                }
-
-                return newView;
-            }
-            catch (Exception ex)
-            {
-               AppErrors.LogError(ex);
-                TaskDialog.Show("Критическая ошибка",
-                    $"Ошибка создания плана для уровня {targetLevel.Name}: {ex}");
-                return null;
-            }
-        }
-
-
-        // Создание чертежного вида
-        private static ViewDrafting CreateViewDrafting(Document doc, ViewDrafting sourceView)
-        {
-            try
-            {
-                // Поиск типа вида
-                ViewFamilyType viewFamilyType = new FilteredElementCollector(doc)
-                    .OfClass(typeof(ViewFamilyType))
-                    .Cast<ViewFamilyType>()
-                    .FirstOrDefault(vft => vft.ViewFamily == ViewFamily.Drafting);
-
-                if (viewFamilyType == null) return null;
-
-                // Создание вида
-                ViewDrafting newView = ViewDrafting.Create(doc, viewFamilyType.Id);
-                newView.Name = sourceView.Name;
-
-                // Копирование параметров
-                try
-                {
-                    newView.Scale = sourceView.Scale;
-                    newView.DisplayStyle = sourceView.DisplayStyle;
-                }
-                catch { /* Игнорируем ошибки */ }
-
-                return newView;
-            }
-            catch (Exception ex)
-            {
-               AppErrors.LogError(ex);
-                TaskDialog.Show("Ошибка создания чертежа", ex.Message);
-                return null;
-            }
-        }
-
-        // Установка параметра вида
-        private static void SetViewParameter( View view, string value)
-        {
-            try
-            {
-                Parameter param = view.get_Parameter(new Guid("f3ce110c-806b-4581-82fa-17fe5fd900b2"));
-
-                // Резервный поиск по имени
-                if (param == null)
-                {
-                    param = view.LookupParameter("Директория")
-                            ?? view.LookupParameter("Directory")
-                            ?? view.LookupParameter("Project Directory");
-                }
-
-                
-                if (param != null && !param.IsReadOnly && param.StorageType == StorageType.String)
-                {
-                    param.Set(value);
-                }
-                else if (param == null)
-                {
-                    //TaskDialog.Show("Предупреждение",
-                       // $"Параметр 'Директория' не найден для вида {view.Name}");
-                }
-            }
-            catch (Exception ex)
-            {
-               AppErrors.LogError(ex);
-            }
+            public DuplicateTypeAction OnDuplicateTypeNamesFound(DuplicateTypeNamesHandlerArgs args) =>
+                DuplicateTypeAction.UseDestinationTypes;
         }
     }
 }

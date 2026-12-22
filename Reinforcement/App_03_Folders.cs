@@ -67,7 +67,7 @@ namespace Reinforcement
         internal static (string Directory, DateTime DateUtc, bool FromAdmin, bool Corporate) ResolvePluginSource()
             => ResolveUpdateSource(CorporatePluginDirectories, AlternativePluginDirectories, PluginFileName, UserIsAvtor);
 
-        private static string ResolveUpdaterSource() => ResolveUpdateSource(
+        internal static string ResolveUpdaterSource() => ResolveUpdateSource(
             GetReleaseDirectories(CorporateUpdateRoot, UpdaterFolderName),
             GetAlternativeDirectories(AlternativeUpdaterDirectory, UpdaterFolderName),
             UpdaterFileName, UserIsAvtor).Directory;

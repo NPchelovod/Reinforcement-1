@@ -2,15 +2,10 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
+using Autodesk.Revit.DB.Structure;
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.NetworkInformation;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading.Tasks;
-using System.Windows.Forms;
 
 namespace Reinforcement
 {
@@ -34,257 +29,32 @@ namespace Reinforcement
     }
 
 
-    [Transaction(TransactionMode.Manual)]
-
+[Transaction(TransactionMode.Manual)]
     public class SetPilesByDWG : IExternalCommand
     {
-
-        //имена типоразмеров семейства
-
-        public HashSet<string> Piles = new HashSet<string>()
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
-            //"ЕС_Буронабивная свая",  "ЕС_Буронабивная Свая"
-            "С140.30-С","С 70.30-9", "Буронабивная d"
-        };
-
-
-
-        public Result Execute(
-            ExternalCommandData commandData,
-            ref string message,
-            ElementSet elements)
-        {
-            RevitAPI.Initialize(commandData);
-            UIDocument uidoc = RevitAPI.UiDocument;
-            Document doc = RevitAPI.Document;
-
-            //FilteredElementCollector  FamNames = new FilteredElementCollector(doc);
-            ElementTypeOrSymbol Type_seach = ElementTypeOrSymbol.ElementType;
-            var Seacher = HelperSeach.GetExistFamily(Piles, Type_seach);
-            
-            //Piles = Seacher.PossibleNamesFamilySymbol;
-
-            if (Seacher == null)
+            UIApplication application = commandData.Application;
+            UIDocument uiDocument = application.ActiveUIDocument;
+            if (uiDocument == null || uiDocument.Document.IsFamilyDocument)
             {
-                MessageBox.Show("Семейство не загружено");
-                return Result.Failed;
-            }
-            FamilySymbol pile = Seacher as FamilySymbol;
-            if (pile == null)
-            {
-                MessageBox.Show("Семейство не загружено");
-                return Result.Failed;
+                message = "Откройте проект Revit.";
+                return Result.Cancelled;
             }
 
-
-            ForgeTypeId units = UnitTypeId.Millimeters;
-            ForgeTypeId units2 = UnitTypeId.Feet;
-
-            //Самый нижний уровень
-            var check = new FilteredElementCollector(doc).OfClass(typeof(Level)).ToElements();
-
-            var level = new FilteredElementCollector(doc).OfClass(typeof(Level))
-                .Cast<Level>()
-                .OrderBy(x => x.Elevation)
-                .FirstOrDefault();
-
-            TransparentNotificationWindow.ShowNotification("Выберите подложку dwg", uidoc, 5);
-            int iter = -1;
-            int iter2 = -1;
-            Reference sel = null;
-            Element dwg = null;
-
-            while (iter2 < 2)
+            try
             {
-                iter2++;
-                while (iter < 3)
-                {
-                    try //ловим ошибку
-                    {
-                        sel = uidoc.Selection.PickObject(ObjectType.Element);
-                        dwg = doc.GetElement(sel);
-                    }
-                    catch
-                    {
-                        sel = null;
-                    }
-                    iter++;
-                    if (sel == null || !(dwg is ImportInstance))
-                    {
-
-                        DialogResult result = MessageBox.Show(
-                        "Выбрана не подложка!\n" + "Выбрать подложку? Категория должна быть ImportInstance",
-                        "Подложка неверная",
-                        MessageBoxButtons.YesNo);
-                        if (result != DialogResult.Yes)
-                        {
-                            MessageBox.Show("Неверная подложка");
-                            return Result.Failed;
-
-                        }
-                    }
-                    else
-                    {
-                        break;
-                    }
-
-                }
-
-                Options opt = new Options()
-                {
-                    ComputeReferences = true,
-                    View = doc.ActiveView
-                };
-
-                var geom = dwg.get_Geometry(opt).First() as GeometryInstance;
-                var geomList = geom.GetInstanceGeometry()
-                    .OfType<Point>()
-                    .Select(x => x.Coord)
-                    .ToList();
-                if (geomList == null || geomList.Count == 0)
-                {
-                    DialogResult result = MessageBox.Show(
-                        "нет точек на подложке dwg. выбрать другую подложку?", "Подложка неверная",
-                        MessageBoxButtons.YesNo);
-                    if (result != DialogResult.Yes)
-                    {
-                        continue;
-
-                    }
-                    else
-                    {
-                        MessageBox.Show("Неверная подложка");
-                        return Result.Failed;
-                    }
-                }
-
-                // Показываем окно настроек с текущими значениями по умолчанию
-                bool adjustPilePositions = false;
-                double roundingStep = 25;
-                double minDistanceBetweenPiles = 900;
-                bool correctDistance3DPiles = false;
-                var settingsWindow = new PileDWGSettingsWindow(
-                 adjustPilePositions,
-                 correctDistance3DPiles,      // <-- добавить
-                 roundingStep,
-                 minDistanceBetweenPiles
-             );
-                bool CorrectDistance3DPiles;
-                if (settingsWindow.ShowDialog() == true && settingsWindow.ContinueExecution)
-                {
-                    adjustPilePositions = settingsWindow.AdjustPilePositions;
-                    roundingStep = settingsWindow.RoundingStep;
-                    minDistanceBetweenPiles = settingsWindow.MinDistanceBetweenPiles;
-                    CorrectDistance3DPiles = settingsWindow.CorrectDistance3DPiles;
-                }
-                else
-                {
-                    return Result.Cancelled;
-                }
-
-                bool applyRounding = false;
-
-
-                if (roundingStep < 1) { roundingStep = 1; }
-
-                if (minDistanceBetweenPiles < 1) { minDistanceBetweenPiles=1; }
-
-
-                // чтобы убрать дубликаты свай
-                var HashNewPileDict = new Dictionary<(int SectorX, int SectorY), (double x, double y)>();
-
-
-
-                foreach (XYZ point in geomList)
-                {
-                    double xd = UnitUtils.ConvertFromInternalUnits(point.X, units);
-                    double yd = UnitUtils.ConvertFromInternalUnits(point.Y, units);
-
-                    int SectorX = (int) (Math.Round(xd / roundingStep) * roundingStep);
-                    int SectorY=(int) (Math.Round(yd / roundingStep) * roundingStep);
-
-
-                    HashNewPileDict[(SectorX, SectorY)]= (xd, yd);
-                }
-
-                //теперь создаём личь
-
-                //координата Z = 
-                var Z = geomList.FirstOrDefault().Z; // а эта в футах
-                double z = UnitUtils.ConvertFromInternalUnits(Z, units);//уже в мм
-
-                //теперь создаем
-
-                var CoordCorrectDataList = HashNewPileDict.Select(x => (CoordCorrectData) new CoordElement(x.Value.x, x.Value.y, z, "")).ToList();
-                NumPilesRotateAndMove.RoundCoordAndMinDist(CorrectDistance3DPiles, adjustPilePositions, minDistanceBetweenPiles, roundingStep, CoordCorrectDataList);
-
-
-
-                //var listNewPile = HashNewPileDToLiict.Values.ToList();
-                try //ловим ошибку
-                {
-                    using (Transaction t = new Transaction(doc, "Создание свай по DWG"))
-                    {
-                        t.Start();
-                        //Тут пишем основной код для изменения элементов модели
-                        if (pile != null && !pile.IsActive)
-                        {
-                            pile.Activate();
-                            doc.Regenerate();
-                        }
-                        foreach (var pileDataCorrect in CoordCorrectDataList)
-                        {
-                            // Правильный перевод из мм в внутренние единицы Revit (футы)
-                            double x = UnitUtils.ConvertToInternalUnits(pileDataCorrect.X, units);
-                            double y = UnitUtils.ConvertToInternalUnits(pileDataCorrect.Y, units);
-
-                            var point = new XYZ(x, y, Z);
-
-                            doc.Create.NewFamilyInstance(point, pile, level, Autodesk.Revit.DB.Structure.StructuralType.Footing);
-                        }
-
-                        t.Commit();
-                    }
-                }
-                catch (Exception ex)
-                {
-                   AppErrors.LogError(ex);
-                    //Код в случае ошибки
-                    MessageBox.Show("Всё не так, ребята!\n" + ex.Message);
-                    return Result.Failed;
-                }
-                
-                //проверка пересечений 
-                
-                //if (listPileDataIntersect.Count > 0)
-                //{
-                //    StringBuilder sb = new StringBuilder();
-                //    sb.AppendLine("=== АУДИТ СВАЙ ===");
-                //    sb.AppendLine($"\nНайдено пересечений: {listPileDataIntersect.Count}");
-                //    sb.AppendLine("Координаты свай x,y пересекающих минимальную дистанцию:");
-
-                //    int i = 0;
-                //    int iterMax = 12;
-                //    foreach (var pileDataCorrect in listPileDataIntersect)
-                //    {
-                //        i++;
-                //        if (i > iterMax)
-                //        {
-                //            sb.AppendLine($"... и еще {listPileDataIntersect.Count - iterMax} пересечений");
-                //            break;
-                //        }
-                //        sb.AppendLine($"(x,y) = ({Math.Round(pileDataCorrect.itogX)}, {Math.Round(pileDataCorrect.itogY)}) - пересечение {pileDataCorrect.intersectDist:F0} мм");
-                //    }
-
-                //    TaskDialog.Show("АУДИТ СВАЙ", sb.ToString());
-                //}
-
+                RevitModelessWindow.Show(application, session =>
+                    new PileDWGSettingsWindow(session, DwgPileService.ReadChoices(uiDocument)));
                 return Result.Succeeded;
             }
-            return Result.Failed;
+            catch (Exception error)
+            {
+                AppErrors.LogError(error);
+                message = error.Message;
+                return Result.Failed;
+            }
         }
-
-
 
         public static HashSet<IPileCorrect> MethodDepthPile(HashSet<IPileCorrect> piles, double minDist = 900, double roundingStep = 50, bool applyRounding=false, double minChangeThreshold = 2.0)
         {
@@ -637,5 +407,379 @@ namespace Reinforcement
         }
 
 
+    }
+internal static class DwgPileService
+    {
+        private static readonly ForgeTypeId Millimeters = UnitTypeId.Millimeters;
+
+        internal static DwgPileChoices ReadChoices(UIDocument uiDocument)
+        {
+            Document document = uiDocument.Document;
+            View view = uiDocument.ActiveView;
+            var imports = new List<DwgPileChoice>();
+            if (view != null && FilteredElementCollector.IsViewValidForElementIteration(document, view.Id))
+            {
+                imports = new FilteredElementCollector(document, view.Id).OfClass(typeof(ImportInstance))
+                    .Cast<ImportInstance>().Where(IsDwg).Select(DescribeImport)
+                    .OrderBy(choice => choice.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
+            }
+
+            var types = new FilteredElementCollector(document).OfClass(typeof(FamilySymbol))
+                .OfCategory(BuiltInCategory.OST_StructuralFoundation).Cast<FamilySymbol>()
+                .Where(IsPileType)
+                .Select(symbol => new DwgPileChoice(symbol.Id, $"{symbol.FamilyName} · {symbol.Name}"))
+                .OrderBy(choice => choice.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+            var levels = new FilteredElementCollector(document).OfClass(typeof(Level)).Cast<Level>()
+                .OrderBy(level => level.ProjectElevation).ThenBy(level => level.Name)
+                .Select(level => new DwgPileChoice(level.Id, $"{level.Name} ({ToMm(level.ProjectElevation):0.##} мм)")).ToList();
+
+            ElementId selected = uiDocument.Selection.GetElementIds().FirstOrDefault(id => imports.Any(item => item.Id == id));
+            return new DwgPileChoices
+            {
+                ViewId = view?.Id,
+                ViewName = view?.Name ?? "",
+                Imports = imports,
+                Types = types,
+                Levels = levels,
+                CurrentImport = selected,
+                CurrentLevel = (view as ViewPlan)?.GenLevel?.Id ?? levels.FirstOrDefault()?.Id,
+                SuggestedType = types.FirstOrDefault(choice =>
+                    choice.Label.IndexOf("сва", StringComparison.OrdinalIgnoreCase) >= 0
+                    || choice.Label.IndexOf("pile", StringComparison.OrdinalIgnoreCase) >= 0
+                    || choice.Label.IndexOf("Буронабивная", StringComparison.OrdinalIgnoreCase) >= 0
+                    || choice.Label.IndexOf("С 70.30-9", StringComparison.OrdinalIgnoreCase) >= 0
+                    || choice.Label.IndexOf("С140.30-С", StringComparison.OrdinalIgnoreCase) >= 0)?.Id
+            };
+        }
+
+        internal static DwgPileChoice PickUnderlay(UIDocument uiDocument)
+        {
+            Reference reference = uiDocument.Selection.PickObject(ObjectType.Element, new DwgSelectionFilter(),
+                "Выберите импортированную или связанную DWG-подложку");
+            return DescribeImport((ImportInstance)uiDocument.Document.GetElement(reference));
+        }
+
+        internal static string[] ReadLayers(Document document, ElementId importId, ElementId viewId) =>
+            ReadPoints(document, importId, viewId).Select(point => point.Layer)
+                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(layer => layer, StringComparer.CurrentCultureIgnoreCase)
+                .ToArray();
+
+        internal static DwgPilePlan Analyze(Document document, DwgPileRequest request)
+        {
+            FamilySymbol symbol = document.GetElement(request.TypeId) as FamilySymbol;
+            if (!IsPileType(symbol))
+                throw new InvalidOperationException("Выберите загруженный тип фундамента с размещением по уровню.");
+            var level = document.GetElement(request.LevelId) as Level;
+            if (level == null) throw new InvalidOperationException("Выберите доступный уровень.");
+
+            var source = ReadPoints(document, request.ImportId, request.ViewId);
+            var filtered = source.Where(point => request.Layer == null
+                || string.Equals(request.Layer, point.Layer, StringComparison.OrdinalIgnoreCase))
+                .Select(point => AsCoordinates(point.Position)).ToList();
+            if (filtered.Count == 0)
+                throw new InvalidOperationException("На выбранном слое DWG нет объектов POINT.");
+
+            var existing = request.SkipExisting
+                ? new FilteredElementCollector(document).OfClass(typeof(FamilyInstance))
+                    .OfCategory(BuiltInCategory.OST_StructuralFoundation).Cast<FamilyInstance>()
+                    .Where(instance => instance.GetTypeId() == request.TypeId)
+                    .Select(instance => instance.Location as LocationPoint)
+                    .Where(location => location != null).Select(location => AsCoordinates(location.Point)).ToList()
+                : new List<CoordElement>();
+
+            double? fixedZ = request.UseDwgZ ? (double?)null : ToMm(level.ProjectElevation) + request.LevelOffset;
+            return DwgPilePlanner.Build(filtered, existing, fixedZ, request);
+        }
+
+        internal static void Create(Document document, DwgPileRequest request, DwgPilePlan plan)
+        {
+            if (plan.BlockReason != null) throw new InvalidOperationException(plan.BlockReason);
+            if (plan.Count == 0) return;
+            if (document.IsReadOnly) throw new InvalidOperationException("Модель открыта только для чтения.");
+
+            var symbol = (FamilySymbol)document.GetElement(request.TypeId);
+            var level = (Level)document.GetElement(request.LevelId);
+            var positions = plan.Positions.Select(point => new XYZ(ToFeet(point.X), ToFeet(point.Y), ToFeet(point.Z))).ToList();
+            if (positions.Any(point => !XYZ.IsWithinLengthLimits(point)))
+                throw new InvalidOperationException("Координаты одной или нескольких точек выходят за пределы модели Revit.");
+
+            using (var transaction = new Transaction(document, "Расстановка свай по DWG"))
+            {
+                if (transaction.Start() != TransactionStatus.Started)
+                    throw new InvalidOperationException("Revit не открыл транзакцию создания свай.");
+
+                if (!symbol.IsActive)
+                {
+                    symbol.Activate();
+                    document.Regenerate();
+                }
+
+                var instances = new List<FamilyInstance>(positions.Count);
+                foreach (XYZ position in positions)
+                {
+                    var instance = document.Create.NewFamilyInstance(position, symbol, level, StructuralType.Footing);
+                    if (instance == null) throw new InvalidOperationException("Revit не создал экземпляр выбранного типа сваи.");
+                    instances.Add(instance);
+                }
+
+                document.Regenerate();
+                double tolerance = ToFeet(0.1);
+                bool moved = false;
+                for (int i = 0; i < instances.Count; i++)
+                {
+                    var instance = instances[i];
+                    if (!(instance.Location is LocationPoint location) || instance.LevelId != level.Id)
+                        throw new InvalidOperationException($"Revit не привязал сваю Id {instance.Id.Value} к уровню «{level.Name}».");
+                    double deltaZ = positions[i].Z - location.Point.Z;
+                    if (Math.Abs(deltaZ) <= tolerance) continue;
+                    if (!location.Move(new XYZ(0, 0, deltaZ)))
+                        throw new InvalidOperationException($"Не удалось выставить Z сваи Id {instance.Id.Value}.");
+                    moved = true;
+                }
+                if (moved) document.Regenerate();
+                for (int i = 0; i < instances.Count; i++)
+                {
+                    if (!(instances[i].Location is LocationPoint location)
+                        || location.Point.DistanceTo(positions[i]) > tolerance)
+                        throw new InvalidOperationException($"Положение сваи Id {instances[i].Id.Value} отличается от рассчитанной точки.");
+                }
+
+                if (transaction.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не сохранил созданные сваи.");
+            }
+        }
+
+        private static bool IsDwg(ImportInstance import)
+        {
+            if (!(import.Document.GetElement(import.GetTypeId()) is CADLinkType type)) return false;
+            string[] names = { import.Name, type.Name, import.Category?.Name ?? "" };
+            if (names.Any(name => name != null && name.IndexOf(".dwg", StringComparison.OrdinalIgnoreCase) >= 0))
+                return true;
+            if (!import.IsLinked || !ExternalFileUtils.IsExternalFileReference(import.Document, type.Id))
+                return false;
+            ModelPath path = ExternalFileUtils.GetExternalFileReference(import.Document, type.Id).GetPath();
+            return path != null && ModelPathUtils.ConvertModelPathToUserVisiblePath(path)
+                .EndsWith(".dwg", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsPileType(FamilySymbol symbol) =>
+            symbol?.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralFoundation
+            && symbol.Family.FamilyPlacementType == FamilyPlacementType.OneLevelBased;
+
+        private static DwgPileChoice DescribeImport(ImportInstance import)
+        {
+            string name = import.Document.GetElement(import.GetTypeId())?.Name ?? import.Name;
+            return new DwgPileChoice(import.Id, $"{name} · {(import.IsLinked ? "связь" : "импорт")} · Id {import.Id.Value}");
+        }
+
+        private static List<(XYZ Position, string Layer)> ReadPoints(Document document, ElementId importId, ElementId viewId)
+        {
+            if (!(document.GetElement(importId) is ImportInstance import) || !IsDwg(import))
+                throw new InvalidOperationException("DWG-подложка недоступна. Обновите список и выберите её заново.");
+            if (!(document.GetElement(viewId) is View view))
+                throw new InvalidOperationException("Вид DWG недоступен. Обновите список подложек.");
+
+            var points = new List<(XYZ Position, string Layer)>();
+            var styleNames = new Dictionary<long, string>();
+            CollectPoints(import.get_Geometry(new Options { View = view }), Transform.Identity, "",
+                document, styleNames, points);
+            if (points.Count == 0)
+                throw new InvalidOperationException("В подложке на этом виде не найдено объектов POINT.");
+            return points;
+        }
+
+        private static void CollectPoints(GeometryElement geometry, Transform toModel, string inheritedLayer,
+            Document document, Dictionary<long, string> styleNames, List<(XYZ Position, string Layer)> points)
+        {
+            if (geometry == null) return;
+            foreach (GeometryObject item in geometry)
+            {
+                if (!(item is GeometryInstance) && !(item is Point)) continue;
+                ElementId styleId = item.GraphicsStyleId;
+                if (!styleNames.TryGetValue(styleId.Value, out string ownLayer))
+                {
+                    ownLayer = (document.GetElement(styleId) as GraphicsStyle)?.GraphicsStyleCategory?.Name ?? "";
+                    styleNames.Add(styleId.Value, ownLayer);
+                }
+                string layer = ownLayer.Length == 0 || (ownLayer == "0" && inheritedLayer.Length != 0) ? inheritedLayer : ownLayer;
+                if (item is GeometryInstance child)
+                    CollectPoints(child.GetSymbolGeometry(), toModel.Multiply(child.Transform), layer, document, styleNames, points);
+                else if (item is Point point)
+                    points.Add((toModel.OfPoint(point.Coord), layer.Length == 0 ? "(без слоя)" : layer));
+            }
+        }
+
+        private static CoordElement AsCoordinates(XYZ point) => new CoordElement(ToMm(point.X), ToMm(point.Y), ToMm(point.Z), "");
+        private static double ToMm(double value) => UnitUtils.ConvertFromInternalUnits(value, Millimeters);
+        private static double ToFeet(double value) => UnitUtils.ConvertToInternalUnits(value, Millimeters);
+
+        private sealed class DwgSelectionFilter : ISelectionFilter
+        {
+            public bool AllowElement(Element element) => element is ImportInstance import && IsDwg(import);
+            public bool AllowReference(Reference reference, XYZ position) => false;
+        }
+    }
+
+    internal static class DwgPilePlanner
+    {
+        internal static DwgPilePlan Build(List<CoordElement> source, List<CoordElement> existing, double? fixedZ,
+            DwgPileRequest request)
+        {
+            var plan = new DwgPilePlan { ReadCount = source.Count };
+            var sourceIndex = new DwgPointIndex(request.DuplicateTolerance);
+            var positions = new List<CoordElement>();
+            foreach (var point in source.OrderBy(point => point.X).ThenBy(point => point.Y).ThenBy(point => point.Z))
+            {
+                var position = new CoordElement(point.X, point.Y, fixedZ ?? point.Z, "");
+                if (sourceIndex.Contains(position))
+                {
+                    plan.SourceDuplicates++;
+                    continue;
+                }
+                sourceIndex.Add(position);
+                if (request.RoundXY)
+                {
+                    position.X = Round(position.X, request.RoundStep);
+                    position.Y = Round(position.Y, request.RoundStep);
+                }
+                positions.Add(position);
+            }
+
+            if (request.AdjustSpacing && positions.Count > 1)
+                NumPilesRotateAndMove.CorrectCoordMinDist(request.MinimumSpacing, coordElements: positions.Cast<CoordCorrectData>().ToList());
+
+            var existingIndex = new DwgPointIndex(request.DuplicateTolerance);
+            foreach (var point in existing) existingIndex.Add(point);
+            foreach (var position in positions)
+            {
+                if (existingIndex.Contains(position)) plan.ExistingCount++;
+                else plan.Positions.Add(position);
+                double dx = position.X - position.pX, dy = position.Y - position.pY;
+                double movement = Math.Sqrt(dx * dx + dy * dy);
+                if (movement > 0.001)
+                {
+                    plan.MovedCount++;
+                    plan.MaximumShift = Math.Max(plan.MaximumShift, movement);
+                }
+            }
+
+            var outputIndex = new DwgPointIndex(request.DuplicateTolerance);
+            foreach (var position in positions)
+            {
+                if (outputIndex.Contains(position)) plan.OutputDuplicates++;
+                outputIndex.Add(position);
+            }
+
+            double minimum = Math.Max(0, request.MinimumSpacing - 0.1);
+            double limit = minimum * minimum;
+            plan.ClosePairs = PileNeighbors.Find(positions, minimum).Count(pair => pair.SquaredDistance < limit);
+            if (plan.OutputDuplicates > 0)
+                plan.BlockReason = "После обработки несколько точек совпадают. Уменьшите шаг округления или измените параметры.";
+            else if (request.AdjustSpacing && plan.ClosePairs > 0)
+                plan.BlockReason = "Не удалось обеспечить заданное расстояние по XY. Проверьте точки или измените минимум.";
+
+            return plan;
+        }
+
+        private static double Round(double value, double step) =>
+            Math.Round(value / step, MidpointRounding.AwayFromZero) * step;
+
+        private sealed class DwgPointIndex
+        {
+            private readonly double tolerance;
+            private readonly double limitSquared;
+            private readonly Dictionary<(long X, long Y, long Z), List<CoordElement>> buckets =
+                new Dictionary<(long X, long Y, long Z), List<CoordElement>>();
+
+            internal DwgPointIndex(double tolerance)
+            {
+                this.tolerance = tolerance;
+                limitSquared = tolerance * tolerance;
+            }
+
+            internal bool Contains(CoordElement p)
+            {
+                var key = Cell(p);
+                for (long x = key.X - 1; x <= key.X + 1; x++)
+                for (long y = key.Y - 1; y <= key.Y + 1; y++)
+                for (long z = key.Z - 1; z <= key.Z + 1; z++)
+                {
+                    if (!buckets.TryGetValue((x, y, z), out var cell)) continue;
+                    foreach (var q in cell)
+                    {
+                        double dx = p.X - q.X, dy = p.Y - q.Y, dz = p.Z - q.Z;
+                        if (dx * dx + dy * dy + dz * dz <= limitSquared) return true;
+                    }
+                }
+                return false;
+            }
+
+            internal void Add(CoordElement point)
+            {
+                var key = Cell(point);
+                if (!buckets.TryGetValue(key, out var list))
+                    buckets.Add(key, list = new List<CoordElement>());
+                list.Add(point);
+            }
+
+            private (long X, long Y, long Z) Cell(CoordElement p) =>
+                ((long)Math.Floor(p.X / tolerance), (long)Math.Floor(p.Y / tolerance), (long)Math.Floor(p.Z / tolerance));
+        }
+    }
+
+    internal sealed class DwgPileChoice
+    {
+        internal ElementId Id { get; }
+        public string Label { get; }
+
+        internal DwgPileChoice(ElementId id, string label)
+        {
+            Id = id;
+            Label = label;
+        }
+    }
+
+    internal sealed class DwgPileChoices
+    {
+        internal List<DwgPileChoice> Imports { get; set; }
+        internal List<DwgPileChoice> Types { get; set; }
+        internal List<DwgPileChoice> Levels { get; set; }
+        internal ElementId ViewId { get; set; }
+        internal string ViewName { get; set; }
+        internal ElementId CurrentImport { get; set; }
+        internal ElementId CurrentLevel { get; set; }
+        internal ElementId SuggestedType { get; set; }
+    }
+
+    internal sealed class DwgPileRequest
+    {
+        internal ElementId ImportId { get; set; }
+        internal ElementId ViewId { get; set; }
+        internal ElementId TypeId { get; set; }
+        internal ElementId LevelId { get; set; }
+        internal string Layer { get; set; }
+        internal bool UseDwgZ { get; set; }
+        internal double LevelOffset { get; set; }
+        internal bool RoundXY { get; set; }
+        internal double RoundStep { get; set; }
+        internal bool AdjustSpacing { get; set; }
+        internal double MinimumSpacing { get; set; }
+        internal bool SkipExisting { get; set; }
+        internal double DuplicateTolerance { get; set; }
+    }
+
+    internal sealed class DwgPilePlan
+    {
+        internal int ReadCount { get; set; }
+        internal int SourceDuplicates { get; set; }
+        internal int OutputDuplicates { get; set; }
+        internal int ExistingCount { get; set; }
+        internal int ClosePairs { get; set; }
+        internal int MovedCount { get; set; }
+        internal double MaximumShift { get; set; }
+        internal string BlockReason { get; set; }
+        internal List<CoordElement> Positions { get; } = new List<CoordElement>();
+        internal int Count => Positions.Count;
     }
 }

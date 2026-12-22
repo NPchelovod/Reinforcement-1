@@ -400,6 +400,9 @@
     <Compile Include="11_Configuration_KR\KR_SAPR\SeachWayCut.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SeachWayCut2.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SetPilesByWPF.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\PileSymbolOverlayCommand.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\PileSymbolOverlayService.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\PileSymbolPattern.cs" />
     <Compile Include="21_Configuration_Shared\KR_Seach\ElementExportWindow.xaml.cs">
       <DependentUpon>ElementExportWindow.xaml</DependentUpon>
     </Compile>
@@ -475,6 +478,7 @@
     <Compile Include="16_Configuration_EL\3_Electric\EL_panel_Light_without_boxes.cs" />
     <Compile Include="11_Configuration_KR\CopyTask\12_CopyTaskFromElectricV2_0.cs" />
     <Compile Include="11_Configuration_KR\CopyTask\11_CopyTaskFromElectric.cs" />
+    <Compile Include="11_Configuration_KR\CopyTask\11_CopyTaskFromElectricWindow.cs" />
     <Compile Include="11_Configuration_KR\CopyTask\_Past_Copy.cs" />
     <Compile Include="99_TestAndVadim\CreateToposolidFromExcel.cs" />
     <Compile Include="16_Configuration_EL\3_Electric\EL_panel_step1_connected_model.cs" />

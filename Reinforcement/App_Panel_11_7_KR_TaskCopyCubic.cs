@@ -1,5 +1,4 @@
 ﻿using Autodesk.Revit.UI;
-using System.Drawing;
 using System.Windows.Media;
 
 namespace Reinforcement
@@ -43,23 +42,29 @@ namespace Reinforcement
         {
             var item = ribbonPanel.AddItem(data) as PulldownButton;
 
-            Image OV1 = Properties.Resources.ES_OV_for_KR;
-            Image OV2 = Properties.Resources.CopyTaskFromElectric;
-            Image OV3 = Properties.Resources.Hole;
-            //предполагается тест и так далее
-            App_Helper_Button.AddMenuButton(item, "КубикАР", "Reinforcement.CreateCubesAtIntersections",
-                "Создаёт кубики заданий АР в местах пересечения вентшахт ВШ с перекрытиями.\nобладает большим функционалом", OV1, text: "Кубики\nпо вентшахтам");
+            if (item == null) return;
 
-            App_Helper_Button.AddMenuButton(item, "40_ЭЛ\n копия на вид", "Reinforcement.CopyTaskFromElectric",
-                "Копирует задание электриков из связанной модели. Откройте 3D-вид и выберите связь ЭЛ.", OV2, text: "Копировать задание ЭЛ");
+            var cubes = item.AddPushButton(App_Helper_Button.CreateButtonDataOnWhiteTile(
+                "КубикАР", "Кубики\nпо вентшахтам", "Reinforcement.CreateCubesAtIntersections", Properties.Resources.ES_OV_for_KR,
+                "Создаёт кубики заданий АР в местах пересечения вентшахт ВШ с перекрытиями.\nобладает большим функционалом"));
+
+            item.AddPushButton(App_Helper_Button.CreateButtonDataWithIcons(
+                "40_ЭЛ\n копия на вид", "Копировать задание ЭЛ", "Reinforcement.CopyTaskFromElectric",
+                CreateElectricCopyIcon(16), CreateElectricCopyIcon(32),
+                "Открывает настройки копирования задания ЭЛ. Выберите связь, семейства и операции. Для коробок нужен активный 3D-вид.", null));
+
             App_Helper_Button.AddMenuButton(item, "Отверстия\n в плите", "Reinforcement.RoundDistanceForOpeningsInSlabs",
-                "Готовит отверстия к ведомости. В окне команды выберите область обработки, шаг округления и нужные операции.", OV3, text: "Подготовить отверстия в плите");
+                "Готовит отверстия к ведомости. В окне команды выберите область обработки, шаг округления и нужные операции.",
+                Properties.Resources.Hole, text: "Подготовить отверстия в плите");
 
-            // Устанавливаем иконку для самой PulldownButton
-            
-            ImageSource imageSource = App_Helper_Button.Convert(OV1);
-            item.LargeImage = imageSource;
+            item.Image = cubes.Image;
+            item.LargeImage = cubes.LargeImage;
         }
+
+        private static ImageSource CreateElectricCopyIcon(int size) =>
+            RibbonImageHelper.RenderTile(size, drawing => drawing.DrawGeometry(
+                new SolidColorBrush(Color.FromRgb(0x24, 0x68, 0xD4)), null,
+                Geometry.Parse("M14.5,5 H24 L18.1,13 H23.5 L9.2,27 L12.4,17.6 H7.8 Z")));
 
     }
 }

@@ -7,17 +7,19 @@ namespace Reinforcement
         public static void KR_Selection(RibbonPanel panelSelection, string tabName)
         {
             var selection = App_Helper_Button.CreateSplitButton(
-                panelSelection, "ES_Selection", "Найти элемент", Properties.Resources.ЕС_Выбор);
+                panelSelection, "ES_Selection", "Найти элемент", null);
 
             if (selection != null)
             {
                 selection.IsSynchronizedWithCurrentItem = false;
 
-                App_Helper_Button.AddMenuButton(selection, "Найти элемент", "Reinforcement.SelectParentElement",
-                    "Ищет элементы в текущем документе по семейству, типу и параметрам.", Properties.Resources.ЕС_Выбор,
-                    text: "Найти\nэлемент",
-                    longDescription: "Введите условия в окне поиска или сначала выделите образец в Revit. " +
-                    "Результаты можно просмотреть по видам и листам, выделить в модели или выгрузить в Excel.");
+                var find = selection.AddPushButton(App_Helper_Button.CreateButtonDataOnWhiteTile(
+                    "Найти элемент", "Найти\nэлемент", "Reinforcement.SelectParentElement", Properties.Resources.ЕС_Выбор,
+                    "Ищет элементы в текущем документе по семейству, типу и параметрам.",
+                    "Введите условия в окне поиска или сначала выделите образец в Revit. " +
+                    "Результаты можно просмотреть по видам и листам, выделить в модели или выгрузить в Excel."));
+                selection.Image = find.Image;
+                selection.LargeImage = find.LargeImage;
 
                 App_Helper_Button.AddMenuButton(selection, "Найти семейство", "Reinforcement.SeachViewsFamily",
                     "Ищет виды и листы, на которых размещено семейство.", Properties.Resources.SaprFindFamily, text: "Найти семейство на видах");
