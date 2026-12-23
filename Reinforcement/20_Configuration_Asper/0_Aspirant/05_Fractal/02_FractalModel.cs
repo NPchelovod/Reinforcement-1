@@ -54,6 +54,9 @@ namespace Reinforcement.Aspirant
         // Отмечает наличие альтернативы в исходной схеме. Знак PlanCrossing задаёт направление в плане.
         public bool CrossesAnother;
         public int PlanCrossing;
+        /// <summary>Идентификатор балки в Revit, синхронизируется из AspArchive.Beams.</summary>
+        public long RevitId;
+        public string UniqueId = "";
 
         internal FBar Copy() => (FBar)MemberwiseClone();
 

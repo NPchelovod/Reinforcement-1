@@ -153,6 +153,9 @@ namespace Reinforcement.Aspirant
                 (s, v) => s.ExhaustiveRemoveOtherBars = v);
             var intact = AddCheck(CalculationFields, "Только целая схема (без отказов)", settings.IntactOnly,
                 (s, v) => s.IntactOnly = v);
+            var pullDown = AddCheck(CalculationFields, "Отказ PullDown", settings.FailurePullDown,
+                (s, v) => s.FailurePullDown = v);
+            pullDown.ToolTip = "Приложить к двум узлам усилия, противоположные действию удалённого стержня до отказа. Эквивалентный статический расчёт.";
             var lossMode = new ComboBox
             {
                 ItemsSource = new[] { "Сохранение всех узлов", "Допустимая локальная потеря" },
@@ -167,6 +170,19 @@ namespace Reinforcement.Aspirant
             maxLostLoad.ToolTip = "Доля суммы модулей вертикальных узловых нагрузок, снятой при потере узлов. От 0 до 100%.";
             var autoScenarios = AddInteger(CalculationFields, "Автосценарии отказа (0–12)", settings.FailureScenarioCount, 0, 12,
                 (s, v) => s.FailureScenarioCount = v);
+            var sp16 = AddCheck(CalculationFields, "По СП 16", settings.TrussCheckSp16, (s, v) => s.TrussCheckSp16 = v);
+            sp16.ToolTip = "Осевое усилие, общая устойчивость и гибкость круглых труб шарнирной фермы.";
+            AddNumber(CalculationFields, "Ферма: сопротивление Ry, МПа", settings.TrussResistanceMPa, 0,
+                (s, v) => s.TrussResistanceMPa = v);
+            var gammaC = AddNumber(CalculationFields, "СП 16: коэффициент γc", settings.Sp16GammaC, 0,
+                (s, v) => s.Sp16GammaC = v, false, 1.1, 122, true);
+            gammaC.ToolTip = "Коэффициент условий работы по таблице 1 СП 16. По умолчанию 1,0.";
+            var lengthFactor = AddNumber(CalculationFields, "СП 16: множитель длины μ", settings.Sp16LengthFactor, 0,
+                (s, v) => s.Sp16LengthFactor = v);
+            lengthFactor.ToolTip = "Расчётная длина в обеих плоскостях равна μ × длина между узлами. По умолчанию μ = 1.";
+            var euler = AddNumber(CalculationFields, "Ферма: запас к силе Эйлера", settings.TrussBucklingReserve, 0,
+                (s, v) => s.TrussBucklingReserve = v);
+
             void UpdateSolverFields()
             {
                 var method = solver.SelectedItem as AspTrussMethod;
@@ -176,6 +192,10 @@ namespace Reinforcement.Aspirant
                 seedKind.IsEnabled = seed.IsEnabled && seed.IsChecked == true;
                 bool checkFailures = intact.IsChecked != true;
                 autoScenarios.IsEnabled = checkFailures && !budgeted;
+                pullDown.IsEnabled = checkFailures;
+                sp16.IsEnabled = trussMode.IsChecked == true;
+                gammaC.IsEnabled = lengthFactor.IsEnabled = sp16.IsEnabled && sp16.IsChecked == true;
+                euler.IsEnabled = sp16.IsEnabled && sp16.IsChecked != true;
                 lossMode.IsEnabled = checkFailures && trussMode.IsChecked == true;
                 maxLostNodes.IsEnabled = maxLostLoad.IsEnabled = lossMode.IsEnabled && lossMode.SelectedIndex == (int)AspNodeLossMode.AllowLocalLoss;
             }
@@ -187,14 +207,14 @@ namespace Reinforcement.Aspirant
             trussMode.Unchecked += (sender, args) => UpdateSolverFields();
             intact.Checked += (sender, args) => UpdateSolverFields();
             intact.Unchecked += (sender, args) => UpdateSolverFields();
+            sp16.Checked += (sender, args) => UpdateSolverFields();
+            sp16.Unchecked += (sender, args) => UpdateSolverFields();
             UpdateSolverFields();
             AddInteger(CalculationFields, "Ферма: максимум типоразмеров на уровень", settings.TrussPipeTypesPerLevel, 1, 16,
                 (s, v) => s.TrussPipeTypesPerLevel = v);
             AddCheck(CalculationFields, "Ферма: ограничить подбор сортаментом", settings.TrussUseCatalog,
                 (s, v) => s.TrussUseCatalog = v);
             AddNumber(CalculationFields, "Ферма: множитель EA соседнего уровня", settings.TrussLevelRatio, 0, (s, v) => s.TrussLevelRatio = v);
-            AddNumber(CalculationFields, "Ферма: сопротивление, МПа", settings.TrussResistanceMPa, 0, (s, v) => s.TrussResistanceMPa = v);
-            AddNumber(CalculationFields, "Ферма: запас к силе Эйлера", settings.TrussBucklingReserve, 0, (s, v) => s.TrussBucklingReserve = v);
             AddNumber(CalculationFields, "Ферма: предел перемещения, мм", settings.TrussDisplacementMm, 0, (s, v) => s.TrussDisplacementMm = v);
             AddCheck(CalculationFields, "Покадровая анимация деформации", settings.AnimateDeformation, (s, v) => s.AnimateDeformation = v);
             AddInteger(CalculationFields, "Кадры (0 — без показа)", settings.Frames, 0, 200, (s, v) => s.Frames = v);
@@ -453,7 +473,8 @@ namespace Reinforcement.Aspirant
                 if (run != null)
                     AspArchiveFiles.SaveLira(path, run.Nodes, run.Bars, scenario?.ExcludedBar ?? -1,
                         AspFractalSettings.FromText(run.Settings).TrussMode,
-                        scenario?.Solution.RemovedNodes == null ? null : new HashSet<int>(scenario.Solution.RemovedNodes));
+                        scenario?.Solution.RemovedNodes == null ? null : new HashSet<int>(scenario.Solution.RemovedNodes),
+                        scenario?.Solution.PullDownLoads);
                 else
                 {
                     var model = archive.CreateModel(settings);
@@ -679,6 +700,7 @@ namespace Reinforcement.Aspirant
             if (Bars == null) return;
             var rows = _scheme != null ? AspBarRow.Create(_scheme, ActiveRun, ActiveRun == null ? null : Cases.SelectedItem as AspResultCase) : new List<AspBarRow>();
             _barCount = rows.Count;
+            Sp16SlendernessColumn.Visibility = rows.Any(row => row.Slenderness.HasValue) ? Visibility.Visible : Visibility.Collapsed;
             var previousSort = _barView?.SortDescriptions.ToArray();
             _barView = new ListCollectionView(rows);
             using (_barView.DeferRefresh())

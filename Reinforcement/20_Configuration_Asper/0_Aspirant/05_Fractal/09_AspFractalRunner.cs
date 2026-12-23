@@ -151,7 +151,16 @@ namespace Reinforcement.Aspirant
                         if (lastUpdate.ElapsedMilliseconds < 700) return;
                         lastUpdate.Restart();
                         window.SetDetail($"Итерация {iteration}, относительная невязка {residual:E2}.");
-                    }, excluded, token);
+                    }, settings.FailurePullDown ? -1 : excluded, token);
+                    if (excluded >= 0 && settings.FailurePullDown)
+                    {
+                        if (baseline.Converged)
+                        {
+                            var loads = AspFailureLoads.FromFrame(model, excluded, baseline);
+                            baseline = solver.Solve(model, 1e-8, 20000, null, excluded, token, loads);
+                        }
+                        else baseline.Message = "PullDown: исходная схема не дала усилий до отказа. " + baseline.Message;
+                    }
                 }
 
                 var lost = baseline.RemovedNodes == null ? null : new HashSet<int>(baseline.RemovedNodes);
@@ -165,7 +174,7 @@ namespace Reinforcement.Aspirant
                 if (truss == null && baseline.Converged && !exclude && !settings.IntactOnly)
                 {
                     scenarios = FFractalAnalysis.CheckBarFailures(model, baseline, paths, settings.FailureScenarioCount, selectedBar,
-                        (number, bar) => window.SetDetail($"Сценарий {number}. Проверяется стержень №{bar + 1}."), token);
+                        (number, bar) => window.SetDetail($"Сценарий {number}. Проверяется стержень №{bar + 1}."), token, settings.FailurePullDown);
                 }
                 cases.AddRange(scenarios.Select(item => MakeCase(model, settings, item.Solution, item.BarIndex, null)));
 
@@ -218,7 +227,8 @@ namespace Reinforcement.Aspirant
                 }
                 if (!baseline.Converged)
                 {
-                    window.SetStatus(run.Title + " сохранён. Равновесие не подтверждено." + saveTime);
+                    window.SetStatus(run.Title + " сохранён. " +
+                        (IsNoVariant(baseline) ? "Допустимый вариант не найден." : "Равновесие не подтверждено.") + saveTime);
                     return;
                 }
                 int frames = settings.DisplayFrames;
@@ -263,16 +273,30 @@ namespace Reinforcement.Aspirant
 
         private static AspResultCase MakeCase(FModel model, AspFractalSettings settings, FSolverResult solution,
             int excludedBar, ISet<int> paths) =>
-            new AspResultCase(excludedBar < 0 ? "Полная схема" : "Без стержня №" + (excludedBar + 1), solution, excludedBar, paths)
+            new AspResultCase(excludedBar < 0 ? "Полная схема" :
+                (settings.FailurePullDown ? "PullDown стержня №" : "Без стержня №") + (excludedBar + 1), solution, excludedBar, paths)
             {
                 Scale = settings.AutoScale && solution.Converged && solution.MaxTranslation > 0
                     ? Math.Min(settings.MaxScale, 0.03 * model.GetSize() / solution.MaxTranslation) : 1.0
             };
 
+        private static bool IsNoVariant(FSolverResult result)
+        {
+            if (result == null || result.Converged) return false;
+            string message = result.Message ?? "";
+            return message.IndexOf("Поиск не нашёл допустимого варианта", StringComparison.Ordinal) >= 0 ||
+                   message.IndexOf("Допустимый вариант не найден", StringComparison.Ordinal) >= 0 ||
+                   message.IndexOf("Достигнут лимит времени", StringComparison.Ordinal) >= 0;
+        }
+
         private static string BuildSummary(FModel model, AspResultCase main, IList<FBarFailureResult> scenarios, AspBeamIdentity[] beams)
         {
             var baseline = main.Solution;
+            if (IsNoVariant(baseline))
+                return baseline.Message + "\n" +
+                    "Ни один проверенный вариант не прошёл выбранные проверки (равновесие/устойчивость, перемещение, прочность, сценарии отказа).";
             var output = new StringBuilder(main.Name).AppendLine();
+            AppendPullDown(main.ExcludedBar, baseline);
             if (!baseline.Converged) return output.AppendLine("Равновесие не подтверждено.").Append(baseline.Message).ToString();
             output.AppendFormat("Масса сетки {0:F2} т, итераций {1}, невязка {2:E2}. Стержней в силовых путях {3}.",
                 model.GetMassKg() / 1000, baseline.Iterations, baseline.Residual, main.Paths.Count);
@@ -286,7 +310,7 @@ namespace Reinforcement.Aspirant
             if (baseline.RemovedNodes?.Length > 0) output.AppendLine().AppendLine(baseline.Message);
             if (scenarios.Count == 0) return output.ToString();
 
-            output.AppendLine().AppendLine("Квазистатическая проверка одиночных удалений при тех же нагрузках.");
+            output.AppendLine().AppendLine("Сценарии одиночных отказов.");
             foreach (var scenario in scenarios)
             {
                 var result = scenario.Solution;
@@ -302,8 +326,29 @@ namespace Reinforcement.Aspirant
                 }
                 else output.Append("Равновесие не подтверждено. ").Append(result.Message);
                 output.AppendLine();
+                AppendPullDown(scenario.BarIndex, result);
             }
             return output.ToString().TrimEnd();
+
+            void AppendPullDown(int index, FSolverResult solution)
+            {
+                var loads = solution.PullDownLoads;
+                if (loads == null) return;
+                var bar = model.Bars[index];
+                End(bar.NodeA, 0);
+                End(bar.NodeB, 6);
+
+                void End(int node, int offset)
+                {
+                    output.AppendFormat("PullDown, узел №{0}. F = ({1:F3}; {2:F3}; {3:F3}) кН.",
+                        node + 1, loads[offset] / 1000, loads[offset + 1] / 1000, loads[offset + 2] / 1000);
+                    if (loads[offset + 3] != 0 || loads[offset + 4] != 0 || loads[offset + 5] != 0)
+                        output.AppendFormat(" M = ({0:F3}; {1:F3}; {2:F3}) кН·м.",
+                            loads[offset + 3] / 1e6, loads[offset + 4] / 1e6, loads[offset + 5] / 1e6);
+                    if (solution.RemovedNodes?.Contains(node) == true) output.Append(" Узел утрачен.");
+                    output.AppendLine();
+                }
+            }
         }
 
         // Revit занимает основной UI-поток во время транзакции. Здесь доступны только

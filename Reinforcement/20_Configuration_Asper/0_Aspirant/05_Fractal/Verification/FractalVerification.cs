@@ -803,6 +803,83 @@ internal static class FractalVerification
             "different demands on a level benefit from more than one pipe size");
     }
 
+    private static void PullDownAndSp16()
+    {
+        var token = CancellationToken.None;
+        var settings = new AspFractalSettings
+        {
+            TrussMode = true, FailurePullDown = true, TrussCheckSp16 = true, Sp16GammaC = 0.9,
+            FailureScenarioCount = 1, IncludeSelfWeight = false, TrussUseCatalog = true,
+            ExhaustiveSeconds = 0, ExhaustiveWorkers = 1, TrussPipeTypesPerLevel = 1
+        };
+        settings.GetSection(out double area, out double inertia, out _, out _);
+        var frame = new FModel();
+        frame.AddNode(0, 0, 0).Fixed = true;
+        frame.AddNode(3000, 0, 0).Fz = -1000;
+        for (int i = 0; i < 2; i++) settings.SetBarSectionAndStiffness(frame.AddBar(0, 1, 0), area, inertia);
+        var cg = new FCgSolver();
+        var intactFrame = cg.Solve(frame, 1e-9, 500, null);
+        var staticFrame = FFractalAnalysis.CheckBarFailures(frame, intactFrame, null, 1, 0, null, token).Single().Solution;
+        var pullFrame = FFractalAnalysis.CheckBarFailures(frame, intactFrame, null, 1, 0, null, token, true).Single().Solution;
+        Check(intactFrame.Converged && staticFrame.Converged && pullFrame.Converged, "Both frame failure cases converge");
+        Near(pullFrame.PullDownLoads[8], -500, 1e-8, "Frame release acts downward at the loaded node");
+        Near(pullFrame.PullDownLoads[2], 500, 1e-8, "Frame release acts upward at the support");
+        Near(pullFrame.PullDownLoads[4], -1500000, 1e-5, "Frame release includes end moments");
+        Near(pullFrame.U[8] / staticFrame.U[8], 1.5, 1e-8, "Frame release is added once");
+        using (var lira = new StringWriter(CultureInfo.InvariantCulture))
+        {
+            AspLiraExport.Write(lira, frame.Nodes, frame.Bars, 0, false, null, pullFrame.PullDownLoads);
+            Check(lira.ToString().Contains("1 0 5 ") && lira.ToString().Contains("2 0 3 "), "PullDown export retains forces and moments");
+        }
+
+        var truss = new FModel();
+        truss.AddNode(0, 0, 0).Fixed = true;
+        truss.AddNode(1000, 0, 1000).Fixed = true;
+        truss.AddNode(0, 1000, 1000).Fixed = true;
+        truss.AddNode(0, 0, 1000).Fz = -1000;
+        for (int i = 0; i < 3; i++) settings.SetBarSectionAndStiffness(truss.AddBar(i, 3, 0), area, inertia);
+        settings.SetBarSectionAndStiffness(truss.AddBar(0, 3, 0), area, inertia);
+        var intact = AspTrussSolver.Solve(truss, -1, null, false, token);
+        var ordinary = AspTrussSolver.Solve(truss, 0, intact, false, token);
+        var pull = AspTrussSolver.Solve(truss, 0, intact, false, token, pullDown: true);
+        Check(intact.Converged && ordinary.Converged && pull.Converged, "Both truss failure cases converge");
+        Check(ordinary.PullDownLoads == null && truss.Nodes[3].Fz == -1000, "Shared nodal load is unchanged");
+        Near(pull.PullDownLoads[8], -500, 1e-8, "Truss release has the correct sign at the free end");
+        Near(ordinary.AxialForces[3], -1000, 1e-8, "Static removal retains the original applied load");
+        Near(pull.AxialForces[3], -1500, 1e-8, "PullDown adds the original axial release once");
+
+        Near(AspTrussResistance.Phi(2), 0.877, 0.0006, "SP 16 table D.1 curve a");
+        Near(AspTrussResistance.Phi(4), 0.475, 0.000001, "SP 16 formula (8) cap beyond 3.8");
+        var primary = new AspTrussResistance(truss, truss.Bars[0], 155 * Math.Sqrt(inertia / area), settings);
+        Near(primary.Utilization(-0.4 * primary.Compression), 155.0 / 150, 1e-9, "SP 16 table 32 case 1a");
+        var tension = new AspTrussResistance(truss, truss.Bars[0], 401 * Math.Sqrt(inertia / area), settings);
+        Near(tension.Utilization(1000), 401.0 / 400, 1e-9, "SP 16 table 33 static tension");
+        Check(!AspFractalSettings.FromText("").FailurePullDown && !AspFractalSettings.FromText("").TrussCheckSp16,
+            "Older settings use the original checks");
+        var read = AspFractalSettings.FromText(settings.ToText());
+        Check(read.FailurePullDown && read.TrussCheckSp16 && read.Sp16GammaC == 0.9, "New modes persist in settings");
+
+        foreach (var method in AspTrussMethods.All)
+        {
+            var model = new FModel();
+            model.AddNode(-500, 0, 0).Fixed = true;
+            model.AddNode(500, 0, 0).Fixed = true;
+            model.AddNode(0, -500, 0).Fixed = true;
+            model.AddNode(0, 500, 0).Fixed = true;
+            model.AddNode(0, 0, 500).Fz = -1200;
+            for (int i = 0; i < 4; i++) settings.SetBarSectionAndStiffness(model.AddBar(i, 4, 0), area, inertia);
+            settings.Solver = method.Kind;
+            var run = method.Solve(model, settings, 0, false, null, token);
+            Check(run.Baseline.Converged && run.Scenarios.Count > 0 && run.MassHistory.Length > 0 &&
+                run.Scenarios.All(item => item.Solution.Converged && item.Solution.PullDownLoads?.Length == 12),
+                method.Name + " uses PullDown when checking survivors");
+            var envelope = new AspTrussEnvelope(model, run.Baseline, run.Scenarios, settings);
+            Check(envelope.Importance.All(value => value <= 1) && model.Bars.Where(bar => !bar.Disabled)
+                .All(bar => AspTrussResistance.WallExempt(bar.A, bar.Iy, settings)),
+                method.Name + " saves a candidate satisfying SP 16");
+        }
+    }
+
     public static void Main(string[] args)
     {
         LiraExport(args.Length > 0 ? args[0] : null);
@@ -819,6 +896,7 @@ internal static class FractalVerification
         ContinuousSearch();
         SharedFractalStart();
         MixedPipeSizes();
+        PullDownAndSp16();
         Console.WriteLine($"Passed {_passed} checks.");
     }
 }

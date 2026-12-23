@@ -31,11 +31,9 @@ namespace Reinforcement.Aspirant
             foreach (var bar in model.Bars.Where(b => !b.Disabled))
             {
                 double length = (model.Nodes[bar.NodeA].Position - model.Nodes[bar.NodeB].Position).Length;
-                double nt = settings.TrussResistanceMPa * bar.A;
-                double nc = Math.Min(nt, Math.PI * Math.PI * settings.E_MPa * Math.Min(bar.Iy, bar.Iz) /
-                    (settings.TrussBucklingReserve * length * length));
-                CompressionPenalty[bar.Index] = nt / nc;
-                Importance[bar.Index] = Math.Max(Math.Max(0, Maximum[bar.Index]) / nt, Math.Max(0, -Minimum[bar.Index]) / nc);
+                var resistance = new AspTrussResistance(model, bar, length, settings);
+                CompressionPenalty[bar.Index] = resistance.Tension / resistance.Compression;
+                Importance[bar.Index] = Math.Max(resistance.Utilization(Minimum[bar.Index]), resistance.Utilization(Maximum[bar.Index]));
             }
         }
     }
@@ -68,7 +66,7 @@ namespace Reinforcement.Aspirant
             ApplyWeight(model, settings, external, -1);
             foreach (var bar in model.Bars)
             {
-                bar.StiffnessFactor = Math.Pow(settings.TrussLevelRatio, bar.Level);
+                bar.StiffnessFactor = onlySelected && settings.TrussCheckSp16 ? 1 : Math.Pow(settings.TrussLevelRatio, bar.Level);
                 bar.E = settings.E_MPa * bar.StiffnessFactor;
             }
             var seed = AspTrussSolver.Solve(model, -1, null, true, token);
@@ -78,8 +76,10 @@ namespace Reinforcement.Aspirant
             if (onlySelected)
                 return new AspTrussRun
                 {
-                    Baseline = AspTrussSolver.Solve(model, selected, seed, settings.AllowLocalLoss, token, settings.MaxLostNodes),
-                    Summary = "Ручной отказ при исходной условной жёсткости. Запустите полный расчёт для подбора труб."
+                    Baseline = AspTrussSolver.Solve(model, selected, seed, settings.AllowLocalLoss, token, settings.MaxLostNodes, settings.FailurePullDown),
+                    Summary = settings.TrussCheckSp16
+                        ? "Ручной отказ при исходных трубах. " + settings.TrussChecks + "\n" + settings.FailureLoading
+                        : "Ручной отказ при исходной условной жёсткости. Запустите полный расчёт для подбора труб.\n" + settings.FailureLoading
                 };
 
             var paths = SelectScenarios(model, seed, settings, selected, token).ToArray();
@@ -108,6 +108,20 @@ namespace Reinforcement.Aspirant
             for (int i = 0; i < indices.Length; i++)
             {
                 double target = prototype[groups[i][0].Index].A * Math.Pow(settings.TrussLevelRatio, groups[i][0].Level);
+                if (settings.TrussCheckSp16)
+                {
+                    indices[i] = Enumerable.Range(0, catalog.Length)
+                        .Where(j => groups[i].All(bar =>
+                        {
+                            double length = (model.Nodes[bar.NodeA].Position - model.Nodes[bar.NodeB].Position).Length;
+                            var pipe = catalog[j];
+                            var resistance = new AspTrussResistance(model, bar, length, pipe.Area, pipe.Inertia, settings);
+                            return resistance.Utilization(hierarchy.Minimum[bar.Index]) <= 1 &&
+                                resistance.Utilization(hierarchy.Maximum[bar.Index]) <= 1;
+                        }))
+                        .OrderBy(j => Math.Abs(catalog[j].Area - target)).DefaultIfEmpty(catalog.Length - 1).First();
+                    continue;
+                }
                 double areaNeeded = groups[i].Max(b =>
                     Math.Max(hierarchy.Maximum[b.Index], -hierarchy.Minimum[b.Index]) / settings.TrussResistanceMPa);
                 double inertiaNeeded = groups[i].Max(b =>
@@ -165,7 +179,8 @@ namespace Reinforcement.Aspirant
                     if (prune)
                     {
                         foreach (int bar in Enumerable.Range(0, model.Bars.Count)
-                            .Where(i => active[i] && !required.Contains(i) && !protectedDiagonals.Contains(i))
+                            .Where(i => active[i] && !required.Contains(i) && !protectedDiagonals.Contains(i)
+                                && !IsPerimeterFrameBar(model, model.Bars[i]))
                             .OrderBy(i => candidateResult.Envelope.Importance[i]).ThenBy(i => i).Take(8).ToArray())
                         {
                             if (evaluations >= budget) break;
@@ -251,8 +266,8 @@ namespace Reinforcement.Aspirant
                 .AppendFormat("Вертикальных панелей с одним раскосом: {0}. Максимум типоразмеров на уровень: {1}. {2}\n",
                     pairs.Count(pair => active[pair.First] != active[pair.Second]), settings.TrussPipeTypesPerLevel, settings.TrussUseCatalog ?
                         "Подбор по рабочему сортаменту." : "Подбор по параметрическому ряду диаметров и толщин.")
-                .AppendFormat("Предел перемещения {0:F1} мм, сопротивление {1:F1} МПа, запас к силе Эйлера {2:F2}.\n",
-                    settings.TrussDisplacementMm, settings.TrussResistanceMPa, settings.TrussBucklingReserve);
+                .AppendLine(settings.TrussChecks);
+            if (!settings.IntactOnly) summary.AppendLine(settings.FailureLoading);
             summary.AppendFormat("Проверено сценариев отказа: {0}. Макс. потеря узлов за сценарий: {1}.\n",
                 final.Scenarios.Count, final.Scenarios.Select(item => item.Solution.RemovedNodes.Length).DefaultIfEmpty().Max());
             if (final.Envelope != null)
@@ -268,7 +283,7 @@ namespace Reinforcement.Aspirant
                         final.Envelope.Importance[critical.Index]);
                 }
             }
-            summary.AppendLine("Критерии исследовательские: осевое сопротивление, потеря устойчивости по Эйлеру, перемещения. Узлы и местная устойчивость требуют отдельной проверки.");
+
             Record(final);
             return new AspTrussRun
             {
@@ -484,7 +499,7 @@ namespace Reinforcement.Aspirant
         private static IList<FBarFailureResult> EvaluateFailures(FModel model, FSolverResult baseline,
             IEnumerable<int> indices, AspFractalSettings settings, CancellationToken token) =>
             indices.Distinct().OrderBy(i => i).Select(i => new FBarFailureResult(i,
-                AspTrussSolver.Solve(model, i, baseline, settings.AllowLocalLoss, token, settings.MaxLostNodes))).ToArray();
+                AspTrussSolver.Solve(model, i, baseline, settings.AllowLocalLoss, token, settings.MaxLostNodes, settings.FailurePullDown))).ToArray();
 
         internal static void ApplyWeight(FModel model, AspFractalSettings settings, double[] vector, int sign)
         {
@@ -504,6 +519,37 @@ namespace Reinforcement.Aspirant
                     model.Nodes[bar.NodeB].Fz -= force;
                 }
             }
+        }
+
+        /// <summary>
+        /// Несущие стержни наружного контура (пояса и стойки по периметру) не удаляются
+        /// при подборе. Это замыкает контур и сохраняет крайние стойки/пояса, которые
+        /// могут иметь нулевое усилие в идеализированной ферме, но нужны в конструкции.
+        /// Диагонали контура подбор по-прежнему может исключать.
+        /// </summary>
+        internal static bool IsPerimeterFrameBar(FModel model, FBar bar)
+        {
+            if (model == null || bar == null) return false;
+            if (bar.Role == FBarRole.Diagonal || bar.Role == FBarRole.Surface) return false;
+            if (bar.NodeA < 0 || bar.NodeB < 0 || bar.NodeA >= model.Nodes.Count || bar.NodeB >= model.Nodes.Count)
+                return false;
+            double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue;
+            foreach (var node in model.Nodes)
+            {
+                if (node.X < minX) minX = node.X;
+                if (node.X > maxX) maxX = node.X;
+                if (node.Y < minY) minY = node.Y;
+                if (node.Y > maxY) maxY = node.Y;
+            }
+            double tolerance = Math.Max(0.1, (maxX - minX + maxY - minY) * 1e-9);
+            FNode a = model.Nodes[bar.NodeA];
+            FNode b = model.Nodes[bar.NodeB];
+            bool aX = Math.Abs(a.X - minX) <= tolerance || Math.Abs(a.X - maxX) <= tolerance;
+            bool bX = Math.Abs(b.X - minX) <= tolerance || Math.Abs(b.X - maxX) <= tolerance;
+            bool aY = Math.Abs(a.Y - minY) <= tolerance || Math.Abs(a.Y - maxY) <= tolerance;
+            bool bY = Math.Abs(b.Y - minY) <= tolerance || Math.Abs(b.Y - maxY) <= tolerance;
+            if (bar.Role == FBarRole.Vertical) return aX || aY;
+            return (aX && bX) || (aY && bY);
         }
 
         private sealed class Candidate

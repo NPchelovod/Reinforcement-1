@@ -1,4 +1,4 @@
-﻿using Autodesk.Revit.UI;
+using Autodesk.Revit.UI;
 using System.Drawing;
 using System.Windows.Media;
 
@@ -12,11 +12,6 @@ namespace Reinforcement
             //        "Позволяет скопировать спецификации с заменой марки конструкции",
             //        "Для работы плагина нужно сначала выделить спецификации для копирования, а потом нажать на кнопку",
             //       panelSAPR);
-            App_Helper_Button.CreateButton("РасчётАрмирования", "Расчёт\nармирования",
-                "Reinforcement.SlabArmCalculationCommand", Properties.Resources.rashet_walls2,
-                "Расчёт плиты перекрытия методом конечных элементов: выбор плиты и нагрузки, изополя моментов/напряжений и требуемой арматуры по X/Y низ/верх.",
-                "Плита разбивается на конечные элементы Q4. Стена, продолжающаяся выше плиты, считается жёсткой связью; стена только снизу — шарнирной опорой. Результат выводится цветной заливкой по плите.",
-                panelSAPR);
 
             var data = new SplitButtonData("СпецКор", "СпецКор");
 
@@ -44,6 +39,16 @@ namespace Reinforcement
             App_Helper_Button.AddMenuButton(item, "Заливка УГО свай", "Reinforcement.PileSymbolOverlayCommand",
                 "Перерисовывает условные обозначения свай областями заливки на открытом плане по УГО или по номерам.",
                 Properties.Resources.SaprPileNumber);
+
+            App_Helper_Button.AddMenuButton(item, "РасчётАрмирования", "Reinforcement.SlabArmCalculationCommand",
+                "Расчёт плиты перекрытия методом конечных элементов: выбор плиты и нагрузки, изополя моментов/напряжений и требуемой арматуры по X/Y низ/верх.",
+                Properties.Resources.rashet_walls2, text: "Расчёт армирования",
+                longDescription: "Плита разбивается на конечные элементы Q4. Стена, продолжающаяся выше плиты, считается жёсткой связью; стена только снизу — шарнирной опорой. Результат выводится цветной заливкой по плите.");
+
+            App_Helper_Button.AddMenuButton(item, "РасчётАрмированияСтены", "Reinforcement.WallArmCalculationCommand",
+                "Расчёт армирования стены как вертикальной плиты Q4: опоры от перекрытий и примыкающих стен, вертикальная и трапецеидальная боковая нагрузка.",
+                Properties.Resources.rashet_walls2, text: "Расчёт армирования стены",
+                longDescription: "Низ стены, перекрытия и несоосные примыкающие стены в пределах 15 мм считаются жёсткими опорами. Соосные стены объединяются в одну пластину. Вертикальная нагрузка задаётся в плоскости стены, боковая — трапецеидальной по высоте (q верх и q низ).");
 
             App_Helper_Button.AddMenuButton(item, "Грунт Колонка", "Reinforcement.Aspirant.CreateGroundColumn",
                 "Создаёт колонку грунта из адаптивного семейства «ЕС_Балка».", Properties.Resources.SaprSoilColumn, text: "Создать колонку грунта");

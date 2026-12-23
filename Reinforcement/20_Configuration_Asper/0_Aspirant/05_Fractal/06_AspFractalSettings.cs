@@ -43,6 +43,9 @@ namespace Reinforcement.Aspirant
         public double TrussLevelRatio = 0.65;
         public double TrussResistanceMPa = 200;
         public double TrussBucklingReserve = 2;
+        public bool TrussCheckSp16;
+        public double Sp16GammaC = 1;
+        public double Sp16LengthFactor = 1;
         public double TrussDisplacementMm = 50;
 
         public bool IncludeSelfWeight = true;
@@ -54,6 +57,7 @@ namespace Reinforcement.Aspirant
         // 0 отключает автоматические сценарии. Выбранный в Revit стержень проверяется отдельно.
         public int FailureScenarioCount = 3;
         public bool IntactOnly;
+        public bool FailurePullDown;
         public AspNodeLossMode NodeLossMode;
         public int MaxLostNodes = 2;
         public double MaxLostVerticalLoadPercent = 5;
@@ -75,6 +79,14 @@ namespace Reinforcement.Aspirant
         internal string FailureCriterion => IntactOnly ? "Только целая схема. Одиночные отказы отключены." :
             AllowLocalLoss ? $"Допустимая локальная потеря: до {MaxLostNodes} узл., до {MaxLostVerticalLoadPercent:G}% вертикальной нагрузки за сценарий."
                 : "Сохранение всех узлов при проверяемых отказах.";
+        internal string TrussChecks => TrussCheckSp16
+            ? $"СП 16 для круглых труб: Ry {TrussResistanceMPa:G} МПа, γc {Sp16GammaC:G}, μ {Sp16LengthFactor:G}, предел перемещения {TrussDisplacementMm:G} мм. Проверены осевое усилие, устойчивость стержня и гибкость."
+            : $"Ферма: сопротивление {TrussResistanceMPa:G} МПа, запас к силе Эйлера {TrussBucklingReserve:G}, предел перемещения {TrussDisplacementMm:G} мм.";
+
+        internal string FailureLoading => FailurePullDown
+            ? "PullDown: исходные нагрузки и однократная догрузка противоположным действием удалённого стержня."
+            : "Статический отказ: удаление стержня при исходных нагрузках.";
+
         public AspSolverKind Solver = AspSolverKind.Fractal;
         public int ExhaustiveSeconds = 30;
         public int ExhaustiveWorkers;
@@ -114,10 +126,13 @@ namespace Reinforcement.Aspirant
                 throw new InvalidOperationException("Число типоразмеров на уровень должно быть от 1 до 16.");
             ValidateFactor(TrussLevelRatio);
             ValidateFactor(TrussResistanceMPa);
-            ValidateFactor(TrussBucklingReserve);
+            if (!TrussCheckSp16) ValidateFactor(TrussBucklingReserve);
             ValidateFactor(TrussDisplacementMm);
-            if (TrussLevelRatio > 1 || TrussBucklingReserve < 1)
-                throw new InvalidOperationException("Для фермы требуется 0 < коэффициент вложенности ≤ 1 и запас к силе Эйлера ≥ 1.");
+            if (TrussCheckSp16 && (!(Sp16GammaC > 0 && Sp16GammaC <= 1.1) ||
+                !IsFinite(Sp16LengthFactor) || Sp16LengthFactor <= 0 || !(TrussResistanceMPa < E_MPa)))
+                throw new InvalidOperationException("СП 16: проверьте Ry, γc и коэффициент расчётной длины μ.");
+            if (TrussLevelRatio > 1 || (!TrussCheckSp16 && TrussBucklingReserve < 1))
+                throw new InvalidOperationException("Для фермы требуется 0 < коэффициент вложенности ≤ 1. В режиме Эйлера запас должен быть не меньше 1.");
         }
         private static double ValidateFactor(double factor)
         {
@@ -265,6 +280,18 @@ namespace Reinforcement.Aspirant
                     break;
                 case "intactonly":
                     if (bool.TryParse(value, out b)) IntactOnly = b;
+                    break;
+                case "failurepulldown":
+                    if (bool.TryParse(value, out b)) FailurePullDown = b;
+                    break;
+                case "trusschecksp16":
+                    if (bool.TryParse(value, out b)) TrussCheckSp16 = b;
+                    break;
+                case "sp16gammac":
+                    if (TryReadDouble(value, out d)) Sp16GammaC = d;
+                    break;
+                case "sp16lengthfactor":
+                    if (TryReadDouble(value, out d)) Sp16LengthFactor = d;
                     break;
                 case "nodelossmode":
                     if (Enum.TryParse(value, true, out AspNodeLossMode mode) && Enum.IsDefined(typeof(AspNodeLossMode), mode))
@@ -430,6 +457,10 @@ namespace Reinforcement.Aspirant
             sb.AppendLine("NodeLoadN=" + NodeLoadN.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("FailureScenarioCount=" + FailureScenarioCount);
             sb.AppendLine("IntactOnly=" + IntactOnly);
+            sb.AppendLine("FailurePullDown=" + FailurePullDown);
+            sb.AppendLine("TrussCheckSp16=" + TrussCheckSp16);
+            sb.AppendLine("Sp16GammaC=" + Sp16GammaC.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("Sp16LengthFactor=" + Sp16LengthFactor.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("NodeLossMode=" + NodeLossMode);
             sb.AppendLine("MaxLostNodes=" + MaxLostNodes);
             sb.AppendLine("MaxLostVerticalLoadPercent=" + MaxLostVerticalLoadPercent.ToString("G17", CultureInfo.InvariantCulture));
@@ -515,6 +546,12 @@ namespace Reinforcement.Aspirant
                     for (int halfMillimetres = 3; halfMillimetres <= 18 && halfMillimetres < diameter; halfMillimetres++)
                         pipes.Add(PipeProperties(diameter, halfMillimetres / 2.0));
                 pipes.Add(PipeProperties(DiameterMm, WallMm));
+            }
+            if (TrussCheckSp16)
+            {
+                pipes.RemoveAll(pipe => !AspTrussResistance.WallExempt(pipe.Area, pipe.Inertia, this));
+                if (pipes.Count == 0)
+                    throw new InvalidOperationException("В ряду нет труб, удовлетворяющих условию освобождения от проверки стенки по СП 16, п. 11.2.2.");
             }
             var result = pipes.ToArray();
             Array.Sort(result, (a, b) =>

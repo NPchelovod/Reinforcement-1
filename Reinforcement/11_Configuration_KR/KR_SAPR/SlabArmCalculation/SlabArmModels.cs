@@ -22,6 +22,12 @@ namespace Reinforcement
         public string ConcreteClass { get; set; } = "B25";
         public string RebarClass { get; set; } = "A500C";
         public string LoadCaseName { get; set; } = "";
+        /// <summary>Вертикальная равномерно распределённая нагрузка в плоскости стены, кН/м².</summary>
+        public double VerticalLoadKnPerM2 { get; set; }
+        /// <summary>Боковая нагрузка на стену: интенсивность у верха, кН/м².</summary>
+        public double LateralLoadTopKnPerM2 { get; set; }
+        /// <summary>Боковая нагрузка на стену: интенсивность у низа, кН/м².</summary>
+        public double LateralLoadBottomKnPerM2 { get; set; }
     }
 
     internal struct SlabPoint
@@ -178,6 +184,7 @@ namespace Reinforcement
         public bool Success;
         public string Message = "";
         public SlabFeMesh Mesh;
+        public SlabSupportSet Supports;
         public double[] W;
         public double[] Mx;
         public double[] My;
@@ -215,6 +222,11 @@ namespace Reinforcement
         public int RigidNodes;
         public int HingedNodes;
         public string SupportDescription = "";
+        public string WallName = "";
+        public int CoaxialWallCount;
+        public double VerticalLoadKnPerM2;
+        public double MaxVerticalForceKnPerM;
+        public double MaxVerticalStressMpa;
     }
 
     internal sealed class SlabField
@@ -229,6 +241,10 @@ namespace Reinforcement
         public double ScaleMax;
         public bool Diverging;
         public bool Reinforcement;
+        /// <summary>Дискретная мозаика по сортаменту: Values — индекс типа армирования.</summary>
+        public bool Discrete;
+        public List<SlabRgb> DiscreteColors;
+        public List<string> DiscreteLabels;
     }
 
     internal struct SlabRgb

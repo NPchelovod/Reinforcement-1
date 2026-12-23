@@ -195,9 +195,10 @@ namespace Reinforcement
         private const double RelativeTolerance = 1e-9;
 
         public static SlabArmResult Solve(SlabFeMesh mesh, SlabSupportSet supports,
-            SlabArmOptions options, SlabConcreteClass concrete, SlabRebarClass rebar)
+            SlabArmOptions options, SlabConcreteClass concrete, SlabRebarClass rebar,
+            double[] elementLoadKnPerM2 = null)
         {
-            var result = new SlabArmResult { Message = "" };
+            var result = new SlabArmResult { Message = "", Supports = supports };
             if (mesh == null || mesh.Nodes.Count == 0 || mesh.Elements.Count == 0)
             {
                 result.Message = "Не удалось построить конечные элементы плиты.";
@@ -226,7 +227,13 @@ namespace Reinforcement
 
             double selfWeight = options.IncludeSelfWeight ? 25.0 * thickness / 1000.0 : 0.0;
             double qTotal = Math.Max(0.0, options.LoadKnPerM2) + selfWeight;
-            double qNmm2 = qTotal * 0.001; // kN/m2 -> N/mm2
+            if (elementLoadKnPerM2 != null && elementLoadKnPerM2.Length > 0)
+            {
+                double maxQ = 0.0;
+                for (int i = 0; i < elementLoadKnPerM2.Length; i++)
+                    if (elementLoadKnPerM2[i] > maxQ) maxQ = elementLoadKnPerM2[i];
+                qTotal = maxQ;
+            }
 
             double E = Math.Max(1000.0, concrete.Eb);
             double D0 = E * thickness * thickness * thickness / (12.0 * (1.0 - Poisson * Poisson));
@@ -278,9 +285,12 @@ namespace Reinforcement
             double[] diag = new double[freeCount];
             int[][] elemFree = new int[elementCount][];
             double area = mesh.DxMm * mesh.DyMm;
-            double nodeLoad = qNmm2 * area / 4.0;
             for (int e = 0; e < elementCount; e++)
             {
+                double qElement = qTotal;
+                if (elementLoadKnPerM2 != null && e < elementLoadKnPerM2.Length)
+                    qElement = Math.Max(0.0, elementLoadKnPerM2[e]);
+                double nodeLoad = qElement * 0.001 * area / 4.0;
                 int[] nodes = mesh.Elements[e].Nodes;
                 int[] localFree = new int[12];
                 for (int k = 0; k < 4; k++)
@@ -480,6 +490,13 @@ namespace Reinforcement
             result.SupportDescription = options.SupportMode == SlabSupportMode.Walls
                 ? "стены: жёстких " + supports.RigidWallCount + ", шарнирных " + supports.HingedWallCount
                 : (options.SupportMode == SlabSupportMode.HingedContour ? "шарнирно по контуру" : "жёстко по контуру");
+            if (options.VerticalLoadKnPerM2 > 0.0)
+            {
+                double heightM = (mesh.MaxY - mesh.MinY) / 1000.0;
+                result.VerticalLoadKnPerM2 = options.VerticalLoadKnPerM2;
+                result.MaxVerticalForceKnPerM = options.VerticalLoadKnPerM2 * heightM;
+                result.MaxVerticalStressMpa = result.MaxVerticalForceKnPerM / thickness;
+            }
             return result;
         }
 

@@ -201,33 +201,47 @@ namespace Reinforcement
         public static SlabFeMesh BuildMesh(SlabSlabInfo slab, double requestedMeshSizeMm, int maxElements)
         {
             if (slab == null) throw new ArgumentNullException(nameof(slab));
+            return BuildMeshFromTriangles(slab.FaceTriangles, slab.MinX, slab.MaxX, slab.MinY, slab.MaxY,
+                slab.AreaMm2, requestedMeshSizeMm, maxElements, slab.TopZmm, "плиты");
+        }
+
+        /// <summary>
+        /// Общий построитель сетки Q4 по плоскому контуру. Используется плитой и стеной.
+        /// </summary>
+        public static SlabFeMesh BuildMeshFromTriangles(IList<SlabTriangle2> triangles,
+            double minX, double maxX, double minY, double maxY, double areaMm2,
+            double requestedMeshSizeMm, int maxElements, double topZmm, string name = "контура")
+        {
+            if (triangles == null || triangles.Count == 0)
+                throw new InvalidOperationException("Не задан плоский контур для сетки.");
             if (maxElements < 20) maxElements = 20;
-            double width = slab.MaxX - slab.MinX;
-            double height = slab.MaxY - slab.MinY;
+            double width = maxX - minX;
+            double height = maxY - minY;
             if (width <= 1.0 || height <= 1.0)
-                throw new InvalidOperationException("Габариты плиты некорректны.");
+                throw new InvalidOperationException("Габариты " + name + " некорректны.");
 
             double h = requestedMeshSizeMm > 0.0
                 ? requestedMeshSizeMm
-                : Math.Sqrt(slab.AreaMm2 / maxElements);
+                : Math.Sqrt(Math.Max(1.0, areaMm2) / maxElements);
             h = Math.Max(50.0, h);
 
             SlabFeMesh mesh = null;
             for (int attempt = 0; attempt < 12; attempt++)
             {
-                mesh = BuildMeshOnce(slab, h);
+                mesh = BuildMeshOnce(triangles, minX, maxX, minY, maxY, topZmm, h);
                 if (mesh.Elements.Count <= maxElements) break;
                 h *= 1.12;
             }
             if (mesh == null || mesh.Elements.Count == 0)
-                throw new InvalidOperationException("Сетка не попала внутрь контура плиты. Увеличьте шаг сетки или проверьте геометрию.");
+                throw new InvalidOperationException("Сетка не попала внутрь " + name + ". Увеличьте шаг сетки или проверьте геометрию.");
             return mesh;
         }
 
-        private static SlabFeMesh BuildMeshOnce(SlabSlabInfo slab, double h)
+        private static SlabFeMesh BuildMeshOnce(IList<SlabTriangle2> triangles,
+            double minX, double maxX, double minY, double maxY, double topZmm, double h)
         {
-            double width = slab.MaxX - slab.MinX;
-            double height = slab.MaxY - slab.MinY;
+            double width = maxX - minX;
+            double height = maxY - minY;
             int nx = Math.Max(1, (int)Math.Ceiling(width / h));
             int ny = Math.Max(1, (int)Math.Ceiling(height / h));
             nx = Math.Min(nx, 400);
@@ -237,9 +251,9 @@ namespace Reinforcement
 
             var mesh = new SlabFeMesh
             {
-                TopZmm = slab.TopZmm,
-                MinX = slab.MinX, MaxX = slab.MaxX,
-                MinY = slab.MinY, MaxY = slab.MaxY,
+                TopZmm = topZmm,
+                MinX = minX, MaxX = maxX,
+                MinY = minY, MaxY = maxY,
                 DxMm = dx, DyMm = dy
             };
             var nodeMap = new Dictionary<long, int>();
@@ -253,8 +267,8 @@ namespace Reinforcement
                 mesh.Nodes.Add(new SlabFeNode
                 {
                     Index = index,
-                    X = slab.MinX + i * dx,
-                    Y = slab.MinY + j * dy
+                    X = minX + i * dx,
+                    Y = minY + j * dy
                 });
                 return index;
             };
@@ -263,9 +277,9 @@ namespace Reinforcement
             {
                 for (int i = 0; i < nx; i++)
                 {
-                    double cx = slab.MinX + (i + 0.5) * dx;
-                    double cy = slab.MinY + (j + 0.5) * dy;
-                    if (!IsInsideFace(slab.FaceTriangles, cx, cy)) continue;
+                    double cx = minX + (i + 0.5) * dx;
+                    double cy = minY + (j + 0.5) * dy;
+                    if (!IsInsideFace(triangles, cx, cy)) continue;
                     int n0 = getNode(i, j);
                     int n1 = getNode(i + 1, j);
                     int n2 = getNode(i + 1, j + 1);
@@ -280,7 +294,7 @@ namespace Reinforcement
             return mesh;
         }
 
-        private static bool IsInsideFace(List<SlabTriangle2> triangles, double x, double y)
+        private static bool IsInsideFace(IList<SlabTriangle2> triangles, double x, double y)
         {
             for (int i = 0; i < triangles.Count; i++)
             {

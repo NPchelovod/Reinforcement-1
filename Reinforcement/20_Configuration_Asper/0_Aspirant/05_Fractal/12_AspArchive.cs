@@ -24,6 +24,31 @@ namespace Reinforcement.Aspirant
 
         internal AspArchive Copy() => (AspArchive)MemberwiseClone();
 
+        /// <summary>
+        /// Переносит RevitId/UniqueId из архива Beams в стержни, чтобы идентификаторы
+        /// были и в JSON Bars, и в листах расчётов Excel, а не только в отдельном массиве Beams.
+        /// </summary>
+        internal void SyncBarIdentities()
+        {
+            if (Beams == null) return;
+            Sync(Bars);
+            if (Calculations == null) return;
+            for (int i = 0; i < Calculations.Length; i++)
+                if (Calculations[i] != null) Sync(Calculations[i].Bars);
+        }
+
+        private void Sync(FBar[] bars)
+        {
+            if (bars == null) return;
+            int count = Math.Min(bars.Length, Beams.Length);
+            for (int i = 0; i < count; i++)
+            {
+                if (bars[i] == null || Beams[i] == null) continue;
+                bars[i].RevitId = Beams[i].RevitId;
+                bars[i].UniqueId = Beams[i].UniqueId ?? "";
+            }
+        }
+
         internal static AspArchive Create(FractalBuildResult built, AspFractalSettings settings, string summary) =>
             new AspArchive
             {
@@ -143,6 +168,9 @@ namespace Reinforcement.Aspirant
                         (solution.RemovedNodes.Distinct().Count() == solution.RemovedNodes.Length &&
                          solution.RemovedNodes.All(i => i >= 0 && i < run.Nodes.Length && !run.Nodes[i].Fixed))),
                         "Некорректный список утраченных узлов.");
+                    Require(solution.PullDownLoads == null || (entry.ExcludedBar >= 0 &&
+                        solution.PullDownLoads.Length == 12 && solution.PullDownLoads.All(Finite)),
+                        "Неверный вектор догрузки PullDown.");
                     if (!solution.Converged) continue;
                     Require(solution.U?.Length == checked(Nodes.Length * 6) && solution.U.All(Finite) &&
                         solution.AxialForces?.Length == Bars.Length && solution.AxialForces.All(Finite) &&

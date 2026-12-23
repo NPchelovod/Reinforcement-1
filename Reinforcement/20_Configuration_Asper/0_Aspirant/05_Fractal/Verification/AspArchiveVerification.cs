@@ -46,6 +46,9 @@ internal static class AspArchiveVerification
             "A calculation without recorded history survives the round trip.");
         Check(actual.Calculations[1].Cases[0].ExcludedBar == 0 && actual.Calculations[1].Cases[0].Scale == 2, "Exclusion and view scale");
         Check(actual.Calculations[1].Cases[1].Solution.Residual == double.PositiveInfinity, "Nonconverged case");
+        var actualRelease = actual.Calculations[1].Cases[0].Solution.PullDownLoads;
+        Check(actualRelease.SequenceEqual(expected.Calculations[1].Cases[0].Solution.PullDownLoads) &&
+            actual.Calculations[0].Cases[0].Solution.PullDownLoads == null, "PullDown endpoint forces and moments survive round trips.");
         var failed = actual.Calculations[1].Cases[1].Solution;
         Check(failed.RemovedNodes.SequenceEqual(new[] { expected.Nodes.Length - 1 }) && failed.RemovedLoadZ == -1200,
             "Lost nodes and loads survive JSON and spreadsheet round trips");
@@ -101,6 +104,7 @@ internal static class AspArchiveVerification
                 Residual = double.PositiveInfinity, RemovedNodes = new[] { archive.Nodes.Length - 1 }, RemovedLoadZ = -1200
             }, 1, null)
         }).ToArray();
+        second.Cases[0].Solution.PullDownLoads = new double[] { 123, 0, -456, 0, 7890, 0, -123, 0, 456, 0, -7890, 0 };
         second.Bars[0].Disabled = true;
         archive.Calculations = new[] { first, second };
         Check(second.Bars[0].E == first.Bars[0].E * 1.5, "Individual factor affects next solve.");

@@ -21,6 +21,7 @@ namespace Reinforcement.Aspirant
         private const string PackageRel = "http://schemas.openxmlformats.org/package/2006/relationships";
         private const string NodeColumns = "Index X Y Z Fixed Fx Fy Fz";
         private const string BarColumns = "Index NodeA NodeB Level Role MemberFactor StiffnessFactor E G A Iy Iz J MassPerMm Disabled";
+        private const string IdentityColumns = " RevitId UniqueId";
         private const string CrossingColumns = " CrossesAnother PlanCrossing";
         private const string SolutionColumns = "Converged Message Iterations Residual MaxTranslation MaxVerticalDisplacement TotalAppliedLoadZ " +
             "VerticalEquilibriumError MaxReaction TotalReactionZ MaxAxialForce MaxBendingMoment ElapsedMs";
@@ -28,6 +29,7 @@ namespace Reinforcement.Aspirant
 
         internal static void Write(Stream output, AspArchive archive)
         {
+            archive.SyncBarIdentities();
             var serializer = AspArchive.CreateSerializer();
             var runs = archive.Calculations;
             var cases = runs.SelectMany(run => run.Cases.Select((entry, index) => new { Run = run, Index = index, Entry = entry })).ToArray();
@@ -39,7 +41,7 @@ namespace Reinforcement.Aspirant
                         ["Summary"] = archive.Summary, ["Settings"] = archive.Settings
                     }}),
                 new Sheet("Узлы", NodeColumns, archive.Nodes.Select(node => Object(node, serializer))),
-                new Sheet("Стержни", BarColumns + " RevitId UniqueId" + CrossingColumns, archive.Bars.Select((bar, index) =>
+                new Sheet("Стержни", BarColumns + IdentityColumns + CrossingColumns, archive.Bars.Select((bar, index) =>
                 {
                     var row = Object(bar, serializer);
                     row["RevitId"] = archive.Beams[index].RevitId.ToString(Invariant);
@@ -54,16 +56,28 @@ namespace Reinforcement.Aspirant
                     })),
                 new Sheet("Узлы расчётов", "Run " + NodeColumns, runs.SelectMany(run =>
                     run.Nodes.Select(node => WithKey(Object(node, serializer), run.Number)))),
-                new Sheet("Стержни расчётов", "Run " + BarColumns + CrossingColumns, runs.SelectMany(run =>
-                    run.Bars.Select(bar => WithKey(Object(bar, serializer), run.Number)))),
-                new Sheet("Сценарии", "Run Case Name ExcludedBar Scale RemovedNodes RemovedLoadZ " + SolutionColumns, cases.Select(item =>
+                new Sheet("Стержни расчётов", "Run " + BarColumns + IdentityColumns + CrossingColumns, runs.SelectMany(run =>
+                    run.Bars.Select((bar, index) =>
+                    {
+                        var row = WithKey(Object(bar, serializer), run.Number);
+                        if (index < archive.Beams.Length)
+                        {
+                            row["RevitId"] = archive.Beams[index].RevitId.ToString(Invariant);
+                            row["UniqueId"] = archive.Beams[index].UniqueId;
+                        }
+                        return row;
+                    }))),
+                new Sheet("Сценарии", "Run Case Name ExcludedBar Scale RemovedNodes RemovedLoadZ PullDownLoads " + SolutionColumns, cases.Select(item =>
                 {
-                    var row = WithKey(Object(item.Entry.Solution, serializer, "U", "AxialForces", "BendingMoments", "RemovedNodes"), item.Run.Number, item.Index);
+                    var row = WithKey(Object(item.Entry.Solution, serializer, "U", "AxialForces", "BendingMoments", "RemovedNodes", "PullDownLoads"), item.Run.Number, item.Index);
                     row["Name"] = item.Entry.Name;
                     row["ExcludedBar"] = item.Entry.ExcludedBar;
                     row["Scale"] = item.Entry.Scale;
                     row["RemovedNodes"] = item.Entry.Solution.RemovedNodes == null ? "" :
                         string.Join(",", item.Entry.Solution.RemovedNodes.Select(i => i.ToString(Invariant)));
+                    var release = item.Entry.Solution.PullDownLoads;
+                    if (release != null)
+                        row["PullDownLoads"] = string.Join(",", release.Select(force => force.ToString("G17", Invariant)));
                     return row;
                 })),
                 new Sheet("Перемещения", "Run Case Index Ux Uy Uz Rx Ry Rz", cases.Where(item => item.Entry.Solution.Converged)
@@ -202,6 +216,9 @@ namespace Reinforcement.Aspirant
                         Cases = Ordered(Take(scenarios, number), "Case").Select((item, caseIndex) =>
                         {
                             var solution = Data<FSolverResult>(item, SolutionColumns, serializer);
+                            string release = item.Value<string>("PullDownLoads");
+                            if (!string.IsNullOrEmpty(release))
+                                solution.PullDownLoads = release.Split(',').Select(value => double.Parse(value, Invariant)).ToArray();
                             var lost = item.Value<string>("RemovedNodes");
                             solution.RemovedNodes = string.IsNullOrEmpty(lost) ? null : lost.Split(',').Select(i => int.Parse(i, Invariant)).ToArray();
                             solution.RemovedLoadZ = item.Value<double?>("RemovedLoadZ") ?? 0;

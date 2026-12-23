@@ -6,6 +6,69 @@ using System.Threading;
 
 namespace Reinforcement.Aspirant
 {
+    // Shared by all four optimization methods and the result table.
+    internal readonly struct AspTrussResistance
+    {
+        internal readonly double Tension, Compression, Slenderness;
+        private readonly double _compressionLimit;
+
+        internal AspTrussResistance(FModel model, FBar bar, double length, AspFractalSettings settings)
+            : this(model, bar, length, bar.A, Math.Min(bar.Iy, bar.Iz), settings)
+        {
+        }
+
+        internal AspTrussResistance(FModel model, FBar bar, double length, double area, double inertia,
+            AspFractalSettings settings)
+        {
+            Tension = settings.TrussResistanceMPa * area;
+            if (!settings.TrussCheckSp16)
+            {
+                Compression = Math.Min(Tension, Math.PI * Math.PI * settings.E_MPa * inertia /
+                    (settings.TrussBucklingReserve * length * length));
+                Slenderness = 0;
+                _compressionLimit = 0;
+                return;
+            }
+
+            Tension *= settings.Sp16GammaC;
+            Slenderness = settings.Sp16LengthFactor * length / Math.Sqrt(inertia / area);
+            double lambdaBar = Slenderness * Math.Sqrt(settings.TrussResistanceMPa / settings.E_MPa);
+            Compression = Tension * Phi(lambdaBar);
+            bool primary = bar.Role == FBarRole.Surface || bar.Role == FBarRole.UpperChord ||
+                bar.Role == FBarRole.LowerChord || model.Nodes[bar.NodeA].Fixed != model.Nodes[bar.NodeB].Fixed;
+            _compressionLimit = primary ? 180 : 210;
+        }
+
+        internal double Utilization(double force)
+        {
+            if (double.IsNaN(force) || double.IsInfinity(force)) return double.PositiveInfinity;
+            if (force > 0) return Math.Max(force / Tension, Slenderness / 400.0); // Table 33, static loads.
+            double ratio = -force / Compression;
+            if (_compressionLimit == 0) return ratio;
+            // For ratio > 1 the capacity has already failed. Clamp only to report a finite slenderness limit.
+            double limit = _compressionLimit - 60 * Math.Max(0.5, Math.Min(1, ratio)); // Table 32, items 1a and 2a.
+            return Math.Max(ratio, Slenderness / limit);
+        }
+
+        internal static double Phi(double lambdaBar)
+        {
+            if (lambdaBar < 0.6) return 1;
+            double square = lambdaBar * lambdaBar;
+            double delta = 9.87 * (1 - 0.03 + 0.06 * lambdaBar) + square;
+            // Rationalized form of SP 16 (8), avoiding subtraction of nearly equal numbers.
+            double phi = 19.74 / (delta + Math.Sqrt(delta * delta - 39.48 * square));
+            return lambdaBar > 3.8 ? Math.Min(phi, 7.6 / square) : phi;
+        }
+
+        internal static bool WallExempt(double area, double inertia, AspFractalSettings settings)
+        {
+            double outer = Math.Sqrt(8 * inertia / area + 2 * area / Math.PI);
+            double inner = Math.Sqrt(Math.Max(0, outer * outer - 4 * area / Math.PI));
+            double radiusOverWall = (outer + inner) / (2 * (outer - inner));
+            return radiusOverWall <= Math.PI / 2 * Math.Sqrt(settings.E_MPa / settings.TrussResistanceMPa);
+        }
+    }
+
     // Three translational DOFs per joint. Keep six output slots for existing displays and archives.
     internal static class AspTrussSolver
     {
@@ -16,10 +79,17 @@ namespace Reinforcement.Aspirant
             !bar.Disabled && bar.Index != excluded && (lost == null || (!lost.Contains(bar.NodeA) && !lost.Contains(bar.NodeB)));
 
         internal static FSolverResult Solve(FModel model, int excluded, FSolverResult reference,
-            bool allowLocalLoss, CancellationToken token, int maxLostNodes = LocalLossLimit)
+            bool allowLocalLoss, CancellationToken token, int maxLostNodes = LocalLossLimit, bool pullDown = false)
         {
             var watch = Stopwatch.StartNew();
             var lost = new HashSet<int>();
+            double[] release = null;
+            if (pullDown && excluded >= 0 && !model.Bars[excluded].Disabled)
+            {
+                if (reference?.Converged != true)
+                    throw new InvalidOperationException("PullDown требует усилий в исходной схеме до отказа.");
+                release = AspFailureLoads.FromTruss(model, excluded, reference);
+            }
             FSolverResult result;
             while (true)
             {
@@ -33,7 +103,7 @@ namespace Reinforcement.Aspirant
                 int pivot = system.Factor(token);
                 if (pivot < 0)
                 {
-                    result = system.Solve(reference, token);
+                    result = system.Solve(reference, release, excluded, token);
                     break;
                 }
                 int node = system.MechanismNode(pivot);
@@ -47,6 +117,7 @@ namespace Reinforcement.Aspirant
                 }
                 lost.Add(node);
             }
+            result.PullDownLoads = release;
             result.RemovedNodes = lost.OrderBy(i => i).ToArray();
             result.RemovedLoadZ = lost.Sum(i => model.Nodes[i].Fz);
             result.ElapsedMs = watch.Elapsed.TotalMilliseconds;
@@ -186,9 +257,10 @@ namespace Reinforcement.Aspirant
                 }
             }
 
-            internal FSolverResult Solve(FSolverResult reference, CancellationToken token)
+            internal FSolverResult Solve(FSolverResult reference, double[] release, int excluded, CancellationToken token)
             {
                 double[] loads = _model.GetLoadVector();
+                if (release != null) AspFailureLoads.Add(loads, _model.Bars[excluded], release);
                 double[] initial = reference?.U;
                 var result = new FSolverResult
                 {
@@ -196,8 +268,7 @@ namespace Reinforcement.Aspirant
                     BendingMoments = new double[_model.Bars.Count], Iterations = 1,
                     Message = "Равновесие проверено разложением Холецкого."
                 };
-                // Ksurv Δu = F − Ksurv u0. For one removal this is the opposite
-                // of the end forces the original member applied to the joints.
+                // Solve for the increment from u0 under the selected scenario's full load vector.
                 var correction = initial == null ? null : InternalForces(initial, null);
                 var rhs = new double[_lower.Length];
                 for (int i = 0; i < rhs.Length; i++)

@@ -17,11 +17,15 @@ namespace Reinforcement.Aspirant
         private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
         internal static void Write(TextWriter writer, IReadOnlyList<FNode> nodes, IReadOnlyList<FBar> bars, int excludedBar = -1,
-            bool truss = false, ISet<int> lost = null)
+            bool truss = false, ISet<int> lost = null, double[] pullDownLoads = null)
         {
             if (nodes == null || bars == null || nodes.Count == 0 || bars.Count == 0 ||
                 excludedBar < -1 || excludedBar >= bars.Count || (bars.Count == 1 && excludedBar >= 0))
                 throw new InvalidOperationException("Для экспорта нужна схема хотя бы с одним активным стержнем.");
+
+            if (pullDownLoads != null && (excludedBar < 0 || pullDownLoads.Length != 12 ||
+                Array.Exists(pullDownLoads, value => !IsFinite(value))))
+                throw new InvalidOperationException("Неверный вектор догрузки PullDown для экспорта.");
 
             var stiffnessIds = new Dictionary<(double EA, double EIy, double EIz, double GJ), int>();
             var stiffnesses = new List<(double EA, double EIy, double EIz, double GJ)>();
@@ -68,6 +72,7 @@ namespace Reinforcement.Aspirant
             }
             if (elements.Count == 0) throw new InvalidOperationException("В выбранном сценарии нет активных стержней.");
 
+            var failedBar = pullDownLoads == null ? null : bars[excludedBar];
             for (int i = 0; i < nodes.Count; i++)
             {
                 var node = nodes[i];
@@ -81,9 +86,22 @@ namespace Reinforcement.Aspirant
 
                 if (node.Fixed) supportedNodes.Add(number);
                 // Во входном языке сила положительна, если направлена против соответствующей оси.
-                if (node.Fx != 0) loads.Add((number, 1, -node.Fx / NewtonsPerTonForce));
-                if (node.Fy != 0) loads.Add((number, 2, -node.Fy / NewtonsPerTonForce));
-                if (node.Fz != 0) loads.Add((number, 3, -node.Fz / NewtonsPerTonForce));
+                int end = failedBar == null ? -1 : i == failedBar.NodeA ? 0 : i == failedBar.NodeB ? 6 : -1;
+                AddForce(1, node.Fx);
+                AddForce(2, node.Fy);
+                AddForce(3, node.Fz);
+                if (end >= 0 && !truss)
+                    for (int direction = 4; direction <= 6; direction++)
+                    {
+                        double moment = pullDownLoads[end + direction - 1];
+                        if (moment != 0) loads.Add((number, direction, moment / (NewtonsPerTonForce * MillimetresPerMetre)));
+                    }
+
+                void AddForce(int direction, double force)
+                {
+                    if (end >= 0) force += pullDownLoads[end + direction - 1];
+                    if (force != 0) loads.Add((number, direction, -force / NewtonsPerTonForce));
+                }
             }
             if (supportedNodes.Count == 0)
                 throw new InvalidOperationException("Для экспорта нужна схема с закреплениями.");

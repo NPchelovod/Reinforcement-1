@@ -122,6 +122,11 @@ namespace Reinforcement.Aspirant
                 token.ThrowIfCancellationRequested();
                 if (settings.ExhaustiveRemoveOtherBars)
                 {
+                    if (AspTrussOptimization.IsPerimeterFrameBar(model, bar))
+                    {
+                        required.Add(bar.Index);
+                        continue;
+                    }
                     optional++;
                     // При ограничении доли потери собственный вес между опорами входит в знаменатель.
                     bool countsForLoss = !settings.IntactOnly && settings.AllowLocalLoss && settings.IncludeSelfWeight;
@@ -225,10 +230,12 @@ namespace Reinforcement.Aspirant
                         : " Сохранён лучший проверенный вариант. Оптимальность пока не подтверждена."))
                 .AppendLine(Dimension())
                 .AppendLine(_settings.FailureCriterion)
+                .AppendLine(_settings.TrussChecks)
                 .AppendLine(_settings.IntactOnly ? "Сечения проверяются на целой схеме." :
                     "Каждый принятый вариант выдерживает все одиночные отказы в пределах заданного критерия.")
                 .AppendFormat("{0}: {1:N0}. Проверено наборов сечений: {2:N0}. Решений МКЭ при проверке: {3:N0}. Время: {4:F2} с.\n",
                     IsExhaustive ? "Посещено топологий" : "Проб вариантов", _layouts, _candidates, _solves, _watch.Elapsed.TotalSeconds);
+            if (!_settings.IntactOnly) summary.AppendLine(_settings.FailureLoading);
             if (UsesFractalStart && _settings.FractalStartKind == AspFractalStartKind.Hierarchy)
                 summary.AppendLine("Фрактальное приближение: иерархия EA без удаления стержней и без подбора по каталогу.");
             else if (UsesFractalStart)
@@ -698,7 +705,7 @@ namespace Reinforcement.Aspirant
                 Interlocked.Increment(ref _solves);
                 ReportProgress();
                 return AspTrussSolver.Solve(model, excluded, reference, excluded >= 0 && _settings.AllowLocalLoss,
-                    _token, _settings.MaxLostNodes);
+                    _token, _settings.MaxLostNodes, _settings.FailurePullDown);
             }
 
             bool Acceptable(FSolverResult result, int excluded)
@@ -708,11 +715,8 @@ namespace Reinforcement.Aspirant
                 foreach (var bar in active)
                 {
                     if (!AspTrussSolver.IsActive(bar, excluded, lost)) continue;
-                    double n = result.AxialForces[bar.Index];
-                    double axial = _settings.TrussResistanceMPa * bar.A;
-                    double euler = Math.PI * Math.PI * _settings.E_MPa * Math.Min(bar.Iy, bar.Iz) /
-                        (_settings.TrussBucklingReserve * _lengths[bar.Index] * _lengths[bar.Index]);
-                    if (!AspFractalSettings.IsFinite(n) || n > axial || -n > Math.Min(axial, euler)) return false;
+                    var resistance = new AspTrussResistance(model, bar, _lengths[bar.Index], _settings);
+                    if (!(resistance.Utilization(result.AxialForces[bar.Index]) <= 1)) return false;
                 }
                 return true;
             }

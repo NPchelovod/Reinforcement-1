@@ -21,6 +21,7 @@ namespace Reinforcement.Aspirant
         public double? MinimumKn { get; private set; }
         public double? MaximumKn { get; private set; }
         public double? Importance { get; private set; }
+        public double? Slenderness { get; private set; }
         public double? CompressionPenalty { get; private set; }
         public double? BendingKnm { get; private set; }
         public double? VerticalMm { get; private set; }
@@ -35,14 +36,21 @@ namespace Reinforcement.Aspirant
             var solution = result?.Solution;
             var lost = solution?.RemovedNodes == null ? null : new HashSet<int>(solution.RemovedNodes);
             AspTrussEnvelope envelope = null;
+            FModel model = null;
             if (settings.TrussMode && run != null && run.Cases[0].Solution.Converged && run.Cases[0].ExcludedBar < 0 &&
                 !(run.Cases[0].Solution.RemovedNodes?.Length > 0))
             {
-                var model = new FModel();
+                model = new FModel();
                 model.Nodes.AddRange(nodes);
                 model.Bars.AddRange(bars);
                 envelope = new AspTrussEnvelope(model, run.Cases[0].Solution,
                     run.Cases.Skip(1).Select(c => new FBarFailureResult(c.ExcludedBar, c.Solution)), settings);
+            }
+            if (model == null && settings.TrussMode && settings.TrussCheckSp16 && solution?.Converged == true)
+            {
+                model = new FModel();
+                model.Nodes.AddRange(nodes);
+                model.Bars.AddRange(bars);
             }
             foreach (var binding in scheme.Bindings)
             {
@@ -52,6 +60,16 @@ namespace Reinforcement.Aspirant
                 bool excluded = !AspTrussSolver.IsActive(bar, result?.ExcludedBar ?? -1, lost);
                 bool converged = solution != null && solution.Converged;
                 bool hasForces = converged && !excluded;
+                double? usage = !bar.Disabled && envelope != null ? (double?)envelope.Importance[bar.Index] : null;
+                bool wallCheck = settings.TrussMode && settings.TrussCheckSp16 && hasForces &&
+                    !AspTrussResistance.WallExempt(bar.A, Math.Min(bar.Iy, bar.Iz), settings);
+                double? slenderness = null;
+                if (model != null && hasForces && settings.TrussCheckSp16)
+                {
+                    var resistance = new AspTrussResistance(model, bar, length, settings);
+                    slenderness = resistance.Slenderness;
+                    if (usage == null) usage = resistance.Utilization(solution.AxialForces[bar.Index]);
+                }
                 rows.Add(new AspBarRow
                 {
                     Number = bar.Index + 1,
@@ -67,13 +85,16 @@ namespace Reinforcement.Aspirant
                     AxialKn = hasForces ? (double?)(solution.AxialForces[bar.Index] / 1000) : null,
                     MinimumKn = !bar.Disabled && envelope != null ? (double?)(envelope.Minimum[bar.Index] / 1000) : null,
                     MaximumKn = !bar.Disabled && envelope != null ? (double?)(envelope.Maximum[bar.Index] / 1000) : null,
-                    Importance = !bar.Disabled && envelope != null ? (double?)envelope.Importance[bar.Index] : null,
+                    Importance = wallCheck ? null : usage,
+                    Slenderness = slenderness,
                     CompressionPenalty = !bar.Disabled && envelope != null ? (double?)envelope.CompressionPenalty[bar.Index] : null,
                     BendingKnm = hasForces ? (double?)(solution.BendingMoments[bar.Index] / 1e6) : null,
                     VerticalMm = hasForces ? (double?)Math.Max(Math.Abs(solution.U[bar.NodeA * 6 + 2]),
                         Math.Abs(solution.U[bar.NodeB * 6 + 2])) : null,
                     Status = bar.Disabled ? "Исключён при подборе" : excluded ? "Исключён в сценарии" : result == null ? "Ожидает расчёта" :
-                        !converged ? "Расчёт не сошёлся" : result.Paths?.Contains(bar.Index) == true ? "Силовой путь" : "Рассчитан"
+                        !converged ? "Расчёт не сошёлся" : wallCheck ? "Требуется проверка стенки" :
+                        (usage > 1 && settings.TrussCheckSp16) ? "СП 16: η > 1" :
+                        result.Paths?.Contains(bar.Index) == true ? "Силовой путь" : "Рассчитан"
                 });
             }
             return rows;

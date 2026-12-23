@@ -123,6 +123,12 @@ namespace Reinforcement.Aspirant
                     {
                         if (b.Disabled) continue;
                         double force = solution.AxialForces[b.Index];
+                        if (_settings.TrussCheckSp16)
+                        {
+                            var resistance = new AspTrussResistance(model, b, _lengths[b.Index], _settings);
+                            loss += weights[b.Index] * SmoothPenalty(resistance.Utilization(force) - 1);
+                            continue;
+                        }
                         double axial = b.A * _settings.TrussResistanceMPa;
                         double euler = Math.PI * Math.PI * _settings.E_MPa * b.Iy /
                             (_settings.TrussBucklingReserve * _lengths[b.Index] * _lengths[b.Index]);

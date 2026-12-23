@@ -183,6 +183,8 @@
                             <DataGridTextColumn Header="N, кН" Binding="{Binding AxialKn, StringFormat=F2}" ElementStyle="{StaticResource NumberCell}" Width="78"/>
                             <DataGridTextColumn Header="Nмин, кН" Binding="{Binding MinimumKn, StringFormat=F2}" ElementStyle="{StaticResource NumberCell}" Width="80"/>
                             <DataGridTextColumn Header="Nмакс, кН" Binding="{Binding MaximumKn, StringFormat=F2}" ElementStyle="{StaticResource NumberCell}" Width="80"/>
+                            <DataGridTextColumn x:Name="Sp16SlendernessColumn" Header="Гибкость λ" Visibility="Collapsed"
+                                                Binding="{Binding Slenderness, StringFormat=F1}" ElementStyle="{StaticResource NumberCell}" Width="82"/>
                             <DataGridTextColumn Header="η фермы" Binding="{Binding Importance, StringFormat=F3}" ElementStyle="{StaticResource NumberCell}" Width="76"/>
                             <DataGridTextColumn Header="Вес сжатия" Binding="{Binding CompressionPenalty, StringFormat=F2}" ElementStyle="{StaticResource NumberCell}" Width="90"/>
                             <DataGridTextColumn Header="|M|, кН·м" Binding="{Binding BendingKnm, StringFormat=F2}" ElementStyle="{StaticResource NumberCell}" Width="88"/>

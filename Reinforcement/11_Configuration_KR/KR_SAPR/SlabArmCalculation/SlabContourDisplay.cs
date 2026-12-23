@@ -10,7 +10,6 @@ namespace Reinforcement
         private const double MmToFeet = 1.0 / 304.8;
         private readonly Document _document;
         private readonly List<ElementId> _regionIds = new List<ElementId>();
-        private ElementId _sketchPlaneId;
         private ElementId[] _typeIds;
 
         public SlabContourDisplay(Document document)
@@ -30,17 +29,23 @@ namespace Reinforcement
         }
 
         public void Show(SlabFeMesh mesh, double[] values, double scaleMin, double scaleMax,
-            bool diverging, double topZmm)
+            bool diverging, double topZmm, IList<SlabRgb> discreteColors = null)
         {
             if (_document == null || !_document.IsValidObject || mesh == null || values == null) return;
             if (scaleMax <= scaleMin) scaleMax = scaleMin + 1.0;
+            View view = _document.ActiveView;
+            if (view == null)
+                throw new InvalidOperationException("Откройте план этажа для показа изополей плиты.");
 
             using (var transaction = new Transaction(_document, "ЕС: изополя расчёта плиты"))
             {
                 transaction.Start();
                 DeleteOldElements(_document);
                 EnsureTypes(_document);
-                SlabRgb[] colors = SlabPalette.GetColors(diverging, 10);
+                bool useDiscrete = discreteColors != null && discreteColors.Count > 0;
+                SlabRgb[] colors = useDiscrete
+                    ? discreteColors.ToArray()
+                    : SlabPalette.GetColors(diverging, 10);
                 long solidFillId = FindSolidFillPatternId(_document);
                 for (int i = 0; i < _typeIds.Length && i < colors.Length; i++)
                 {
@@ -55,20 +60,26 @@ namespace Reinforcement
                 }
 
                 double zFeet = (topZmm + 1.0) * MmToFeet;
-                SketchPlane plane = SketchPlane.Create(_document,
-                    Plane.CreateByNormalAndOrigin(XYZ.BasisZ, new XYZ(0.0, 0.0, zFeet)));
-                try { plane.Name = "ЕС_Изополе_плита"; } catch { }
-                _sketchPlaneId = plane.Id;
-
+                ElementId invisibleLineStyleId = GetInvisibleLineStyle(_document);
                 double range = scaleMax - scaleMin;
                 for (int e = 0; e < mesh.Elements.Count && e < values.Length; e++)
                 {
-                    double t = (values[e] - scaleMin) / range;
-                    if (t < 0.0) t = 0.0;
-                    else if (t > 1.0) t = 1.0;
-                    int band = (int)Math.Floor(t * 10.0);
-                    if (band < 0) band = 0;
-                    if (band > 9) band = 9;
+                    int band;
+                    if (useDiscrete)
+                    {
+                        band = (int)Math.Round(values[e]);
+                        if (band < 0) band = 0;
+                        if (band >= colors.Length) band = colors.Length - 1;
+                    }
+                    else
+                    {
+                        double t = (values[e] - scaleMin) / range;
+                        if (t < 0.0) t = 0.0;
+                        else if (t > 1.0) t = 1.0;
+                        band = (int)Math.Floor(t * 10.0);
+                        if (band < 0) band = 0;
+                        if (band > 9) band = 9;
+                    }
                     ElementId typeId = _typeIds[band];
 
                     int[] nodes = mesh.Elements[e].Nodes;
@@ -85,9 +96,21 @@ namespace Reinforcement
                     loop.Append(Line.CreateBound(p1, p2));
                     loop.Append(Line.CreateBound(p2, p3));
                     loop.Append(Line.CreateBound(p3, p0));
-                    FilledRegion region = FilledRegion.Create(_document, typeId, _sketchPlaneId,
+                    // Заливка строится в текущем виде (плане этажа) как view-specific filled region.
+                    // Перегрузка с SketchPlane предназначена для 3D-семейств и в проекте не подходит.
+                    FilledRegion region = FilledRegion.Create(_document, typeId, view.Id,
                         new List<CurveLoop> { loop });
-                    if (region != null) _regionIds.Add(region.Id);
+                    if (region == null) continue;
+                    if (invisibleLineStyleId != ElementId.InvalidElementId)
+                    {
+                        try { region.SetLineStyleId(invisibleLineStyleId); } catch { }
+                    }
+                    _regionIds.Add(region.Id);
+                }
+                if (_regionIds.Count > 0)
+                {
+                    _document.Regenerate();
+                    DetailElementOrderUtils.BringToFront(_document, view, _regionIds);
                 }
                 transaction.Commit();
             }
@@ -96,6 +119,20 @@ namespace Reinforcement
         private static XYZ ToPoint(SlabFeNode node, double zFeet)
         {
             return new XYZ(node.X * MmToFeet, node.Y * MmToFeet, zFeet);
+        }
+
+        private static ElementId GetInvisibleLineStyle(Document document)
+        {
+            if (document == null) return ElementId.InvalidElementId;
+            foreach (ElementId id in FilledRegion.GetValidLineStyleIdsForFilledRegion(document))
+            {
+                GraphicsStyle style = document.GetElement(id) as GraphicsStyle;
+                if (style == null) continue;
+                if (style.GraphicsStyleCategory != null &&
+                    style.GraphicsStyleCategory.Id.Value == (long)BuiltInCategory.OST_InvisibleLines)
+                    return id;
+            }
+            return ElementId.InvalidElementId;
         }
 
         private void DeleteOldElements(Document document)
@@ -108,11 +145,6 @@ namespace Reinforcement
                 }
             }
             _regionIds.Clear();
-            if (_sketchPlaneId != null && document.GetElement(_sketchPlaneId) != null)
-            {
-                try { document.Delete(_sketchPlaneId); } catch { }
-            }
-            _sketchPlaneId = null;
 
             // Убираем изополя, оставшиеся от предыдущего открытия окна или другой сессии плагина.
             var ourTypes = new HashSet<ElementId>();
@@ -151,8 +183,8 @@ namespace Reinforcement
                 throw new InvalidOperationException("В документе не найден тип заполненной области для изополей.");
 
             long solidFillId = FindSolidFillPatternId(document);
-            _typeIds = new ElementId[10];
-            for (int i = 0; i < 10; i++)
+            _typeIds = new ElementId[11];
+            for (int i = 0; i < 11; i++)
             {
                 string name = "ЕС_Изополе_" + (i + 1).ToString("00");
                 FilledRegionType type = types.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));

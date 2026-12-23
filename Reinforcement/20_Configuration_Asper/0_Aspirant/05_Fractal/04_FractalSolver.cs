@@ -32,6 +32,7 @@ namespace Reinforcement.Aspirant
         public string Message = "";
         public int[] RemovedNodes;
         public double RemovedLoadZ;
+        public double[] PullDownLoads; // глобальные Fx, Fy, Fz, Mx, My, Mz на концах A и B
     }
 
     /// <summary>
@@ -59,6 +60,13 @@ namespace Reinforcement.Aspirant
                                    Action<int, double> progress, int excludedBarIndex,
                                    CancellationToken token)
         {
+            return Solve(model, tolerance, maxIterations, progress, excludedBarIndex, token, null);
+        }
+
+        internal FSolverResult Solve(FModel model, double tolerance, int maxIterations,
+                                   Action<int, double> progress, int excludedBarIndex,
+                                   CancellationToken token, double[] pullDownLoads)
+        {
             if (model == null) throw new ArgumentNullException(nameof(model));
             if (excludedBarIndex < -1 || excludedBarIndex >= model.Bars.Count)
                 throw new ArgumentOutOfRangeException(nameof(excludedBarIndex));
@@ -68,7 +76,7 @@ namespace Reinforcement.Aspirant
 
             var watch = Stopwatch.StartNew();
             _model = model;
-            var result = new FSolverResult { Residual = double.PositiveInfinity };
+            var result = new FSolverResult { Residual = double.PositiveInfinity, PullDownLoads = pullDownLoads };
             int n = model.DofCount;
             if (!FFractalAnalysis.IsSupported(model, excludedBarIndex))
             {
@@ -113,6 +121,7 @@ namespace Reinforcement.Aspirant
             int nf = _freeDof.Length;
 
             double[] b = model.GetLoadVector();
+            if (pullDownLoads != null) AspFailureLoads.Add(b, model.Bars[excludedBarIndex], pullDownLoads);
             var bFree = new double[nf];
             double bNorm2 = 0;
             for (int i = 0; i < nf; i++)
@@ -319,6 +328,37 @@ namespace Reinforcement.Aspirant
         }
     }
 
+    internal static class AspFailureLoads
+    {
+        // The member acts on the joints with -Ke*u0. The equivalent release is +Ke*u0.
+        internal static double[] FromTruss(FModel model, int index, FSolverResult baseline)
+        {
+            var bar = model.Bars[index];
+            var direction = (model.Nodes[bar.NodeB].Position - model.Nodes[bar.NodeA].Position).Normalized();
+            var force = direction * baseline.AxialForces[index];
+            return new[] { -force.X, -force.Y, -force.Z, 0, 0, 0, force.X, force.Y, force.Z, 0, 0, 0 };
+        }
+
+        internal static double[] FromFrame(FModel model, int index, FSolverResult baseline)
+        {
+            var bar = model.Bars[index];
+            var element = new FFrameElement();
+            element.Build(model, bar.NodeA, bar.NodeB, bar.E, bar.G, bar.A, bar.Iy, bar.Iz, bar.J);
+            var loads = new double[12];
+            element.Multiply(element.Dofs.Select(i => baseline.U[i]).ToArray(), loads);
+            return loads;
+        }
+
+        internal static void Add(double[] vector, FBar bar, double[] loads)
+        {
+            for (int component = 0; component < 6; component++)
+            {
+                vector[6 * bar.NodeA + component] += loads[component];
+                vector[6 * bar.NodeB + component] += loads[6 + component];
+            }
+        }
+    }
+
     public sealed class FBarFailureResult
     {
         public int BarIndex { get; }
@@ -382,7 +422,7 @@ namespace Reinforcement.Aspirant
         // групповые, опорные и последовательные сценарии. См. AUDIT.md, P0.1/P0.3.
         public static IList<FBarFailureResult> CheckBarFailures(FModel model, FSolverResult baseline,
                       ISet<int> loadPathBars, int automaticCount, int selectedBarIndex,
-                      Action<int, int> progress, CancellationToken token)
+                      Action<int, int> progress, CancellationToken token, bool pullDown = false)
         {
             if (!baseline.Converged) throw new ArgumentException("Сначала решите исходную схему.", nameof(baseline));
             if (selectedBarIndex < -1 || selectedBarIndex >= model.Bars.Count)
@@ -391,7 +431,8 @@ namespace Reinforcement.Aspirant
             IEnumerable<int> candidates = selectedBarIndex >= 0
                 ? new[] { selectedBarIndex }
                 : Enumerable.Range(0, model.Bars.Count)
-                    .Where(i => Math.Abs(baseline.AxialForces[i]) > 1e-9)
+                    .Where(i => Math.Abs(baseline.AxialForces[i]) > 1e-9 ||
+                        (pullDown && baseline.BendingMoments[i] > 1e-9))
                     .OrderByDescending(i => loadPathBars.Contains(i))
                     .ThenByDescending(i => Math.Abs(baseline.AxialForces[i]))
                     .ThenBy(i => i)
@@ -403,7 +444,8 @@ namespace Reinforcement.Aspirant
                 token.ThrowIfCancellationRequested();
                 if (progress != null) progress(result.Count + 1, index);
                 // Вектор внешних узловых сил сохраняется, включая исходный собственный вес.
-                var damaged = solver.Solve(model, 1e-8, 20000, null, index, token);
+                var loads = pullDown ? AspFailureLoads.FromFrame(model, index, baseline) : null;
+                var damaged = solver.Solve(model, 1e-8, 20000, null, index, token, loads);
                 result.Add(new FBarFailureResult(index, damaged));
             }
             return result;
