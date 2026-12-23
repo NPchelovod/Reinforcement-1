@@ -10,8 +10,9 @@ using System.Text;
 namespace Reinforcement.Aspirant
 {
     public enum FractalGeometry { Flat, Dome }
-    public enum AspSolverKind { Fractal, Exhaustive, Neighborhood }
+    public enum AspSolverKind { Fractal, Exhaustive, Neighborhood, Continuous }
     public enum AspNodeLossMode { PreserveAll, AllowLocalLoss }
+    public enum AspFractalStartKind { Optimized, Hierarchy }
 
     /// <summary>
     /// Параметры фрактальной схемы. Файл: %APPDATA%\Reinforcement\AspFractalSettings.txt
@@ -37,7 +38,7 @@ namespace Reinforcement.Aspirant
         public bool UsePipeCatalog = true;
         public bool TrussMode;
         public double TrussSupportToleranceMm = 200;
-        public int TrussPipeTypesPerLevel = 1;
+        public int TrussPipeTypesPerLevel = 3;
         public bool TrussUseCatalog;
         public double TrussLevelRatio = 0.65;
         public double TrussResistanceMPa = 200;
@@ -78,6 +79,7 @@ namespace Reinforcement.Aspirant
         public int ExhaustiveSeconds = 30;
         public int ExhaustiveWorkers;
         public bool ExhaustiveUseFractalSeed = true;
+        public AspFractalStartKind FractalStartKind;
         public bool ExhaustiveRemoveOtherBars = true;
 
         public double IntervalSeconds = 10;
@@ -283,6 +285,10 @@ namespace Reinforcement.Aspirant
                 case "exhaustiveusefractalseed":
                     if (bool.TryParse(value, out b)) ExhaustiveUseFractalSeed = b;
                     break;
+                case "fractalstartkind":
+                    if (Enum.TryParse(value, true, out AspFractalStartKind start) && Enum.IsDefined(typeof(AspFractalStartKind), start))
+                        FractalStartKind = start;
+                    break;
                 case "exhaustiveremoveotherbars":
                     if (bool.TryParse(value, out b)) ExhaustiveRemoveOtherBars = b;
                     break;
@@ -431,6 +437,7 @@ namespace Reinforcement.Aspirant
             sb.AppendLine("ExhaustiveSeconds=" + ExhaustiveSeconds);
             sb.AppendLine("ExhaustiveWorkers=" + ExhaustiveWorkers);
             sb.AppendLine("ExhaustiveUseFractalSeed=" + ExhaustiveUseFractalSeed);
+            sb.AppendLine("FractalStartKind=" + FractalStartKind);
             sb.AppendLine("ExhaustiveRemoveOtherBars=" + ExhaustiveRemoveOtherBars);
             sb.AppendLine("IntervalSeconds=" + IntervalSeconds.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("Frames=" + Frames);

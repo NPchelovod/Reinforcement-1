@@ -11,13 +11,14 @@ namespace Reinforcement.Aspirant
     internal sealed class AspTrussMethod
     {
         internal AspTrussMethod(AspSolverKind kind, string name, AspSolveTruss solve,
-            bool supportsBudget, bool supportsManualFailure)
+            bool supportsBudget, bool supportsManualFailure, bool supportsFractalStart = true)
         {
             Kind = kind;
             Name = name;
             Solve = solve;
             SupportsBudget = supportsBudget;
             SupportsManualFailure = supportsManualFailure;
+            SupportsFractalStart = supportsBudget && supportsFractalStart;
         }
 
         public AspSolverKind Kind { get; }
@@ -25,6 +26,7 @@ namespace Reinforcement.Aspirant
         internal AspSolveTruss Solve { get; }
         internal bool SupportsBudget { get; }
         internal bool SupportsManualFailure { get; }
+        internal bool SupportsFractalStart { get; }
     }
 
     internal static class AspTrussMethods
@@ -39,6 +41,9 @@ namespace Reinforcement.Aspirant
                 supportsBudget: true, supportsManualFailure: false),
             new AspTrussMethod(AspSolverKind.Neighborhood, "Поиск по окрестностям",
                 (m, s, _, exclude, status, token) => AspDiscreteTrussSearch.RunNeighborhood(m, s, status, token),
+                supportsBudget: true, supportsManualFailure: false),
+            new AspTrussMethod(AspSolverKind.Continuous, "Непрерывная оптимизация L-BFGS",
+                (m, s, _, exclude, status, token) => AspDiscreteTrussSearch.RunContinuous(m, s, status, token),
                 supportsBudget: true, supportsManualFailure: false)
         });
 

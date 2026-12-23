@@ -196,6 +196,9 @@
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\20_AspExhaustiveTruss.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\21_AspTrussMethods.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\22_AspNeighborhoodTruss.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\23_AspContinuousTruss.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\24_AspLimitedMemoryBfgs.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\25_AspMassPlot.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\00_BaseWallClasses.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\00_BaseParameters.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\01_CalcWalls.cs" />

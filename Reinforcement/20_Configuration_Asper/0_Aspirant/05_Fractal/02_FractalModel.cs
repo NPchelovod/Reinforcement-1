@@ -24,6 +24,18 @@ namespace Reinforcement.Aspirant
         }
     }
 
+    internal sealed class AspMassPoint
+    {
+        public double Seconds;
+        public double MassKg;
+
+        internal static void Record(List<AspMassPoint> history, double seconds, double mass)
+        {
+            if (history.Count == 0 || Math.Abs(history[history.Count - 1].MassKg - mass) > 1e-9)
+                history.Add(new AspMassPoint { Seconds = seconds, MassKg = mass });
+        }
+    }
+
     public enum FBarRole { Surface, LowerChord, UpperChord, Vertical, Diagonal }
 
     // AUDIT: для дискретной оптимизации нужны GroupId/SectionId. Сейчас есть только

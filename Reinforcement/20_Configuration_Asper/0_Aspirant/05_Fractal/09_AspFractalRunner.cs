@@ -195,6 +195,8 @@ namespace Reinforcement.Aspirant
                     Nodes = model.Nodes.ToArray(),
                     Bars = model.Bars.ToArray(),
                     Cases = cases.ToArray(),
+                    MassHistory = truss?.MassHistory ?? Array.Empty<AspMassPoint>(),
+                    OptimizationSeconds = truss?.OptimizationSeconds,
                     Summary = (truss == null ? "" : truss.Summary + "\n") + BuildSummary(model, cases[0], scenarios, archive.Beams) +
                         $"\nМКЭ и сценарии: {calculationWatch.Elapsed.TotalSeconds:F2} с."
                 };

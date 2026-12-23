@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -47,6 +48,8 @@ namespace Reinforcement.Aspirant
         internal AspTrussRun Initial;
         internal bool SearchCompleted;
         internal bool Interrupted;
+        internal AspMassPoint[] MassHistory = Array.Empty<AspMassPoint>();
+        internal double? OptimizationSeconds;
         internal FModel Model;
     }
 
@@ -55,6 +58,8 @@ namespace Reinforcement.Aspirant
         internal static AspTrussRun Run(FModel model, AspFractalSettings settings, int selected, bool onlySelected,
             Action<string> status, CancellationToken token, bool pruneOtherBars = true)
         {
+            var watch = Stopwatch.StartNew();
+            var massHistory = new List<AspMassPoint>();
             settings.ValidateTruss();
             var prototype = model.Bars.Select(b => b.Copy()).ToArray();
             double initialMass = model.GetMassKg();
@@ -126,6 +131,7 @@ namespace Reinforcement.Aspirant
                 for (int i = 0; i < indices.Length; i++) indices[i] = catalog.Length - 1;
                 accepted = Evaluate(indices, active, required);
             }
+            Record(accepted);
             Reduce(accepted, 100, pruneOtherBars);
 
             Candidate Reduce(Candidate candidateResult, int budget, bool prune)
@@ -149,6 +155,7 @@ namespace Reinforcement.Aspirant
                             if (trial.Feasible && trial.Mass < candidateResult.Mass - 1e-6)
                             {
                                 candidateResult = trial;
+                                Record(trial);
                                 current = candidate;
                                 break;
                             }
@@ -164,7 +171,11 @@ namespace Reinforcement.Aspirant
                             if (evaluations >= budget) break;
                             active[bar] = false;
                             var trial = Evaluate(indices, active, required);
-                            if (trial.Feasible && trial.Mass < candidateResult.Mass - 1e-6) candidateResult = trial;
+                            if (trial.Feasible && trial.Mass < candidateResult.Mass - 1e-6)
+                            {
+                                candidateResult = trial;
+                                Record(trial);
+                            }
                             else active[bar] = true;
                         }
                     }
@@ -258,15 +269,23 @@ namespace Reinforcement.Aspirant
                 }
             }
             summary.AppendLine("Критерии исследовательские: осевое сопротивление, потеря устойчивости по Эйлеру, перемещения. Узлы и местная устойчивость требуют отдельной проверки.");
+            Record(final);
             return new AspTrussRun
             {
                 Baseline = final.Baseline, Scenarios = final.Scenarios, Summary = summary.ToString(),
+                OptimizationSeconds = watch.Elapsed.TotalSeconds, MassHistory = massHistory.ToArray(),
                 Initial = new AspTrussRun
                 {
                     Baseline = seed, Scenarios = seedCases, Model = original,
                     Summary = "Исходная ферма с условным EA по уровням. Указанная масса относится к базовым сечениям."
                 }
             };
+
+            void Record(Candidate candidate)
+            {
+                if (candidate.Feasible)
+                    AspMassPoint.Record(massHistory, watch.Elapsed.TotalSeconds, candidate.Mass);
+            }
 
             Candidate Evaluate(int[] pipes, bool[] enabled, ISet<int> failures)
             {
@@ -299,6 +318,17 @@ namespace Reinforcement.Aspirant
         internal static IGrouping<int, FBar>[] FindPlanCrossings(FModel model) =>
             model.Bars.Where(b => !b.Disabled && b.PlanCrossing != 0)
                 .GroupBy(b => Math.Abs(b.PlanCrossing)).OrderBy(group => group.Key).ToArray();
+
+        internal static void ApplyHierarchySections(FModel model, AspFractalSettings settings)
+        {
+            settings.GetSection(out double area, out double inertia, out _, out _);
+            foreach (var bar in model.Bars.Where(b => !b.Disabled))
+            {
+                // The same hierarchy of EA as the first fractal solve, expressed as similar tube sections.
+                double factor = Math.Pow(settings.TrussLevelRatio, bar.Level);
+                SetPipe(bar, settings, (area * factor, inertia * factor * factor));
+            }
+        }
 
         internal static void SetPipe(FBar bar, AspFractalSettings settings, (double Area, double Inertia) pipe)
         {

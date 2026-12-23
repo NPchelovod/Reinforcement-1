@@ -147,6 +147,9 @@ internal static class FractalVerification
             var path = Path.Combine(folder, "settings.txt");
             File.WriteAllText(path, "E_MPa=210000");
             var settings = AspFractalSettings.LoadFrom(path);
+            Check(settings.TrussPipeTypesPerLevel == 3 &&
+                AspFractalSettings.FromText("TrussPipeTypesPerLevel=1").TrussPipeTypesPerLevel == 1,
+                "missing limits default to three and explicitly stored limits are preserved");
             Check(settings.BeamFamilyName == "ЕСБалкаАдапV1" &&
                 AspFractalSettings.FromText("BeamFamilyName=   ").BeamFamilyName == "ЕСБалкаАдапV1",
                 "settings and old snapshots use the adaptive family by default");
@@ -293,7 +296,7 @@ internal static class FractalVerification
 
     private static void HingedTruss()
     {
-        var settings = new AspFractalSettings { TrussMode = true, IncludeSelfWeight = false, FailureScenarioCount = 2 };
+        var settings = new AspFractalSettings { TrussMode = true, IncludeSelfWeight = false, FailureScenarioCount = 2, TrussPipeTypesPerLevel = 1 };
         var model = new FModel();
         model.AddNode(-1000, 0, 0).Fixed = true;
         model.AddNode(1000, 0, 0).Fixed = true;
@@ -554,6 +557,7 @@ internal static class FractalVerification
                 stopped.Summary.Contains("остановлен пользователем") && stopped.Scenarios.Count == optimum.Scenarios.Count,
                 "manual stop returns the last fully verified candidate");
             Near(stoppedRectangle.GetMassKg(), rectangle.GetMassKg(), 1e-8, "cancellation cannot lose the verified incumbent");
+            CheckMassTrace(stopped, stoppedRectangle);
         }
     }
 
@@ -563,7 +567,7 @@ internal static class FractalVerification
         {
             TrussMode = true, TrussUseCatalog = true, IncludeSelfWeight = false,
             ExhaustiveSeconds = 0, ExhaustiveWorkers = 1, ExhaustiveUseFractalSeed = false,
-            ExhaustiveRemoveOtherBars = false, MaxLostNodes = 1, MaxLostVerticalLoadPercent = 5
+            ExhaustiveRemoveOtherBars = false, MaxLostNodes = 1, MaxLostVerticalLoadPercent = 5, TrussPipeTypesPerLevel = 1
         };
         FModel Build()
         {
@@ -610,15 +614,29 @@ internal static class FractalVerification
             restored.MaxLostVerticalLoadPercent == 3, "failure criteria and limits survive settings round trip");
     }
 
+    private static void CheckMassTrace(AspTrussRun run, FModel model)
+    {
+        Check(run.OptimizationSeconds.HasValue && run.MassHistory.Length > 0,
+            "A successful optimization keeps elapsed time and mass history.");
+        double previousSeconds = 0;
+        foreach (var point in run.MassHistory)
+        {
+            Check(point.Seconds >= previousSeconds && point.Seconds <= run.OptimizationSeconds.Value && point.MassKg > 0,
+                "Mass history timestamps are ordered within the optimization.");
+            previousSeconds = point.Seconds;
+        }
+        Near(run.MassHistory.Last().MassKg, model.GetMassKg(), 1e-8, "The final plotted mass matches the saved model.");
+    }
+
     private static void NeighborhoodSearch()
     {
         var settings = new AspFractalSettings
         {
             Solver = AspSolverKind.Neighborhood, TrussMode = true, IntactOnly = true, TrussUseCatalog = true,
-            IncludeSelfWeight = false, ExhaustiveWorkers = 1, ExhaustiveSeconds = 1
+            IncludeSelfWeight = false, ExhaustiveWorkers = 1, ExhaustiveSeconds = 1, TrussPipeTypesPerLevel = 1
         };
         var method = AspTrussMethods.Get(settings.Solver);
-        Check(method.SupportsBudget && !method.SupportsManualFailure && AspTrussMethods.All.Count == 3 &&
+        Check(method.SupportsBudget && !method.SupportsManualFailure && AspTrussMethods.All.Count == 4 &&
             AspFractalSettings.FromText(settings.ToText()).Solver == AspSolverKind.Neighborhood,
             "the neighborhood method is registered and persists in settings");
 
@@ -635,11 +653,13 @@ internal static class FractalVerification
         copy.Bars.AddRange(model.Bars.Select(b => b.Copy()));
         var warm = AspTrussOptimization.Run(copy, settings, -1, false, null, CancellationToken.None);
         Check(warm.Baseline.Converged, "small neighborhood test has a feasible seed");
+        CheckMassTrace(warm, copy);
         var result = method.Solve(model, settings, -1, false, null, CancellationToken.None);
         Check(result.Baseline.Converged && result.Scenarios.Count == 0 && !result.SearchCompleted &&
             result.Summary.IndexOf("глобальный минимум", StringComparison.OrdinalIgnoreCase) >= 0,
             "neighborhood search returns a verified intact candidate without claiming a proof");
         Check(model.GetMassKg() <= copy.GetMassKg() + 1e-8, "neighborhood search retains its feasible warm start or improves it");
+        CheckMassTrace(result, model);
         Check(model.Bars.Where(b => !b.Disabled).Select(b => b.A).Distinct().Count() == 1,
             "neighborhood candidates respect the configured number of sections per level");
         using (var stop = new CancellationTokenSource())
@@ -654,11 +674,108 @@ internal static class FractalVerification
         Console.WriteLine($"Neighborhood pyramid: {model.GetMassKg():F3} kg.");
     }
 
+    private static void ContinuousSearch()
+    {
+        double[] point = { 4, -3 };
+        AspLimitedMemoryBfgs.Minimize(point,
+            x => 0.5 * (2 * (x[0] - 1) * (x[0] - 1) + 9 * (x[1] + 1) * (x[1] + 1)),
+            x => new[] { 2 * (x[0] - 1), 9 * (x[1] + 1) }, 30, CancellationToken.None, null);
+        Near(point[0], 1, 1e-5, "L-BFGS solves a quadratic with unequal curvature in its first coordinate");
+        Near(point[1], -1, 1e-5, "L-BFGS solves a quadratic with unequal curvature in its second coordinate");
+
+        var settings = new AspFractalSettings
+        {
+            Solver = AspSolverKind.Continuous, TrussMode = true, IntactOnly = true, TrussUseCatalog = true,
+            IncludeSelfWeight = false, ExhaustiveWorkers = 1, ExhaustiveSeconds = 0,
+            ExhaustiveRemoveOtherBars = false, ExhaustiveUseFractalSeed = false, Depth = 0, StructuralDepthMm = 700,
+            PermanentLoadKPa = 0.25, AreaLoadKPa = 0, TrussPipeTypesPerLevel = 1
+        };
+        var contour = new[] { new FVec3(0, 0, 3000), new FVec3(3600, 0, 3000),
+            new FVec3(3600, 3000, 3000), new FVec3(0, 3000, 3000) };
+        var model = FractalGridBuilder.Build(contour, contour, settings).Model;
+        var method = AspTrussMethods.Get(settings.Solver);
+        Check(method.SupportsBudget && method.SupportsFractalStart &&
+            AspFractalSettings.FromText(settings.ToText()).Solver == AspSolverKind.Continuous,
+            "the continuous method is registered and supports optional fractal starts");
+        var result = method.Solve(model, settings, -1, false, null, CancellationToken.None);
+        Check(result.Baseline.Converged && !result.SearchCompleted && result.Scenarios.Count == 0,
+            "the continuous method returns a verified discrete intact candidate");
+        CheckMassTrace(result, model);
+        var active = model.Bars.Where(b => !b.Disabled).ToArray();
+        Check(active.Where(b => b.PlanCrossing != 0).Select(b => b.PlanCrossing).Distinct().Count() == 1 &&
+            active.Count(b => b.PlanCrossing != 0 && b.Role == FBarRole.Diagonal) == 1,
+            "rounding retains one direction and one compatible crossed web");
+        var catalog = settings.GetTrussPipes();
+        Check(active.All(b => catalog.Contains((b.A, b.Iy))) &&
+            active.GroupBy(b => b.Level).All(group => group.Select(b => b.A).Distinct().Count() == 1),
+            "only actual catalog tubes and the configured number of choices are saved");
+        Check(result.Summary.Contains("Непрерывный этап") && !result.Summary.Contains("масса фрактального варианта"),
+            "the continuous method reports its own stage without using a fractal seed");
+        Console.WriteLine($"Continuous rectangle: {model.GetMassKg():F3} kg.");
+    }
+
+    private static void SharedFractalStart()
+    {
+        var settings = new AspFractalSettings
+        {
+            IntactOnly = true, TrussMode = true, TrussUseCatalog = true, IncludeSelfWeight = false,
+            ExhaustiveWorkers = 1, ExhaustiveSeconds = 0, ExhaustiveRemoveOtherBars = false,
+            ExhaustiveUseFractalSeed = true, FractalStartKind = AspFractalStartKind.Hierarchy, TrussPipeTypesPerLevel = 1
+        };
+        FModel Build()
+        {
+            var model = new FModel();
+            model.AddNode(-500, 0, 0).Fixed = true;
+            model.AddNode(500, 0, 0).Fixed = true;
+            model.AddNode(0, -500, 0).Fixed = true;
+            model.AddNode(0, 500, 0).Fixed = true;
+            model.AddNode(0, 0, 500).Fz = -300;
+            settings.GetSection(out double area, out double inertia, out _, out _);
+            for (int i = 0; i < 4; i++) settings.SetBarSectionAndStiffness(model.AddBar(i, 4, i % 2), area, inertia);
+            return model;
+        }
+
+        var source = Build();
+        AspTrussOptimization.ApplyHierarchySections(source, settings);
+        Check(source.Bars.All(b => !b.Disabled && b.E == settings.E_MPa),
+            "hierarchy keeps every input member and the physical modulus");
+        Near(source.Bars[1].A / source.Bars[0].A, settings.TrussLevelRatio, 1e-12, "hierarchy scales physical area by level");
+        Near(source.Bars[1].Iy / source.Bars[0].Iy, settings.TrussLevelRatio * settings.TrussLevelRatio, 1e-12,
+            "moment of inertia follows similar tubes");
+        Check(AspFractalSettings.FromText(settings.ToText()).FractalStartKind == AspFractalStartKind.Hierarchy &&
+            AspFractalSettings.FromText("ExhaustiveUseFractalSeed=true").FractalStartKind == AspFractalStartKind.Optimized,
+            "seed choice persists and old settings keep the optimized start");
+
+        foreach (var method in AspTrussMethods.All.Where(m => m.SupportsFractalStart))
+        {
+            settings.Solver = method.Kind;
+            settings.FractalStartKind = AspFractalStartKind.Hierarchy;
+            var model = Build();
+            var guided = method.Solve(model, settings, -1, false, null, CancellationToken.None);
+            Check(guided.Baseline.Converged && guided.Summary.Contains("иерархия EA без удаления"),
+                method.Name + " uses the continuous hierarchy and returns a verified candidate");
+            Check(model.Bars.Where(b => !b.Disabled).All(b => settings.GetTrussPipes().Contains((b.A, b.Iy))),
+                method.Name + " saves only catalog parts after the hierarchy seed");
+
+            settings.FractalStartKind = AspFractalStartKind.Optimized;
+            using (var stop = new CancellationTokenSource())
+            {
+                var result = method.Solve(Build(), settings, -1, false, status =>
+                {
+                    if (status.Contains("Проверенная масса фрактального варианта")) stop.Cancel();
+                }, stop.Token);
+                Check(result.Interrupted && result.Baseline.Converged &&
+                    result.Summary.Contains("Проверенная масса фрактального варианта"),
+                    method.Name + " checks and preserves the fully optimized start");
+            }
+        }
+    }
+
     private static void MixedPipeSizes()
     {
         var settings = new AspFractalSettings
         {
-            TrussMode = true, IncludeSelfWeight = false, FailureScenarioCount = 0
+            TrussMode = true, IncludeSelfWeight = false, FailureScenarioCount = 0, TrussPipeTypesPerLevel = 1
         };
         var model = new FModel();
         settings.GetSection(out double area, out double inertia, out _, out _);
@@ -699,6 +816,8 @@ internal static class FractalVerification
         ExhaustiveTruss();
         FailurePolicies();
         NeighborhoodSearch();
+        ContinuousSearch();
+        SharedFractalStart();
         MixedPipeSizes();
         Console.WriteLine($"Passed {_passed} checks.");
     }

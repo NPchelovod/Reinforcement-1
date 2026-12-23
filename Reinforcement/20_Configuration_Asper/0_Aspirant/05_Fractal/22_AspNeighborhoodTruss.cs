@@ -22,9 +22,8 @@ namespace Reinforcement.Aspirant
             internal Design Copy() => new Design((int[])Layout.Clone(), (int[])Pipes.Clone());
         }
 
-        private void SearchNeighborhood(FModel warm)
+        private void SearchNeighborhood(Design reference)
         {
-            var reference = Encode(warm);
             var options = new ParallelOptions { MaxDegreeOfParallelism = _workers, CancellationToken = _token };
             Parallel.For(0, _workers, options, worker => WalkNeighborhood(worker, reference));
         }
@@ -101,14 +100,9 @@ namespace Reinforcement.Aspirant
 
         private Design Encode(FModel model)
         {
-            if (model == null || !UsesAllowedLayout(model)) return null;
-            var layout = new int[_choices.Length];
-            for (int i = 0; i < layout.Length; i++)
-            {
-                var group = _choices[i];
-                int kept = group.SelectMany(option => option).Distinct().Count(j => !model.Bars[j].Disabled);
-                layout[i] = Array.FindIndex(group, option => option.Length == kept && option.All(j => !model.Bars[j].Disabled));
-            }
+            if (model == null) return null;
+            var layout = MatchChoices(model);
+            if (layout == null) return null;
             var pipes = new int[model.Bars.Count];
             foreach (var level in model.Bars.GroupBy(b => b.Level))
             {
@@ -126,6 +120,22 @@ namespace Reinforcement.Aspirant
                     pipes[bar.Index] = fallback;
             }
             return new Design(layout, pipes);
+        }
+
+        private Design DiscreteGuide(FractalStart start)
+        {
+            if (start == null) return null;
+            var catalogDesign = Encode(start.Model);
+            if (catalogDesign != null) return catalogDesign;
+
+            var pipes = new int[_model.Bars.Count];
+            foreach (var level in start.Model.Bars.GroupBy(b => b.Level))
+            {
+                var representative = level.FirstOrDefault(b => !b.Disabled);
+                int chosen = representative == null ? 0 : RoundPipe(representative.A, representative.Iy);
+                foreach (var bar in level) pipes[bar.Index] = chosen;
+            }
+            return new Design(start.Choices, pipes);
         }
 
         private Design RandomStart(Design reference, Random random)

@@ -47,8 +47,11 @@ namespace Reinforcement.Aspirant
                     return row;
                 })),
                 new Sheet("Грани нагрузки", "A B C Sector D", archive.LoadFaces.Select(face => Object(face, serializer))),
-                new Sheet("Расчёты", "Run Summary Settings", runs.Select(run => new JObject
-                    { ["Run"] = run.Number, ["Summary"] = run.Summary, ["Settings"] = run.Settings })),
+                new Sheet("Расчёты", "Run Summary Settings OptimizationSeconds", runs.Select(run => new JObject
+                    {
+                        ["Run"] = run.Number, ["Summary"] = run.Summary, ["Settings"] = run.Settings,
+                        ["OptimizationSeconds"] = run.OptimizationSeconds
+                    })),
                 new Sheet("Узлы расчётов", "Run " + NodeColumns, runs.SelectMany(run =>
                     run.Nodes.Select(node => WithKey(Object(node, serializer), run.Number)))),
                 new Sheet("Стержни расчётов", "Run " + BarColumns + CrossingColumns, runs.SelectMany(run =>
@@ -76,7 +79,12 @@ namespace Reinforcement.Aspirant
                     {
                         ["Index"] = index, ["N"] = item.Entry.Solution.AxialForces[index],
                         ["M"] = item.Entry.Solution.BendingMoments[index], ["Path"] = item.Entry.Paths?.Contains(index) == true
-                    }, item.Run.Number, item.Index))))
+                    }, item.Run.Number, item.Index)))),
+                new Sheet("График массы", "Run Step Seconds MassKg", runs.SelectMany(run =>
+                    (run.MassHistory ?? Array.Empty<AspMassPoint>()).Select((point, index) => new JObject
+                    {
+                        ["Run"] = run.Number, ["Step"] = index, ["Seconds"] = point.Seconds, ["MassKg"] = point.MassKg
+                    })))
             };
 
             using (var zip = new ZipArchive(output, ZipArchiveMode.Create, true))
@@ -168,6 +176,7 @@ namespace Reinforcement.Aspirant
             var scenarios = Group(Rows("Сценарии"), "Run");
             var moves = GroupCases(Rows("Перемещения"));
             var forces = GroupCases(Rows("Усилия"));
+            var massHistory = Group(sheets.TryGetValue("График массы", out var graphRows) ? graphRows : new List<JObject>(), "Run");
             var archive = new AspArchive
             {
                 Version = meta.Value<int>("Version"), SchemeId = Guid.Parse(meta.Value<string>("SchemeId")),
@@ -185,6 +194,9 @@ namespace Reinforcement.Aspirant
                     return new AspCalculation
                     {
                         Number = number, Summary = row.Value<string>("Summary"), Settings = row.Value<string>("Settings"),
+                        OptimizationSeconds = row.Value<double?>("OptimizationSeconds"),
+                        MassHistory = massHistory.ContainsKey(number) ? Ordered(Take(massHistory, number), "Step")
+                            .Select(item => Data<AspMassPoint>(item, "Seconds MassKg", serializer)).ToArray() : Array.Empty<AspMassPoint>(),
                         Nodes = Ordered(Take(runNodes, number), "Index").Select(item => Data<FNode>(item, NodeColumns, serializer)).ToArray(),
                         Bars = Ordered(Take(runBars, number), "Index").Select(item => Data<FBar>(item, BarColumns + CrossingColumns, serializer)).ToArray(),
                         Cases = Ordered(Take(scenarios, number), "Case").Select((item, caseIndex) =>
@@ -212,7 +224,7 @@ namespace Reinforcement.Aspirant
                     };
                 }).OrderBy(run => run.Number).ToArray()
             };
-            AspArchive.Require(runNodes.Count + runBars.Count + scenarios.Count + moves.Count + forces.Count == 0,
+            AspArchive.Require(runNodes.Count + runBars.Count + scenarios.Count + moves.Count + forces.Count + massHistory.Count == 0,
                 "В книге есть строки узлов, стержней или результатов без соответствующего расчёта и сценария.");
             return archive;
         }

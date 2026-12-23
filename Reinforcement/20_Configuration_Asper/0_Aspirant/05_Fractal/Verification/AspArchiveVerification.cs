@@ -37,6 +37,13 @@ internal static class AspArchiveVerification
         Check(actual.Nodes.Select(node => node.X).SequenceEqual(expected.Nodes.Select(node => node.X)), "Original coordinates");
         Check(actual.LoadFaces.Length == expected.LoadFaces.Length, "Load faces");
         Check(actual.Calculations.Select(run => run.Number).SequenceEqual(new[] { 1, 2 }), "Both calculation tabs");
+        var history = actual.Calculations[0];
+        Check(history.OptimizationSeconds == 3.75 &&
+            history.MassHistory.Select(point => point.Seconds).SequenceEqual(new[] { 0.125, 2.5 }) &&
+            history.MassHistory.Select(point => point.MassKg).SequenceEqual(new[] { 110.5, 102.25 }),
+            "Mass history and total solve time survive JSON and spreadsheet round trips.");
+        Check(actual.Calculations[1].OptimizationSeconds == null && actual.Calculations[1].MassHistory.Length == 0,
+            "A calculation without recorded history survives the round trip.");
         Check(actual.Calculations[1].Cases[0].ExcludedBar == 0 && actual.Calculations[1].Cases[0].Scale == 2, "Exclusion and view scale");
         Check(actual.Calculations[1].Cases[1].Solution.Residual == double.PositiveInfinity, "Nonconverged case");
         var failed = actual.Calculations[1].Cases[1].Solution;
@@ -77,6 +84,12 @@ internal static class AspArchiveVerification
         for (int i = 0; i < archive.Beams.Length; i++)
             archive.Beams[i] = new AspBeamIdentity { RevitId = 9223372036854775000L + i, UniqueId = "beam-" + i };
         var first = Calculate(archive, settings, 1, -1);
+        first.OptimizationSeconds = 3.75;
+        first.MassHistory = new[]
+        {
+            new AspMassPoint { Seconds = 0.125, MassKg = 110.5 },
+            new AspMassPoint { Seconds = 2.5, MassKg = 102.25 }
+        };
         settings.AreaLoadKPa *= 2;
         archive.Bars[0].MemberFactor = 1.5;
         archive.Nodes[archive.Nodes.Length - 1].Fx = 125;

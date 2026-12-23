@@ -131,7 +131,7 @@ namespace Reinforcement.Aspirant
                 ItemsSource = AspTrussMethods.All, DisplayMemberPath = nameof(AspTrussMethod.Name),
                 SelectedValuePath = nameof(AspTrussMethod.Kind), SelectedValue = settings.Solver
             };
-            AddField(CalculationFields, "Решатели", solver, 200);
+            AddField(CalculationFields, "Решатели", solver, 220);
             _readFields.Add(value => value.Solver = (AspSolverKind)solver.SelectedValue);
             var timeLimit = AddInteger(CalculationFields, "Лимит поиска, с (0 — без лимита)", settings.ExhaustiveSeconds, 0, 86400,
                 (s, v) => s.ExhaustiveSeconds = v, 78);
@@ -139,8 +139,16 @@ namespace Reinforcement.Aspirant
             var workers = AddInteger(CalculationFields, "Потоки поиска (0 — авто)", settings.ExhaustiveWorkers, 0, 256,
                 (s, v) => s.ExhaustiveWorkers = v, 78);
             workers.ToolTip = "1 — последовательный поиск. Авто использует до четырёх логических процессоров.";
-            var seed = AddCheck(CalculationFields, "Начать с фрактального варианта", settings.ExhaustiveUseFractalSeed,
+            var seed = AddCheck(CalculationFields, "Использовать фрактальное приближение", settings.ExhaustiveUseFractalSeed,
                 (s, v) => s.ExhaustiveUseFractalSeed = v);
+            var seedKind = new ComboBox
+            {
+                ItemsSource = new[] { "Готовая фрактальная схема", "Иерархия EA без удаления" },
+                SelectedIndex = (int)settings.FractalStartKind,
+                ToolTip = "Готовая схема берёт подобранные трубы и раскосы. Иерархия сохраняет исходные стержни и назначает непрерывные площади по уровню."
+            };
+            AddField(CalculationFields, "Тип старта", seedKind, 190);
+            _readFields.Add(value => value.FractalStartKind = (AspFractalStartKind)seedKind.SelectedIndex);
             var removal = AddCheck(CalculationFields, "Разрешить удаление прочих стержней", settings.ExhaustiveRemoveOtherBars,
                 (s, v) => s.ExhaustiveRemoveOtherBars = v);
             var intact = AddCheck(CalculationFields, "Только целая схема (без отказов)", settings.IntactOnly,
@@ -163,13 +171,17 @@ namespace Reinforcement.Aspirant
             {
                 var method = solver.SelectedItem as AspTrussMethod;
                 bool budgeted = method?.SupportsBudget == true;
-                timeLimit.IsEnabled = workers.IsEnabled = seed.IsEnabled = removal.IsEnabled = budgeted;
+                timeLimit.IsEnabled = workers.IsEnabled = removal.IsEnabled = budgeted;
+                seed.IsEnabled = method?.SupportsFractalStart == true;
+                seedKind.IsEnabled = seed.IsEnabled && seed.IsChecked == true;
                 bool checkFailures = intact.IsChecked != true;
                 autoScenarios.IsEnabled = checkFailures && !budgeted;
                 lossMode.IsEnabled = checkFailures && trussMode.IsChecked == true;
                 maxLostNodes.IsEnabled = maxLostLoad.IsEnabled = lossMode.IsEnabled && lossMode.SelectedIndex == (int)AspNodeLossMode.AllowLocalLoss;
             }
             solver.SelectionChanged += (sender, args) => UpdateSolverFields();
+            seed.Checked += (sender, args) => UpdateSolverFields();
+            seed.Unchecked += (sender, args) => UpdateSolverFields();
             lossMode.SelectionChanged += (sender, args) => UpdateSolverFields();
             trussMode.Checked += (sender, args) => UpdateSolverFields();
             trussMode.Unchecked += (sender, args) => UpdateSolverFields();
@@ -584,6 +596,7 @@ namespace Reinforcement.Aspirant
             SelectModelButton.IsEnabled = ready && !_buildActive && Bars.SelectedItems.Count > 0;
             FindModelBarsButton.IsEnabled = ready && !_buildActive && hasScheme;
             ExportJson.IsEnabled = ExportExcel.IsEnabled = ExportLira.IsEnabled = ready && !running && hasScheme;
+            UpdateGraphActions();
             ImportJson.IsEnabled = ImportExcel.IsEnabled = ready && !running;
             MemberFactorButton.IsEnabled = ready && !running && ActiveRun == null && Bars.SelectedItems.Count > 0;
             ShowGeometryButton.IsEnabled = ready && !running && hasScheme &&
@@ -630,6 +643,7 @@ namespace Reinforcement.Aspirant
             }
             finally { _changingRuns = false; }
             RefreshCases();
+            RefreshGraphRuns();
         }
 
         private void Runs_Changed(object sender, SelectionChangedEventArgs args)

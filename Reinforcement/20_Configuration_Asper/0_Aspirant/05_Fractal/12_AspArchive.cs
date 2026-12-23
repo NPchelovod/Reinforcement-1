@@ -123,6 +123,7 @@ namespace Reinforcement.Aspirant
                 Require(run != null && run.Number > 0 && run.Number < int.MaxValue && numbers.Add(run.Number)
                     && run.Nodes?.Length == Nodes.Length && run.Bars?.Length == Bars.Length && run.Cases?.Length > 0,
                     "Неверный номер или размер сохранённого расчёта.");
+                CheckMassHistory(run);
                 var runSettings = CheckSettings(run.Settings);
                 CheckModel(run.Nodes, run.Bars);
                 CheckBarsDepth(run.Bars, runSettings.Depth);
@@ -150,6 +151,21 @@ namespace Reinforcement.Aspirant
                 }
             }
             Version = CurrentVersion; // Version 1 defaults to the historical frame and no removed joints.
+        }
+
+        private static void CheckMassHistory(AspCalculation run)
+        {
+            var duration = run.OptimizationSeconds;
+            Require(!duration.HasValue || (Finite(duration.Value) && duration.Value >= 0),
+                "Неверное время оптимизации.");
+            double previous = 0;
+            foreach (var point in run.MassHistory ?? Array.Empty<AspMassPoint>())
+            {
+                Require(duration.HasValue && point != null && Finite(point.Seconds) &&
+                    point.Seconds >= previous && point.Seconds <= duration.Value + 1e-8 && Finite(point.MassKg) && point.MassKg >= 0,
+                    "Неверная точка графика массы.");
+                previous = point.Seconds;
+            }
         }
 
         private static AspFractalSettings CheckSettings(string value)
@@ -237,6 +253,8 @@ namespace Reinforcement.Aspirant
         public FNode[] Nodes;
         public FBar[] Bars;
         public AspResultCase[] Cases;
+        public AspMassPoint[] MassHistory = Array.Empty<AspMassPoint>();
+        public double? OptimizationSeconds;
 
         public string Title => "Расчёт " + Number;
     }
