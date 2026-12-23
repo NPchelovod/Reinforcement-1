@@ -57,6 +57,11 @@ namespace Reinforcement
                 Properties.Resources.SaprDecorSection, text: "Оформить разрез",
                 longDescription: "На разрезе нужны стены Стм или Дж, плита, прямые вертикальные оси и семейство «Линейный обрыв».");
 
+            App_Helper_Button.AddMenuButton(drawing, nameof(DisallowSelectedWallEndJoinsCommand),
+                typeof(DisallowSelectedWallEndJoinsCommand).FullName,
+                "Разъединяет оба конца выделенных стен и запрещает их автоматическое соединение.",
+                Properties.Resources.ES_Wall, text: DisallowSelectedWallEndJoinsCommand.Title);
+
             drawing.AddSeparator();
 
             App_Helper_Button.AddMenuButton(drawing, "Оси перевести в 2D", "Reinforcement.Grid3To2D",

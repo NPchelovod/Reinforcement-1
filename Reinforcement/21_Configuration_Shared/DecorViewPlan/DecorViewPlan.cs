@@ -155,9 +155,20 @@ namespace Reinforcement
                             if (t1.Commit() != TransactionStatus.Committed)
                                 return Result.Failed;
                         }
+                        var dimensionFailures = new InvalidDimensionReferencesPreprocessor();
+                        int skippedWalls = 0;
                         using (Transaction t2 = new Transaction(doc, "Добавление размерных линий"))
                         {
                             t2.Start();
+                            dimensionFailures.AttachTo(t2);
+
+                            Dimension CreateDimension(Line line, ReferenceArray references)
+                            {
+                                Dimension dimension = doc.Create.NewDimension(activeView, line, references);
+                                dimensionFailures.Track(dimension);
+                                return dimension;
+                            }
+
                             //creating dims for grids
                             var referenceArrayX = new ReferenceArray();
                             var referenceArrayY = new ReferenceArray();
@@ -203,39 +214,28 @@ namespace Reinforcement
                             XYZ endpoint1 = new XYZ(gridY1.GetEndPoint(0).X, gridY1.GetEndPoint(0).Y + RevitAPI.ToFoot(12 * viewScale), gridY1.GetEndPoint(0).Z);
                             XYZ endpoint2 = new XYZ(gridY2.GetEndPoint(0).X, gridY2.GetEndPoint(0).Y + RevitAPI.ToFoot(12 * viewScale), gridY2.GetEndPoint(0).Z);
                             Line lineDim = Line.CreateBound(endpoint1, endpoint2);
-                            doc.Create.NewDimension(activeView, lineDim, referenceArrayY); //create dimension between all grids
+                            CreateDimension(lineDim, referenceArrayY); //create dimension between all grids
 
                             var gridX1 = gridLinesListX.ElementAt(0) as Line;
                             var gridX2 = gridLinesListX.ElementAt(1) as Line;
                             endpoint1 = new XYZ(gridX1.GetEndPoint(0).X + RevitAPI.ToFoot(12 * viewScale), gridX1.GetEndPoint(0).Y, gridX1.GetEndPoint(0).Z);
                             endpoint2 = new XYZ(gridX2.GetEndPoint(0).X + RevitAPI.ToFoot(12 * viewScale), gridX2.GetEndPoint(0).Y, gridX2.GetEndPoint(0).Z);
                             lineDim = Line.CreateBound(endpoint1, endpoint2);
-                            doc.Create.NewDimension(activeView, lineDim, referenceArrayX); //create dimension between all grids
+                            CreateDimension(lineDim, referenceArrayX); //create dimension between all grids
 
                             endpoint1 = new XYZ(gridY1.GetEndPoint(0).X, gridY1.GetEndPoint(0).Y + RevitAPI.ToFoot(5 * viewScale), gridY1.GetEndPoint(0).Z);
                             endpoint2 = new XYZ(gridY2.GetEndPoint(0).X, gridY2.GetEndPoint(0).Y + RevitAPI.ToFoot(5 * viewScale), gridY2.GetEndPoint(0).Z);
                             lineDim = Line.CreateBound(endpoint1, endpoint2);
-                            doc.Create.NewDimension(activeView, lineDim, referenceArrayLeftRight); //create dimension between first and last grids
+                            CreateDimension(lineDim, referenceArrayLeftRight); //create dimension between first and last grids
                             endpoint1 = new XYZ(gridX1.GetEndPoint(0).X + RevitAPI.ToFoot(5 * viewScale), gridX1.GetEndPoint(0).Y, gridX1.GetEndPoint(0).Z);
                             endpoint2 = new XYZ(gridX2.GetEndPoint(0).X + RevitAPI.ToFoot(5 * viewScale), gridX2.GetEndPoint(0).Y, gridX2.GetEndPoint(0).Z);
                             lineDim = Line.CreateBound(endpoint1, endpoint2);
-                            doc.Create.NewDimension(activeView, lineDim, referenceArrayUpDown); //create dimension between first and last grids
+                            CreateDimension(lineDim, referenceArrayUpDown); //create dimension between first and last grids
 
 
 
-
-                            if (wallList.Count == 0)
-                            {
-                                form.MessageBox.Show("Не найдено стен с параметром Марка = Дж!");
-                                if (t2.Commit() != TransactionStatus.Committed || tg.Assimilate() != TransactionStatus.Committed)
-                                    return Result.Failed;
-                                return Result.Succeeded;
-                            }
 
                             //creating dims for walls
-                            //List<Wall> wallListDiafragm = wallList.Where(x => x.LookupParameter("• Тип элемента").AsString() == "Дж").ToList();
-
-                            int skippedWalls = 0;
                             foreach (var wall in wallList)
                             {
                                 try
@@ -323,7 +323,7 @@ namespace Reinforcement
                                     endpoint2 = new XYZ(wall.get_BoundingBox(activeView).Max.X, wall.get_BoundingBox(activeView).Min.Y - RevitAPI.ToFoot(7 * viewScale), edgeLinesY.First().Origin.Z);
                                     lineDim = Line.CreateBound(endpoint1, endpoint2);
                                     referenceArray.ReverseIterator();
-                                    var dimension = doc.Create.NewDimension(activeView, lineDim, referenceArray); //create dimension
+                                    var dimension = CreateDimension(lineDim, referenceArray); //create dimension
                                     dimensions.Add(dimension);
 
 
@@ -403,7 +403,7 @@ namespace Reinforcement
                                     endpoint1 = new XYZ(wall.get_BoundingBox(activeView).Min.X - RevitAPI.ToFoot(7 * viewScale), wall.get_BoundingBox(activeView).Min.Y, edgeLinesX.First().Origin.Z);
                                     endpoint2 = new XYZ(wall.get_BoundingBox(activeView).Min.X - RevitAPI.ToFoot(7 * viewScale), wall.get_BoundingBox(activeView).Max.Y, edgeLinesX.First().Origin.Z);
                                     lineDim = Line.CreateBound(endpoint1, endpoint2);
-                                    dimension = doc.Create.NewDimension(activeView, lineDim, referenceArray); //create dimension
+                                    dimension = CreateDimension(lineDim, referenceArray); //create dimension
                                     dimensions.Add(dimension);
 
                                     foreach (Dimension dim in dimensions)
@@ -423,11 +423,19 @@ namespace Reinforcement
 
                             if (t2.Commit() != TransactionStatus.Committed)
                                 return Result.Failed;
-                            if (skippedWalls > 0)
-                                TaskDialog.Show("Оформление плана", $"Не удалось полностью образмерить стен Дж: {skippedWalls}.");
                         }
                         if (tg.Assimilate() != TransactionStatus.Committed)
                             return Result.Failed;
+
+                        var summary = new List<string>();
+                        if (wallList.Count == 0)
+                            summary.Add("Не найдено стен с параметром Марка = Дж!");
+                        if (skippedWalls > 0)
+                            summary.Add($"Не удалось полностью образмерить стен Дж: {skippedWalls}.");
+                        if (dimensionFailures.HandledCount > 0)
+                            summary.Add($"Revit автоматически исправил привязки или исключил размеры с некорректными привязками: {dimensionFailures.HandledCount}.");
+                        if (summary.Count > 0)
+                            TaskDialog.Show("Оформление плана", string.Join(Environment.NewLine, summary));
                     }
                 }
                 catch (Exception ex)

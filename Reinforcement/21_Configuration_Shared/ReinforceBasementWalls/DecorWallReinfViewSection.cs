@@ -398,9 +398,11 @@ namespace Reinforcement
                         if (t2.Commit() != TransactionStatus.Committed)
                             return Result.Failed;
                     }
+                    var dimensionFailures = new InvalidDimensionReferencesPreprocessor();
                     using (Transaction t3 = new Transaction(doc, "Создание размерных линий"))
                     {
                         t3.Start();
+                        dimensionFailures.AttachTo(t3);
                         var referenceArray = new ReferenceArray();
                         var referenceArrayLeftRight = new ReferenceArray();
                         Options opt = new Options()
@@ -433,14 +435,14 @@ namespace Reinforcement
                         referenceArrayLeftRight.Append(leftGrid.Reference); referenceArrayLeftRight.Append(rightGrid.Reference);
 
                         Line lineDim = Line.CreateBound(point1 + offset5mm, point2 + offset5mm);
-                        doc.Create.NewDimension(activeView, lineDim, referenceArrayLeftRight); //create dimension between first and last grids
+                        dimensionFailures.Track(doc.Create.NewDimension(activeView, lineDim, referenceArrayLeftRight));
 
                         if (gridListFromLeftToRight.Count > 2)
                         {
                             foreach (Line gridLine in gridListFromLeftToRight)
                                 referenceArray.Append(gridLine.Reference);
                             lineDim = Line.CreateBound(point1 + offset12mm, point2 + offset12mm);
-                            doc.Create.NewDimension(activeView, lineDim, referenceArray);
+                            dimensionFailures.Track(doc.Create.NewDimension(activeView, lineDim, referenceArray));
                         }
                         if (t3.Commit() != TransactionStatus.Committed)
                             return Result.Failed;
@@ -518,6 +520,10 @@ namespace Reinforcement
                     }
                     if (tg.Assimilate() != TransactionStatus.Committed)
                         return Result.Failed;
+
+                    if (dimensionFailures.HandledCount > 0)
+                        TaskDialog.Show("Оформление разреза",
+                            $"Revit автоматически исправил привязки или исключил размеры с некорректными привязками: {dimensionFailures.HandledCount}.");
                 }
             }
             catch (Exception ex)

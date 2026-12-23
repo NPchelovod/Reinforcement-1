@@ -77,6 +77,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="11_Configuration_KR\KR_SAPR\92_App_Dimensions_MultipleOfX.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\DisallowSelectedWallEndJoinsCommand.cs" />
     <Compile Include="97_WorkNabors\11_WorkNabor_Control.cs" />
     <Compile Include="97_WorkNabors\12_InitialOtdelWindow.xaml.cs">
       <DependentUpon>12_InitialOtdelWindow.xaml</DependentUpon>
@@ -299,6 +300,7 @@
     <Compile Include="01_Helper\RibbonImageHelper.cs" />
     <Compile Include="01_Helper\StringSimilarity.cs" />
     <Compile Include="01_Helper\BatchReport.cs" />
+    <Compile Include="01_Helper\InvalidDimensionReferencesPreprocessor.cs" />
     <Compile Include="01_Helper\RevitCommandBase.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\2_OpeningMarks\CreateOpeningMarksCommand.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\2_OpeningMarks\OpeningMarkService.cs" />
