@@ -1,0 +1,381 @@
+using System;
+using System.Collections.Generic;
+
+namespace Reinforcement
+{
+    internal enum SlabSupportMode
+    {
+        Walls,
+        HingedContour,
+        FixedContour
+    }
+
+    internal sealed class SlabArmOptions
+    {
+        public double ThicknessMm { get; set; } = 200.0;
+        public double CoverMm { get; set; } = 30.0;
+        public double BarDiameterMm { get; set; } = 12.0;
+        public double LoadKnPerM2 { get; set; } = 10.0;
+        public bool IncludeSelfWeight { get; set; } = true;
+        public SlabSupportMode SupportMode { get; set; } = SlabSupportMode.Walls;
+        public double MeshSizeMm { get; set; }
+        public string ConcreteClass { get; set; } = "B25";
+        public string RebarClass { get; set; } = "A500C";
+        public string LoadCaseName { get; set; } = "";
+    }
+
+    internal struct SlabPoint
+    {
+        public double X;
+        public double Y;
+
+        public SlabPoint(double x, double y)
+        {
+            X = x;
+            Y = y;
+        }
+    }
+
+    internal sealed class SlabFeNode
+    {
+        public int Index;
+        public double X;
+        public double Y;
+    }
+
+    internal sealed class SlabFeQuad
+    {
+        public int Index;
+        public int[] Nodes;
+    }
+
+    internal sealed class SlabFeMesh
+    {
+        public readonly List<SlabFeNode> Nodes = new List<SlabFeNode>();
+        public readonly List<SlabFeQuad> Elements = new List<SlabFeQuad>();
+        public double TopZmm;
+        public double MinX;
+        public double MaxX;
+        public double MinY;
+        public double MaxY;
+        public double DxMm;
+        public double DyMm;
+
+        public double CharacteristicSizeMm
+        {
+            get { return Math.Max(DxMm, DyMm); }
+        }
+    }
+
+    internal sealed class SlabSupportWall
+    {
+        public int Index;
+        public string Name;
+        public double WidthMm;
+        public bool IsRigid;
+        public List<SlabPoint> Polyline = new List<SlabPoint>();
+    }
+
+    internal sealed class SlabSupportSet
+    {
+        public bool[] Hinged;
+        public bool[] Rigid;
+        public int RigidWallCount;
+        public int HingedWallCount;
+        public int RigidNodeCount;
+        public int HingedNodeCount;
+        public bool IsStable;
+        public string Warning;
+    }
+
+    internal sealed class SlabConcreteClass
+    {
+        public string Name;
+        public double Rb;
+        public double Rbt;
+        public double Eb;
+    }
+
+    internal static class SlabMaterialTable
+    {
+        private static readonly SlabConcreteClass[] Classes =
+        {
+            new SlabConcreteClass { Name = "B15", Rb = 8.5, Rbt = 0.75, Eb = 24000.0 },
+            new SlabConcreteClass { Name = "B20", Rb = 11.5, Rbt = 0.90, Eb = 27500.0 },
+            new SlabConcreteClass { Name = "B25", Rb = 14.5, Rbt = 1.05, Eb = 30000.0 },
+            new SlabConcreteClass { Name = "B30", Rb = 17.0, Rbt = 1.10, Eb = 32500.0 },
+            new SlabConcreteClass { Name = "B35", Rb = 19.5, Rbt = 1.30, Eb = 34500.0 },
+            new SlabConcreteClass { Name = "B40", Rb = 22.0, Rbt = 1.40, Eb = 36000.0 }
+        };
+
+        public static string[] Names
+        {
+            get
+            {
+                var names = new string[Classes.Length];
+                for (int i = 0; i < Classes.Length; i++) names[i] = Classes[i].Name;
+                return names;
+            }
+        }
+
+        public static SlabConcreteClass Get(string name)
+        {
+            for (int i = 0; i < Classes.Length; i++)
+                if (string.Equals(Classes[i].Name, name, StringComparison.OrdinalIgnoreCase))
+                    return Classes[i];
+            return Classes[2];
+        }
+
+        public static string ParseConcreteClass(string materialName)
+        {
+            if (string.IsNullOrWhiteSpace(materialName)) return null;
+            string upper = materialName.ToUpperInvariant().Replace('В', 'B').Replace(" ", "");
+            for (int i = 0; i < Classes.Length; i++)
+            {
+                if (upper.IndexOf(Classes[i].Name, StringComparison.Ordinal) >= 0)
+                    return Classes[i].Name;
+            }
+            return null;
+        }
+    }
+
+    internal sealed class SlabRebarClass
+    {
+        public string Name;
+        public double Rs;
+    }
+
+    internal static class SlabRebarTable
+    {
+        private static readonly SlabRebarClass[] Classes =
+        {
+            new SlabRebarClass { Name = "A240", Rs = 210.0 },
+            new SlabRebarClass { Name = "A400", Rs = 350.0 },
+            new SlabRebarClass { Name = "A500C", Rs = 435.0 }
+        };
+
+        public static string[] Names
+        {
+            get
+            {
+                var names = new string[Classes.Length];
+                for (int i = 0; i < Classes.Length; i++) names[i] = Classes[i].Name;
+                return names;
+            }
+        }
+
+        public static SlabRebarClass Get(string name)
+        {
+            for (int i = 0; i < Classes.Length; i++)
+                if (string.Equals(Classes[i].Name, name, StringComparison.OrdinalIgnoreCase))
+                    return Classes[i];
+            return Classes[2];
+        }
+    }
+
+    internal sealed class SlabArmResult
+    {
+        public bool Success;
+        public string Message = "";
+        public SlabFeMesh Mesh;
+        public double[] W;
+        public double[] Mx;
+        public double[] My;
+        public double[] Mxy;
+        public double[] AsXBottom;
+        public double[] AsYBottom;
+        public double[] AsXTop;
+        public double[] AsYTop;
+        public int NodeCount;
+        public int ElementCount;
+        public int FreeDofCount;
+        public int Iterations;
+        public double MaxDeflectionMm;
+        public double MaxMx;
+        public double MaxMy;
+        public double MaxAsXBottom;
+        public double MaxAsYBottom;
+        public double MaxAsXTop;
+        public double MaxAsYTop;
+        public double TopZmm;
+        public double ThicknessMm;
+        public double CoverMm;
+        public double H0Mm;
+        public double AsMinMm2PerM;
+        public double QTotalKnPerM2;
+        public double SelfWeightKnPerM2;
+        public double SolveMs;
+        public string ConcreteClass = "";
+        public string RebarClass = "";
+        public string SlabName = "";
+        public string LevelName = "";
+        public string LoadCaseName = "";
+        public int RigidWalls;
+        public int HingedWalls;
+        public int RigidNodes;
+        public int HingedNodes;
+        public string SupportDescription = "";
+    }
+
+    internal sealed class SlabField
+    {
+        public string Key;
+        public string Title;
+        public string Unit;
+        public double[] Values;
+        public double Min;
+        public double Max;
+        public double ScaleMin;
+        public double ScaleMax;
+        public bool Diverging;
+        public bool Reinforcement;
+    }
+
+    internal struct SlabRgb
+    {
+        public byte R;
+        public byte G;
+        public byte B;
+
+        public SlabRgb(byte r, byte g, byte b)
+        {
+            R = r;
+            G = g;
+            B = b;
+        }
+    }
+
+    internal static class SlabFieldFactory
+    {
+        public static SlabField Create(SlabArmResult result, string key)
+        {
+            if (result == null) return null;
+            SlabField field = new SlabField { Key = key };
+            int count = result.ElementCount;
+            double t = Math.Max(1.0, result.ThicknessMm);
+            if (key == "Mx") field = MakeMoment(result.Mx, count, "Mx, кН·м/м", "кН·м/м");
+            else if (key == "My") field = MakeMoment(result.My, count, "My, кН·м/м", "кН·м/м");
+            else if (key == "Mxy") field = MakeMoment(result.Mxy, count, "Mxy, кН·м/м", "кН·м/м");
+            else if (key == "Sx") field = MakeStress(result.Mx, count, t, "σx (изгиб), МПа");
+            else if (key == "Sy") field = MakeStress(result.My, count, t, "σy (изгиб), МПа");
+            else if (key == "AsXBottom") field = MakeReinforcement(result.AsXBottom, count, "X низ, см²/м");
+            else if (key == "AsYBottom") field = MakeReinforcement(result.AsYBottom, count, "Y низ, см²/м");
+            else if (key == "AsXTop") field = MakeReinforcement(result.AsXTop, count, "X верх, см²/м");
+            else if (key == "AsYTop") field = MakeReinforcement(result.AsYTop, count, "Y верх, см²/м");
+            else field = MakeMoment(result.Mx, count, "Mx, кН·м/м", "кН·м/м");
+
+            field.Key = key;
+            ComputeRange(field);
+            return field;
+        }
+
+        private static SlabField MakeMoment(double[] source, int count, string title, string unit)
+        {
+            double[] values = new double[count];
+            if (source != null)
+                for (int i = 0; i < count && i < source.Length; i++) values[i] = source[i] * 0.001;
+            return new SlabField { Values = values, Title = title, Unit = unit, Diverging = true };
+        }
+
+        private static SlabField MakeStress(double[] moments, int count, double thickness, string title)
+        {
+            double[] values = new double[count];
+            double factor = 6.0 / (thickness * thickness);
+            if (moments != null)
+                for (int i = 0; i < count && i < moments.Length; i++) values[i] = moments[i] * factor;
+            return new SlabField { Values = values, Title = title, Unit = "МПа", Diverging = true };
+        }
+
+        private static SlabField MakeReinforcement(double[] source, int count, string title)
+        {
+            double[] values = new double[count];
+            if (source != null)
+                for (int i = 0; i < count && i < source.Length; i++) values[i] = source[i] / 100.0;
+            return new SlabField { Values = values, Title = title, Unit = "см²/м", Diverging = false, Reinforcement = true };
+        }
+
+        private static void ComputeRange(SlabField field)
+        {
+            double min = double.MaxValue;
+            double max = double.MinValue;
+            if (field.Values != null)
+            {
+                for (int i = 0; i < field.Values.Length; i++)
+                {
+                    double v = field.Values[i];
+                    if (v < min) min = v;
+                    if (v > max) max = v;
+                }
+            }
+            if (field.Values == null || field.Values.Length == 0 || min > max)
+            {
+                min = 0.0;
+                max = 1.0;
+            }
+
+            field.Min = min;
+            field.Max = max;
+
+            if (field.Diverging)
+            {
+                double peak = Math.Max(Math.Abs(min), Math.Abs(max));
+                if (peak < 1e-9) peak = 1.0;
+                field.ScaleMin = -peak;
+                field.ScaleMax = peak;
+            }
+            else
+            {
+                field.ScaleMin = min;
+                field.ScaleMax = max;
+                if (field.ScaleMax - field.ScaleMin < 1e-9)
+                {
+                    double pad = Math.Max(0.1, Math.Abs(field.ScaleMax) * 0.1);
+                    field.ScaleMin = Math.Max(0.0, field.ScaleMin - pad);
+                    field.ScaleMax = field.ScaleMax + pad;
+                }
+            }
+        }
+    }
+
+    internal static class SlabPalette
+    {
+        private static readonly SlabRgb[] Sequential =
+        {
+            new SlabRgb(44, 123, 182), new SlabRgb(171, 217, 233), new SlabRgb(255, 255, 191),
+            new SlabRgb(253, 174, 97), new SlabRgb(215, 25, 28)
+        };
+
+        private static readonly SlabRgb[] DivergingColors =
+        {
+            new SlabRgb(33, 102, 172), new SlabRgb(146, 197, 222), new SlabRgb(255, 255, 255),
+            new SlabRgb(244, 165, 130), new SlabRgb(178, 24, 43)
+        };
+
+        public static SlabRgb[] GetColors(bool diverging, int count)
+        {
+            SlabRgb[] source = diverging ? DivergingColors : Sequential;
+            SlabRgb[] result = new SlabRgb[count];
+            for (int i = 0; i < count; i++)
+            {
+                double t = count <= 1 ? 0.5 : (double)i / (count - 1);
+                result[i] = Interpolate(source, t);
+            }
+            return result;
+        }
+
+        private static SlabRgb Interpolate(SlabRgb[] anchors, double t)
+        {
+            if (t <= 0.0) return anchors[0];
+            if (t >= 1.0) return anchors[anchors.Length - 1];
+            double scaled = t * (anchors.Length - 1);
+            int index = (int)Math.Floor(scaled);
+            double f = scaled - index;
+            SlabRgb a = anchors[index];
+            SlabRgb b = anchors[index + 1];
+            return new SlabRgb(
+                (byte)Math.Round(a.R + (b.R - a.R) * f),
+                (byte)Math.Round(a.G + (b.G - a.G) * f),
+                (byte)Math.Round(a.B + (b.B - a.B) * f));
+        }
+    }
+}

@@ -409,6 +409,12 @@
     <Compile Include="11_Configuration_KR\KR_SAPR\SeachWayCut2.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SetPilesByWPF.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\PileSymbolOverlayCommand.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabArmCalculationCommand.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabArmCalculationWindow.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabArmModels.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabContourDisplay.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabFeSolver.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabRevitGeometry.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\PileSymbolOverlayService.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\PileSymbolPattern.cs" />
     <Compile Include="21_Configuration_Shared\KR_Seach\ElementExportWindow.xaml.cs">

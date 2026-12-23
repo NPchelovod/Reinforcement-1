@@ -12,6 +12,7 @@
 | Каталог или точка входа | Что здесь искать |
 | --- | --- |
 | [11_Configuration_KR](11_Configuration_KR) | Схематичное и детальное армирование, САПР, подложки, вставки, копирование заданий. Команды по грунтовым колонкам и соединению балок находятся в `00_OtherProjects`. |
+| [11_Configuration_KR/KR_SAPR/SlabArmCalculation](11_Configuration_KR/KR_SAPR/SlabArmCalculation/README.md) | Расчёт армирования плиты перекрытия: кнопка «Расчёт армирования», немодальное окно, Q4-решатель, изополя напряжений/арматуры; стены как жёсткие или шарнирные опоры. |
 | [App_Panel_12_0_KR2_panel.cs](App_Panel_12_0_KR2_panel.cs) | Дополнительная панель КР. «Кубики по вентшахтам» использует общий модуль [5_Cubics](21_Configuration_Shared/5_Cubics). |
 | [13_Configuration_AR](13_Configuration_AR) | Марки проёмов, расчёт армирования кладки и энергоэффективности. |
 | [14_Configuration_OV](14_Configuration_OV) | Аэродинамический расчёт. |
