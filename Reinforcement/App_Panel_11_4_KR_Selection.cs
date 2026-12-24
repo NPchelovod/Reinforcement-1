@@ -1,4 +1,4 @@
-﻿using Autodesk.Revit.UI;
+using Autodesk.Revit.UI;
 
 namespace Reinforcement
 {
@@ -58,6 +58,18 @@ namespace Reinforcement
                 App_Helper_Button.AddMenuButton(selection, "Арм/Спец/ВРС", "Reinforcement.GenerateArmSpecificationCommand",
                     "Собирает арматурные элементы из проектов и формирует спецификацию и ведомость расхода стали.",
                     Properties.Resources.SaprGenerateRebarSchedule, text: "Спецификация арматуры и ВРС");
+
+                App_Helper_Button.AddMenuButton(selection, "Анкеровка арматуры", "Reinforcement.RebarAnchorageCommand",
+                    "Расчёт длины анкеровки и нахлёстки арматуры по СП 63.13330.2018.",
+                    Properties.Resources.rashet_walls2, text: "Анкеровка\nарматуры",
+                    longDescription: "Длина анкеровки/нахлёстки по формуле l = α·(Rs·ds)/(η1·η2·Rbt·4)·k_исп с учётом конструктивных минимумов. " +
+                    "Доступны справочные таблицы Rbt, Rs, η1 и α, которые можно править.");
+
+                App_Helper_Button.AddMenuButton(selection, "Обработка грунта", "Reinforcement.GruntCalculationCommand",
+                    "Расчёт осадки свайного фундамента методом послойного суммирования; масса дома и габариты ростверка.",
+                    Properties.Resources.SaprSoilColumn, text: "Обработка\nгрунта",
+                    longDescription: "Ориентировочная масса дома M = A·B·H·ρср; габариты A, B и полная высота H берутся из проекта по кнопке «Взять A, B, H с проекта» (от низа ростверка до верха дома, без свай). " +
+                    "Осадка считается послойным суммированием по СП 22.13330 / СП 24.13330; можно задать слои грунта.");
             }
 
             //App_Helper_Button.CreateButton("Выбор с фильтром", "Выбор\nс фильтром", "Reinforcement.CommandPickWithFilter", Properties.Resources.ES_SelectWithFilter,

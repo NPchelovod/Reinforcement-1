@@ -158,6 +158,16 @@ namespace Reinforcement
             return info;
         }
 
+        /// <summary>Попадает ли точка в план плиты (по триангуляции верхней грани).</summary>
+        public static bool ContainsPoint(SlabSlabInfo slab, double xMm, double yMm)
+        {
+            if (slab == null || slab.FaceTriangles.Count == 0) return false;
+            if (xMm < slab.MinX - 1e-6 || xMm > slab.MaxX + 1e-6 ||
+                yMm < slab.MinY - 1e-6 || yMm > slab.MaxY + 1e-6)
+                return false;
+            return IsInsideFace(slab.FaceTriangles, xMm, yMm);
+        }
+
         public static List<SlabSupportWall> ReadSupportWalls(Document document, SlabSlabInfo slab,
             double verticalToleranceMm, double rigidToleranceMm = 20.0)
         {

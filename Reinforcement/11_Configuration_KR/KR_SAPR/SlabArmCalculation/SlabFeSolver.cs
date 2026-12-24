@@ -196,7 +196,7 @@ namespace Reinforcement
 
         public static SlabArmResult Solve(SlabFeMesh mesh, SlabSupportSet supports,
             SlabArmOptions options, SlabConcreteClass concrete, SlabRebarClass rebar,
-            double[] elementLoadKnPerM2 = null)
+            double[] elementLoadKnPerM2 = null, IList<SlabPointLoad> pointLoads = null)
         {
             var result = new SlabArmResult { Message = "", Supports = supports };
             if (mesh == null || mesh.Nodes.Count == 0 || mesh.Elements.Count == 0)
@@ -310,6 +310,9 @@ namespace Reinforcement
                 }
                 elemFree[e] = localFree;
             }
+
+            if (pointLoads != null && pointLoads.Count > 0)
+                ApplyPointLoads(mesh, freeIndex, F, pointLoads);
 
             var watch = Stopwatch.StartNew();
             double[] u = new double[freeCount];
@@ -480,6 +483,14 @@ namespace Reinforcement
             result.AsMinMm2PerM = AsMin;
             result.QTotalKnPerM2 = qTotal;
             result.SelfWeightKnPerM2 = selfWeight;
+            if (pointLoads != null)
+            {
+                result.PointLoadCount = pointLoads.Count;
+                double pointLoadTotal = 0.0;
+                for (int i = 0; i < pointLoads.Count; i++)
+                    if (pointLoads[i] != null) pointLoadTotal += pointLoads[i].LoadKn;
+                result.PointLoadTotalKn = pointLoadTotal;
+            }
             result.ConcreteClass = concrete.Name;
             result.RebarClass = rebar.Name;
             result.LoadCaseName = options.LoadCaseName ?? "";
@@ -498,6 +509,84 @@ namespace Reinforcement
                 result.MaxVerticalStressMpa = result.MaxVerticalForceKnPerM / thickness;
             }
             return result;
+        }
+
+        private static void ApplyPointLoads(SlabFeMesh mesh, int[] freeIndex, double[] forces,
+            IList<SlabPointLoad> pointLoads)
+        {
+            for (int p = 0; p < pointLoads.Count; p++)
+            {
+                SlabPointLoad load = pointLoads[p];
+                if (load == null || Math.Abs(load.LoadKn) < 1e-12) continue;
+                double forceN = load.LoadKn * 1000.0;
+
+                bool applied = false;
+                for (int e = 0; e < mesh.Elements.Count; e++)
+                {
+                    int[] nodes = mesh.Elements[e].Nodes;
+                    if (nodes == null || nodes.Length < 4) continue;
+
+                    SlabFeNode n0 = mesh.Nodes[nodes[0]];
+                    SlabFeNode n1 = mesh.Nodes[nodes[1]];
+                    SlabFeNode n2 = mesh.Nodes[nodes[2]];
+                    SlabFeNode n3 = mesh.Nodes[nodes[3]];
+                    double minX = Math.Min(Math.Min(n0.X, n1.X), Math.Min(n2.X, n3.X));
+                    double maxX = Math.Max(Math.Max(n0.X, n1.X), Math.Max(n2.X, n3.X));
+                    double minY = Math.Min(Math.Min(n0.Y, n1.Y), Math.Min(n2.Y, n3.Y));
+                    double maxY = Math.Max(Math.Max(n0.Y, n1.Y), Math.Max(n2.Y, n3.Y));
+                    const double tolerance = 1e-6;
+                    if (load.XMm < minX - tolerance || load.XMm > maxX + tolerance ||
+                        load.YMm < minY - tolerance || load.YMm > maxY + tolerance)
+                        continue;
+
+                    double dx = n1.X - n0.X;
+                    double dy = n3.Y - n0.Y;
+                    if (Math.Abs(dx) < 1e-9 || Math.Abs(dy) < 1e-9) continue;
+                    double xi = (load.XMm - n0.X) / dx;
+                    double eta = (load.YMm - n0.Y) / dy;
+                    if (xi < -tolerance || xi > 1.0 + tolerance ||
+                        eta < -tolerance || eta > 1.0 + tolerance)
+                        continue;
+
+                    xi = Math.Max(0.0, Math.Min(1.0, xi));
+                    eta = Math.Max(0.0, Math.Min(1.0, eta));
+                    double n0w = (1.0 - xi) * (1.0 - eta);
+                    double n1w = xi * (1.0 - eta);
+                    double n2w = xi * eta;
+                    double n3w = (1.0 - xi) * eta;
+                    AddNodeForce(forces, freeIndex, nodes[0], forceN * n0w);
+                    AddNodeForce(forces, freeIndex, nodes[1], forceN * n1w);
+                    AddNodeForce(forces, freeIndex, nodes[2], forceN * n2w);
+                    AddNodeForce(forces, freeIndex, nodes[3], forceN * n3w);
+                    applied = true;
+                    break;
+                }
+
+                // Точка на границе/в вырезе: не теряем нагрузку, относим к ближайшему узлу.
+                if (!applied && mesh.Nodes.Count > 0)
+                {
+                    int nearest = 0;
+                    double best = double.MaxValue;
+                    for (int n = 0; n < mesh.Nodes.Count; n++)
+                    {
+                        double dx = mesh.Nodes[n].X - load.XMm;
+                        double dy = mesh.Nodes[n].Y - load.YMm;
+                        double distance = dx * dx + dy * dy;
+                        if (distance < best)
+                        {
+                            best = distance;
+                            nearest = n;
+                        }
+                    }
+                    AddNodeForce(forces, freeIndex, nearest, forceN);
+                }
+            }
+        }
+
+        private static void AddNodeForce(double[] forces, int[] freeIndex, int node, double force)
+        {
+            int free = freeIndex[3 * node];
+            if (free >= 0) forces[free] += force;
         }
 
         private static void Multiply(SlabFeMesh mesh, double[] ke, int[][] elemFree,

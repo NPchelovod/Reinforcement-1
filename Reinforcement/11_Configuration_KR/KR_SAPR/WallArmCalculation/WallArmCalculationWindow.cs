@@ -21,7 +21,7 @@ namespace Reinforcement
 {
     internal sealed class WallArmCalculationWindow : Window
     {
-        private const int MaxElements = 600;
+        private const int MaxElements = 3000;
         private const double PreviewWidth = 640.0;
         private const double PreviewHeight = 300.0;
 
@@ -31,7 +31,8 @@ namespace Reinforcement
         private readonly ComboBox _loadCombo = new ComboBox { Height = 26, MinWidth = 180 };
         private readonly ComboBox _concreteCombo = new ComboBox { Height = 26, Width = 120 };
         private readonly ComboBox _rebarCombo = new ComboBox { Height = 26, Width = 120 };
-        private readonly ComboBox _fieldCombo = new ComboBox { Height = 26, Width = 140 };
+        private readonly ComboBox _fieldCombo = new ComboBox { Height = 26, Width = 260 };
+        private readonly ComboBox _rebarSurfaceCombo = new ComboBox { Height = 26, Width = 280 };
         private readonly TextBox _thicknessBox = new TextBox { Height = 26, Width = 120 };
         private readonly TextBox _coverBox = new TextBox { Height = 26, Width = 120 };
         private readonly TextBox _barDiameterBox = new TextBox { Height = 26, Width = 120 };
@@ -42,6 +43,9 @@ namespace Reinforcement
         private readonly TextBox _rebarLayoutBox = new TextBox { Height = 26, MinWidth = 260 };
         private readonly CheckBox _selfWeightCheck = new CheckBox { Content = "собственный вес", VerticalAlignment = VerticalAlignment.Center };
         private readonly CheckBox _useInstalledCheck = new CheckBox { Content = "использовать установленную арматуру", VerticalAlignment = VerticalAlignment.Center };
+        private readonly CheckBox _fillCheck = new CheckBox { Content = "Заливка", IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
+        private readonly CheckBox _numbersCheck = new CheckBox { Content = "Числа", IsChecked = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
+        private readonly CheckBox _lapCheck = new CheckBox { Content = "Учитывать нахлёстку", IsChecked = false, VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock _statusText = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 6) };
         private readonly TextBlock _legendTitle = new TextBlock { FontWeight = FontWeights.Bold, Margin = new Thickness(0, 8, 0, 2) };
         private readonly TextBlock _legendRange = new TextBlock { Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap };
@@ -102,7 +106,7 @@ namespace Reinforcement
             form.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             form.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
             form.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            for (int i = 0; i < 8; i++) form.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int i = 0; i < 9; i++) form.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.Children.Add(form);
 
             AddLabel(form, 0, 0, "Стена:");
@@ -153,6 +157,12 @@ namespace Reinforcement
             _useInstalledCheck.Margin = new Thickness(0, 4, 0, 4);
             form.Children.Add(_useInstalledCheck);
 
+            AddLabel(form, 8, 0, "Тип арматуры:");
+            WpfGrid.SetRow(_rebarSurfaceCombo, 8); WpfGrid.SetColumn(_rebarSurfaceCombo, 1);
+            WpfGrid.SetColumnSpan(_rebarSurfaceCombo, 3);
+            _rebarSurfaceCombo.Margin = new Thickness(0, 4, 0, 4);
+            form.Children.Add(_rebarSurfaceCombo);
+
             root.Children.Add(new TextBlock
             {
                 Text = "Вертикальная нагрузка — равномерно распределённая по площади стены, в её плоскости. Боковая нагрузка — из плоскости стены, линейно меняется от q верх до q низ. Сетка ограничена " + MaxElements + " КЭ; результат предварительный, требует проверки по СП 63.13330.",
@@ -180,6 +190,21 @@ namespace Reinforcement
                 FontSize = 11
             });
             root.Children.Add(fieldPanel);
+
+            var displayPanel = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            displayPanel.Children.Add(new TextBlock { Text = "Отображение:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+            displayPanel.Children.Add(_fillCheck);
+            displayPanel.Children.Add(_numbersCheck);
+            displayPanel.Children.Add(_lapCheck);
+            root.Children.Add(displayPanel);
+            root.Children.Add(new TextBlock
+            {
+                Text = "Числа — в центрах КЭ предпросмотра в шахматном порядке (через один КЭ). Для армирования выводится диаметр стержня при шаге 200 мм; при включённой нахлёстке — диаметр / длина нахлёстки, мм.",
+                FontSize = 11,
+                Foreground = Brushes.DimGray,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
 
             var previewBorder = new Border
             {
@@ -236,6 +261,17 @@ namespace Reinforcement
             };
             _useInstalledCheck.Checked += (s, e) => RefreshCurrentField();
             _useInstalledCheck.Unchecked += (s, e) => RefreshCurrentField();
+            _fillCheck.Checked += (s, e) => RefreshCurrentField();
+            _fillCheck.Unchecked += (s, e) => RefreshCurrentField();
+            _numbersCheck.Checked += (s, e) => RefreshCurrentField();
+            _numbersCheck.Unchecked += (s, e) => RefreshCurrentField();
+            _lapCheck.Checked += (s, e) =>
+            {
+                if (_numbersCheck.IsChecked != true) _numbersCheck.IsChecked = true;
+                RefreshCurrentField();
+            };
+            _lapCheck.Unchecked += (s, e) => RefreshCurrentField();
+            _rebarSurfaceCombo.SelectionChanged += (s, e) => RefreshCurrentField();
             _rebarLayoutBox.LostFocus += (s, e) => RefreshCurrentField();
             _rebarLayoutBox.KeyDown += (s, e) =>
             {
@@ -256,7 +292,14 @@ namespace Reinforcement
             _concreteCombo.SelectedItem = "B25";
             _rebarCombo.ItemsSource = SlabRebarTable.Names;
             _rebarCombo.SelectedItem = "A500C";
-            _fieldCombo.ItemsSource = new[] { "Sx", "Sy", "Mx", "My", "Mxy", "AsXBottom", "AsYBottom", "AsXTop", "AsYTop" };
+            _rebarSurfaceCombo.ItemsSource = new[]
+            {
+                "Горячекатаная и термомеханически обработанная",
+                "Холоднодеформированная периодического профиля",
+                "Гладкая"
+            };
+            _rebarSurfaceCombo.SelectedIndex = 0;
+            _fieldCombo.ItemsSource = new[] { "Sx", "Sy", "Mx", "My", "Mxy", "AsXBottom", "AsYBottom", "AsXTop", "AsYTop", "Требуемая площадь армирования" };
             _fieldCombo.SelectedItem = "Sx";
             _selfWeightCheck.IsChecked = true;
             _thicknessBox.Text = "200";
@@ -265,7 +308,7 @@ namespace Reinforcement
             _verticalLoadBox.Text = "0";
             _topLoadBox.Text = "0";
             _bottomLoadBox.Text = "10";
-            _meshBox.Text = "0";
+            _meshBox.Text = "400";
             _rebarLayoutBox.Text = "s100d20, s200d12, s200d20";
             _useInstalledCheck.IsChecked = false;
             _legendHint.Text = "После расчёта здесь появится шкала изополя.";
@@ -541,6 +584,7 @@ namespace Reinforcement
                 case "AsXTop": return "X (гориз.) лицо 2, см²/м";
                 case "AsYBottom": return "Y (верт.) лицо 1, см²/м";
                 case "AsYTop": return "Y (верт.) лицо 2, см²/м";
+                case "As200": return "Требуемая площадь армирования (шаг 200 мм), см²/200 мм";
                 default: return key;
             }
         }
@@ -548,6 +592,7 @@ namespace Reinforcement
         private void ShowField(string key)
         {
             if (_result == null || !_result.Success) return;
+            if (key == "Требуемая площадь армирования") key = "As200";
             _currentFieldKey = key;
             SlabField field;
             if (_useInstalledCheck.IsChecked == true && IsReinforcementKey(key))
@@ -581,7 +626,27 @@ namespace Reinforcement
 
         private static bool IsReinforcementKey(string key)
         {
-            return key == "AsXBottom" || key == "AsXTop" || key == "AsYBottom" || key == "AsYTop";
+            return key == "AsXBottom" || key == "AsXTop" || key == "AsYBottom" || key == "AsYTop" || key == "As200";
+        }
+
+        private SlabLapSettings BuildLapSettings()
+        {
+            if (_lapCheck.IsChecked != true || _options == null) return null;
+            SlabRebarClass rebar = SlabRebarTable.Get(_options.RebarClass);
+            SlabConcreteClass concrete = SlabMaterialTable.Get(_options.ConcreteClass);
+            string surfaceName = Convert.ToString(_rebarSurfaceCombo.SelectedItem) ?? "";
+            RebarSurfaceType surface = surfaceName.StartsWith("Холод", StringComparison.OrdinalIgnoreCase)
+                ? RebarSurfaceType.ColdDeformed
+                : (surfaceName.StartsWith("Глад", StringComparison.OrdinalIgnoreCase)
+                    ? RebarSurfaceType.Smooth
+                    : RebarSurfaceType.HotRolled);
+            return new SlabLapSettings
+            {
+                UseLap = true,
+                RsMpa = rebar.Rs,
+                RbtMpa = concrete.Rbt,
+                Surface = surface
+            };
         }
 
         private void DrawPreview(SlabField field)
@@ -608,41 +673,45 @@ namespace Reinforcement
                 : SlabPalette.GetColors(field.Diverging, 10);
             double range = field.ScaleMax - field.ScaleMin;
             if (range <= 1e-9) range = 1.0;
-            for (int e = 0; e < mesh.Elements.Count && e < field.Values.Length; e++)
+            if (_fillCheck.IsChecked == true)
             {
-                int band;
-                if (useDiscrete)
+                for (int e = 0; e < mesh.Elements.Count && e < field.Values.Length; e++)
                 {
-                    band = (int)Math.Round(field.Values[e]);
-                    if (band < 0) band = 0;
-                    if (band >= colors.Length) band = colors.Length - 1;
+                    int band;
+                    if (useDiscrete)
+                    {
+                        band = (int)Math.Round(field.Values[e]);
+                        if (band < 0) band = 0;
+                        if (band >= colors.Length) band = colors.Length - 1;
+                    }
+                    else
+                    {
+                        double t = (field.Values[e] - field.ScaleMin) / range;
+                        if (t < 0.0) t = 0.0;
+                        else if (t > 1.0) t = 1.0;
+                        band = (int)Math.Floor(t * 10.0);
+                        if (band < 0) band = 0;
+                        if (band > 9) band = 9;
+                    }
+                    SlabRgb color = colors[band];
+                    var polygon = new WpfPolygon
+                    {
+                        Fill = new SolidColorBrush(WpfColor.FromRgb(color.R, color.G, color.B)),
+                        Stroke = Brushes.LightGray,
+                        StrokeThickness = 0.3
+                    };
+                    int[] nodes = mesh.Elements[e].Nodes;
+                    for (int k = 0; k < nodes.Length; k++)
+                    {
+                        SlabFeNode node = mesh.Nodes[nodes[k]];
+                        polygon.Points.Add(new WpfPoint(cx(node.X), cy(node.Y)));
+                    }
+                    _previewCanvas.Children.Add(polygon);
                 }
-                else
-                {
-                    double t = (field.Values[e] - field.ScaleMin) / range;
-                    if (t < 0.0) t = 0.0;
-                    else if (t > 1.0) t = 1.0;
-                    band = (int)Math.Floor(t * 10.0);
-                    if (band < 0) band = 0;
-                    if (band > 9) band = 9;
-                }
-                SlabRgb color = colors[band];
-                var polygon = new WpfPolygon
-                {
-                    Fill = new SolidColorBrush(WpfColor.FromRgb(color.R, color.G, color.B)),
-                    Stroke = Brushes.LightGray,
-                    StrokeThickness = 0.3
-                };
-                int[] nodes = mesh.Elements[e].Nodes;
-                for (int k = 0; k < nodes.Length; k++)
-                {
-                    SlabFeNode node = mesh.Nodes[nodes[k]];
-                    polygon.Points.Add(new WpfPoint(cx(node.X), cy(node.Y)));
-                }
-                _previewCanvas.Children.Add(polygon);
             }
 
-            if (_supports != null && _supports.Rigid != null)
+            if ((_fillCheck.IsChecked == true || _numbersCheck.IsChecked == true) &&
+                _supports != null && _supports.Rigid != null)
             {
                 for (int n = 0; n < mesh.Nodes.Count && n < _supports.Rigid.Length; n++)
                 {
@@ -653,6 +722,51 @@ namespace Reinforcement
                     _previewCanvas.Children.Add(dot);
                 }
             }
+
+            if (_numbersCheck.IsChecked == true)
+            {
+                SlabLapSettings lap = BuildLapSettings();
+                for (int e = 0; e < mesh.Elements.Count && e < field.Values.Length; e++)
+                {
+                    if (!SlabNumberDisplay.IsCheckerboardCell(mesh, e)) continue;
+                    int[] nodes = mesh.Elements[e].Nodes;
+                    if (nodes == null || nodes.Length < 4) continue;
+                    double centerX = 0.0, centerY = 0.0;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        SlabFeNode node = mesh.Nodes[nodes[k]];
+                        centerX += node.X;
+                        centerY += node.Y;
+                    }
+                    centerX *= 0.25;
+                    centerY *= 0.25;
+                    string text = SlabNumberDisplay.FormatFieldValue(field, e, lap);
+                    if (string.IsNullOrEmpty(text)) continue;
+                    AddPreviewNumber(text, cx(centerX), cy(centerY));
+                }
+            }
+        }
+
+        private void AddPreviewNumber(string text, double centerX, double centerY)
+        {
+            var textBlock = new TextBlock
+            {
+                Text = text,
+                FontSize = 9,
+                Foreground = Brushes.Black,
+                TextAlignment = TextAlignment.Center
+            };
+            textBlock.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var box = new Border
+            {
+                Background = new SolidColorBrush(WpfColor.FromArgb(220, 255, 255, 255)),
+                Padding = new Thickness(1, 0, 1, 0),
+                Child = textBlock
+            };
+            box.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Canvas.SetLeft(box, centerX - box.DesiredSize.Width * 0.5);
+            Canvas.SetTop(box, centerY - box.DesiredSize.Height * 0.5);
+            _previewCanvas.Children.Add(box);
         }
 
         private void UpdateLegend(SlabField field)
@@ -678,7 +792,9 @@ namespace Reinforcement
                 _legendRange.Text = field.ScaleMin.ToString("0.##", CultureInfo.InvariantCulture) + " … " +
                                     field.ScaleMax.ToString("0.##", CultureInfo.InvariantCulture) + " " + field.Unit;
                 _legendHint.Text = field.Reinforcement
-                    ? "Требуемая арматура по изгибу; минимум 0,1% сечения."
+                    ? (_lapCheck.IsChecked == true
+                        ? "В подписях: диаметр, мм / длина нахлёстки, мм; минимум 0,1% сечения."
+                        : "Требуемая арматура по изгибу; минимум 0,1% сечения.")
                     : "Упругие моменты/напряжения; синий — меньше, красный — больше.";
             }
         }

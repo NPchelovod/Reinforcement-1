@@ -311,6 +311,12 @@
                         <TextBlock Text="Показывать предупреждение повторно, даже если об этом рабочем наборе уже предупреждали в текущем сеансе Revit."
                                    Foreground="DimGray" FontSize="11" TextWrapping="Wrap" Margin="18,0,0,12"/>
 
+                        <CheckBox x:Name="chkRemindEvery10Minutes"
+                                  Content="Напоминать раз в 10 минут"
+                                  Margin="0,0,0,4"/>
+                        <TextBlock Text="Через 10 минут после предупреждения память о показанных рабочих наборах очищается: при следующем добавлении элемента предупреждение появится снова. Настройка не сохраняется: при следующем запуске Revit снова включена."
+                                   Foreground="DimGray" FontSize="11" TextWrapping="Wrap" Margin="18,0,0,12"/>
+
                         <CheckBox x:Name="chkCheckAllAddedElements"
                                   Content="Проверять все добавленные элементы"
                                   Margin="0,0,0,4"/>

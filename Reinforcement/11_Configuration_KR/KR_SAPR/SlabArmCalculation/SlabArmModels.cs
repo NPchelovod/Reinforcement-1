@@ -10,6 +10,14 @@ namespace Reinforcement
         FixedContour
     }
 
+    internal sealed class SlabPointLoad
+    {
+        public double XMm;
+        public double YMm;
+        /// <summary>Положительное значение — вниз, отрицательное — вверх; единица — кН.</summary>
+        public double LoadKn;
+    }
+
     internal sealed class SlabArmOptions
     {
         public double ThicknessMm { get; set; } = 200.0;
@@ -18,7 +26,7 @@ namespace Reinforcement
         public double LoadKnPerM2 { get; set; } = 10.0;
         public bool IncludeSelfWeight { get; set; } = true;
         public SlabSupportMode SupportMode { get; set; } = SlabSupportMode.Walls;
-        public double MeshSizeMm { get; set; }
+        public double MeshSizeMm { get; set; } = 400.0;
         public string ConcreteClass { get; set; } = "B25";
         public string RebarClass { get; set; } = "A500C";
         public string LoadCaseName { get; set; } = "";
@@ -211,6 +219,8 @@ namespace Reinforcement
         public double AsMinMm2PerM;
         public double QTotalKnPerM2;
         public double SelfWeightKnPerM2;
+        public int PointLoadCount;
+        public double PointLoadTotalKn;
         public double SolveMs;
         public string ConcreteClass = "";
         public string RebarClass = "";
@@ -245,6 +255,7 @@ namespace Reinforcement
         public bool Discrete;
         public List<SlabRgb> DiscreteColors;
         public List<string> DiscreteLabels;
+        public List<string> DiscreteShortLabels;
     }
 
     internal struct SlabRgb
@@ -278,6 +289,7 @@ namespace Reinforcement
             else if (key == "AsYBottom") field = MakeReinforcement(result.AsYBottom, count, "Y низ, см²/м");
             else if (key == "AsXTop") field = MakeReinforcement(result.AsXTop, count, "X верх, см²/м");
             else if (key == "AsYTop") field = MakeReinforcement(result.AsYTop, count, "Y верх, см²/м");
+            else if (key == "As200") field = MakeReinforcement200(result, count, "Требуемая площадь армирования (шаг 200 мм), см²/200 мм");
             else field = MakeMoment(result.Mx, count, "Mx, кН·м/м", "кН·м/м");
 
             field.Key = key;
@@ -308,6 +320,32 @@ namespace Reinforcement
             if (source != null)
                 for (int i = 0; i < count && i < source.Length; i++) values[i] = source[i] / 100.0;
             return new SlabField { Values = values, Title = title, Unit = "см²/м", Diverging = false, Reinforcement = true };
+        }
+
+        /// <summary>
+        /// Огибающая требуемой арматуры по X/Y низ/верх, приведённая к шагу 200 мм.
+        /// Значения — см² на одну полосу (200 мм).
+        /// </summary>
+        private static SlabField MakeReinforcement200(SlabArmResult result, int count, string title)
+        {
+            double[] values = new double[count];
+            for (int i = 0; i < count; i++)
+            {
+                double max = 0.0;
+                if (result.AsXBottom != null && i < result.AsXBottom.Length) max = Math.Max(max, result.AsXBottom[i]);
+                if (result.AsYBottom != null && i < result.AsYBottom.Length) max = Math.Max(max, result.AsYBottom[i]);
+                if (result.AsXTop != null && i < result.AsXTop.Length) max = Math.Max(max, result.AsXTop[i]);
+                if (result.AsYTop != null && i < result.AsYTop.Length) max = Math.Max(max, result.AsYTop[i]);
+                values[i] = max * 0.002;
+            }
+            return new SlabField
+            {
+                Values = values,
+                Title = title,
+                Unit = "см²/200 мм",
+                Diverging = false,
+                Reinforcement = true
+            };
         }
 
         private static void ComputeRange(SlabField field)

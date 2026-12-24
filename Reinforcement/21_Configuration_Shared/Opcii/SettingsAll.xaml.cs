@@ -113,6 +113,7 @@ namespace Reinforcement
             txtExtra35.Text = FormatNumber(PluginSettings.ShelfExtra35mm);
 
             chkAlwaysCheckWorksets.IsChecked = PluginSettings.AlwaysCheckWorksets;
+            chkRemindEvery10Minutes.IsChecked = PluginSettings.RemindEvery10Minutes;
             chkCheckAllAddedElements.IsChecked = PluginSettings.CheckAllAddedElements;
 
             txtAlternativePluginFolder.Text = PluginSettings.AlternativePluginFolder;
@@ -531,8 +532,10 @@ namespace Reinforcement
             }
 
             bool previousAlwaysCheckWorksets = PluginSettings.AlwaysCheckWorksets;
+            bool previousRemindEvery10Minutes = PluginSettings.RemindEvery10Minutes;
             bool previousCheckAllAddedElements = PluginSettings.CheckAllAddedElements;
             PluginSettings.AlwaysCheckWorksets = chkAlwaysCheckWorksets.IsChecked == true;
+            PluginSettings.RemindEvery10Minutes = chkRemindEvery10Minutes.IsChecked == true;
             PluginSettings.CheckAllAddedElements = chkCheckAllAddedElements.IsChecked == true;
 
             string previousPluginFolder = PluginSettings.AlternativePluginFolder;
@@ -544,6 +547,7 @@ namespace Reinforcement
             if (!PluginSettings.Save())
             {
                 PluginSettings.AlwaysCheckWorksets = previousAlwaysCheckWorksets;
+                PluginSettings.RemindEvery10Minutes = previousRemindEvery10Minutes;
                 PluginSettings.CheckAllAddedElements = previousCheckAllAddedElements;
                 PluginSettings.AlternativePluginFolder = previousPluginFolder;
                 PluginSettings.AlternativeUpdaterFolder = previousUpdaterFolder;

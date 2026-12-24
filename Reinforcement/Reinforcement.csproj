@@ -413,6 +413,7 @@
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabArmCalculationWindow.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabArmModels.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabContourDisplay.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabNumberDisplay.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabFeSolver.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabRevitGeometry.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\PlateRebarLayout.cs" />
@@ -420,6 +421,32 @@
     <Compile Include="11_Configuration_KR\KR_SAPR\WallArmCalculation\WallArmCalculationCommand.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\WallArmCalculation\WallArmCalculationWindow.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\WallArmCalculation\WallRevitGeometry.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\PileRaftArmCalculation\PileRaftArmCalculationCommand.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\PileRaftArmCalculation\PileRaftArmCalculationWindow.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\PileRaftArmCalculation\PileRaftGeometry.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\RebarAnchorage\RebarAnchorageCalculator.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\RebarAnchorage\RebarAnchorageCommand.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\RebarAnchorage\RebarAnchorageWindow.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\ReinforcementCalculation\ReinforcementCalculationCommand.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\ReinforcementCalculation\ReinforcementCalculationWindow.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntBuildingWeight.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntCalculateDepth.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntCalculationCommand.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntCalculationWindow.xaml.cs">
+      <DependentUpon>GruntCalculationWindow.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntColumnWindow.xaml.cs">
+      <DependentUpon>GruntColumnWindow.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntDimensions.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntDepthZ.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntSoilLayer.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntSoilWindow.xaml.cs">
+      <DependentUpon>GruntSoilWindow.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntAnswerWindow.xaml.cs">
+      <DependentUpon>GruntAnswerWindow.xaml</DependentUpon>
+    </Compile>
     <Compile Include="11_Configuration_KR\KR_SAPR\PileSymbolOverlayService.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\PileSymbolPattern.cs" />
     <Compile Include="21_Configuration_Shared\KR_Seach\ElementExportWindow.xaml.cs">
@@ -930,6 +957,10 @@
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
+    <Page Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntAnswerWindow.xaml" />
+    <Page Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntCalculationWindow.xaml" />
+    <Page Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntColumnWindow.xaml" />
+    <Page Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntSoilWindow.xaml" />
     <Page Include="TransparentNotificationWindow.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>

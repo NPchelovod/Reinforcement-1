@@ -89,7 +89,8 @@ namespace Reinforcement
                 ScaleMin = 0.0,
                 ScaleMax = typeCount,
                 DiscreteColors = new List<SlabRgb>(),
-                DiscreteLabels = new List<string>()
+                DiscreteLabels = new List<string>(),
+                DiscreteShortLabels = new List<string>()
             };
 
             bool insufficient = false;
@@ -115,11 +116,13 @@ namespace Reinforcement
                 field.DiscreteColors.Add(colors[i]);
                 field.DiscreteLabels.Add(options[i].Label + " — " +
                     (options[i].AreaMm2PerM / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + " см²/м");
+                field.DiscreteShortLabels.Add(options[i].Label);
             }
             if (insufficient)
             {
                 field.DiscreteColors.Add(new SlabRgb(70, 40, 40));
                 field.DiscreteLabels.Add("Требуется больше максимального типа");
+                field.DiscreteShortLabels.Add("!");
             }
             field.Min = 0.0;
             field.Max = typeCount;
@@ -135,8 +138,25 @@ namespace Reinforcement
                 case "AsXTop": return result.AsXTop;
                 case "AsYBottom": return result.AsYBottom;
                 case "AsYTop": return result.AsYTop;
+                case "As200": return GetEnvelopeArea(result);
                 default: return null;
             }
+        }
+
+        private static double[] GetEnvelopeArea(SlabArmResult result)
+        {
+            int count = result.ElementCount;
+            double[] envelope = new double[count];
+            for (int i = 0; i < count; i++)
+            {
+                double max = 0.0;
+                if (result.AsXBottom != null && i < result.AsXBottom.Length) max = Math.Max(max, result.AsXBottom[i]);
+                if (result.AsYBottom != null && i < result.AsYBottom.Length) max = Math.Max(max, result.AsYBottom[i]);
+                if (result.AsXTop != null && i < result.AsXTop.Length) max = Math.Max(max, result.AsXTop[i]);
+                if (result.AsYTop != null && i < result.AsYTop.Length) max = Math.Max(max, result.AsYTop[i]);
+                envelope[i] = max;
+            }
+            return envelope;
         }
 
         private static double ParseNumber(string text)

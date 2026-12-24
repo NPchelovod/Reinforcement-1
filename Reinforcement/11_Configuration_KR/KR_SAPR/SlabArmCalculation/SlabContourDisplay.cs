@@ -62,51 +62,64 @@ namespace Reinforcement
                 double zFeet = (topZmm + 1.0) * MmToFeet;
                 ElementId invisibleLineStyleId = GetInvisibleLineStyle(_document);
                 double range = scaleMax - scaleMin;
-                for (int e = 0; e < mesh.Elements.Count && e < values.Length; e++)
+
+                // Соседние КЭ одной полосы объединяем в строке в один прямоугольник.
+                // На больших сетках это уменьшает число FilledRegion.
+                int elementCount = Math.Min(mesh.Elements.Count, values.Length);
+                int[] bands = new int[elementCount];
+                var cells = new Dictionary<long, int>(elementCount);
+                int maxI = -1, maxJ = -1;
+                for (int e = 0; e < elementCount; e++)
                 {
-                    int band;
-                    if (useDiscrete)
-                    {
-                        band = (int)Math.Round(values[e]);
-                        if (band < 0) band = 0;
-                        if (band >= colors.Length) band = colors.Length - 1;
-                    }
-                    else
-                    {
-                        double t = (values[e] - scaleMin) / range;
-                        if (t < 0.0) t = 0.0;
-                        else if (t > 1.0) t = 1.0;
-                        band = (int)Math.Floor(t * 10.0);
-                        if (band < 0) band = 0;
-                        if (band > 9) band = 9;
-                    }
-                    ElementId typeId = _typeIds[band];
+                    int band = GetBand(values[e], useDiscrete, scaleMin, range, colors.Length);
+                    if (band >= _typeIds.Length) band = _typeIds.Length - 1;
+                    bands[e] = band;
 
                     int[] nodes = mesh.Elements[e].Nodes;
-                    XYZ p0 = ToPoint(mesh.Nodes[nodes[0]], zFeet);
-                    XYZ p1 = ToPoint(mesh.Nodes[nodes[1]], zFeet);
-                    XYZ p2 = ToPoint(mesh.Nodes[nodes[2]], zFeet);
-                    XYZ p3 = ToPoint(mesh.Nodes[nodes[3]], zFeet);
-                    if (p0.DistanceTo(p1) < 0.001 || p1.DistanceTo(p2) < 0.001 ||
-                        p2.DistanceTo(p3) < 0.001 || p3.DistanceTo(p0) < 0.001)
-                        continue;
-
-                    var loop = new CurveLoop();
-                    loop.Append(Line.CreateBound(p0, p1));
-                    loop.Append(Line.CreateBound(p1, p2));
-                    loop.Append(Line.CreateBound(p2, p3));
-                    loop.Append(Line.CreateBound(p3, p0));
-                    // Заливка строится в текущем виде (плане этажа) как view-specific filled region.
-                    // Перегрузка с SketchPlane предназначена для 3D-семейств и в проекте не подходит.
-                    FilledRegion region = FilledRegion.Create(_document, typeId, view.Id,
-                        new List<CurveLoop> { loop });
-                    if (region == null) continue;
-                    if (invisibleLineStyleId != ElementId.InvalidElementId)
-                    {
-                        try { region.SetLineStyleId(invisibleLineStyleId); } catch { }
-                    }
-                    _regionIds.Add(region.Id);
+                    if (nodes == null || nodes.Length < 4) continue;
+                    SlabFeNode node = mesh.Nodes[nodes[0]];
+                    int i = (int)Math.Round((node.X - mesh.MinX) / mesh.DxMm);
+                    int j = (int)Math.Round((node.Y - mesh.MinY) / mesh.DyMm);
+                    if (i < 0) i = 0;
+                    if (j < 0) j = 0;
+                    cells[CellKey(i, j)] = e;
+                    if (i > maxI) maxI = i;
+                    if (j > maxJ) maxJ = j;
                 }
+
+                for (int j = 0; j <= maxJ; j++)
+                {
+                    int i = 0;
+                    while (i <= maxI)
+                    {
+                        if (!cells.TryGetValue(CellKey(i, j), out int e))
+                        {
+                            i++;
+                            continue;
+                        }
+
+                        int band = bands[e];
+                        int runEnd = i + 1;
+                        while (runEnd <= maxI &&
+                               cells.TryGetValue(CellKey(runEnd, j), out int next) &&
+                               bands[next] == band)
+                        {
+                            runEnd++;
+                        }
+
+                        int first = cells[CellKey(i, j)];
+                        int last = cells[CellKey(runEnd - 1, j)];
+                        int[] firstNodes = mesh.Elements[first].Nodes;
+                        int[] lastNodes = mesh.Elements[last].Nodes;
+                        XYZ p0 = ToPoint(mesh.Nodes[firstNodes[0]], zFeet);
+                        XYZ p1 = ToPoint(mesh.Nodes[lastNodes[1]], zFeet);
+                        XYZ p2 = ToPoint(mesh.Nodes[lastNodes[2]], zFeet);
+                        XYZ p3 = ToPoint(mesh.Nodes[firstNodes[3]], zFeet);
+                        AddRegion(view, _typeIds[band], invisibleLineStyleId, p0, p1, p2, p3);
+                        i = runEnd;
+                    }
+                }
+
                 if (_regionIds.Count > 0)
                 {
                     _document.Regenerate();
@@ -115,6 +128,52 @@ namespace Reinforcement
                 transaction.Commit();
             }
         }
+
+        private void AddRegion(View view, ElementId typeId, ElementId invisibleLineStyleId,
+            XYZ p0, XYZ p1, XYZ p2, XYZ p3)
+        {
+            if (p0.DistanceTo(p1) < 0.001 || p1.DistanceTo(p2) < 0.001 ||
+                p2.DistanceTo(p3) < 0.001 || p3.DistanceTo(p0) < 0.001)
+                return;
+
+            var loop = new CurveLoop();
+            loop.Append(Line.CreateBound(p0, p1));
+            loop.Append(Line.CreateBound(p1, p2));
+            loop.Append(Line.CreateBound(p2, p3));
+            loop.Append(Line.CreateBound(p3, p0));
+            // Заливка строится в текущем виде (плане этажа) как view-specific filled region.
+            // Перегрузка с SketchPlane предназначена для 3D-семейств и в проекте не подходит.
+            FilledRegion region = FilledRegion.Create(_document, typeId, view.Id,
+                new List<CurveLoop> { loop });
+            if (region == null) return;
+            if (invisibleLineStyleId != ElementId.InvalidElementId)
+            {
+                try { region.SetLineStyleId(invisibleLineStyleId); } catch { }
+            }
+            _regionIds.Add(region.Id);
+        }
+
+        private static int GetBand(double value, bool useDiscrete, double scaleMin, double range, int bandCount)
+        {
+            if (bandCount < 1) return 0;
+            if (useDiscrete)
+            {
+                int band = (int)Math.Round(value);
+                if (band < 0) band = 0;
+                if (band >= bandCount) band = bandCount - 1;
+                return band;
+            }
+
+            double t = (value - scaleMin) / range;
+            if (t < 0.0) t = 0.0;
+            else if (t > 1.0) t = 1.0;
+            int continuousBand = (int)Math.Floor(t * 10.0);
+            if (continuousBand < 0) continuousBand = 0;
+            if (continuousBand >= bandCount) continuousBand = bandCount - 1;
+            return continuousBand;
+        }
+
+        private static long CellKey(int i, int j) => ((long)i << 32) | (uint)j;
 
         private static XYZ ToPoint(SlabFeNode node, double zFeet)
         {

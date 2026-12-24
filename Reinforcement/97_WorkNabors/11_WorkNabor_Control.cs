@@ -51,6 +51,7 @@ namespace Reinforcement
 
         private static ExternalEvent _notificationEvent;
         private static bool _askOtdelRefused;
+        private static DateTime _lastWarningUtc = DateTime.MinValue;
 
         public static void InitializeExternalEvent()
         {
@@ -83,6 +84,15 @@ namespace Reinforcement
             var worksets = new Dictionary<WorksetId, ElementWorkNabor>();
             bool checkAll = PluginSettings.CheckAllAddedElements;
             List<KeyValuePair<ElementId, string>> candidates = null;
+
+            // Если после последнего предупреждения прошло 10 минут, забываем,
+            // какие рабочие наборы уже показывались: следующее нарушение снова
+            // вызовет предупреждение, как в первый раз.
+            if (PluginSettings.RemindEvery10Minutes &&
+                DateTime.UtcNow - _lastWarningUtc >= TimeSpan.FromMinutes(10))
+            {
+                WarnedWorksets.Clear();
+            }
 
             foreach (ElementId id in addedIds)
             {
@@ -124,6 +134,7 @@ namespace Reinforcement
         public static void ResetWarningMemory()
         {
             WarnedWorksets.Clear();
+            _lastWarningUtc = DateTime.MinValue;
             _askOtdelRefused = false;
         }
 
@@ -179,6 +190,7 @@ namespace Reinforcement
             if (violations.Count == 0) return;
 
             ShowWarning(doc.Title, fileDepartment, App.EUserOtdel, violations);
+            _lastWarningUtc = DateTime.UtcNow;
             foreach (string name in violations.Keys)
                 WarnedWorksets.Add(WarningKey(documentKey, name));
         }
