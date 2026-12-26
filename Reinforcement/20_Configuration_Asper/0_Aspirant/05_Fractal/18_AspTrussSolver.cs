@@ -73,7 +73,7 @@ namespace Reinforcement.Aspirant
     }
 
     // Three translational DOFs per joint. Keep six output slots for existing displays and archives.
-    internal static class AspTrussSolver
+    internal static partial class AspTrussSolver
     {
         private const double PivotTolerance = 1e-10;
         internal const int LocalLossLimit = 24;
@@ -131,7 +131,7 @@ namespace Reinforcement.Aspirant
             return result;
         }
 
-        private sealed class TrussSystem
+        internal sealed partial class TrussSystem
         {
             private readonly FModel _model;
             private readonly ISet<int> _lost;

@@ -49,6 +49,7 @@ namespace LiraSapr.Core
         public const string Stairs = "SAPR lestnicy";
         public const string StairsLanding = "SAPR lest promezh";
         public const string Beams = "SAPR beams";
+        public const string Raft = "SAPR POCTBEPK";
         public const string Piles = "SAPR cBau";
         public const string RoofWall = "SAPR roofs wall";
         public const string Proezd = "SAPR Proezd";
@@ -60,11 +61,28 @@ namespace LiraSapr.Core
         public static readonly string[] AllSaprLayers = new string[]
         {
             Bearing, BearingLow, Ext, FasadExt, Column, Window, Door, Opening,
-            SlabContour, Balcony, Stairs, StairsLanding, Beams, Piles, RoofWall, Proezd,
+            SlabContour, Balcony, Stairs, StairsLanding, Beams, Piles, Raft, RoofWall, Proezd,
             Wall80, Wall100, Wall120, Wall250
         };
 
         /// <summary>Префикс слоя рамки типового этажа.</summary>
+        // Варианты слоёв «Шаблон_нодов». Не позволяем назначать точкам слои контуров и наоборот.
+        public static string[] CompatibleLayers(string layer)
+        {
+            switch (layer)
+            {
+                case Bearing:
+                    return new[] { Bearing, Bearing + "_2", Bearing + "_3", BearingLow, BearingLow + "_2", Column };
+                case Wall80: case Wall100: case Wall120: case Wall250: case Ext: case FasadExt:
+                    return new[] { Wall80, Wall100, Wall120, Wall250, Ext, FasadExt, RoofWall };
+                case SlabContour: case Raft: case Balcony: case StairsLanding: case Stairs:
+                    return new[] { SlabContour, SlabContour + "_2", Raft, Raft + "_2", Balcony, Stairs, StairsLanding };
+                case Door: case Window: return new[] { layer, layer + "_2", layer + "_3" };
+                case Opening: return new[] { Opening, Opening + "_2" };
+                default: return new[] { layer };
+            }
+        }
+
         public const string StoreyPrefix = "STOREY";
 
         /// <summary>Цвет нового слоя (индекс цвета AutoCAD).</summary>
@@ -82,6 +100,7 @@ namespace LiraSapr.Core
             if (layer == SlabContour) return 2;
             if (layer == Column) return 1;
             if (layer == Beams) return 30;
+            if (layer == Raft) return 59;
             if (layer == Piles) return 32;
             return 7;
         }
@@ -151,7 +170,7 @@ namespace LiraSapr.Core
                 return FasadExt;
             }
 
-            if (isMonolith)
+            if (isMonolith && !isMasonry)
             {
                 // Несущие монолитные стены — «SAPR bearing» (контур сечения).
                 if (thicknessMm > 0 && thicknessMm < 120 && !isExterior)
@@ -202,15 +221,10 @@ namespace LiraSapr.Core
             }
             else
             {
-                // Имя слоя в AutoCAD не длиннее 255 символов — при большом числе отметок обрезаем.
                 for (int i = 0; i < elevations.Count; i++)
                 {
                     string part = elevations[i].ToString("0.000", CultureInfo.InvariantCulture);
-                    if (i > 0)
-                    {
-                        if (sb.Length + part.Length + 8 > 240) break;
-                        sb.Append('_');
-                    }
+                    if (i > 0) sb.Append('_');
                     sb.Append(part);
                 }
             }
@@ -232,7 +246,7 @@ namespace LiraSapr.Core
                 if (c == '\'' || c == '"') sb.Append(' ');
                 else if (c == '_') sb.Append(' ');
                 else if (c == '(' || c == ')') sb.Append(' ');
-                else if (char.IsControl(c)) sb.Append(' ');
+                else if ("<>/\\:;?*|,=".IndexOf(c) >= 0 || char.IsControl(c)) sb.Append(' ');
                 else sb.Append(c);
             }
             string result = sb.ToString();

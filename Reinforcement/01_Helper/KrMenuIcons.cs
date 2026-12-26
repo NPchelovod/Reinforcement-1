@@ -9,6 +9,7 @@ namespace Reinforcement
     {
         OpeningColors, RebarColors, Plan, Section, WallEnds, Grids2D, GridDimensions, RoundPositions,
         Prefix200, Prefix100, PrefixCustom, SlabViews, RenameViews, RebarLength, HideColumns,
+        ReinforcementDrawing,
         Schedules, CopySchedules, EditSchedules, Marks,
         FindElement, FindFamily, CheckWalls, Duplicates, LocateDuplicates, ReplaceInView, ReplaceInProject,
         Piles, NumberPiles, PilesFromDwg, PileFill, SoilColumn, LinkSoil, ColorSoil, JoinBeams, Stairs
@@ -117,6 +118,16 @@ namespace Reinforcement
                         Stroke(blue, 4, "M6,24 L14,8 H18");
                         Stroke(teal, 4, "M14,24 L20,12 H24");
                         Stroke(gold, 4, "M22,24 L26,16");
+                        break;
+
+                    case KrMenuGlyph.ReinforcementDrawing:
+                        Box(ink, 3, 6, 26, 20, 2);
+                        Box(pale, 5, 8, 22, 16, 1);
+                        for (int x = 9; x <= 23; x += 7)
+                        {
+                            Dot(teal, x, 12.5, 2.3);
+                            Dot(blue, x, 19.5, 2.3);
+                        }
                         break;
 
                     case KrMenuGlyph.Plan:

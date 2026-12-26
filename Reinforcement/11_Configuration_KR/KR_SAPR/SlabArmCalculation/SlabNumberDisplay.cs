@@ -6,15 +6,6 @@ using Autodesk.Revit.DB;
 
 namespace Reinforcement
 {
-    internal sealed class SlabLapSettings
-    {
-        public bool UseLap;
-        public double RsMpa;
-        public double RbtMpa;
-        public RebarSurfaceType Surface;
-        public double Percent;
-    }
-
     /// <summary>
     /// Числовые подписи в центрах конечных элементов.
     /// Для полей армирования выводится диаметр стержня при шаге 200 мм,
@@ -25,12 +16,6 @@ namespace Reinforcement
         private const double MmToFeet = 1.0 / 304.8;
         private const string PreferredTextTypeName = "ADSK_Основной текст_2.5";
         private const string OwnTextTypeName = "ЕС_Изополе_числа";
-        private static readonly double[] StandardDiameters =
-        {
-            6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0,
-            22.0, 25.0, 28.0, 32.0, 36.0, 40.0
-        };
-
         private readonly Document _document;
 
         public SlabNumberDisplay(Document document)
@@ -45,7 +30,7 @@ namespace Reinforcement
             {
                 transaction.Start();
                 ElementId typeId = FindOwnTypeId();
-                if (typeId != null) DeleteOldNotes(typeId);
+                if (typeId != null) DeleteOldNotes(_document.ActiveView, typeId);
                 transaction.Commit();
             }
         }
@@ -58,66 +43,68 @@ namespace Reinforcement
             View view = _document.ActiveView;
             if (view == null)
                 throw new InvalidOperationException("Откройте план этажа для показа чисел по КЭ.");
-            if (view.GetCategoryHidden(new ElementId(BuiltInCategory.OST_TextNotes)))
-                throw new InvalidOperationException(
-                    "В активном виде скрыта категория «Текстовые заметки» — числа по КЭ не будут видны. " +
-                    "Включите категорию в видимости вида или снимите шаблон вида.");
-
-            int created;
             using (var transaction = new Transaction(_document, "ЕС: числа по КЭ"))
             {
                 transaction.Start();
                 ElementId typeId = EnsureOwnTypeId();
-                DeleteOldNotes(typeId);
-
-                var options = new TextNoteOptions
-                {
-                    TypeId = typeId,
-                    HorizontalAlignment = HorizontalTextAlignment.Center,
-                    VerticalAlignment = VerticalTextAlignment.Middle
-                };
-                double zFeet = (topZmm + 2.0) * MmToFeet;
-                var noteIds = new List<ElementId>();
-                int count = Math.Min(mesh.Elements.Count, field.Values.Length);
-                for (int e = 0; e < count; e++)
-                {
-                    if (!IsCheckerboardCell(mesh, e)) continue;
-                    int[] nodes = mesh.Elements[e].Nodes;
-                    if (nodes == null || nodes.Length < 4) continue;
-
-                    double x = 0.0, y = 0.0;
-                    for (int k = 0; k < 4; k++)
-                    {
-                        SlabFeNode node = mesh.Nodes[nodes[k]];
-                        x += node.X;
-                        y += node.Y;
-                    }
-                    x *= 0.25;
-                    y *= 0.25;
-
-                    string text = FormatFieldValue(field, e, lap);
-                    if (string.IsNullOrEmpty(text)) continue;
-
-                    TextNote note = TextNote.Create(_document, view.Id,
-                        new XYZ(x * MmToFeet, y * MmToFeet, zFeet), 0.0, text, options);
-                    if (note != null) noteIds.Add(note.Id);
-                }
-
-                if (noteIds.Count > 0)
-                {
-                    _document.Regenerate();
-                    DetailElementOrderUtils.BringToFront(_document, view, noteIds);
-                }
-                created = noteIds.Count;
-                transaction.Commit();
+                DeleteOldNotes(view, typeId);
+                int created = Draw(view, mesh, field, topZmm, lap, typeId);
+                if (transaction.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не сохранил числовые подписи на виде.");
+                return created;
             }
-            return created;
         }
 
-        /// <summary>Числа ставим через один КЭ в шахматном порядке.</summary>
-        internal static bool IsCheckerboardCell(SlabFeMesh mesh, int elementIndex)
+        internal int Draw(View view, SlabFeMesh mesh, SlabField field, double topZmm, SlabLapSettings lap,
+            ElementId typeId)
         {
-            if (mesh == null || mesh.DxMm <= 0.0 || mesh.DyMm <= 0.0) return true;
+            if (view.AreAnnotationCategoriesHidden || view.GetCategoryHidden(new ElementId(BuiltInCategory.OST_TextNotes)))
+                throw new InvalidOperationException(
+                    $"На виде «{view.Name}» скрыты текстовые заметки. Проверьте видимость аннотаций и шаблон вида.");
+
+            var options = new TextNoteOptions
+            {
+                TypeId = typeId,
+                HorizontalAlignment = HorizontalTextAlignment.Center,
+                VerticalAlignment = VerticalTextAlignment.Middle
+            };
+            double zFeet = (topZmm + 2.0) * MmToFeet;
+            var noteIds = new List<ElementId>();
+            foreach (int e in LabelCells(mesh, field))
+            {
+                SlabPoint center = PlateSection.Center(mesh, e);
+                string text = FormatFieldValue(field, e, lap);
+                if (string.IsNullOrEmpty(text)) continue;
+
+                TextNote note = TextNote.Create(_document, view.Id,
+                    new XYZ(center.X * MmToFeet, center.Y * MmToFeet, zFeet), text, options);
+                if (note != null) noteIds.Add(note.Id);
+            }
+
+            SlabContourDisplay.BringVisibleDetailsToFront(_document, view, noteIds);
+            return noteIds.Count;
+        }
+
+        /// <summary>Для армирования выбираем половину шахматной сетки, содержащую пик.</summary>
+        internal static IEnumerable<int> LabelCells(SlabFeMesh mesh, SlabField field)
+        {
+            int count = Math.Min(mesh.Elements.Count, field.Values.Length);
+            if (count == 0) yield break;
+
+            bool reinforcement = field.Reinforcement || field.Key?.StartsWith("Delta", StringComparison.Ordinal) == true;
+            int anchor = reinforcement ? PlateSection.Peak(field.Values) : 0;
+            bool even = !reinforcement || anchor >= count || IsCheckerboardCell(mesh, anchor);
+            for (int e = 0; e < count; e++)
+            {
+                int[] nodes = mesh.Elements[e].Nodes;
+                if (nodes != null && nodes.Length >= 4 && IsCheckerboardCell(mesh, e) == even)
+                    yield return e;
+            }
+        }
+
+        private static bool IsCheckerboardCell(SlabFeMesh mesh, int elementIndex)
+        {
+            if (mesh.DxMm <= 0.0 || mesh.DyMm <= 0.0) return true;
             int[] nodes = mesh.Elements[elementIndex].Nodes;
             if (nodes == null || nodes.Length < 4) return false;
             SlabFeNode node = mesh.Nodes[nodes[0]];
@@ -144,15 +131,15 @@ namespace Reinforcement
                     label = field.DiscreteLabels[band];
                 else
                     return "!";
-                if (lap != null && lap.UseLap && TryParseDiameter(label, out double discreteDiameter))
-                    label += LapSuffix(discreteDiameter, lap);
+                if (lap != null && lap.UseLap && field.RebarOptions != null && band < field.RebarOptions.Count)
+                    label += LapSuffix(field.RebarOptions[band].DiameterMm, lap);
                 return label;
             }
 
             if (field.Reinforcement)
             {
                 double areaPerBarMm2 = field.Key == "As200" ? value * 100.0 : value * 20.0;
-                if (!TryChooseDiameter(areaPerBarMm2, out double diameter, out bool overflow))
+                if (!PlateRebarLayout.TryChooseDiameter(areaPerBarMm2, out double diameter, out bool overflow))
                     return "?";
                 string label = overflow
                     ? "40+"
@@ -165,54 +152,17 @@ namespace Reinforcement
             return value.ToString("0.##", CultureInfo.InvariantCulture);
         }
 
-        private static bool TryChooseDiameter(double areaMm2, out double diameter, out bool overflow)
-        {
-            diameter = 0.0;
-            overflow = false;
-            if (double.IsNaN(areaMm2) || double.IsInfinity(areaMm2)) return false;
-            for (int i = 0; i < StandardDiameters.Length; i++)
-            {
-                double candidate = StandardDiameters[i];
-                double area = Math.PI * candidate * candidate / 4.0;
-                if (area + 1e-6 >= areaMm2)
-                {
-                    diameter = candidate;
-                    return true;
-                }
-            }
-            diameter = StandardDiameters[StandardDiameters.Length - 1];
-            overflow = true;
-            return true;
-        }
-
         private static string LapSuffix(double diameter, SlabLapSettings lap)
         {
             if (lap == null || !lap.UseLap || diameter <= 0.0) return "";
             try
             {
-                double length = RebarAnchorageCalculator.TensionLap(diameter,lap.RsMpa,lap.RbtMpa,lap.Surface,lap.Percent);
-                return " / " + Math.Ceiling(length).ToString("0", CultureInfo.InvariantCulture);
+                return " / " + lap.LengthMm(diameter).ToString("0", CultureInfo.InvariantCulture);
             }
             catch (ArgumentException)
             {
                 return " / ?";
             }
-        }
-
-        private static bool TryParseDiameter(string label, out double diameter)
-        {
-            diameter = 0.0;
-            if (string.IsNullOrEmpty(label)) return false;
-            int index = label.IndexOf("d", StringComparison.OrdinalIgnoreCase);
-            if (index < 0 || index + 1 >= label.Length) return false;
-            int end = index + 1;
-            while (end < label.Length &&
-                   (char.IsDigit(label[end]) || label[end] == '.' || label[end] == ','))
-                end++;
-            if (end == index + 1) return false;
-            string value = label.Substring(index + 1, end - index - 1).Replace(',', '.');
-            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out diameter) &&
-                   diameter > 0.0;
         }
 
         private ElementId FindOwnTypeId()
@@ -224,7 +174,7 @@ namespace Reinforcement
             return own == null ? null : own.Id;
         }
 
-        private ElementId EnsureOwnTypeId()
+        internal ElementId EnsureOwnTypeId()
         {
             ElementId ownId = FindOwnTypeId();
             if (ownId != null) return ownId;
@@ -255,18 +205,15 @@ namespace Reinforcement
             return ownType.Id;
         }
 
-        private void DeleteOldNotes(ElementId typeId)
+        private void DeleteOldNotes(View view, ElementId typeId)
         {
             var notes = new FilteredElementCollector(_document)
+                .OwnedByView(view.Id)
                 .OfClass(typeof(TextNote))
                 .Cast<TextNote>()
                 .Where(note => note.GetTypeId() == typeId)
                 .ToList();
-            foreach (TextNote note in notes)
-            {
-                try { _document.Delete(note.Id); }
-                catch { }
-            }
+            if (notes.Count > 0) _document.Delete(notes.Select(note => note.Id).ToList());
         }
     }
 }

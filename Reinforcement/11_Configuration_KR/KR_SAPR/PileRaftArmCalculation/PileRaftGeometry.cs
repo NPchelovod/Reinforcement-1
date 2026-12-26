@@ -26,10 +26,23 @@ namespace Reinforcement
         /// которые пересекают фундаментную плиту по плану и по высоте.
         /// </summary>
         public static List<PileRaftPile> FindPiles(Document document, SlabSlabInfo slab,
-            IEnumerable<string> nameTerms, double verticalToleranceMm)
+            IEnumerable<string> nameTerms, double verticalToleranceMm, string pileLinkUniqueId = null)
         {
             var result = new List<PileRaftPile>();
             if (document == null || slab == null) return result;
+
+            Document pileDocument = document;
+            Transform toHost = Transform.Identity;
+            if (!string.IsNullOrEmpty(pileLinkUniqueId))
+            {
+                var link = document.GetElement(pileLinkUniqueId) as RevitLinkInstance;
+                if (link == null)
+                    throw new InvalidOperationException("Связь со сваями удалена. Выберите связь заново или сбросьте выбор.");
+                pileDocument = link.GetLinkDocument();
+                if (pileDocument == null)
+                    throw new InvalidOperationException($"Связь со сваями «{link.Name}» выгружена. Загрузите её или выберите другой источник.");
+                toHost = link.GetTotalTransform();
+            }
 
             string[] terms = (nameTerms ?? Enumerable.Empty<string>())
                 .Select(term => (term ?? "").Trim())
@@ -37,7 +50,7 @@ namespace Reinforcement
                 .ToArray();
             double slabBottom = slab.TopZmm - slab.ThicknessMm;
 
-            var instances = new FilteredElementCollector(document)
+            var instances = new FilteredElementCollector(pileDocument)
                 .OfClass(typeof(FamilyInstance))
                 .WhereElementIsNotElementType()
                 .Cast<FamilyInstance>()
@@ -51,14 +64,14 @@ namespace Reinforcement
 
                 XYZ point = location.Point;
                 if (point == null) continue;
+                point = toHost.OfPoint(point);
                 double xmm = point.X * FeetToMm;
                 double ymm = point.Y * FeetToMm;
                 if (!SlabRevitGeometry.ContainsPoint(slab, xmm, ymm)) continue;
 
                 BoundingBoxXYZ box = instance.get_BoundingBox(null);
                 if (box == null) continue;
-                double bottom = box.Min.Z * FeetToMm;
-                double top = box.Max.Z * FeetToMm;
+                GetHostZRange(box, toHost, out double bottom, out double top);
                 if (top < slabBottom - verticalToleranceMm) continue;
                 if (bottom > slab.TopZmm + verticalToleranceMm) continue;
 
@@ -74,6 +87,30 @@ namespace Reinforcement
                 });
             }
             return result;
+        }
+
+        private static void GetHostZRange(BoundingBoxXYZ box, Transform toHost, out double bottomMm, out double topMm)
+        {
+            XYZ min = box.Min;
+            XYZ max = box.Max;
+            if (toHost.IsIdentity)
+            {
+                bottomMm = min.Z * FeetToMm;
+                topMm = max.Z * FeetToMm;
+                return;
+            }
+
+            // У габарита элемента оси совпадают с осями исходного документа.
+            bottomMm = double.MaxValue;
+            topMm = double.MinValue;
+            foreach (double x in new[] { min.X, max.X })
+            foreach (double y in new[] { min.Y, max.Y })
+            foreach (double z in new[] { min.Z, max.Z })
+            {
+                double hostZ = toHost.OfPoint(new XYZ(x, y, z)).Z * FeetToMm;
+                bottomMm = Math.Min(bottomMm, hostZ);
+                topMm = Math.Max(topMm, hostZ);
+            }
         }
 
         private static bool Matches(FamilyInstance instance, string[] terms)

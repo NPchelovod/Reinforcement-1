@@ -208,6 +208,9 @@ namespace Reinforcement.Aspirant
                     _status?.Invoke(Dimension());
                     var start = UsesFractalStart ? PrepareFractalStart() : null;
                     if (_searchKind == AspSolverKind.AlternatePaths) SearchAlternatePaths(DiscreteGuide(start));
+                    else if (_searchKind == AspSolverKind.AdaptiveGraph) SearchAdaptiveGraph(DiscreteGuide(start));
+                    else if (_searchKind == AspSolverKind.HybridGraph) SearchHybrid(DiscreteGuide(start));
+                    else if (_searchKind == AspSolverKind.Adjoint) SearchAdjoint(start);
                     else if (_searchKind == AspSolverKind.Continuous) SearchContinuous(start);
                     else
                     {
@@ -263,6 +266,7 @@ namespace Reinforcement.Aspirant
             if (IsExhaustive && _settings.DirectedExhaustive)
                 summary.AppendLine("Направленный обход. Предварительные пробы соседних труб и раскосов входят в общий бюджет.");
             if (_searchKind == AspSolverKind.AlternatePaths) summary.AppendLine(PathSummary());
+            if (_searchKind == AspSolverKind.AdaptiveGraph) summary.AppendLine(GraphSummary());
             if (_settings.SolveLimit > 0) summary.AppendLine($"Лимит вызовов МКЭ {_settings.SolveLimit}.");
             if (_firstFeasible.HasValue)
                 summary.AppendLine($"Вызовов МКЭ до первого допустимого варианта {_firstFeasible}.");
@@ -279,7 +283,9 @@ namespace Reinforcement.Aspirant
                 summary.AppendLine("Старт с тонкими стержнями. Исключённым элементам назначена минимальная труба для поиска.");
             if (_disabledAtStart != null && _bestModel != null)
                 summary.AppendLine($"Возвращено стержней относительно фрактального старта {_bestModel.Bars.Count(b => !b.Disabled && _disabledAtStart[b.Index])}.");
-            if (_searchKind == AspSolverKind.Continuous)
+            if (_searchKind == AspSolverKind.HybridGraph) summary.AppendLine(HybridSummary());
+            if (_searchKind == AspSolverKind.Adjoint) summary.AppendLine(AdjointSummary());
+            if (_searchKind == AspSolverKind.Continuous || _searchKind == AspSolverKind.Adjoint)
             {
                 summary.AppendFormat("Непрерывный этап: шагов L-BFGS {0}, оценок функции {1:N0}. Каталожные варианты проверяются отдельно.\n",
                     _continuousSteps, _continuousEvaluations);
@@ -1051,6 +1057,9 @@ namespace Reinforcement.Aspirant
             return result != null && PublishCandidate(model, result, mass);
         }
 
+        // Implemented by the verification executable only. Erased in the plugin build.
+        partial void TraceImprovement(long calls, double mass);
+
         private bool PublishCandidate(FModel model, AspTrussRun result, double mass)
         {
             lock (_incumbentLock)
@@ -1060,6 +1069,7 @@ namespace Reinforcement.Aspirant
                 _bestModel = Copy(model);
                 _best = result;
                 AspMassPoint.Record(_massHistory, _watch.Elapsed.TotalSeconds, mass);
+                TraceImprovement(_calls.Count, mass);
                 Volatile.Write(ref _bestMass, mass);
             }
             return true;

@@ -21,7 +21,7 @@ namespace LiraSapr.Core
             var storeys = new List<SaprStorey>();
             if (model == null) return storeys;
 
-            double tolerance = settings == null ? 100.0 : Math.Max(1.0, settings.TypicalToleranceMm);
+            double tolerance = settings == null ? 1.0 : Math.Max(1.0, settings.TypicalToleranceMm);
 
             var groups = new Dictionary<string, List<SaprLevelData>>(StringComparer.Ordinal);
             var order = new List<string>();
@@ -35,7 +35,9 @@ namespace LiraSapr.Core
                     continue;
                 }
 
-                string key = Signature(level, tolerance);
+                string key = settings != null && !settings.CombineTypical
+                    ? level.LevelId.ToString(CultureInfo.InvariantCulture)
+                    : IsRoofName(level.LevelName) + ":" + Fmt(level.MaxWallHeightMm, tolerance) + ":" + Signature(level, tolerance);
                 List<SaprLevelData> list;
                 if (!groups.TryGetValue(key, out list))
                 {
@@ -47,8 +49,8 @@ namespace LiraSapr.Core
             }
 
             foreach (string key in order)
+            foreach (var levels in SplitByNameLength(groups[key]))
             {
-                var levels = groups[key].OrderBy(l => l.ElevationM).ToList();
                 var first = levels[0];
                 var storey = new SaprStorey
                 {
@@ -81,6 +83,23 @@ namespace LiraSapr.Core
         }
 
         /// <summary>Подпись геометрии уровня для поиска типовых этажей (координаты квантуются допуском).</summary>
+        // Не теряем отметки, если одно имя STOREY не помещается в лимит DWG.
+        internal static IEnumerable<List<SaprLevelData>> SplitByNameLength(List<SaprLevelData> levels, string name = null)
+        {
+            var batch = new List<SaprLevelData>();
+            foreach (var level in levels)
+            {
+                if (batch.Count > 0 && SaprLayers.StoreyLayerName(name ?? batch[0].LevelName,
+                    batch.Concat(new[] { level }).Select(x => x.ElevationM)).Length > 245)
+                {
+                    yield return batch;
+                    batch = new List<SaprLevelData>();
+                }
+                batch.Add(level);
+            }
+            if (batch.Count > 0) yield return batch;
+        }
+
         public static string Signature(SaprLevelData level, double tolerance)
         {
             var parts = new List<string>();
@@ -91,16 +110,19 @@ namespace LiraSapr.Core
                 if (element == null) continue;
                 foreach (var poly in element.Polylines)
                 {
-                    if (poly == null || poly.Points.Count < 3) continue;
-                    var sb = new StringBuilder(poly.Points.Count * 18);
-                    sb.Append((int)element.Kind).Append(':').Append(element.Layer).Append(':');
-                    for (int i = 0; i < poly.Points.Count; i++)
-                    {
-                        sb.Append('(')
-                          .Append(Fmt(poly.Points[i].X, tolerance)).Append(',')
-                          .Append(Fmt(poly.Points[i].Y, tolerance)).Append(')');
-                    }
-                    parts.Add(sb.ToString());
+                    if (poly == null || !poly.IsValid) continue;
+                    var vertices = poly.Points.Select(p => Fmt(p.X, tolerance) + "," + Fmt(p.Y, tolerance)).ToArray();
+                    // Порядок обхода и начальная вершина контура не меняют план.
+                    int n = vertices.Length;
+                    int start = 0;
+                    if (poly.Closed)
+                        for (int i = 1; i < n; i++)
+                            if (string.CompareOrdinal(vertices[i], vertices[start]) < 0) start = i;
+                    string forward = string.Join(";", Enumerable.Range(0, n).Select(i => vertices[(start + i) % n]));
+                    string reverse = string.Join(";", Enumerable.Range(0, n).Select(i =>
+                        vertices[poly.Closed ? (start - i + n) % n : n - i - 1]));
+                    parts.Add(element.Kind + ":" + element.Layer + ":" + poly.Closed + ":" +
+                        (string.CompareOrdinal(forward, reverse) <= 0 ? forward : reverse));
                 }
                 foreach (var point in element.Points)
                 {

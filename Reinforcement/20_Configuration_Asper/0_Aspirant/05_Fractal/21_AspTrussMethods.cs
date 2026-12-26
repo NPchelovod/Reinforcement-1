@@ -42,6 +42,12 @@ namespace Reinforcement.Aspirant
             new AspTrussMethod(AspSolverKind.AlternatePaths, "Резервные пути + направленный поиск",
                 (m, s, _, exclude, status, token) => AspDiscreteTrussSearch.RunAlternatePaths(m, s, status, token),
                 supportsBudget: true, supportsManualFailure: false),
+            new AspTrussMethod(AspSolverKind.AdaptiveGraph, "Адаптивная графовая оптимизация",
+                (m, s, _, exclude, status, token) => AspDiscreteTrussSearch.RunAdaptiveGraph(m, s, status, token),
+                supportsBudget: true, supportsManualFailure: false),
+            new AspTrussMethod(AspSolverKind.HybridGraph, "АГО-С — графовый + сопряжённый L-BFGS",
+                (m, s, _, exclude, status, token) => AspDiscreteTrussSearch.RunHybrid(m, s, status, token),
+                supportsBudget: true, supportsManualFailure: false),
             new AspTrussMethod(AspSolverKind.Neighborhood, "Поиск по окрестностям",
                 (m, s, _, exclude, status, token) => AspDiscreteTrussSearch.RunNeighborhood(m, s, status, token),
                 supportsBudget: true, supportsManualFailure: false),
@@ -50,6 +56,9 @@ namespace Reinforcement.Aspirant
                 supportsBudget: true, supportsManualFailure: false),
             new AspTrussMethod(AspSolverKind.Continuous, "Непрерывная оптимизация L-BFGS",
                 (m, s, _, exclude, status, token) => AspDiscreteTrussSearch.RunContinuous(m, s, status, token),
+                supportsBudget: true, supportsManualFailure: false),
+            new AspTrussMethod(AspSolverKind.Adjoint, "L-BFGS с сопряжёнными переменными",
+                (m, s, _, exclude, status, token) => AspDiscreteTrussSearch.RunAdjoint(m, s, status, token),
                 supportsBudget: true, supportsManualFailure: false)
         });
 

@@ -36,7 +36,8 @@ namespace Reinforcement
         private readonly TextBox _thicknessBox = new TextBox { Height = 26, Width = 120 };
         private readonly TextBox _coverBox = new TextBox { Height = 26, Width = 120 };
         private readonly TextBox _barDiameterBox = new TextBox { Height = 26, Width = 120 };
-        private readonly TextBox _loadBox = new TextBox { Height = 26, Width = 120 };
+        private readonly SlabWallLoadPanel _wallLoads;
+        private readonly PlatePressureInput _pressure = new PlatePressureInput();
         private readonly TextBox _meshBox = new TextBox { Height = 26, Width = 120 };
         private readonly TextBox _rebarLayoutBox = new TextBox { Height = 26, MinWidth = 260 };
         private readonly CheckBox _adjacentCheck = new CheckBox
@@ -55,7 +56,21 @@ namespace Reinforcement
         private readonly CheckBox _numbersCheck = new CheckBox { Content = "Числа", IsChecked = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
         private readonly CheckBox _lapCheck = new CheckBox { Content = "Учитывать нахлёстку", IsChecked = false, VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock _statusText = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 6) };
+        private readonly TextBlock _loadHint = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DarkSlateGray,
+            Margin = new Thickness(0, 2, 0, 6),
+            ToolTip = "Пример суммы двух расчётных нагрузок из таблиц 4.1 и 4.2. Для стен и перегородок в ЛИРЕ заданы линейные нагрузки.\n" +
+                "При включённом собственном весе расчёт дополнительно учитывает 25 кН/м³ × толщину плиты в метрах. Коэффициенты РСУ автоматически не применяются."
+        };
         private readonly SlabLegend _legend = new SlabLegend();
+        private readonly Button _showLoads = new Button { Content = "Показать нагрузки", Height = 34,
+            Width = 165, Margin = new Thickness(10,0,6,0),
+            ToolTip = "Показать расчётные погонные нагрузки на активном плане. До расчёта доступен предварительный просмотр." };
+        private readonly Button _clearLoads = new Button { Content = "Убрать нагрузки", Height = 34, Width = 145,
+            ToolTip = "Удалить только схему нагрузок на активном плане, сохранив изополя и другие аннотации." };
+        private readonly TextBlock _loadStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DarkSlateGray };
+        private readonly WrapPanel _loadScale = new WrapPanel { Visibility = System.Windows.Visibility.Collapsed, Margin = new Thickness(0,6,0,4) };
         private readonly Button _calculateButton = new Button { Content = "Рассчитать", Height = 34, Width = 150, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Left };
         private readonly Button _showStressButton = new Button { Content = "Показать", Height = 26, Width = 90 };
         private readonly Button _clearButton = new Button { Content = "Очистить изополя", Height = 26, Width = 150 };
@@ -87,6 +102,7 @@ namespace Reinforcement
             ShowInTaskbar = false;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.CanResizeWithGrip;
+            _wallLoads = new SlabWallLoadPanel(_document, session, InvalidateResult, SetBusy, ShowError);
             BuildUi();
             LoadDefaults();
             EnableResults(false);
@@ -133,8 +149,7 @@ namespace Reinforcement
 
             AddLabel(form, 1, 0, "Случай нагружения:");
             WpfGrid.SetRow(_loadCombo, 1); WpfGrid.SetColumn(_loadCombo, 1); form.Children.Add(_loadCombo);
-            AddLabel(form, 1, 2, "q, кН/м²:");
-            WpfGrid.SetRow(_loadBox, 1); WpfGrid.SetColumn(_loadBox, 3); _loadBox.Margin = new Thickness(0, 4, 0, 4); form.Children.Add(_loadBox);
+            _pressure.Attach(form, "Нагрузка q", 10.0, InvalidateResult, RefreshPressureUnits);
 
             AddLabel(form, 2, 0, "Толщина, мм:");
             WpfGrid.SetRow(_thicknessBox, 2); WpfGrid.SetColumn(_thicknessBox, 1); _thicknessBox.Margin = new Thickness(0, 4, 0, 4); form.Children.Add(_thicknessBox);
@@ -151,7 +166,7 @@ namespace Reinforcement
             AddLabel(form, 4, 2, "Опоры:");
             WpfGrid.SetRow(_supportCombo, 4); WpfGrid.SetColumn(_supportCombo, 3); _supportCombo.Margin = new Thickness(0, 4, 0, 4); form.Children.Add(_supportCombo);
 
-            AddLabel(form, 5, 0, "Шаг сетки, мм (0 — авто):");
+            AddLabel(form, 5, 0, "Шаг сетки МКЭ, мм\n(0 — авто):");
             WpfGrid.SetRow(_meshBox, 5); WpfGrid.SetColumn(_meshBox, 1); _meshBox.Margin = new Thickness(0, 4, 0, 4); form.Children.Add(_meshBox);
             AddLabel(form, 5, 2, "Собственный вес:");
             WpfGrid.SetRow(_selfWeightCheck, 5); WpfGrid.SetColumn(_selfWeightCheck, 3); _selfWeightCheck.Margin = new Thickness(0, 4, 0, 4); form.Children.Add(_selfWeightCheck);
@@ -171,10 +186,13 @@ namespace Reinforcement
             _rebarSurfaceCombo.Margin = new Thickness(0, 4, 0, 4);
             form.Children.Add(_rebarSurfaceCombo);
 
+            _loadHint.Text = _pressure.TypicalFloorHint();
+            root.Children.Add(_loadHint);
             var assembly = new WrapPanel { Margin = new Thickness(0, 5, 0, 3) };
             assembly.Children.Add(_adjacentCheck);
             assembly.Children.Add(_architecturalCheck);
             root.Children.Add(assembly);
+            root.Children.Add(_wallLoads);
 
             root.Children.Add(new TextBlock
             {
@@ -187,12 +205,26 @@ namespace Reinforcement
 
             _report.BindLap(() => _rebarSurfaceCombo.SelectedIndex == 2 ? RebarSurfaceType.Smooth :
                 _rebarSurfaceCombo.SelectedIndex == 1 ? RebarSurfaceType.ColdDeformed : RebarSurfaceType.HotRolled,
-                RefreshCurrentField);
+                RefreshCurrentField, () => _lapCheck.IsChecked == true,
+                () => _useInstalledCheck.IsChecked == true ? _rebarLayoutBox.Text : null);
             root.Children.Add(_report);
-            _report.Watch(InvalidateResult, _slabCombo, _loadCombo, _loadBox, _supportCombo,
+            _report.Watch(InvalidateResult, _slabCombo, _loadCombo, _supportCombo,
                 _thicknessBox, _coverBox, _barDiameterBox, _concreteCombo, _rebarCombo, _meshBox, _selfWeightCheck,
                 _adjacentCheck, _architecturalCheck);
-            root.Children.Add(_calculateButton);
+            var actions = new WrapPanel();
+            actions.Children.Add(_calculateButton);
+            actions.Children.Add(_showLoads);
+            actions.Children.Add(_clearLoads);
+            root.Children.Add(actions);
+            _loadScale.Children.Add(new TextBlock { Text = "Нагрузки, т/м", FontWeight = FontWeights.SemiBold });
+            foreach (var band in SlabWallLoadDisplay.Bands)
+            {
+                var brush = new SolidColorBrush(WpfColor.FromRgb(band.color.R, band.color.G, band.color.B));
+                _loadScale.Children.Add(new Border { Width = 25, Height = 5, Background = brush, Margin = new Thickness(14,0,4,0) });
+                _loadScale.Children.Add(new TextBlock { Text = band.label });
+            }
+            root.Children.Add(_loadScale);
+            root.Children.Add(_loadStatus);
             root.Children.Add(_statusText);
             root.Children.Add(_report.Results);
 
@@ -234,6 +266,10 @@ namespace Reinforcement
             stressPanel.Children.Add(_exportButton);
             root.Children.Add(stressPanel);
 
+            _legend.PlaceButton.Visibility = System.Windows.Visibility.Visible;
+            _legend.PlaceButton.Click += (s, e) => _session.Run(
+                uiDoc => _display.PlaceLegend(), () => _legend.PlaceButton.Content = "Обновить шкалу на виде",
+                SetBusy, ShowError);
             root.Children.Add(_legend);
 
             root.Children.Add(new TextBlock
@@ -256,6 +292,11 @@ namespace Reinforcement
             _refreshButton.Click += (s, e) => RefreshFromRevit();
             _selectionButton.Click += (s, e) => SelectFromSelection();
             _calculateButton.Click += (s, e) => Calculate();
+            _showLoads.Click += (s, e) => ShowWallLoads();
+            _clearLoads.Click += (s, e) => _session.Run(
+                ui => SlabWallLoadDisplay.Clear(ui.Document.ActiveView),
+                message => { _loadScale.Visibility = System.Windows.Visibility.Collapsed; _loadStatus.Text = message; },
+                SetBusy, ShowError);
             _showStressButton.Click += (s, e) => ShowSelectedStress();
             _clearButton.Click += (s, e) => ClearDisplay();
             _exportButton.Click += (s, e) => ExportToLira();
@@ -268,7 +309,7 @@ namespace Reinforcement
             _lapCheck.Checked += (s, e) =>
             {
                 if (_numbersCheck.IsChecked != true) _numbersCheck.IsChecked = true;
-                RefreshCurrentField();
+                else RefreshCurrentField();
             };
             _lapCheck.Unchecked += (s, e) => RefreshCurrentField();
             _rebarCombo.SelectionChanged += (s,e) =>
@@ -333,7 +374,6 @@ namespace Reinforcement
             _thicknessBox.Text = "200";
             _coverBox.Text = "30";
             _barDiameterBox.Text = "12";
-            _loadBox.Text = "10";
             _meshBox.Text = "400";
             _rebarLayoutBox.Text = "s200d8, s200d10, s200d12, s200d14, s200d16, s200d20, s150d20, s100d20";
             _useInstalledCheck.IsChecked = false;
@@ -492,8 +532,52 @@ namespace Reinforcement
             return choices;
         }
 
+        private void ShowWallLoads()
+        {
+            if (_busy) return;
+            var snapshot = _result?.Success == true ? _result.WallTraces : null;
+            if (snapshot != null && snapshot.Count > 0)
+            {
+                _session.Run(ui => SlabWallLoadDisplay.Show(ui.Document.ActiveView, snapshot),
+                    message => LoadMapShown("По расчёту. " + message), SetBusy, ShowError);
+                return;
+            }
+
+            if (!_wallLoads.TryRead(out var loads, out string error) || loads == null)
+            {
+                _loadStatus.Text = error ?? "Включите «Линейные нагрузки от перегородок и наружных стен» и выберите источник.";
+                return;
+            }
+            var choice = _slabCombo.SelectedItem as SlabChoice;
+            if (choice == null || !TryParse(_meshBox.Text, out double step) || step < 0)
+            {
+                _loadStatus.Text = "Выберите плиту и проверьте шаг сетки МКЭ.";
+                return;
+            }
+            bool adjacent = _adjacentCheck.IsChecked == true;
+            _session.Run(ui =>
+            {
+                var doc = ui.Document;
+                var floor = doc.GetElement(choice.Id) as Floor;
+                if (floor == null) throw new InvalidOperationException("Плита не найдена.");
+                var parts = SlabRevitGeometry.ReadAssembly(floor, doc, adjacent);
+                var mesh = SlabAssembly.BuildMesh(parts, step, MaxElements);
+                var traces = new List<SlabWallTrace>();
+                loads.Build(doc, parts, mesh, out string summary, traces);
+                return "Предпросмотр. " + SlabWallLoadDisplay.Show(doc.ActiveView, traces) + "\n" + summary;
+            }, LoadMapShown, SetBusy, ShowError);
+        }
+
+        private void LoadMapShown(string message)
+        {
+            _loadScale.Visibility = System.Windows.Visibility.Visible;
+            _loadStatus.Text = message;
+        }
+
         private void InvalidateResult()
         {
+            if (_loadScale.Visibility == System.Windows.Visibility.Visible)
+                _loadStatus.Text = "Чтобы обновить схему на активном плане, нажмите «Показать нагрузки».";
             if (_result == null) return;
             _result = null;
             _report.Clear();
@@ -519,7 +603,7 @@ namespace Reinforcement
                 _statusText.Text = error;
                 return;
             }
-            if (!_report.Configure(options, out error))
+            if (!_wallLoads.TryRead(out SlabWallLoads wallLoads, out error) || !_report.Configure(options, out error))
             {
                 _statusText.Text = error;
                 return;
@@ -546,7 +630,7 @@ namespace Reinforcement
                 {
                     foreach (var part in parts)
                     {
-                        walls.AddRange(SlabRevitGeometry.ReadSupportWalls(document, part, SupportVerticalToleranceMm));
+                        walls.AddRange(SlabRevitGeometry.ReadSupportWalls(document, part, SupportVerticalToleranceMm, wallLoads: wallLoads));
                         columns.AddRange(SlabRevitGeometry.ReadColumns(document, part, architectural));
                     }
                 }
@@ -568,13 +652,43 @@ namespace Reinforcement
                     p.ConcreteClass != parts[0].ConcreteClass))
                     summary += "\nПроверьте сечения. В модели различаются толщины или бетон. Для всех плит приняты " +
                         options.ThicknessMm + " мм, " + options.ConcreteClass + ".";
+                double[] wallForces = null;
+                var traces = new List<SlabWallTrace>();
+                if (wallLoads != null)
+                {
+                    wallForces = wallLoads.Build(document, parts, mesh, out string wallSummary, traces);
+                    summary += "\n" + wallSummary;
+                }
                 mesh.OpeningInfo = summary + "\n" + mesh.OpeningInfo;
-                SlabArmResult result = SlabPlateSolver.Solve(mesh, supports, options, concrete, rebar);
+                SlabArmResult result = SlabPlateSolver.Solve(mesh, supports, options, concrete, rebar,
+                    wallNodeLoadsKn: wallForces);
                 if (!result.Success) result.Message += "\n" + summary;
+                result.WallTraces = traces;
                 result.SlabName = parts[0].Name;
                 result.LevelName = parts[0].LevelName;
                 return result;
             }, OnCalculated, SetBusy, ShowError);
+        }
+
+        private void RefreshPressureUnits()
+        {
+            _loadHint.Text = _pressure.TypicalFloorHint();
+            var result = _result;
+            if (result == null || !result.Success) return;
+            var text = new StringBuilder();
+            text.AppendLine("Плита: " + result.SlabName + (string.IsNullOrEmpty(result.LevelName) ? "" : ", " + result.LevelName));
+            text.AppendLine("Опоры: " + result.SupportDescription + "; узлов: жёстко " + result.RigidNodes + ", шарнирно " + result.HingedNodes);
+            text.AppendLine("Сетка: " + result.ElementCount + " КЭ, " + result.NodeCount + " узлов; итераций " + result.Iterations + ", время " + result.SolveMs.ToString("0") + " мс");
+            text.AppendLine("Равномерная q = " + _pressure.Format(result.QTotalKnPerM2) +
+                            " (сверху " + _pressure.Format(result.QTotalKnPerM2 - result.SelfWeightKnPerM2) +
+                            " + собственный вес " + _pressure.Format(result.SelfWeightKnPerM2) +
+                            "). h = " + result.ThicknessMm.ToString("0", CultureInfo.InvariantCulture) +
+                            " мм, " + result.ConcreteClass + "/" + result.RebarClass);
+            text.AppendLine("Max |w| = " + result.MaxDeflectionMm.ToString("0.###", CultureInfo.InvariantCulture) +
+                            " мм; Max |Mx| = " + (result.MaxMx * 0.001).ToString("0.##", CultureInfo.InvariantCulture) +
+                            " кН·м/м; Max |My| = " + (result.MaxMy * 0.001).ToString("0.##", CultureInfo.InvariantCulture) + " кН·м/м");
+            if (!string.IsNullOrEmpty(result.Message)) text.AppendLine("Примечание: " + result.Message);
+            _statusText.Text = text.ToString();
         }
 
         private void OnCalculated(SlabArmResult result)
@@ -586,20 +700,9 @@ namespace Reinforcement
                 EnableResults(false);
                 return;
             }
-            var text = new StringBuilder();
-            text.AppendLine("Плита: " + result.SlabName + (string.IsNullOrEmpty(result.LevelName) ? "" : ", " + result.LevelName));
-            text.AppendLine("Опоры: " + result.SupportDescription + "; узлов: жёстко " + result.RigidNodes + ", шарнирно " + result.HingedNodes);
-            text.AppendLine("Сетка: " + result.ElementCount + " КЭ, " + result.NodeCount + " узлов; итераций " + result.Iterations + ", время " + result.SolveMs.ToString("0") + " мс");
-            text.AppendLine("q = " + result.QTotalKnPerM2.ToString("0.##", CultureInfo.InvariantCulture) +
-                            " кН/м² (собственный вес " + result.SelfWeightKnPerM2.ToString("0.##", CultureInfo.InvariantCulture) + "); h = " +
-                            result.ThicknessMm.ToString("0", CultureInfo.InvariantCulture) + " мм; " +
-                            result.ConcreteClass + "/" + result.RebarClass);
-            text.AppendLine("Max |w| = " + result.MaxDeflectionMm.ToString("0.###", CultureInfo.InvariantCulture) +
-                            " мм; Max |Mx| = " + (result.MaxMx * 0.001).ToString("0.##", CultureInfo.InvariantCulture) +
-                            " кН·м/м; Max |My| = " + (result.MaxMy * 0.001).ToString("0.##", CultureInfo.InvariantCulture) + " кН·м/м");
             _report.Show(result, ShowField);
-            if (!string.IsNullOrEmpty(result.Message)) text.AppendLine("Примечание: " + result.Message);
-            _statusText.Text = text.ToString();
+            _report.AddViewCreation(_session, SetBusy, ShowError);
+            RefreshPressureUnits();
             EnableResults(true);
             Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -628,44 +731,19 @@ namespace Reinforcement
             if (_busy || _result == null || !_result.Success) return;
             if (key == "Требуемая площадь армирования") key = "As200";
             _currentFieldKey = key;
-            SlabField field;
-            if (_useInstalledCheck.IsChecked == true && IsReinforcementKey(key))
-            {
-                try
-                {
-                    List<PlateRebarOption> options = PlateRebarLayout.Parse(_rebarLayoutBox.Text);
-                    field = PlateRebarLayout.CreateDiscreteField(_result, key, options);
-                    if (field != null)
-                    {
-                        string title = key == "As200" ? "Требуемая площадь (шаг 200)" :
-                            (key == "AsXBottom" ? "X низ" :
-                            (key == "AsXTop" ? "X верх" :
-                            (key == "AsYBottom" ? "Y низ" : "Y верх")));
-                        field.Title = "Мозаика: " + title;
-                    }
-                }
-                catch (Exception error)
-                {
-                    _statusText.Text = "Ошибка строки армирования: " + error.Message;
-                    return;
-                }
-            }
-            else
-            {
-                field = SlabFieldFactory.Create(_result, key);
-            }
+            SlabField field = _report.DisplayField(key);
             if (field == null) return;
             UpdateLegend(field);
+            _legend.PlaceButton.Content = "Шкалу разместить на вид";
             _session.Run(uiDoc =>
             {
                 if (_fillCheck.IsChecked == true)
-                    _display.Show(_result.Mesh, field.Values, field.ScaleMin, field.ScaleMax,
-                        field.Diverging, _result.TopZmm, field.Discrete ? field.DiscreteColors : null);
+                    _display.Show(_result.Mesh, field, _result.TopZmm);
                 else
                     _display.Clear();
 
                 if (_numbersCheck.IsChecked == true)
-                    return _numberDisplay.Show(_result.Mesh, field, _result.TopZmm, BuildLapSettings());
+                    return _numberDisplay.Show(_result.Mesh, field, _result.TopZmm, field.WithLap ? _report.LapSettings() : null);
                 _numberDisplay.Clear();
                 return 0;
             }, placed =>
@@ -685,17 +763,8 @@ namespace Reinforcement
                 _refreshPending = true;
                 return;
             }
+            _report.RefreshMap();
             ShowField(_currentFieldKey);
-        }
-
-        private static bool IsReinforcementKey(string key)
-        {
-            return key == "AsXBottom" || key == "AsXTop" || key == "AsYBottom" || key == "AsYTop" || key == "As200";
-        }
-
-        private SlabLapSettings BuildLapSettings()
-        {
-            return _lapCheck.IsChecked == true ? _report.LapSettings() : null;
         }
 
         private void ClearDisplay()
@@ -725,8 +794,9 @@ namespace Reinforcement
                 if (string.IsNullOrEmpty(path)) return;
                 PlateLiraExport.ExportSlab(_result, _options, path);
                 _statusText.Text = "Экспортировано в ЛИРА-САПР 2024: " + path +
-                    "\nПластины КЭ 44; нагрузка q = " + _result.QTotalKnPerM2.ToString("0.###", CultureInfo.InvariantCulture) +
-                    " кН/м² (с собственным весом).";
+                    "\nПластины КЭ 44. Равномерная q = " + _pressure.Format(_result.QTotalKnPerM2) + "." +
+                    (_result.WallNodeLoadsKn == null ? "" :
+                        " От стен дополнительно " + _result.WallNodeLoadsKn.Sum().ToString("0.##") + " кН по узлам.");
             }
             catch (Exception error)
             {
@@ -749,15 +819,9 @@ namespace Reinforcement
 
         private void UpdateLegend(SlabField field)
         {
-            string hint;
-            if (field.Discrete && field.DiscreteLabels != null)
-                hint = "Мозаика: подписи над шкалой — шаг и диаметр арматуры; тёмный цвет — требуется больше максимального типа.";
-            else
-                hint = field.Reinforcement
-                    ? (_lapCheck.IsChecked == true
-                        ? "В подписях: диаметр, мм / длина нахлёстки, мм; минимум принят 0,1% сечения."
-                        : "Требуемая арматура по Вуду-Армеру; минимум принят 0,1% сечения.")
-                    : "Упругие моменты/напряжения; синий — меньше, красный — больше.";
+            string hint = field.Reinforcement
+                ? "Требуемая арматура по изгибу. Минимум 0,1% сечения."
+                : "Упругие моменты и напряжения. Синий — меньше, красный — больше.";
             if (field.Key.StartsWith("Delta", StringComparison.Ordinal)) hint = "Превышение над заданным фоном. Подписи в см²/м.";
             if (field.Key == "Limit") hint = "100% — граница расчёта сечения без сжатой арматуры. Это не проверка установленной сетки.";
             if (field.Key == "W") hint = "Упругие перемещения в центрах КЭ без учёта трещин.";
@@ -784,14 +848,14 @@ namespace Reinforcement
                 error = "Некорректный диаметр арматуры.";
                 return false;
             }
-            if (!TryParse(_loadBox.Text, out load) || load < 0.0)
+            if (!_pressure.TryGetKpa(out load))
             {
                 error = "Некорректная нагрузка q.";
                 return false;
             }
             if (!TryParse(_meshBox.Text, out mesh) || mesh < 0.0)
             {
-                error = "Некорректный шаг сетки.";
+                error = "Некорректный шаг сетки МКЭ.";
                 return false;
             }
             if (cover + barDiameter * 0.5 >= thickness - 10.0)
@@ -824,12 +888,15 @@ namespace Reinforcement
         private void SetBusy(bool busy)
         {
             _busy = busy;
+            _legend.PlaceButton.IsEnabled = !busy && _result?.Success == true && _display.HasContours && _fillCheck.IsChecked == true;
             _form.IsEnabled = !busy;
             _adjacentCheck.IsEnabled = !busy;
             _architecturalCheck.IsEnabled = !busy;
+            _wallLoads.IsEnabled = !busy;
             _report.IsEnabled = !busy;
             _report.Results.IsEnabled = !busy;
             _calculateButton.IsEnabled = !busy;
+            _showLoads.IsEnabled = _clearLoads.IsEnabled = !busy;
             _refreshButton.IsEnabled = !busy;
             _selectionButton.IsEnabled = !busy;
             if (busy)

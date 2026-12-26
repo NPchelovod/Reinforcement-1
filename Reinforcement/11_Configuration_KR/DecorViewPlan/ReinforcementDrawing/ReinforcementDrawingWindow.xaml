@@ -1,0 +1,201 @@
+<Window x:Class="Reinforcement.ReinforcementDrawingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="570" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Language="ru-RU"
+        Background="#F3F6FA" Foreground="#172F49" FontFamily="Segoe UI" FontSize="14">
+    <Window.Resources>
+        <Style TargetType="TextBox">
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="BorderBrush" Value="#A3B7CA"/>
+            <Setter Property="FontSize" Value="16"/>
+        </Style>
+        <Style TargetType="Label">
+            <Setter Property="Padding" Value="0,0,0,5"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="18,6"/>
+            <Setter Property="MinWidth" Value="90"/>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Padding" Value="12,6"/>
+        </Style>
+    </Window.Resources>
+    <TabControl Margin="12" BorderBrush="#C8D5E1">
+        <TabItem Header="План" x:Name="PlanTab">
+            <TabControl Margin="8" BorderBrush="#C8D5E1">
+                <TabItem Header="Точка">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <DockPanel Margin="16,10,16,0">
+                            <Label Content="Игнорировать стены с маркой" Target="{Binding ElementName=IgnoredMarksBox}"
+                                   VerticalAlignment="Center" Padding="0,0,12,0"/>
+                            <TextBox x:Name="IgnoredMarksBox" Text="Дж, Км" Padding="7,3" FontSize="14"
+                                     ToolTip="Фрагменты марки через запятую, без учёта регистра. Очистите поле, чтобы учитывать все стены."/>
+                        </DockPanel>
+                        <StackPanel Grid.Row="1" x:Name="PointPrompt" Margin="16">
+                            <TextBlock Text="Два ряда точек вдоль стены" FontWeight="SemiBold" FontSize="16"/>
+                            <TextBlock x:Name="PointInstruction" Text="Выберите прямую стену и точечный элемент узла на плане." TextWrapping="Wrap" Margin="0,7,0,20"/>
+                            <Button Content="Выбрать стену и точку" HorizontalAlignment="Left" Click="Pick_Click"/>
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" x:Name="PointPanel" Margin="16,9" Visibility="Collapsed">
+                            <TextBlock x:Name="WallText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="SampleText" Foreground="#465D75" Margin="0,4,0,9"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="0.8*"/>
+                                    <ColumnDefinition Width="1*"/>
+                                    <ColumnDefinition Width="1.25*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <Label Target="{Binding ElementName=StepBox}" Content="Шаг, мм"/>
+                                    <TextBox x:Name="StepBox" Text="200"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="0,0,12,0">
+                                    <Label Target="{Binding ElementName=SideBox}" Content="От грани, мм"/>
+                                    <TextBox x:Name="SideBox" Text="50" ToolTip="От боковой грани до центра точки"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <Label Target="{Binding ElementName=EndBox}" Content="От торца, мин., мм"/>
+                                    <TextBox x:Name="EndBox" Text="50" ToolTip="Минимальное расстояние от торца стены до центра точки"/>
+                                </StackPanel>
+                            </Grid>
+                            <CheckBox x:Name="JoinBox" Content="Учёт примыкающих стен"
+                                      Margin="0,12,0,0" VerticalContentAlignment="Center" FontWeight="SemiBold"
+                                      ToolTip="В Т-образном примыкании под 90° точки совмещаются с рядами соседней стены"/>
+                            <CheckBox x:Name="FrameBox" Content="Дополнительное обрамление проёмов"
+                                      Margin="0,8,0,0" VerticalContentAlignment="Center" FontWeight="SemiBold"
+                                      ToolTip="Раскладка от границ проёмов на секущей плоскости плана"/>
+                            <Grid x:Name="FrameOptions" Margin="0,10,0,0" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.12*"/>
+                                    <ColumnDefinition Width="1*"/>
+                                    <ColumnDefinition Width="1*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <Label Target="{Binding ElementName=FrameStepBox}" Content="Шаг обрамления, мм"/>
+                                    <TextBox x:Name="FrameStepBox" Text="100"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="0,0,12,0">
+                                    <Label Target="{Binding ElementName=FrameOffsetBox}" Content="От проёма, мм"/>
+                                    <TextBox x:Name="FrameOffsetBox" Text="50"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <Label Target="{Binding ElementName=FrameCountBox}" Content="Рядов на сторону"/>
+                                    <TextBox x:Name="FrameCountBox" Text="3" ToolTip="Каждый ряд — пара точек у двух граней"/>
+                                </StackPanel>
+                            </Grid>
+                            <Border Margin="0,14,0,0" Background="#F0F5FA" CornerRadius="5" Padding="12">
+                                <StackPanel>
+                                    <TextBlock x:Name="SizeText" HorizontalAlignment="Center" Foreground="#435F78"/>
+                                    <Canvas x:Name="Diagram" Width="432" Height="68" Margin="0,8"/>
+                                    <TextBlock x:Name="DimensionText" TextWrapping="Wrap" HorizontalAlignment="Center" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="Summary" Margin="0,12,0,0" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="Hint" Margin="0,5,0,15" Foreground="#465D75" TextWrapping="Wrap"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="Отмена" IsCancel="True" Margin="0,0,9,0"/>
+                                <Button x:Name="ApplyButton" Content="Разместить" IsDefault="True" Click="Apply_Click"
+                                        Background="#145D97" BorderBrush="#145D97" Foreground="White"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </TabItem>
+                <TabItem Header="Прямая" x:Name="StraightTab">
+                    <StackPanel Margin="16,12">
+                        <StackPanel x:Name="SlabPrompt">
+                            <TextBlock Text="Стержни по периметру плиты" FontWeight="SemiBold" FontSize="16"/>
+                            <TextBlock Text="Выберите фундаментную плиту или перекрытие и один линейный элемент узла, например «ЕС_А-01_Прямая»." TextWrapping="Wrap" Margin="0,7,0,14"/>
+                            <Button Content="Выбрать плиту и стержень" HorizontalAlignment="Left" Click="Pick_Click"/>
+                        </StackPanel>
+                        <StackPanel x:Name="SlabNames" Visibility="Collapsed">
+                            <TextBlock x:Name="SlabText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="LineText" Foreground="#465D75" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <DockPanel Margin="0,16,0,14">
+                            <TextBox DockPanel.Dock="Right" x:Name="EdgeOffset" Text="50" Width="110"
+                                     ToolTip="Расстояние от внешнего края плиты до оси стержня"/>
+                            <Label VerticalAlignment="Center" Target="{Binding ElementName=EdgeOffset}" Content="Отступ от края плиты до оси стержня, мм"/>
+                        </DockPanel>
+                        <Border x:Name="SlabPreview" Visibility="Collapsed" Background="#F0F5FA" Padding="12" CornerRadius="5">
+                            <StackPanel>
+                                <Canvas x:Name="Perimeter" Width="432" Height="212"/>
+                                <TextBlock x:Name="TotalLength" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="LineSummary" Margin="0,12,0,0" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="LineHint" Foreground="#465D75" TextWrapping="Wrap" Margin="0,5,0,14"
+                                   Text="По одному стержню вдоль каждой прямой стороны внешнего контура. Образец останется на месте."/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="Отмена" IsCancel="True" Margin="0,0,9,0"/>
+                            <Button x:Name="PlaceBars" Content="Разместить" IsEnabled="False" IsDefault="True"
+                                    Click="Apply_Click" Background="#145D97" BorderBrush="#145D97" Foreground="White"/>
+                        </StackPanel>
+                    </StackPanel>
+                </TabItem>
+                <TabItem Header="Скобы" x:Name="StapleTab">
+                    <StackPanel Margin="16,12">
+                        <StackPanel x:Name="StaplePrompt">
+                            <TextBlock Text="Скобы по периметру плиты" FontWeight="SemiBold" FontSize="16"/>
+                            <TextBlock Text="Выберите плиту и одно линейное распределение скоб. Расположите образец вдоль края плиты полками внутрь." TextWrapping="Wrap" Margin="0,7,0,14"/>
+                            <Button Content="Выбрать плиту и скобы" HorizontalAlignment="Left" Click="Pick_Click"/>
+                        </StackPanel>
+                        <StackPanel x:Name="StapleNames" Visibility="Collapsed">
+                            <TextBlock x:Name="StapleFloor" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="StapleSample" Foreground="#465D75" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <Grid Margin="0,12,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="0.9*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,12,0">
+                                <Label Target="{Binding ElementName=StapleOffset}" Content="От края плиты, мм"/>
+                                <TextBox x:Name="StapleOffset" Text="50" ToolTip="От края плиты до линии распределения"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="0,0,12,0">
+                                <Label Target="{Binding ElementName=StapleTrim}" Content="От концов, мм"/>
+                                <TextBox x:Name="StapleTrim" Text="0" ToolTip="Дополнительно укоротить каждую линию с обоих концов"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <Label Content="Шаг образца, мм"/>
+                                <TextBox x:Name="StapleStep" Text="—" IsReadOnly="True" IsTabStop="False" Background="#F0F5FA"/>
+                            </StackPanel>
+                        </Grid>
+                        <CheckBox x:Name="SkipSide" Content="Оставить сторону образца без новых скоб"
+                                  IsEnabled="False" VerticalContentAlignment="Center" Margin="0,3,0,6"/>
+                        <CheckBox x:Name="FlipStaples" Content="Развернуть новые скобы на 180°" VerticalContentAlignment="Center"/>
+                        <Border x:Name="StaplePreview" Visibility="Collapsed" Background="#F0F5FA" Padding="12" Margin="0,12,0,0" CornerRadius="5">
+                            <StackPanel>
+                                <Canvas x:Name="StapleDiagram" Width="432" Height="180"/>
+                                <TextBlock x:Name="StapleLength" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="StapleSummary" Margin="0,10,0,0" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="StapleHint" Foreground="#465D75" TextWrapping="Wrap" Margin="0,5,0,12"
+                                   Text="Шаг и размеры скоб берутся из образца. Количество рассчитывает семейство."/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="Отмена" IsCancel="True" Margin="0,0,9,0"/>
+                            <Button x:Name="PlaceStaples" Content="Разместить" IsEnabled="False" IsDefault="True"
+                                    Click="Apply_Click" Background="#145D97" BorderBrush="#145D97" Foreground="White"/>
+                        </StackPanel>
+                    </StackPanel>
+                </TabItem>
+            </TabControl>
+        </TabItem>
+        <TabItem Header="Разрез" x:Name="SectionTab">
+            <StackPanel Margin="24">
+                <TextBlock Text="Армирование на разрезе" FontWeight="SemiBold" FontSize="16"/>
+                <TextBlock Text="Здесь появятся инструменты для работы на разрезах." Margin="0,8,0,22" Foreground="#465D75"/>
+                <Button Content="Закрыть" IsCancel="True" HorizontalAlignment="Right"/>
+            </StackPanel>
+        </TabItem>
+    </TabControl>
+</Window>

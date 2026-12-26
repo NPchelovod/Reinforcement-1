@@ -64,6 +64,8 @@ namespace LiraSapr.Core
             if (model == null) throw new ArgumentNullException("model");
             if (storeys == null || storeys.Count == 0) throw new InvalidOperationException("Не выбрано ни одного типового этажа.");
 
+            _sb.Clear();
+            model = new SaprModel { Levels = storeys.Select(s => s.Representative).Where(l => l != null).ToList() };
             model.RecalcBounds();
             if (model.TotalElements == 0)
                 throw new InvalidOperationException("В модели не найдено элементов для расчёта (стены, перекрытия, проёмы).");
@@ -74,14 +76,19 @@ namespace LiraSapr.Core
 
             double frameW = Math.Max(_settings.FrameWidthMm, planW + 2 * margin);
             double frameH = Math.Max(_settings.FrameHeightMm, planH + 2 * margin);
-            double y0 = DefaultFrameY0;
+            // Верх рамки всегда ниже легенды. Сохраняем начало КР, если план помещается целиком.
+            double top = DefaultFrameY0 + _settings.FrameHeightMm;
+            double y0 = top - frameH;
+            double baseY = Math.Min(0, top - planH - margin);
+            bool fits = model.MinX > -margin && model.MaxX < frameW - margin &&
+                model.MinY + baseY > y0 && model.MaxY + baseY < top;
 
             var plan = new SaprLispPlan
             {
                 FrameWidthMm = frameW,
                 FrameHeightMm = frameH,
-                OriginX = model.MinX,
-                OriginY = model.MinY
+                OriginX = fits ? 0 : model.MinX,
+                OriginY = fits ? 0 : model.MinY
             };
 
             WriteHeader();
@@ -91,6 +98,7 @@ namespace LiraSapr.Core
             _sb.AppendLine("  (sapr-set-layer-flags \"BASE POINT\" 0)");
             _sb.AppendLine("  (setq *sapr-eras* (sapr-clean))");
             _sb.AppendLine("  (sapr-clean-blocks)");
+            _sb.AppendLine("  (setvar \"INSUNITS\" 4)");
 
             for (int index = 0; index < storeys.Count; index++)
             {
@@ -100,7 +108,7 @@ namespace LiraSapr.Core
                 double x0 = DefaultFrameX0 + index * frameW;
                 double x1 = x0 + frameW;
                 double y1 = y0 + frameH;
-                var basePoint = new Pt2(x0 + margin, y0 + margin);
+                var basePoint = new Pt2(x0 + margin, baseY);
 
                 var frame = new SaprFrameInfo
                 {
@@ -114,6 +122,8 @@ namespace LiraSapr.Core
                     TitleY = y1 + TitleGap
                 };
 
+                if (frame.LayerName.Length > 255)
+                    throw new InvalidOperationException("Слишком длинное имя слоя, сократите название этажа: " + storey.Name);
                 string title = BuildTitle(storey);
                 frame.TitleX = x0 + frameW / 2.0 - title.Length * _settings.StoreyTitleHeightMm * 0.30;
 
@@ -126,7 +136,7 @@ namespace LiraSapr.Core
                 _sb.AppendFormat("  (if (sapr-poly {0} frame T) (setq *sapr-poly* (1+ *sapr-poly*))){1}",
                     Quote(frame.LayerName), Environment.NewLine);
 
-                _sb.AppendFormat("  (sapr-pt {0} {1} {2}){3} (setq *sapr-pts* (1+ *sapr-pts*)){3}",
+                _sb.AppendFormat("  (if (sapr-pt {0} {1} {2}) (setq *sapr-pts* (1+ *sapr-pts*))){3}",
                     Quote(SaprLayers.BasePoint), Num(basePoint.X), Num(basePoint.Y), Environment.NewLine);
 
                 _sb.AppendFormat("  (sapr-text \"0\" {0} {1} {2} {3}){4} (setq *sapr-txt* (1+ *sapr-txt*)){4}",
@@ -149,16 +159,16 @@ namespace LiraSapr.Core
 
                     for (int pi = 0; pi < element.Polylines.Count; pi++)
                     {
-                        string points = EmitPoints(element.Polylines[pi].Points, basePoint, model);
+                        string points = EmitPoints(element.Polylines[pi].Points, basePoint, plan);
                         if (points == null) continue;
-                        _sb.AppendFormat("  (if (sapr-poly {0} '{1} T) (setq *sapr-poly* (1+ *sapr-poly*))){2}",
-                            Quote(currentLayer), points, Environment.NewLine);
+                        _sb.AppendFormat("  (if (sapr-poly {0} '{1} {3}) (setq *sapr-poly* (1+ *sapr-poly*))){2}",
+                            Quote(currentLayer), points, Environment.NewLine, element.Polylines[pi].Closed ? "T" : "nil");
                         frame.Polylines++;
                     }
 
                     for (int pi = 0; pi < element.Points.Count; pi++)
                     {
-                        Pt2 p = Translate(element.Points[pi], basePoint, model);
+                        Pt2 p = Translate(element.Points[pi], basePoint, plan);
                         _sb.AppendFormat("  (if (sapr-pt {0} {1} {2}) (setq *sapr-pts* (1+ *sapr-pts*))){3}",
                             Quote(currentLayer), Num(p.X), Num(p.Y), Environment.NewLine);
                         frame.Points++;
@@ -189,14 +199,14 @@ namespace LiraSapr.Core
             return sb.ToString();
         }
 
-        private string EmitPoints(List<Pt2> points, Pt2 basePoint, SaprModel model)
+        private string EmitPoints(List<Pt2> points, Pt2 basePoint, SaprLispPlan plan)
         {
-            if (points == null || points.Count < 3) return null;
+            if (points == null || points.Count < 2) return null;
             var sb = new StringBuilder(points.Count * 24 + 2);
             sb.Append('(');
             for (int i = 0; i < points.Count; i++)
             {
-                Pt2 p = Translate(points[i], basePoint, model);
+                Pt2 p = Translate(points[i], basePoint, plan);
                 if (i > 0) sb.Append(' ');
                 sb.Append('(').Append(Num(p.X)).Append(' ').Append(Num(p.Y)).Append(')');
             }
@@ -204,9 +214,9 @@ namespace LiraSapr.Core
             return sb.ToString();
         }
 
-        private static Pt2 Translate(Pt2 point, Pt2 basePoint, SaprModel model)
+        private static Pt2 Translate(Pt2 point, Pt2 basePoint, SaprLispPlan plan)
         {
-            return new Pt2(basePoint.X + (point.X - model.MinX), basePoint.Y + (point.Y - model.MinY));
+            return new Pt2(basePoint.X + (point.X - plan.OriginX), basePoint.Y + (point.Y - plan.OriginY));
         }
 
         // ==========================================================================
@@ -234,7 +244,7 @@ namespace LiraSapr.Core
             _sb.AppendLine(";; Полилиния по списку точек '((x y) (x y) ...)");
             _sb.AppendLine("(defun sapr-poly (llay pts lclosed / data p n res)");
             _sb.AppendLine("  (setq n (length pts) res nil)");
-            _sb.AppendLine("  (if (>= n 3)");
+            _sb.AppendLine("  (if (>= n (if lclosed 3 2))");
             _sb.AppendLine("    (progn");
             _sb.AppendLine("      (setq data (list '(0 . \"LWPOLYLINE\") '(100 . \"AcDbEntity\") (cons 8 llay)");
             _sb.AppendLine("                        '(100 . \"AcDbPolyline\") (cons 90 n) (cons 70 (if lclosed 1 0))))");
@@ -335,7 +345,7 @@ namespace LiraSapr.Core
             _sb.AppendLine("        (setq bdef (tblobjname \"BLOCK\" bname))");
             _sb.AppendLine("        (if bdef");
             _sb.AppendLine("          (progn");
-            _sb.AppendLine("            (setq e (entnext bdef))");
+            _sb.AppendLine("            (setq e (cdr (assoc -2 bt)))");
             _sb.AppendLine("            (while e");
             _sb.AppendLine("              (setq ed (entget e))");
             _sb.AppendLine("              (if (and ed (/= (cdr (assoc 0 ed)) \"ENDBLK\"))");
@@ -464,8 +474,8 @@ namespace LiraSapr.Core
         private string Num(double value)
         {
             if (double.IsNaN(value) || double.IsInfinity(value)) value = 0.0;
-            if (Math.Abs(value) < 0.0005) value = 0.0;
-            return value.ToString("0.0###", _ci);
+            if (Math.Abs(value) < 0.000005) value = 0.0;
+            return value.ToString("0.0####", _ci);
         }
 
         /// <summary>Строковый литерал AutoLISP (кавычки и служебные символы экранируются).</summary>

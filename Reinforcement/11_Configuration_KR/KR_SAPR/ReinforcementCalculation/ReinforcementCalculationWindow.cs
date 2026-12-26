@@ -31,6 +31,7 @@ namespace Reinforcement
             tabs.Items.Add(CreateTab("Перекрытие", _slabWindow));
             tabs.Items.Add(CreateTab("Стены", _wallWindow));
             tabs.Items.Add(CreateTab("Фундамент", _raftWindow));
+            tabs.Items.Add(new TabItem { Header = "Нагрузки", Content = new LoadReferencePanel() });
             tabs.SelectedIndex = Math.Max(0, Math.Min(initialTab, tabs.Items.Count - 1));
             Content = tabs;
         }

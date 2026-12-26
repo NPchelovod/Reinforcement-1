@@ -33,6 +33,12 @@ namespace Reinforcement
             KrMenuIcons.AddMenuButton(schedules, "Групповая правка\nспецификаций", "Reinforcement.GroupSpecification",
                 "Задаёт общее назначение выбранным спецификациям. При вводе марки обновляет их существующие фильтры марки конструкции.", KrMenuGlyph.EditSchedules, text: "Правка\nспецификаций");
 
+            KrMenuIcons.AddMenuButton(schedules, nameof(ReinforcementDrawingCommand),
+                typeof(ReinforcementDrawingCommand).FullName,
+                "Размещает точки вдоль стены, прямые стержни или распределения скоб по периметру плиты на плане.",
+                KrMenuGlyph.ReinforcementDrawing, text: "Армирование\nоформление",
+                longDescription: "Выберите стену и точку либо плиту и линейный элемент узла. Настройте отступы и проверьте схему перед размещением.");
+
             schedules.AddPushButton(KrMenuIcons.CreateButtonData(
                 "Марки элементов", "Марки\nэлементов", "Reinforcement.ArmMarksRename", KrMenuGlyph.Marks,
                 "Открывает окно просмотра и переименования марок элементов арматуры.",

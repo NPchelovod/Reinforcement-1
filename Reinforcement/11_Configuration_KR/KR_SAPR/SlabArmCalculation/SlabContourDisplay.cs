@@ -9,8 +9,12 @@ namespace Reinforcement
     {
         private const double MmToFeet = 1.0 / 304.8;
         private readonly Document _document;
-        private readonly List<ElementId> _regionIds = new List<ElementId>();
-        private ElementId[] _typeIds;
+        private const string ContourPrefix = "ЕС_Изополе_";
+        private SlabFeMesh _shownMesh;
+        private SlabField _shownField;
+        private string _firstRegionId;
+        private double _topZmm;
+        public bool HasContours => _firstRegionId != null;
 
         public SlabContourDisplay(Document document)
         {
@@ -23,16 +27,35 @@ namespace Reinforcement
             using (var transaction = new Transaction(_document, "ЕС: очистка изополей плиты"))
             {
                 transaction.Start();
-                DeleteOldElements(_document);
-                transaction.Commit();
+                DeleteRegions(_document.ActiveView, ContourPrefix);
+                SlabViewLegend.Delete(_document.ActiveView);
+                if (transaction.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не сохранил очистку изополей.");
+                _firstRegionId = null;
+                _shownField = null;
+                _shownMesh = null;
             }
         }
 
-        public void Show(SlabFeMesh mesh, double[] values, double scaleMin, double scaleMax,
-            bool diverging, double topZmm, IList<SlabRgb> discreteColors = null)
+        public void PlaceLegend()
         {
-            if (_document == null || !_document.IsValidObject || mesh == null || values == null) return;
-            if (scaleMax <= scaleMin) scaleMax = scaleMin + 1.0;
+            View view = _document.ActiveView;
+            if (!HasContours || _document.GetElement(_firstRegionId)?.OwnerViewId != view.Id)
+                throw new InvalidOperationException("Сначала покажите нужное изополе на активном плане с включённой заливкой.");
+
+            using (var transaction = new Transaction(_document, "ЕС: шкала изополей"))
+            {
+                transaction.Start();
+                SlabViewLegend.Delete(view);
+                SlabViewLegend.Draw(view, _shownMesh, _shownField, _topZmm);
+                if (transaction.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не сохранил шкалу на виде.");
+            }
+        }
+
+        public void Show(SlabFeMesh mesh, SlabField field, double topZmm)
+        {
+            if (_document == null || !_document.IsValidObject || mesh == null || field?.Values == null) return;
             View view = _document.ActiveView;
             if (view == null)
                 throw new InvalidOperationException("Откройте план этажа для показа изополей плиты.");
@@ -40,102 +63,127 @@ namespace Reinforcement
             using (var transaction = new Transaction(_document, "ЕС: изополя расчёта плиты"))
             {
                 transaction.Start();
-                DeleteOldElements(_document);
-                EnsureTypes(_document);
-                bool useDiscrete = discreteColors != null && discreteColors.Count > 0;
-                SlabRgb[] colors = useDiscrete
-                    ? discreteColors.ToArray()
-                    : SlabPalette.GetColors(diverging, 10);
-                long solidFillId = FindSolidFillPatternId(_document);
-                for (int i = 0; i < _typeIds.Length && i < colors.Length; i++)
-                {
-                    FilledRegionType type = _document.GetElement(_typeIds[i]) as FilledRegionType;
-                    if (type == null) continue;
-                    type.ForegroundPatternId = new ElementId(solidFillId);
-                    type.BackgroundPatternId = new ElementId(solidFillId);
-                    type.ForegroundPatternColor = new Color(colors[i].R, colors[i].G, colors[i].B);
-                    type.BackgroundPatternColor = new Color(colors[i].R, colors[i].G, colors[i].B);
-                    type.IsMasking = false;
-                    type.LineWeight = 1;
-                }
-
-                double zFeet = (topZmm + 1.0) * MmToFeet;
-                ElementId invisibleLineStyleId = GetInvisibleLineStyle(_document);
-                double range = scaleMax - scaleMin;
-
-                // Соседние КЭ одной полосы объединяем в строке в один прямоугольник.
-                // На больших сетках это уменьшает число FilledRegion.
-                int elementCount = Math.Min(mesh.Elements.Count, values.Length);
-                int[] bands = new int[elementCount];
-                var regular = new bool[elementCount];
-                var cells = new Dictionary<long, int>(elementCount);
-                int maxI = -1, maxJ = -1;
-                for (int e = 0; e < elementCount; e++)
-                {
-                    int band = GetBand(values[e], useDiscrete, scaleMin, range, colors.Length);
-                    if (band >= _typeIds.Length) band = _typeIds.Length - 1;
-                    bands[e] = band;
-
-                    int[] nodes = mesh.Elements[e].Nodes;
-                    if (nodes == null || nodes.Length < 4) continue;
-                    regular[e] = !Array.Exists(nodes, index => mesh.Nodes[index].Moved);
-                    SlabFeNode node = mesh.Nodes[nodes[0]];
-                    int i = node.I >= 0 ? node.I : (int)Math.Round((node.X - mesh.MinX) / mesh.DxMm);
-                    int j = node.J >= 0 ? node.J : (int)Math.Round((node.Y - mesh.MinY) / mesh.DyMm);
-                    if (i < 0) i = 0;
-                    if (j < 0) j = 0;
-                    cells[CellKey(i, j)] = e;
-                    if (i > maxI) maxI = i;
-                    if (j > maxJ) maxJ = j;
-                }
-
-                for (int j = 0; j <= maxJ; j++)
-                {
-                    int i = 0;
-                    while (i <= maxI)
-                    {
-                        if (!cells.TryGetValue(CellKey(i, j), out int e))
-                        {
-                            i++;
-                            continue;
-                        }
-
-                        int band = bands[e];
-                        int runEnd = i + 1;
-                        while (regular[e] && runEnd <= maxI &&
-                               cells.TryGetValue(CellKey(runEnd, j), out int next) &&
-                               regular[next] && bands[next] == band)
-                        {
-                            runEnd++;
-                        }
-
-                        int first = cells[CellKey(i, j)];
-                        int last = cells[CellKey(runEnd - 1, j)];
-                        int[] firstNodes = mesh.Elements[first].Nodes;
-                        int[] lastNodes = mesh.Elements[last].Nodes;
-                        XYZ p0 = ToPoint(mesh.Nodes[firstNodes[0]], zFeet);
-                        XYZ p1 = ToPoint(mesh.Nodes[lastNodes[1]], zFeet);
-                        XYZ p2 = ToPoint(mesh.Nodes[lastNodes[2]], zFeet);
-                        XYZ p3 = ToPoint(mesh.Nodes[firstNodes[3]], zFeet);
-                        AddRegion(view, _typeIds[band], invisibleLineStyleId, p0, p1, p2, p3);
-                        i = runEnd;
-                    }
-                }
-
-                if (_regionIds.Count > 0)
-                {
-                    _document.Regenerate();
-                    DetailElementOrderUtils.BringToFront(_document, view, _regionIds);
-                }
-                transaction.Commit();
+                DeleteRegions(view, ContourPrefix);
+                bool hadLegend = SlabViewLegend.Delete(view);
+                ElementId firstRegion = Draw(view, mesh, field, topZmm);
+                if (hadLegend) SlabViewLegend.Draw(view, mesh, field, topZmm);
+                SlabWallLoadDisplay.BringToFront(view);
+                string firstId = _document.GetElement(firstRegion).UniqueId;
+                if (transaction.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit не сохранил изополя на виде.");
+                _firstRegionId = firstId;
+                _shownMesh = mesh;
+                _shownField = field;
+                _topZmm = topZmm;
             }
         }
 
-        private void AddRegion(View view, ElementId typeId, ElementId invisibleLineStyleId,
+        // Вызывается внутри транзакции, в том числе для новых, ещё не открытых планов.
+        internal static ElementId Draw(View view, SlabFeMesh mesh, SlabField field, double topZmm)
+        {
+            var regionIds = new List<ElementId>();
+            var typeIds = RegionTypes(view.Document, field.Colors(), ContourPrefix);
+
+            double zFeet = (topZmm + 1.0) * MmToFeet;
+            ElementId invisibleLineStyleId = GetInvisibleLineStyle(view.Document);
+
+            // Соседние КЭ одной полосы объединяем в строке в один прямоугольник.
+            // На больших сетках это уменьшает число FilledRegion.
+            int elementCount = Math.Min(mesh.Elements.Count, field.Values.Length);
+            int[] bands = new int[elementCount];
+            var regular = new bool[elementCount];
+            var cells = new Dictionary<long, int>(elementCount);
+            int maxI = -1, maxJ = -1;
+            for (int e = 0; e < elementCount; e++)
+            {
+                if (field.SplitCells != null && field.SplitCells.TryGetValue(e, out var pieces))
+                {
+                    foreach (PlatePatch piece in pieces)
+                    {
+                        XYZ Point(int index) => new XYZ(piece.Corners[index].X * MmToFeet,
+                            piece.Corners[index].Y * MmToFeet, zFeet);
+                        AddRegion(view, regionIds, typeIds[piece.Band], invisibleLineStyleId,
+                            Point(0), Point(1), Point(2), Point(3));
+                    }
+                    continue;
+                }
+                bands[e] = field.Band(e);
+
+                int[] nodes = mesh.Elements[e].Nodes;
+                if (nodes == null || nodes.Length < 4) continue;
+                regular[e] = !Array.Exists(nodes, index => mesh.Nodes[index].Moved);
+                SlabFeNode node = mesh.Nodes[nodes[0]];
+                int i = node.I >= 0 ? node.I : (int)Math.Round((node.X - mesh.MinX) / mesh.DxMm);
+                int j = node.J >= 0 ? node.J : (int)Math.Round((node.Y - mesh.MinY) / mesh.DyMm);
+                if (i < 0) i = 0;
+                if (j < 0) j = 0;
+                cells[CellKey(i, j)] = e;
+                if (i > maxI) maxI = i;
+                if (j > maxJ) maxJ = j;
+            }
+
+            for (int j = 0; j <= maxJ; j++)
+            {
+                int i = 0;
+                while (i <= maxI)
+                {
+                    if (!cells.TryGetValue(CellKey(i, j), out int e))
+                    {
+                        i++;
+                        continue;
+                    }
+
+                    int band = bands[e];
+                    int runEnd = i + 1;
+                    while (regular[e] && runEnd <= maxI &&
+                           cells.TryGetValue(CellKey(runEnd, j), out int next) &&
+                           regular[next] && bands[next] == band)
+                    {
+                        runEnd++;
+                    }
+
+                    int first = cells[CellKey(i, j)];
+                    int last = cells[CellKey(runEnd - 1, j)];
+                    int[] firstNodes = mesh.Elements[first].Nodes;
+                    int[] lastNodes = mesh.Elements[last].Nodes;
+                    XYZ p0 = ToPoint(mesh.Nodes[firstNodes[0]], zFeet);
+                    XYZ p1 = ToPoint(mesh.Nodes[lastNodes[1]], zFeet);
+                    XYZ p2 = ToPoint(mesh.Nodes[lastNodes[2]], zFeet);
+                    XYZ p3 = ToPoint(mesh.Nodes[firstNodes[3]], zFeet);
+                    AddRegion(view, regionIds, typeIds[band], invisibleLineStyleId, p0, p1, p2, p3);
+                    i = runEnd;
+                }
+            }
+
+            if (regionIds.Count == 0)
+                throw new InvalidOperationException("Не удалось создать заливку на плане «" + view.Name + "».");
+            BringVisibleDetailsToFront(view.Document, view, regionIds);
+            return regionIds[0];
+        }
+
+        internal static void BringVisibleDetailsToFront(Document document, View view, ICollection<ElementId> ids)
+        {
+            if (ids.Count == 0) return;
+            document.Regenerate();
+            var orderable = ids.Where(id => DetailElementOrderUtils.IsDetailElement(document, view, id)).ToList();
+            if (orderable.Count == 0) return;
+
+            try
+            {
+                DetailElementOrderUtils.BringToFront(document, view, orderable);
+            }
+            catch (Autodesk.Revit.Exceptions.ArgumentException)
+            {
+                // Обрезка вида может исключить часть элементов. Сохраняем заливку и подписи в исходном порядке.
+            }
+        }
+
+        internal static void AddRegion(View view, ICollection<ElementId> ids, ElementId typeId, ElementId invisibleLineStyleId,
             XYZ p0, XYZ p1, XYZ p2, XYZ p3)
         {
-            if (p0.DistanceTo(p1) < 0.001 || p1.DistanceTo(p2) < 0.001 ||
-                p2.DistanceTo(p3) < 0.001 || p3.DistanceTo(p0) < 0.001)
+            double tolerance = view.Document.Application.ShortCurveTolerance;
+            if (p0.DistanceTo(p1) <= tolerance || p1.DistanceTo(p2) <= tolerance ||
+                p2.DistanceTo(p3) <= tolerance || p3.DistanceTo(p0) <= tolerance)
                 return;
 
             var loop = new CurveLoop();
@@ -145,34 +193,14 @@ namespace Reinforcement
             loop.Append(Line.CreateBound(p3, p0));
             // Заливка строится в текущем виде (плане этажа) как view-specific filled region.
             // Перегрузка с SketchPlane предназначена для 3D-семейств и в проекте не подходит.
-            FilledRegion region = FilledRegion.Create(_document, typeId, view.Id,
+            FilledRegion region = FilledRegion.Create(view.Document, typeId, view.Id,
                 new List<CurveLoop> { loop });
             if (region == null) return;
             if (invisibleLineStyleId != ElementId.InvalidElementId)
             {
                 try { region.SetLineStyleId(invisibleLineStyleId); } catch { }
             }
-            _regionIds.Add(region.Id);
-        }
-
-        private static int GetBand(double value, bool useDiscrete, double scaleMin, double range, int bandCount)
-        {
-            if (bandCount < 1) return 0;
-            if (useDiscrete)
-            {
-                int band = (int)Math.Round(value);
-                if (band < 0) band = 0;
-                if (band >= bandCount) band = bandCount - 1;
-                return band;
-            }
-
-            double t = (value - scaleMin) / range;
-            if (t < 0.0) t = 0.0;
-            else if (t > 1.0) t = 1.0;
-            int continuousBand = (int)Math.Floor(t * 10.0);
-            if (continuousBand < 0) continuousBand = 0;
-            if (continuousBand >= bandCount) continuousBand = bandCount - 1;
-            return continuousBand;
+            ids.Add(region.Id);
         }
 
         private static long CellKey(int i, int j) => ((long)i << 32) | (uint)j;
@@ -182,7 +210,7 @@ namespace Reinforcement
             return new XYZ(node.X * MmToFeet, node.Y * MmToFeet, zFeet);
         }
 
-        private static ElementId GetInvisibleLineStyle(Document document)
+        internal static ElementId GetInvisibleLineStyle(Document document)
         {
             if (document == null) return ElementId.InvalidElementId;
             foreach (ElementId id in FilledRegion.GetValidLineStyleIdsForFilledRegion(document))
@@ -196,76 +224,54 @@ namespace Reinforcement
             return ElementId.InvalidElementId;
         }
 
-        private void DeleteOldElements(Document document)
+        internal static bool DeleteRegions(View view, string prefix)
         {
-            foreach (ElementId id in _regionIds)
-            {
-                if (document.GetElement(id) != null)
-                {
-                    try { document.Delete(id); } catch { }
-                }
-            }
-            _regionIds.Clear();
-
-            // Убираем изополя, оставшиеся от предыдущего открытия окна или другой сессии плагина.
-            var ourTypes = new HashSet<ElementId>();
-            foreach (FilledRegionType type in new FilteredElementCollector(document)
-                .OfClass(typeof(FilledRegionType)).Cast<FilledRegionType>())
-            {
-                if (!string.IsNullOrEmpty(type.Name) &&
-                    type.Name.StartsWith("ЕС_Изополе_", StringComparison.OrdinalIgnoreCase))
-                    ourTypes.Add(type.Id);
-            }
-            if (ourTypes.Count > 0)
-            {
-                foreach (FilledRegion region in new FilteredElementCollector(document)
-                    .OfClass(typeof(FilledRegion)).Cast<FilledRegion>())
-                {
-                    if (!ourTypes.Contains(region.GetTypeId())) continue;
-                    try { document.Delete(region.Id); } catch { }
-                }
-            }
-            foreach (SketchPlane plane in new FilteredElementCollector(document)
-                .OfClass(typeof(SketchPlane)).Cast<SketchPlane>())
-            {
-                if (!string.Equals(plane.Name, "ЕС_Изополе_плита", StringComparison.OrdinalIgnoreCase)) continue;
-                try { document.Delete(plane.Id); } catch { }
-            }
+            Document document = view.Document;
+            var typeIds = new HashSet<ElementId>(new FilteredElementCollector(document)
+                .OfClass(typeof(FilledRegionType)).Cast<FilledRegionType>()
+                .Where(type => type.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .Select(type => type.Id));
+            var ids = new FilteredElementCollector(document).OwnedByView(view.Id)
+                .OfClass(typeof(FilledRegion)).Where(region => typeIds.Contains(region.GetTypeId()))
+                .Select(region => region.Id).ToList();
+            if (ids.Count == 0) return false;
+            document.Delete(ids);
+            return true;
         }
 
-        private void EnsureTypes(Document document)
+        // Тип заливки общий для документа. Имя по RGB сохраняет цвета на других планах.
+        internal static ElementId[] RegionTypes(Document document, SlabRgb[] colors, string prefix)
         {
             var types = new FilteredElementCollector(document)
-                .OfClass(typeof(FilledRegionType))
-                .Cast<FilledRegionType>()
-                .ToList();
+                .OfClass(typeof(FilledRegionType)).Cast<FilledRegionType>().ToList();
             FilledRegionType template = types.FirstOrDefault(t => !t.IsMasking) ?? types.FirstOrDefault();
             if (template == null)
                 throw new InvalidOperationException("В документе не найден тип заполненной области для изополей.");
 
-            long solidFillId = FindSolidFillPatternId(document);
-            _typeIds = new ElementId[11];
-            for (int i = 0; i < 11; i++)
+            ElementId solidFillId = FindSolidFillPatternId(document);
+            var ids = new ElementId[colors.Length];
+            for (int i = 0; i < colors.Length; i++)
             {
-                string name = "ЕС_Изополе_" + (i + 1).ToString("00");
-                FilledRegionType type = types.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
+                SlabRgb color = colors[i];
+                string name = prefix + $"{color.R:X2}{color.G:X2}{color.B:X2}";
+                var type = types.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
                 if (type == null)
                 {
-                    type = template.Duplicate(name) as FilledRegionType;
-                    if (type != null)
-                    {
-                        type.ForegroundPatternId = new ElementId(solidFillId);
-                        type.BackgroundPatternId = new ElementId(solidFillId);
-                        type.IsMasking = false;
-                        type.LineWeight = 1;
-                    }
+                    type = (FilledRegionType)template.Duplicate(name);
+                    type.ForegroundPatternId = solidFillId;
+                    type.BackgroundPatternId = solidFillId;
+                    type.ForegroundPatternColor = new Color(color.R, color.G, color.B);
+                    type.BackgroundPatternColor = new Color(color.R, color.G, color.B);
+                    type.IsMasking = false;
+                    type.LineWeight = 1;
+                    types.Add(type);
                 }
-                if (type == null) throw new InvalidOperationException("Не удалось создать тип изополя: " + name);
-                _typeIds[i] = type.Id;
+                ids[i] = type.Id;
             }
+            return ids;
         }
 
-        private static long FindSolidFillPatternId(Document document)
+        private static ElementId FindSolidFillPatternId(Document document)
         {
             FillPatternElement pattern = new FilteredElementCollector(document)
                 .OfClass(typeof(FillPatternElement))
@@ -273,7 +279,7 @@ namespace Reinforcement
                 .FirstOrDefault(p => p.GetFillPattern() != null && p.GetFillPattern().IsSolidFill);
             if (pattern == null)
                 throw new InvalidOperationException("В документе не найдена сплошная штриховка для изополей.");
-            return pattern.Id.IntegerValue;
+            return pattern.Id;
         }
     }
 }

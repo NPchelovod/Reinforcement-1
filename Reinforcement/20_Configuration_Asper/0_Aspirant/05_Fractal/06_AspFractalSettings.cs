@@ -8,7 +8,7 @@ namespace Reinforcement.Aspirant
 {
     internal enum AspLoadCase { Strength, Service, Accident }
     public enum FractalGeometry { Flat, Dome }
-    public enum AspSolverKind { Fractal, Exhaustive, Neighborhood, Continuous, Annealing, AlternatePaths }
+    public enum AspSolverKind { Fractal, Exhaustive, Neighborhood, Continuous, Annealing, AlternatePaths, AdaptiveGraph, Adjoint, HybridGraph }
     public enum AspNodeLossMode { PreserveAll, AllowLocalLoss }
     public enum AspFractalStartKind { Optimized, Hierarchy, Thin }
 

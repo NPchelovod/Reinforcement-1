@@ -681,6 +681,83 @@ internal static class FractalVerification
         Near(run.MassHistory.Last().MassKg, model.GetMassKg(), 1e-8, "The final plotted mass matches the saved model.");
     }
 
+    private static void AdaptiveGraph()
+    {
+        var u = new FVec3(1, 1, 0).Normalized();
+        var v = new FVec3(-1, 1, 0).Normalized();
+        var w = new FVec3(0, 0, 1);
+        var h = new AspNodeStiffness().With(u, 2).With(v, 5).With(w, 7);
+        Near(h.Minimum(), 2, 1e-10, "minimum stiffness is independent of orientation");
+        Near(h.With(v, -5).Minimum(), 0, 1e-9, "a removed independent direction loses rank");
+        Near(h.With(u, 3).With(w, -2).Minimum(), 5, 1e-10, "isotropic node");
+        var a = new FVec3(1, 1, 1).Normalized();
+        var b = new FVec3(0, 1, 1).Normalized();
+        Near(new AspNodeStiffness().With(a, 1).With(b, 2).With(a, 3).Minimum(), 0, 1e-9,
+            "nonzero XYZ projections do not imply rank three");
+
+        var s = new AspFractalSettings { TrussMode = true, Solver = AspSolverKind.AdaptiveGraph,
+            PerimeterFrameProtection = false, IncludeSelfWeight = false, ExhaustiveUseFractalSeed = false,
+            TrussUseCatalog = true, AllowedTrussPipes = "89x2.5 114x3", TrussPipeTypesPerLevel = 1,
+            ExhaustiveSeconds = 0, ExhaustiveWorkers = 1, SolveLimit = 2000, SeparateCombinations = true,
+            FailureSpanMm = 2000 };
+        var method = AspTrussMethods.Get(s.Solver);
+        Check(method.SupportsBudget && method.SupportsFractalStart && !method.SupportsManualFailure &&
+            AspFractalSettings.FromText(s.ToText()).Solver == s.Solver, "graph registered and persisted");
+        FModel Node()
+        {
+            var m = new FModel();
+            m.AddNode(-500, -Math.Sqrt(750000), 0).Fixed = true;
+            m.AddNode(1000, 0, 0).Fixed = true;
+            m.AddNode(-500, Math.Sqrt(750000), 0).Fixed = true;
+            m.AddNode(1000, 200, 500).Fixed = true;
+            m.AddNode(0, 0, 500).Fz = -100;
+            s.GetSection(out double area, out double inertia, out _, out _);
+            for (int i = 0; i < 4; i++) s.SetBarSectionAndStiffness(m.AddBar(i, 4, 0), area, inertia);
+            return m;
+        }
+        AspTrussRun Solve(FModel m) => method.Solve(m, s, -1, false, null, CancellationToken.None);
+        var model = Node();
+        var run = Solve(model);
+        Check(!run.SearchCompleted && run.Scenarios.Count == 4 && !model.Bars[3].Disabled &&
+            Math.Abs(run.Baseline.AxialForces[3]) < 1e-7 &&
+            run.Scenarios.Any(c => Math.Abs(c.Solution.AxialForces[3]) > 100) &&
+            GraphComparison.Recheck(model, s), "dormant link survives all single failures");
+        var forbidden = Node();
+        forbidden.Bars[3].Disabled = true;
+        Check(!Solve(forbidden).Baseline.Converged && forbidden.Bars[3].Disabled, "no resurrection of excluded input");
+        s.SolveLimit = 5;
+        var partial = Solve(Node());
+        Check(partial.Interrupted && !partial.Baseline.Converged && partial.Scenarios.Count == 0,
+            "partial failure sweep cannot be published");
+
+        s = new AspFractalSettings { TrussMode = true, Solver = AspSolverKind.AdaptiveGraph, Depth = 1,
+            ExhaustiveWorkers = 1, ExhaustiveSeconds = 0, ExhaustiveUseFractalSeed = false,
+            TrussUseCatalog = true, TrussCheckSp16 = true, SeparateCombinations = true,
+            FailureSpanMm = 10000, TrussPipeTypesPerLevel = 3, SolveLimit = 2000 };
+        var p = new[] { new FVec3(0,0,0), new FVec3(10000,0,0), new FVec3(10000,15000,0), new FVec3(0,15000,0) };
+        FModel Grid() => FractalGridBuilder.Build(p, p, s).Model;
+        model = Grid();
+        run = Solve(model);
+        Check(run.Interrupted && run.SolverCalls == s.SolveLimit && run.FirstFeasibleCall < run.SolverCalls &&
+            run.MassHistory.Length > 1 && !run.Summary.Contains("обновлений весов 0,") &&
+            !run.Summary.Contains("с увеличением массы 0.") && GraphComparison.Recheck(model, s),
+            "feedback and uphill transitions preserve verified best at budget");
+        CheckMassTrace(run, model);
+        Check(run.MassHistory.Zip(run.MassHistory.Skip(1), (x,y) => x.MassKg > y.MassKg).All(x => x),
+            "annealing never overwrites a lighter verified incumbent");
+        Near(-model.Nodes.Sum(n => n.WeightZ), model.GetMassKg() * 9.80665, 1e-6, "self-weight for final sizes");
+        var repeat = Grid();
+        Solve(repeat);
+        Near(repeat.GetMassKg(), model.GetMassKg(), 1e-8, "one worker reproduces the result");
+        s.ExhaustiveWorkers = 2;
+        s.ExhaustiveUseFractalSeed = true;
+        s.FractalStartKind = AspFractalStartKind.Thin;
+        var parallel = Grid();
+        var result = Solve(parallel);
+        Check(result.Baseline.Converged && result.SolverCalls <= s.SolveLimit && GraphComparison.Recheck(parallel, s),
+            "parallel thin seed with shared budget");
+    }
+
     private static void NeighborhoodSearch()
     {
         var settings = new AspFractalSettings
@@ -689,7 +766,7 @@ internal static class FractalVerification
             IncludeSelfWeight = false, ExhaustiveWorkers = 1, ExhaustiveSeconds = 1, TrussPipeTypesPerLevel = 1
         };
         var method = AspTrussMethods.Get(settings.Solver);
-        Check(method.SupportsBudget && !method.SupportsManualFailure && AspTrussMethods.All.Count == 6 &&
+        Check(method.SupportsBudget && !method.SupportsManualFailure && AspTrussMethods.All.Count == Enum.GetValues(typeof(AspSolverKind)).Length &&
             AspFractalSettings.FromText(settings.ToText()).Solver == AspSolverKind.Neighborhood,
             "the neighborhood method is registered and persists in settings");
 
@@ -1146,6 +1223,9 @@ internal static class FractalVerification
         ExhaustiveTruss();
         AlternatePaths();
         FailurePolicies();
+        AspDiscreteTrussSearch.CheckAdjoint(Check);
+        AspDiscreteTrussSearch.CheckHybrid(Check);
+        AdaptiveGraph();
         NeighborhoodSearch();
         ContinuousSearch();
         SharedFractalStart();

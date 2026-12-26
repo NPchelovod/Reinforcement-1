@@ -104,12 +104,12 @@ namespace LiraSapr.Core
                 if (result.Count == 0 || result[result.Count - 1].DistanceTo(Points[i]) > tolerance)
                     result.Add(Points[i]);
             }
-            if (result.Count > 1 && result[0].DistanceTo(result[result.Count - 1]) <= tolerance)
+            if (Closed && result.Count > 1 && result[0].DistanceTo(result[result.Count - 1]) <= tolerance)
                 result.RemoveAt(result.Count - 1);
             return new Poly2(result, Closed);
         }
 
-        public bool IsValid { get { return Points != null && Points.Count >= 3; } }
+        public bool IsValid { get { return Points != null && Points.Count >= (Closed ? 3 : 2); } }
     }
 
     /// <summary>Ломаная с накопленными длинами — нужна для проекции проёмов на ось стены.</summary>

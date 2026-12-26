@@ -70,6 +70,13 @@ namespace Reinforcement.Aspirant
                     if (!reference.Converged) return reference;
                 }
             }
+            Reserve(token);
+            return AspTrussSolver.Solve(model, excluded, reference, allowLoss, token, maxLostNodes, pullDown, Settings, kind);
+        }
+
+        // Повторное использование факторизации также расходует бюджет на каждую правую часть.
+        internal void Reserve(CancellationToken token)
+        {
             token.ThrowIfCancellationRequested();
             while (true)
             {
@@ -83,7 +90,6 @@ namespace Reinforcement.Aspirant
                 }
                 if (Interlocked.CompareExchange(ref _count, current + 1, current) == current) break;
             }
-            return AspTrussSolver.Solve(model, excluded, reference, allowLoss, token, maxLostNodes, pullDown, Settings, kind);
         }
     }
 

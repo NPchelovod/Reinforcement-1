@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace Reinforcement
 {
@@ -29,11 +30,11 @@ namespace Reinforcement
         }
 
         private static SlabArmResult Solve(SlabFeMesh mesh, SlabArmOptions options,
-            SlabPointLoad[] points = null, double[] loads = null)
+            SlabPointLoad[] points = null, double[] loads = null, double[] wallForces = null)
         {
             var supports = SlabSupportBuilder.Build(mesh, options.SupportMode, null, 0);
             return SlabPlateSolver.Solve(mesh, supports, options, SlabMaterialTable.Get("B25"),
-                SlabRebarTable.Get("A500C"), loads, points);
+                SlabRebarTable.Get("A500C"), loads, points, wallForces);
         }
 
         private static void Lengths()
@@ -211,11 +212,179 @@ namespace Reinforcement
             Check(mixed.RigidNodeCount == 9 && mixed.HingedNodeCount == 4, "local wall and rigid priority");
         }
 
+        private static void LapZones()
+        {
+            // Шаг КЭ 500 мм, Ø12 нужен в двух ячейках. Длина стыка округляется до 600 мм.
+            var mesh = Square(12);
+            int count = mesh.Elements.Count;
+            double[] Area() => Enumerable.Repeat(240.0, count).ToArray();
+            var result = new SlabArmResult
+            {
+                Mesh = mesh, ElementCount = count, AsXBottom = Area(), AsXTop = Area(),
+                AsYBottom = Area(), AsYTop = Area()
+            };
+            var lap = new SlabLapSettings
+            {
+                UseLap = true, RsMpa = 416.5, RbtMpa = 1, Surface = RebarSurfaceType.HotRolled, Percent = 50
+            };
+            Check(lap.LengthMm(12) == 600, "600 mm lap");
+            int start = 5*12 + 5;
+            result.AsXBottom[start] = result.AsXBottom[start+1] = 550;
+            var x = PlateRebarLayout.DisplayField(result, "AsXBottom", lap, null);
+            double Length(SlabField field, int row)
+            {
+                double length = 0;
+                for (int i = row*12; i < (row+1)*12; i++)
+                    foreach (var patch in PlatePatch.ForCell(mesh,field,i,field.Band(i)))
+                        if (patch.Band == 1) length += patch.Corners[1].X - patch.Corners[0].X;
+                return length;
+            }
+            Check(Math.Abs(Length(x,5)-2200) < 1e-6 && Length(x,4) == 0, "X: 600 + 1000 + 600 mm");
+            Check(x.Band(start-2) == 0 && x.Band(start-1) == 1 && x.SplitCells.Count == 2,
+                "partial cells and labels at centres");
+            var plain = PlateRebarLayout.DisplayField(result, "AsXBottom", null, null);
+            Check(plain.BandAreasMm2[1] == 500000 && plain.BandAreasMm2.Sum() == 36000000,
+                "area by diameter before lap");
+            Check(Math.Abs(x.BandAreasMm2[1] - 1100000) < 1e-6 &&
+                Math.Abs(x.BandAreasMm2[0] - 34900000) < 1e-6, "lap area includes partial cells");
+            var unchanged = SlabFieldFactory.Create(result, "AsXBottom");
+            Check(result.AsXBottom[start-1] == 240 && unchanged.Values[start-1] == 2.4 &&
+                !unchanged.Discrete, "lap off and original demand");
+            result.AsYTop[start-13] = 550;
+            var y = PlateRebarLayout.DisplayField(result,"AsYTop",lap,null);
+            Check(y.Band(start-1) == 1 && y.Band(start-12) == 0 && y.Band(start-25) == 1, "Y top only");
+            var envelope = PlateRebarLayout.DisplayField(result,"As200",lap,null);
+            Check(envelope.Band(start-25) == 1 && envelope.Band(start+2) == 1 &&
+                envelope.Band(start+12) == 0, "envelope after independent layer extension");
+            Check(Math.Abs(envelope.BandAreasMm2.Sum() - 36000000) < 1e-6,
+                "envelope intersections counted once");
+            result.AsXBottom[start+4] = 550;
+            var merged = PlateRebarLayout.DisplayField(result,"AsXBottom",lap,"s200d8,s200d12");
+            Check(Math.Abs(Length(merged,5)-3700) < 1e-6, "merged laps without repeated extension");
+            result.AsXBottom[start+4] = 800;
+            var larger = PlateRebarLayout.DisplayField(result,"AsXBottom",lap,"s200d8,s200d12,s200d16");
+            Check(larger.Band(start+3) == 2 && larger.Band(start+2) == 2 && larger.Band(start+1) == 1, "larger bar takes priority");
+            result.Mesh = Square(12,true);
+            result.ElementCount--;
+            result.AsXBottom = Enumerable.Repeat(240.0,count-1).ToArray();
+            int left = 6*12+5;
+            result.AsXBottom[left] = 550;
+            var hole = PlateRebarLayout.DisplayField(result,"AsXBottom",lap,null);
+            Check(hole.Band(left-1) == 1 && hole.Band(left+1) == 0 &&
+                !hole.SplitCells.ContainsKey(left+1), "extension stops at opening");
+            Check(Math.Abs(hole.BandAreasMm2.Sum() - 35750000) < 1e-6, "opening excluded from total area");
+
+            result.Mesh.Nodes[0].X = 100;
+            result.AsXBottom[0] = 750;
+            var custom = PlateRebarLayout.DisplayField(result, "AsXBottom", null, "s200d8,s200d10,s200d12");
+            Check(custom.BandAreasMm2[1] == 0 && custom.BandAreasMm2[3] == 225000 &&
+                custom.BandAreasMm2.Sum() == 35725000, "distorted cell, unused band and overflow");
+        }
+
+        private static void PressureUnits()
+        {
+            double q = PlatePressure.ToKpa(0.312, true);
+            Check(Math.Abs(q - 3.0596748) < 1e-10 && PlatePressure.ToKpa(q, false) == q, "pressure conversion");
+            Check(Math.Abs(PlatePressure.FromKpa(q, true) - 0.312) < 1e-12 &&
+                PlatePressure.FromKpa(q, false) == q, "pressure display");
+            var options = new SlabArmOptions { ThicknessMm = 200, LoadKnPerM2 = q,
+                IncludeSelfWeight = true, SupportMode = SlabSupportMode.HingedContour };
+            var result = Solve(Square(6), options);
+            Check(result.Success && Math.Abs(result.QTotalKnPerM2 - 8.0596748) < 1e-10,
+                "self-weight added once after pressure conversion");
+            options.IncludeSelfWeight = false;
+            options.LoadKnPerM2 = 8.0596748;
+            var total = Solve(Square(6), options);
+            Check(total.Success && Math.Abs(total.MaxMx - result.MaxMx) < 1e-7 &&
+                Math.Abs(total.MaxMy - result.MaxMy) < 1e-7, "equivalent input gives same bending moments");
+        }
+
+        private static void ReferenceLoads()
+        {
+            double floor = LoadReference.Layer(50, 1800);
+            double live = LoadReference.Surface(150);
+            Check(Math.Abs((floor + live) * 1.3 - 3.0596748) < 1e-10, "apartment loads");
+            double line = LoadReference.PartitionLine(120, 1800, 2.8);
+            Check(Math.Abs(line - 5.93106192) < 1e-8 &&
+                Math.Abs(LoadReference.Spread(line, 10, 100) - line / 10) < 1e-10, "partition load");
+            bool rejected = false;
+            try { LoadReference.Spread(line, 10, 0); }
+            catch (ArgumentOutOfRangeException) { rejected = true; }
+            Check(rejected, "partition requires positive area");
+            Check(LoadReference.SolverWeight(200) == 5, "solver weight for reference");
+        }
+
+        private static void LineLoads()
+        {
+            var mesh = Square(6);
+            var forces = new double[mesh.Nodes.Count];
+            var axis = new[] { new SlabPoint(-1000, 3000), new SlabPoint(7000, 3000) };
+            var trace = new SlabWallTrace { KnPerM = 2 };
+            double m = SlabLineLoad.Apply(mesh, axis, 2, forces, trace: trace);
+            Check(trace.Paths.Count == 1 && trace.Paths[0].Count == 2 &&
+                Math.Abs(trace.Paths[0][0].X) < 1e-6 && Math.Abs(trace.Paths[0][1].X - 6000) < 1e-6,
+                "one visible span across shared edges");
+            Check(Math.Abs(trace.TonnesPerM * 9.80665 - 2) < 1e-10, "wall label in tonnes per metre");
+            Check(Math.Abs(m - 6) < 1e-9 && Math.Abs(forces.Sum() - 12) < 1e-9 &&
+                Math.Abs(forces[24] - 2) < 1e-9 && Math.Abs(forces[21] - 1) < 1e-9, "shared edge and clipped ends");
+            var filter = new double[forces.Length];
+            SlabLineLoad.Apply(mesh, axis, 2, filter, n => mesh.Nodes[n[0]].X < 3000);
+            Check(Math.Abs(filter.Sum() - 6) < 1e-9, "wall over matching slab regions only");
+            var hole = Square(6, true);
+            var partial = new double[forces.Length];
+            var gap = new SlabWallTrace();
+            SlabLineLoad.Apply(hole, new[] { new SlabPoint(3500, 6000), new SlabPoint(3500, 0) }, 4, partial, trace: gap);
+            Check(gap.Paths.Count == 2 && gap.Paths.All(p => p.Count == 2) &&
+                Math.Abs(gap.Paths[0][1].Y - 4000) < 1e-6 && Math.Abs(gap.Paths[1][0].Y - 3000) < 1e-6,
+                "no visible line over opening");
+            var bent = new SlabWallTrace();
+            var bendForces = new double[forces.Length];
+            var polyline = new[] { new SlabPoint(0,1000), new SlabPoint(2500,1000), new SlabPoint(5500,5000) };
+            SlabLineLoad.Apply(mesh, polyline, 3, bendForces, trace: bent);
+            Check(bent.Paths.Count == 1 && bent.Paths[0].Count == 3 && bent.Paths[0][1].X == 2500 &&
+                Math.Abs(bendForces.Sum() - 22.5) < 1e-8, "visible path retains bends without changing force");
+            Check(Math.Abs(partial.Sum() - 20) < 1e-8, "wall across opening");
+            var skew = Square(6);
+            skew.Nodes[24].X += 150;
+            skew.Nodes[24].Y += 220;
+            var diagonal = new double[forces.Length];
+            var path = new[] { new SlabPoint(500,1000), new SlabPoint(4500,4000) };
+            SlabLineLoad.Apply(skew, path, 3, diagonal);
+            Check(Math.Abs(diagonal.Sum() - 15) < 1e-8 &&
+                Math.Abs(skew.Nodes.Sum(n => n.X * diagonal[n.Index]) - 37500) < 1e-4 &&
+                Math.Abs(skew.Nodes.Sum(n => n.Y * diagonal[n.Index]) - 37500) < 1e-4, "line resultant and moments on distorted grid");
+            var options = new SlabArmOptions { SupportMode = SlabSupportMode.HingedContour,
+                LoadKnPerM2 = 0, IncludeSelfWeight = false };
+            var line = Solve(mesh, options, wallForces: forces);
+            var points = Solve(mesh, options, Enumerable.Range(1,5).Select(i =>
+                new SlabPointLoad { XMm = i*1000, YMm = 3000, LoadKn = 2 }).ToArray());
+            Check(line.Success && points.Success && line.MaxDeflectionMm > 0 &&
+                Math.Abs(line.MaxDeflectionMm - points.MaxDeflectionMm) < 1e-8, "line vs equivalent nodal forces");
+            options.LoadKnPerM2 = 1;
+            var sum = Solve(mesh, options, wallForces: forces);
+            var baseLoad = Solve(mesh, options);
+            Check(sum.Success && baseLoad.Success && sum.QTotalKnPerM2 == 1 &&
+                Math.Abs(sum.Mx[14] - baseLoad.Mx[14] - line.Mx[14]) < 1e-4, "line and uniform pressure add once");
+            Check(!Solve(mesh, options, wallForces: new double[1]).Success, "reject wrong nodal vector");
+            var file = Path.GetTempFileName();
+            try
+            {
+                PlateLiraExport.ExportSlab(sum, options, file);
+                string[] data = File.ReadAllLines(file, System.Text.Encoding.GetEncoding(1251));
+                Check(data.Contains("25 0 3 5 1 /") && data.Contains("1 16 3 1 1 /"), "LIRA nodal and uniform loads");
+            }
+            finally { File.Delete(file); }
+        }
+
         public static void Main()
         {
+            LineLoads();
+            ReferenceLoads();
+            PressureUnits();
             Assemblies();
             Openings();
             Lengths();
+            LapZones();
             const double x = 35, h0 = 164;
             double moment = 14.5 * 1000 * x * (h0 - x/2);
             Check(Math.Abs(PlateSection.Required(moment,h0,14.5,435,200) - 14500*x/435) < 1e-7, "section equilibrium");

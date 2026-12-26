@@ -1,4 +1,6 @@
 ﻿using Autodesk.Revit.UI;
+using System.Windows;
+using System.Windows.Media;
 
 
 namespace Reinforcement
@@ -18,9 +20,9 @@ namespace Reinforcement
             var item = ribbonPanel.AddItem(data) as PulldownButton;
             if (item == null) return;
 
-            var settings = App_Helper_Button.CreateButtonDataOnWhiteTile(
-                "Настройки", "Настройки", "Reinforcement.SettingsAllEx", Properties.Resources.Properties,
-                $"Настройки плагина\n {SettingsWindow.GetDatePluginText}");
+            var settings = App_Helper_Button.CreateButtonDataWithIcons(
+                "Настройки", "Настройки", "Reinforcement.SettingsAllEx", CreateSettingsIcon(16), CreateSettingsIcon(32),
+                $"Настройки плагина\n {SettingsWindow.GetDatePluginText}", null);
             item.AddPushButton(settings);
 
             App_Helper_Button.AddMenuButton(item, "Сброс", "Reinforcement.PropertiesSbros",
@@ -44,5 +46,21 @@ namespace Reinforcement
             item.LargeImage = settings.LargeImage;
         }
 
+        private static ImageSource CreateSettingsIcon(int size) =>
+            RibbonImageHelper.RenderTile(size, drawing =>
+            {
+                var center = new Point(16, 16);
+                drawing.DrawEllipse(Brushes.Black, null, center, 9.3, 9.3);
+
+                var tooth = new Rect(13.6, 4, 4.8, 5.5);
+                for (int angle = 0; angle < 360; angle += 45)
+                {
+                    drawing.PushTransform(new RotateTransform(angle, center.X, center.Y));
+                    drawing.DrawRoundedRectangle(Brushes.Black, null, tooth, 0.7, 0.7);
+                    drawing.Pop();
+                }
+
+                drawing.DrawEllipse(Brushes.White, null, center, 4.3, 4.3);
+            });
     }
 }

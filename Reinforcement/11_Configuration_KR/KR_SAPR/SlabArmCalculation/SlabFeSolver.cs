@@ -243,7 +243,8 @@ namespace Reinforcement
 
         public static SlabArmResult Solve(SlabFeMesh mesh, SlabSupportSet supports,
             SlabArmOptions options, SlabConcreteClass concrete, SlabRebarClass rebar,
-            double[] elementLoadKnPerM2 = null, IList<SlabPointLoad> pointLoads = null)
+            double[] elementLoadKnPerM2 = null, IList<SlabPointLoad> pointLoads = null,
+            double[] wallNodeLoadsKn = null)
         {
             var result = new SlabArmResult { Message = "", Supports = supports };
             if (mesh == null || mesh.Nodes.Count == 0 || mesh.Elements.Count == 0)
@@ -385,6 +386,19 @@ namespace Reinforcement
                     if (fi >= 0) diag[fi] += Ke[i * 12 + i];
                 }
                 elemFree[e] = localFree;
+            }
+
+            if (wallNodeLoadsKn != null)
+            {
+                if (wallNodeLoadsKn.Length != mesh.Nodes.Count ||
+                    Array.Exists(wallNodeLoadsKn, value => !PlateSection.Finite(value) || value < 0))
+                {
+                    result.Message = "Некорректные узловые нагрузки от стен.";
+                    return result;
+                }
+                result.WallNodeLoadsKn = wallNodeLoadsKn;
+                for (int n = 0; n < wallNodeLoadsKn.Length; n++)
+                    AddNodeForce(F, freeIndex, n, 1000 * wallNodeLoadsKn[n]);
             }
 
             if (pointLoads != null && pointLoads.Count > 0)
@@ -653,31 +667,8 @@ namespace Reinforcement
                         load.YMm < minY - tolerance || load.YMm > maxY + tolerance)
                         continue;
 
-                    // Обратное билинейное отображение для нагрузки внутри Q4.
-                    double xi = 0.5, eta = 0.5;
-                    bool located = false;
-                    for (int iter = 0; iter < 12; iter++)
-                    {
-                        double bx = n1.X - n0.X, by = n1.Y - n0.Y;
-                        double cx = n3.X - n0.X, cy = n3.Y - n0.Y;
-                        double dx = n2.X - n3.X - bx, dy = n2.Y - n3.Y - by;
-                        double rx = load.XMm - n0.X - xi*bx - eta*cx - xi*eta*dx;
-                        double ry = load.YMm - n0.Y - xi*by - eta*cy - xi*eta*dy;
-                        if (Math.Abs(rx)+Math.Abs(ry) < tolerance) { located = true; break; }
-                        bx += eta*dx; by += eta*dy;
-                        cx += xi*dx; cy += xi*dy;
-                        double det = bx*cy-by*cx;
-                        if (Math.Abs(det) < 1e-10) break;
-                        xi += (rx*cy-ry*cx)/det;
-                        eta += (ry*bx-rx*by)/det;
-                    }
-                    if (!located) continue;
-                    if (xi < -tolerance || xi > 1.0 + tolerance ||
-                        eta < -tolerance || eta > 1.0 + tolerance)
-                        continue;
-
-                    xi = Math.Max(0.0, Math.Min(1.0, xi));
-                    eta = Math.Max(0.0, Math.Min(1.0, eta));
+                    double xi, eta;
+                    if (!TryNaturalCoordinates(mesh, nodes, load.XMm, load.YMm, out xi, out eta)) continue;
                     double n0w = (1.0 - xi) * (1.0 - eta);
                     double n1w = xi * (1.0 - eta);
                     double n2w = xi * eta;
@@ -692,6 +683,42 @@ namespace Reinforcement
 
                 if (!applied) return false;
             }
+            return true;
+        }
+
+        internal static bool TryNaturalCoordinates(SlabFeMesh mesh, int[] nodes, double x, double y,
+            out double xi, out double eta)
+        {
+            const double tolerance = 1e-6;
+            var n0 = mesh.Nodes[nodes[0]];
+            var n1 = mesh.Nodes[nodes[1]];
+            var n2 = mesh.Nodes[nodes[2]];
+            var n3 = mesh.Nodes[nodes[3]];
+            // Обратное билинейное отображение для нагрузки внутри Q4.
+            xi = 0.5; eta = 0.5;
+            bool located = false;
+            for (int iter = 0; iter < 12; iter++)
+            {
+                double bx = n1.X - n0.X, by = n1.Y - n0.Y;
+                double cx = n3.X - n0.X, cy = n3.Y - n0.Y;
+                double dx = n2.X - n3.X - bx, dy = n2.Y - n3.Y - by;
+                double rx = x - n0.X - xi*bx - eta*cx - xi*eta*dx;
+                double ry = y - n0.Y - xi*by - eta*cy - xi*eta*dy;
+                if (Math.Abs(rx)+Math.Abs(ry) < tolerance) { located = true; break; }
+                bx += eta*dx; by += eta*dy;
+                cx += xi*dx; cy += xi*dy;
+                double det = bx*cy-by*cx;
+                if (Math.Abs(det) < 1e-10) break;
+                xi += (rx*cy-ry*cx)/det;
+                eta += (ry*bx-rx*by)/det;
+            }
+            if (!located) return false;
+            if (xi < -tolerance || xi > 1.0 + tolerance ||
+                eta < -tolerance || eta > 1.0 + tolerance)
+                return false;
+
+            xi = Math.Max(0.0, Math.Min(1.0, xi));
+            eta = Math.Max(0.0, Math.Min(1.0, eta));
             return true;
         }
 

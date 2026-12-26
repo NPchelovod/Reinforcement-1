@@ -144,7 +144,7 @@ namespace Reinforcement
             AddLabel(form, 5, 2, "q низ у низа стены, кН/м²:");
             WpfGrid.SetRow(_bottomLoadBox, 5); WpfGrid.SetColumn(_bottomLoadBox, 3); _bottomLoadBox.Margin = new Thickness(0, 4, 0, 4); form.Children.Add(_bottomLoadBox);
 
-            AddLabel(form, 6, 0, "Шаг сетки, мм (0 — авто):");
+            AddLabel(form, 6, 0, "Шаг сетки МКЭ, мм\n(0 — авто):");
             WpfGrid.SetRow(_meshBox, 6); WpfGrid.SetColumn(_meshBox, 1); _meshBox.Margin = new Thickness(0, 4, 0, 4); form.Children.Add(_meshBox);
 
             AddLabel(form, 7, 0, "Арматура (s, d):");
@@ -173,7 +173,8 @@ namespace Reinforcement
 
             _report.BindLap(() => _rebarSurfaceCombo.SelectedIndex == 2 ? RebarSurfaceType.Smooth :
                 _rebarSurfaceCombo.SelectedIndex == 1 ? RebarSurfaceType.ColdDeformed : RebarSurfaceType.HotRolled,
-                RefreshCurrentField);
+                RefreshCurrentField, () => _lapCheck.IsChecked == true,
+                () => _useInstalledCheck.IsChecked == true ? _rebarLayoutBox.Text : null);
             root.Children.Add(_report);
             _report.Watch(InvalidateResult, _wallCombo, _loadCombo, _verticalLoadBox, _topLoadBox, _bottomLoadBox,
                 _thicknessBox, _coverBox, _barDiameterBox, _concreteCombo, _rebarCombo, _meshBox, _selfWeightCheck);
@@ -258,7 +259,7 @@ namespace Reinforcement
             _lapCheck.Checked += (s, e) =>
             {
                 if (_numbersCheck.IsChecked != true) _numbersCheck.IsChecked = true;
-                RefreshCurrentField();
+                else RefreshCurrentField();
             };
             _lapCheck.Unchecked += (s, e) => RefreshCurrentField();
             _rebarCombo.SelectionChanged += (s,e) =>
@@ -572,15 +573,6 @@ namespace Reinforcement
             }));
         }
 
-        private static SlabField CreateWallField(SlabArmResult result, string key)
-        {
-            SlabField field = SlabFieldFactory.Create(result, key);
-            if (field == null) return null;
-            if (key != "W" && key != "Limit" && !key.StartsWith("Delta", StringComparison.Ordinal))
-                field.Title = WallFieldTitle(key);
-            return field;
-        }
-
         private static string WallFieldTitle(string key)
         {
             switch (key)
@@ -609,26 +601,10 @@ namespace Reinforcement
                 _fieldCombo.SelectedItem = _fieldCombo.Items.Contains(key) ? key : null;
                 _updating = false;
             }
-            SlabField field;
-            if (_useInstalledCheck.IsChecked == true && IsReinforcementKey(key))
-            {
-                try
-                {
-                    List<PlateRebarOption> options = PlateRebarLayout.Parse(_rebarLayoutBox.Text);
-                    field = PlateRebarLayout.CreateDiscreteField(_result, key, options);
-                    if (field != null) field.Title = "Мозаика: " + WallFieldTitle(key);
-                }
-                catch (Exception error)
-                {
-                    _statusText.Text = "Ошибка строки армирования: " + error.Message;
-                    return;
-                }
-            }
-            else
-            {
-                field = CreateWallField(_result, key);
-            }
+            SlabField field = _report.DisplayField(key);
             if (field == null) return;
+            if (key != "W" && key != "Limit" && !key.StartsWith("Delta", StringComparison.Ordinal))
+                field.Title = WallFieldTitle(key);
             UpdateLegend(field);
             DrawPreview(field);
         }
@@ -636,17 +612,8 @@ namespace Reinforcement
         private void RefreshCurrentField()
         {
             if (_result == null || !_result.Success || string.IsNullOrEmpty(_currentFieldKey)) return;
+            _report.RefreshMap();
             ShowField(_currentFieldKey);
-        }
-
-        private static bool IsReinforcementKey(string key)
-        {
-            return key == "AsXBottom" || key == "AsXTop" || key == "AsYBottom" || key == "AsYTop" || key == "As200";
-        }
-
-        private SlabLapSettings BuildLapSettings()
-        {
-            return _lapCheck.IsChecked == true ? _report.LapSettings() : null;
         }
 
         private void DrawPreview(SlabField field)
@@ -667,46 +634,24 @@ namespace Reinforcement
             Func<double, double> cx = value => offsetX + (value - mesh.MinX) * scale;
             Func<double, double> cy = value => offsetY + (mesh.MaxY - value) * scale;
 
-            bool useDiscrete = field.Discrete && field.DiscreteColors != null && field.DiscreteColors.Count > 0;
-            SlabRgb[] colors = useDiscrete
-                ? field.DiscreteColors.ToArray()
-                : SlabPalette.GetColors(field.Diverging, 10);
-            double range = field.ScaleMax - field.ScaleMin;
-            if (range <= 1e-9) range = 1.0;
+            var colors = field.Colors();
             if (_fillCheck.IsChecked == true)
             {
                 for (int e = 0; e < mesh.Elements.Count && e < field.Values.Length; e++)
                 {
-                    int band;
-                    if (useDiscrete)
+                    foreach (var piece in PlatePatch.ForCell(mesh, field, e, field.Band(e)))
                     {
-                        band = (int)Math.Round(field.Values[e]);
-                        if (band < 0) band = 0;
-                        if (band >= colors.Length) band = colors.Length - 1;
+                        SlabRgb color = colors[piece.Band];
+                        var polygon = new WpfPolygon
+                        {
+                            Fill = new SolidColorBrush(WpfColor.FromRgb(color.R, color.G, color.B)),
+                            Stroke = Brushes.LightGray,
+                            StrokeThickness = 0.3
+                        };
+                        foreach (var point in piece.Corners)
+                            polygon.Points.Add(new WpfPoint(cx(point.X), cy(point.Y)));
+                        _previewCanvas.Children.Add(polygon);
                     }
-                    else
-                    {
-                        double t = (field.Values[e] - field.ScaleMin) / range;
-                        if (t < 0.0) t = 0.0;
-                        else if (t > 1.0) t = 1.0;
-                        band = (int)Math.Floor(t * 10.0);
-                        if (band < 0) band = 0;
-                        if (band > 9) band = 9;
-                    }
-                    SlabRgb color = colors[band];
-                    var polygon = new WpfPolygon
-                    {
-                        Fill = new SolidColorBrush(WpfColor.FromRgb(color.R, color.G, color.B)),
-                        Stroke = Brushes.LightGray,
-                        StrokeThickness = 0.3
-                    };
-                    int[] nodes = mesh.Elements[e].Nodes;
-                    for (int k = 0; k < nodes.Length; k++)
-                    {
-                        SlabFeNode node = mesh.Nodes[nodes[k]];
-                        polygon.Points.Add(new WpfPoint(cx(node.X), cy(node.Y)));
-                    }
-                    _previewCanvas.Children.Add(polygon);
                 }
             }
 
@@ -725,24 +670,13 @@ namespace Reinforcement
 
             if (_numbersCheck.IsChecked == true)
             {
-                SlabLapSettings lap = BuildLapSettings();
-                for (int e = 0; e < mesh.Elements.Count && e < field.Values.Length; e++)
+                SlabLapSettings lap = field.WithLap ? _report.LapSettings() : null;
+                foreach (int e in SlabNumberDisplay.LabelCells(mesh, field))
                 {
-                    if (!SlabNumberDisplay.IsCheckerboardCell(mesh, e)) continue;
-                    int[] nodes = mesh.Elements[e].Nodes;
-                    if (nodes == null || nodes.Length < 4) continue;
-                    double centerX = 0.0, centerY = 0.0;
-                    for (int k = 0; k < 4; k++)
-                    {
-                        SlabFeNode node = mesh.Nodes[nodes[k]];
-                        centerX += node.X;
-                        centerY += node.Y;
-                    }
-                    centerX *= 0.25;
-                    centerY *= 0.25;
+                    SlabPoint center = PlateSection.Center(mesh, e);
                     string text = SlabNumberDisplay.FormatFieldValue(field, e, lap);
                     if (string.IsNullOrEmpty(text)) continue;
-                    AddPreviewNumber(text, cx(centerX), cy(centerY));
+                    AddPreviewNumber(text, cx(center.X), cy(center.Y));
                 }
             }
         }
@@ -771,15 +705,9 @@ namespace Reinforcement
 
         private void UpdateLegend(SlabField field)
         {
-            string hint;
-            if (field.Discrete && field.DiscreteLabels != null)
-                hint = "Мозаика: подписи над шкалой — шаг и диаметр арматуры; тёмный цвет — требуется больше максимального типа.";
-            else
-                hint = field.Reinforcement
-                    ? (_lapCheck.IsChecked == true
-                        ? "В подписях: диаметр, мм / длина нахлёстки, мм; минимум 0,1% сечения."
-                        : "Требуемая арматура по изгибу; минимум 0,1% сечения.")
-                    : "Упругие моменты/напряжения; синий — меньше, красный — больше.";
+            string hint = field.Reinforcement
+                ? "Требуемая арматура по изгибу. Минимум 0,1% сечения."
+                : "Упругие моменты и напряжения. Синий — меньше, красный — больше.";
             if (field.Key.StartsWith("Delta", StringComparison.Ordinal)) hint = "Превышение над заданным фоном. Подписи в см²/м.";
             if (field.Key == "Limit") hint = "100% — граница расчёта сечения без сжатой арматуры. Это не проверка установленной сетки.";
             if (field.Key == "W") hint = "Упругие перемещения в центрах КЭ без учёта трещин.";
@@ -823,7 +751,7 @@ namespace Reinforcement
             }
             if (!TryParse(_meshBox.Text, out mesh) || mesh < 0.0)
             {
-                error = "Некорректный шаг сетки.";
+                error = "Некорректный шаг сетки МКЭ.";
                 return false;
             }
             if (cover + barDiameter * 0.5 >= thickness - 10.0)

@@ -53,9 +53,10 @@ namespace Reinforcement
                 CreateElectricCopyIcon(16), CreateElectricCopyIcon(32),
                 "Открывает настройки копирования задания ЭЛ. Выберите связь, семейства и операции. Для коробок нужен активный 3D-вид.", null));
 
-            App_Helper_Button.AddMenuButton(item, "Отверстия\n в плите", "Reinforcement.RoundDistanceForOpeningsInSlabs",
-                "Готовит отверстия к ведомости. В окне команды выберите область обработки, шаг округления и нужные операции.",
-                Properties.Resources.Hole, text: "Подготовить отверстия в плите");
+            item.AddPushButton(App_Helper_Button.CreateButtonDataWithIcons(
+                "Отверстия\n в плите", "Подготовить отверстия в плите", "Reinforcement.RoundDistanceForOpeningsInSlabs",
+                CreateSlabOpeningIcon(16), CreateSlabOpeningIcon(32),
+                "Готовит отверстия к ведомости. В окне команды выберите область обработки, шаг округления и нужные операции.", null));
 
             item.Image = cubes.Image;
             item.LargeImage = cubes.LargeImage;
@@ -66,5 +67,21 @@ namespace Reinforcement
                 new SolidColorBrush(Color.FromRgb(0x24, 0x68, 0xD4)), null,
                 Geometry.Parse("M14.5,5 H24 L18.1,13 H23.5 L9.2,27 L12.4,17.6 H7.8 Z")));
 
+        private static ImageSource CreateSlabOpeningIcon(int size) =>
+            RibbonImageHelper.RenderTile(size, drawing =>
+            {
+                var ink = new SolidColorBrush(Color.FromRgb(0x18, 0x43, 0x75));
+                var blue = new SolidColorBrush(Color.FromRgb(0x24, 0x68, 0xD4));
+                var paleBlue = new SolidColorBrush(Color.FromRgb(0xAE, 0xD0, 0xFF));
+                var outline = new Pen(ink, 1.5) { LineJoin = PenLineJoin.Round };
+
+                // Боковые грани плиты и внутренние стенки отверстия.
+                drawing.DrawGeometry(blue, outline, Geometry.Parse("M4.5,13 L16,20.5 L27.5,13 V18.5 L16,26 L4.5,18.5 Z"));
+                drawing.DrawGeometry(ink, null, Geometry.Parse("M16,20.5 L27.5,13 V18.5 L16,26 Z"));
+                drawing.DrawGeometry(blue, null, Geometry.Parse("M9.5,13 L16,8.8 L22.5,13 L19.7,14.8 L16,12.4 L12.3,14.8 Z"));
+
+                drawing.DrawGeometry(paleBlue, outline,
+                    Geometry.Parse("F0 M4.5,13 L16,5.5 L27.5,13 L16,20.5 Z M9.5,13 L16,8.8 L22.5,13 L16,17.2 Z"));
+            });
     }
 }

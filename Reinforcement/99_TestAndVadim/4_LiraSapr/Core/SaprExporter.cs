@@ -84,32 +84,24 @@ namespace LiraSapr.Core
                 // ---------- 1. LISP ----------
                 var writer = new SaprLispWriter(settings);
                 SaprLispPlan plan = writer.Build(model, storeys, reportPath, markerPath);
+                if (plan.OriginX != 0 || plan.OriginY != 0)
+                    log($"План выходит за рамку. Единое смещение всех планов от начала КР, мм: X={-plan.OriginX:0.###}, Y={-plan.OriginY:0.###}.");
                 string lisp = SaprLispWriter.ApplyPaths(plan.LispText, reportPath, markerPath);
-                WriteTextFile(lispPath, lisp, Encoding.GetEncoding(1251));
+                WriteTextFile(lispPath, lisp, Encoding.GetEncoding(1251, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback));
                 log(string.Format("Сформирован скрипт: {0} полилиний, {1} точек на {2} этаж(ей)",
                     plan.PolylineCount, plan.PointCount, storeys.Count));
 
-                // ---------- 2. копия шаблона ----------
-                try
-                {
-                    if (File.Exists(output)) File.SetAttributes(output, FileAttributes.Normal);
-                    File.Copy(template, output, true);
-                }
-                catch (IOException ex)
-                {
-                    throw new IOException(
-                        "Не удалось скопировать шаблон в выходной файл:\n" + output +
-                        "\nЗакройте этот файл в AutoCAD и повторите попытку.\n" + ex.Message, ex);
-                }
+                string drawing = Path.Combine(workFolder, "plans.dwg");
+                File.Copy(template, drawing);
+                File.SetAttributes(drawing, FileAttributes.Normal);
 
-                // ---------- 3. скрипт для ядра AutoCAD ----------
                 string scr = BuildScript(lispPath, markerPath);
                 WriteTextFile(scriptPath, scr, Encoding.GetEncoding(1251));
 
                 // ---------- 4. запуск ----------
                 int timeoutMs = Math.Max(30, settings.TimeoutSeconds) * 1000;
                 AccoreRunResult run = AccoreConsoleRunner.Run(
-                    accore, output, scriptPath, markerPath, reportPath, timeoutMs, log);
+                    accore, drawing, scriptPath, markerPath, reportPath, timeoutMs, log);
                 result.ConsoleLog = run.Log;
 
                 if (!run.StartedOk)
@@ -145,24 +137,27 @@ namespace LiraSapr.Core
 
                 // ---------- 5. итог ----------
                 ParseReport(run.Report, result);
+                if (run.Marker != "OK" || !run.Report.StartsWith("OK|", StringComparison.Ordinal)
+                    || result.Polylines != plan.PolylineCount + storeys.Count
+                    || result.Points != plan.PointCount + storeys.Count)
+                    throw new InvalidOperationException("Не все объекты созданы. Отчёт AutoCAD: " + run.Report);
+                // Публикуем только проверенный чертёж. При ошибке исходный файл остаётся на месте.
+                string pending = Path.Combine(outputDir, Guid.NewGuid().ToString("N") + ".tmp");
+                try
+                {
+                    File.Copy(drawing, pending);
+                    if (File.Exists(output)) File.Replace(pending, output, null);
+                    else File.Move(pending, output);
+                }
+                finally { if (File.Exists(pending)) File.Delete(pending); }
                 result.Success = true;
                 result.OutputDwgPath = output;
                 result.WorkFolder = workFolder;
                 result.Storeys = storeys.Count;
                 result.ElapsedMs = watch.ElapsedMilliseconds;
 
-                if (plan.PolylineCount > 0 && result.Polylines > 0 && result.Polylines < plan.PolylineCount * 0.9)
-                {
-                    result.Message = string.Format(
-                        "Готово, но создано меньше объектов, чем планировалось: {0} из {1}. Смотрите журнал.",
-                        result.Polylines, plan.PolylineCount);
-                }
-                else
-                {
-                    result.Message = string.Format("Готово: {0} контуров, {1} точек, {2} типовых этажей.",
-                        result.Polylines, result.Points, storeys.Count);
-                }
-
+                result.Message = string.Format("Создано рамок: {0}, полилиний: {1}, точек свай: {2}.",
+                    storeys.Count, plan.PolylineCount, plan.PointCount);
                 log(result.Message);
                 log("Выходной файл: " + output);
                 if (settings.KeepWorkFiles)
@@ -192,13 +187,16 @@ namespace LiraSapr.Core
             string lisp = SaprLispWriter.Quote(SaprLispWriter.ToLispPath(lispPath));
             string marker = SaprLispWriter.Quote(SaprLispWriter.ToLispPath(markerPath));
 
-            string loadLine = "(if (vl-catch-all-error-p (setq *sapr-load* (vl-catch-all-apply (quote load) (list " +
-                              lisp + ")))) " +
-                              "(progn (setq *sapr-f* (open " + marker + " \"w\")) " +
-                              "(if *sapr-f* (progn (write-line \"LOADERROR\" *sapr-f*) (close *sapr-f*)))) " +
-                              "(progn (sapr-run) (sapr-purge-empty-storeys) (sapr-finish)))";
-
-            return Environment.NewLine + loadLine + Environment.NewLine;
+            return string.Join(Environment.NewLine, new[]
+            {
+                "(setq *sapr-load* (vl-catch-all-apply 'load (list " + lisp + ")))",
+                "(if (vl-catch-all-error-p *sapr-load*) (progn (princ (vl-catch-all-error-message *sapr-load*)) " +
+                    "(setq f (open " + marker + " \"w\")) (write-line \"LOADERROR\" f) (close f)))",
+                "(if (not (vl-catch-all-error-p *sapr-load*)) (sapr-run))",
+                "(if (not (vl-catch-all-error-p *sapr-load*)) (sapr-purge-empty-storeys))",
+                "(if (not (vl-catch-all-error-p *sapr-load*)) (sapr-finish))",
+                "_.QUIT", "_Y", ""
+            });
         }
 
         private static string CreateWorkFolder()

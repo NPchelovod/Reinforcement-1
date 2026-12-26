@@ -44,7 +44,8 @@ namespace LiraSapr.Core
         public bool IncludeCurtainWalls = false;
 
         // ---------- как писать ----------
-        public double TypicalToleranceMm = 100.0;
+        public double TypicalToleranceMm = 1.0;
+        public bool CombineTypical = true;
         public bool ExtendWallEnds = true;
         public bool ExteriorWallsToExtLayer = true;
         public double FrameWidthMm = 150000.0;

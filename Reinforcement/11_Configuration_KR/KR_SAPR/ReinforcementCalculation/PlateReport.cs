@@ -8,6 +8,88 @@ using Microsoft.Win32;
 
 namespace Reinforcement
 {
+    internal sealed class PlatePressureInput
+    {
+        private readonly TextBox _box = new TextBox { Height = 26, Width = 120 };
+        private readonly CheckBox _toggle = new CheckBox
+        {
+            Content = "т/м²", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0),
+            ToolTip = "Пересчитать нагрузку в тоннах-силы на квадратный метр. 1 тс/м² = 9,80665 кПа."
+        };
+        private readonly TextBlock _label = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+        private bool _tonnes;
+        private bool _formatting;
+        private double? _kpa;
+
+        public void Attach(Grid grid, string title, double initialKpa, Action edited, Action unitsChanged)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 4) };
+            row.Children.Add(_box);
+            row.Children.Add(_toggle);
+            Grid.SetRow(_label, 1);
+            Grid.SetColumn(_label, 2);
+            Grid.SetRow(row, 1);
+            Grid.SetColumn(row, 3);
+            grid.Children.Add(_label);
+            grid.Children.Add(row);
+            _label.Text = title + ", кПа:";
+            _kpa = initialKpa;
+            _box.Text = initialKpa.ToString(Ru);
+            _box.TextChanged += (s, e) =>
+            {
+                if (_formatting) return;
+                double value;
+                _kpa = null;
+                if (double.TryParse(_box.Text.Trim().Replace(',', '.'), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out value))
+                {
+                    double kpa = PlatePressure.ToKpa(value, _tonnes);
+                    if (PlateSection.Finite(kpa) && kpa >= 0) _kpa = kpa;
+                }
+                _toggle.IsEnabled = _kpa.HasValue || string.IsNullOrWhiteSpace(_box.Text);
+                edited();
+            };
+            _toggle.Click += (s, e) =>
+            {
+                _tonnes = _toggle.IsChecked == true;
+                _label.Text = title + ", " + Unit + ":";
+                // Не подменяем нагрузку округлённым значением при смене единиц.
+                _formatting = true;
+                try
+                {
+                    if (_kpa.HasValue) _box.Text = PlatePressure.FromKpa(_kpa.Value, _tonnes).ToString("G10", Ru);
+                }
+                finally { _formatting = false; }
+                unitsChanged();
+            };
+        }
+
+        public bool TryGetKpa(out double value)
+        {
+            value = _kpa.GetValueOrDefault();
+            return _kpa.HasValue;
+        }
+
+        private string Unit => _tonnes ? "т/м²" : "кПа";
+
+        public string Format(double kpa)
+        {
+            double value = PlatePressure.FromKpa(kpa, _tonnes);
+            return value.ToString(_tonnes ? "0.####" : "0.###", Ru) + " " + Unit;
+        }
+
+        public string TypicalFloorHint()
+        {
+            // Таблицы 4.1 и 4.2 записки 2023-15-КР.Р, расчётные значения для квартир.
+            const double floor = 0.117, residential = 0.195;
+            double q = PlatePressure.ToKpa(floor + residential, true);
+            string example = PlatePressure.FromKpa(q, _tonnes).ToString(_tonnes ? "0.000" : "0.00", Ru);
+            return "Пример для квартир типового этажа («Солнечный»): полы + полезная нагрузка ≈ " +
+                example + " " + Unit + ". Без веса плиты, стен и перегородок.";
+        }
+    }
+
     internal sealed class PlateReport : StackPanel
     {
         private readonly TextBox _spacing = new TextBox { Text = "200", Width = 72, Height = 25 };
@@ -21,10 +103,31 @@ namespace Reinforcement
         private Func<RebarSurfaceType> _surface;
         private SlabArmResult _active;
 
-        public void BindLap(Func<RebarSurfaceType> surface, Action refresh)
+        private Func<bool> _useLap;
+        private Func<string> _layout;
+        private Action _refreshMap;
+
+        public void BindLap(Func<RebarSurfaceType> surface, Action refresh, Func<bool> useLap, Func<string> layout = null)
         {
             _surface = surface;
+            _useLap = useLap;
+            _layout = layout;
             _share.SelectionChanged += (s,e) => { RefreshLap(); refresh(); };
+        }
+
+        public void RefreshMap() => _refreshMap?.Invoke();
+
+        public SlabField DisplayField(string key)
+        {
+            try
+            {
+                return PlateRebarLayout.DisplayField(_active, key, _useLap() ? LapSettings() : null, _layout?.Invoke());
+            }
+            catch (Exception error) when (error is FormatException || error is ArgumentException || error is InvalidOperationException)
+            {
+                MessageBox.Show(Window.GetWindow(this), error.Message, "Армирование");
+                return null;
+            }
         }
 
         public SlabLapSettings LapSettings()
@@ -102,6 +205,7 @@ namespace Reinforcement
         public void Clear()
         {
             _active = null;
+            _refreshMap = null;
             if (_share.Parent is Panel row) row.Children.Clear();
             _results.Children.Clear();
         }
@@ -193,6 +297,35 @@ namespace Reinforcement
             }
         }
 
+        public void AddViewCreation(RevitModelessWindow session, Action<bool> setBusy, Action<string> showError)
+        {
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var button = ActionButton("Создать виды армирования", () =>
+            {
+                var result = _active;
+                if (result?.Success != true) return;
+                SlabLapSettings lap = _useLap() ? LapSettings() : null;
+                string layout = _layout?.Invoke();
+                session.Run(uiDoc => SlabReinforcementViews.Create(uiDoc.Document, result, lap, layout),
+                    names => status.Text = "Созданы виды\n" + string.Join("\n", names),
+                    busy =>
+                    {
+                        if (busy) status.Text = "Создание четырёх видов…";
+                        setBusy(busy);
+                    },
+                    message =>
+                    {
+                        status.Text = "Комплект видов не создан.";
+                        showError(message);
+                    });
+            });
+            button.ToolTip = "Четыре независимые копии активного плана с изополями, числами и шкалой для X и Y сверху и снизу.";
+            row.Children.Add(button);
+            row.Children.Add(status);
+            _results.Children.Add(row);
+        }
+
         private void AddMap(SlabArmResult r)
         {
             var details = new StackPanel();
@@ -241,37 +374,37 @@ namespace Reinforcement
             SlabField field = null;
             bool pinned = false;
             int selected = -1;
-            selector.SelectionChanged += (s,e) =>
+            selector.SelectionChanged += (s,e) => DrawMap();
+            _refreshMap = () => { if (expander.IsExpanded) DrawMap(); };
+
+            void DrawMap()
             {
                 int k = selector.SelectedIndex;
                 if (k < 0) return;
                 string key = k == 8 ? "Limit" : k == 9 ? "W" : (k < 4 ? "" : "Delta") + PlateSection.Keys[k%4];
-                field = SlabFieldFactory.Create(r,key);
+                var next = DisplayField(key);
+                if (next == null) return;
+                field = next;
                 field.Title = selector.SelectedItem.ToString();
-                var colors = SlabPalette.GetColors(field.Diverging,10)
-                    .Select(c => new SolidColorBrush(Color.FromRgb(c.R,c.G,c.B))).ToArray();
+                var colors = field.Colors().Select(c => new SolidColorBrush(Color.FromRgb(c.R,c.G,c.B))).ToArray();
                 var drawing = new DrawingGroup();
                 using (var dc = drawing.Open())
                 {
                     dc.DrawRectangle(Brushes.White,null,new Rect(0,0,width,height));
                     for (int i = 0; i < r.ElementCount; i++)
                     {
-                        int[] nodes = m.Elements[i].Nodes;
-                        Point Project(int j)
+                        foreach (var part in PlatePatch.ForCell(m, field, i, field.Band(i)))
                         {
-                            var n = m.Nodes[nodes[j]];
-                            return new Point(n.X-m.MinX,m.MaxY-n.Y);
+                            Point Project(int j) => new Point(part.Corners[j].X-m.MinX, m.MaxY-part.Corners[j].Y);
+                            var shape = new StreamGeometry();
+                            using (var context = shape.Open())
+                            {
+                                context.BeginFigure(Project(0),true,true);
+                                for (int j = 1; j < 4; j++) context.LineTo(Project(j),true,false);
+                            }
+                            var outline = new Pen(Brushes.SlateGray,Math.Min(width,height)/1300);
+                            dc.DrawGeometry(colors[part.Band],outline,shape);
                         }
-                        double fraction = (field.Values[i]-field.ScaleMin)/(field.ScaleMax-field.ScaleMin);
-                        int band = Math.Max(0,Math.Min(9,(int)(10*fraction)));
-                        var shape = new StreamGeometry();
-                        using (var context = shape.Open())
-                        {
-                            context.BeginFigure(Project(0),true,true);
-                            for (int j = 1; j < 4; j++) context.LineTo(Project(j),true,false);
-                        }
-                        var outline = new Pen(Brushes.SlateGray,Math.Min(width,height)/1300);
-                        dc.DrawGeometry(colors[band],outline,shape);
                     }
                 }
                 drawing.Freeze();
@@ -281,7 +414,7 @@ namespace Reinforcement
                 for (int i = 1; i < field.Values.Length; i++)
                     if (Math.Abs(field.Values[i]) > Math.Abs(field.Values[peak])) peak = i;
                 Inspect(pinned ? selected : peak);
-            };
+            }
             image.MouseLeftButtonDown += (s,e) =>
             {
                 if (selected < 0) return;
@@ -290,7 +423,7 @@ namespace Reinforcement
             };
             image.MouseMove += (s,e) =>
             {
-                if (pinned) return;
+                if (pinned || field == null) return;
                 Point p = e.GetPosition(image);
                 double x = m.MinX + width*p.X/image.ActualWidth, y = m.MaxY-height*p.Y/image.ActualHeight;
                 for (int i = 0; i < r.ElementCount; i++)
@@ -314,7 +447,11 @@ namespace Reinforcement
                 local.Text = data.Text = info.Text = "";
                 marker.Visibility = Visibility.Hidden;
             };
-            expander.Expanded += (s,e) => { if (selector.SelectedIndex < 0) selector.SelectedIndex = 0; };
+            expander.Expanded += (s,e) =>
+            {
+                if (selector.SelectedIndex < 0) selector.SelectedIndex = 0;
+                else DrawMap();
+            };
 
             void Inspect(int i)
             {
@@ -324,7 +461,8 @@ namespace Reinforcement
                 Canvas.SetLeft(marker,(p.X-m.MinX)*scale-5);
                 Canvas.SetTop(marker,(m.MaxY-p.Y)*scale-5);
                 name.Text = "КЭ №" + (i+1) + (pinned ? "   •   зафиксирован" : "") +
-                    string.Format("     {0:F2} {1}",field.Values[i],field.Unit);
+                    (field.Discrete ? "     " + SlabNumberDisplay.FormatFieldValue(field, i, field.WithLap ? LapSettings() : null)
+                                    : string.Format("     {0:F2} {1}",field.Values[i],field.Unit));
                 local.Text = string.Format("X {0:0.#}   Y {1:0.#} мм     •     {2:0.###} м²\nw {3:F3} мм      M / Mlim {4:F1}%",
                     p.X,p.Y,m.Area(i)/1e6,r.ElementW[i],r.LimitRatio[i]);
                 data.Text = "Слой          As      ΔAs   см²/м";

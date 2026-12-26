@@ -54,6 +54,18 @@ namespace Reinforcement
                 values.Add(new ValueLine { Id = 1, V1 = result.QTotalKnPerM2 / KnPerTf, V2 = 0.0, V3 = 0.0, V4 = 0.0 });
             }
 
+            // Код 0 — сосредоточенная сила в узле. Берём тот же вектор, что и в решателе.
+            if (result.WallNodeLoadsKn != null)
+            {
+                for (int n = 0; n < result.WallNodeLoadsKn.Length; n++)
+                {
+                    double force = result.WallNodeLoadsKn[n];
+                    if (force <= 0) continue;
+                    int valueId = values.Count + 1;
+                    values.Add(new ValueLine { Id = valueId, V1 = force / KnPerTf });
+                    loads.Add(new LoadLine { Element = n + 1, Code = 0, Direction = 3, ValueId = valueId, Case = 1 });
+                }
+            }
             WriteFile(path, result, options, nodes, supports, loads, values);
         }
 

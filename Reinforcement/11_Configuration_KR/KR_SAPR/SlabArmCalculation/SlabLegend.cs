@@ -8,158 +8,173 @@ using System.Windows.Media;
 
 namespace Reinforcement
 {
-    /// <summary>
-    /// Шкала поля: подписи над цветной полосой, сама полоса и расшифровка под ней.
-    /// Для мозаики арматуры над квадратами выводятся шаг и диаметр (s200d12),
-    /// для непрерывного изополя — значения на границах цветовых диапазонов и единица измерения.
-    /// </summary>
     internal sealed class SlabLegend : StackPanel
     {
-        private const int MaxBands = 11;
-        private const double LegendWidth = 462.0;
-
         private readonly TextBlock _title = new TextBlock
         {
-            FontWeight = FontWeights.Bold,
-            Margin = new Thickness(0, 8, 0, 2)
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 8, 0, 5)
         };
-        private readonly TextBlock _range = new TextBlock
-        {
-            Margin = new Thickness(0, 2, 0, 0),
-            TextWrapping = TextWrapping.Wrap
-        };
+        private readonly UniformGrid _bands = new UniformGrid { Rows = 1 };
+        private readonly TextBlock _range = new TextBlock { Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
         private readonly TextBlock _hint = new TextBlock
         {
-            FontSize = 11,
-            Foreground = Brushes.DimGray,
-            Margin = new Thickness(0, 2, 0, 0)
+            FontSize = 11, Foreground = Brushes.DimGray,
+            Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap
         };
-        private readonly UniformGrid _labelsGrid = new UniformGrid
+
+        internal readonly Button PlaceButton = new Button
         {
-            Columns = MaxBands,
-            Height = 30,
-            Width = LegendWidth,
-            HorizontalAlignment = HorizontalAlignment.Left
+            Content = "Шкалу разместить на вид", Padding = new Thickness(10, 3, 10, 3),
+            Margin = new Thickness(8, 3, 0, 5), Visibility = Visibility.Collapsed, IsEnabled = false,
+            ToolTip = "Разместить или обновить шкалу над изополями на активном плане"
         };
-        private readonly UniformGrid _colorsGrid = new UniformGrid
-        {
-            Columns = MaxBands,
-            Height = 24,
-            Width = LegendWidth,
-            HorizontalAlignment = HorizontalAlignment.Left
-        };
-        private readonly TextBlock[] _labels = new TextBlock[MaxBands];
-        private readonly Border[] _borders = new Border[MaxBands];
 
         public SlabLegend()
         {
-            Orientation = Orientation.Vertical;
-
-            for (int i = 0; i < MaxBands; i++)
-            {
-                var label = new TextBlock
-                {
-                    FontSize = 9,
-                    TextAlignment = TextAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Bottom,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(1, 0, 1, 0)
-                };
-                _labels[i] = label;
-                _labelsGrid.Children.Add(label);
-
-                var border = new Border
-                {
-                    Background = Brushes.LightGray,
-                    BorderBrush = Brushes.Gray,
-                    BorderThickness = new Thickness(1),
-                    Margin = new Thickness(0.5)
-                };
-                _borders[i] = border;
-                _colorsGrid.Children.Add(border);
-            }
-
-            Children.Add(_title);
-            Children.Add(_labelsGrid);
-            Children.Add(_colorsGrid);
+            var header = new DockPanel();
+            DockPanel.SetDock(PlaceButton, Dock.Right);
+            header.Children.Add(PlaceButton);
+            header.Children.Add(_title);
+            Children.Add(header);
+            Children.Add(_bands);
             Children.Add(_range);
             Children.Add(_hint);
         }
 
         public void Show(SlabField field, string hint)
         {
-            if (field == null)
+            Clear(hint);
+            if (field == null) return;
+            _title.Text = field.Title;
+            var bands = BuildBands(field);
+            bool envelope = field.Key == "As200";
+            bool customStep = bands.Any(b => b.Layout != null);
+            bool area = bands.Any(b => b.Diameter != null);
+            double totalArea = field.BandAreasMm2?.Sum() ?? 0;
+            _bands.Columns = bands.Length;
+            foreach (var band in bands)
             {
-                Clear(hint);
-                return;
+                var column = new StackPanel();
+                _bands.Children.Add(column);
+                column.Children.Add(Label(band.Upper));
+                var strip = new Border
+                {
+                    Background = new SolidColorBrush(band.Color),
+                    BorderBrush = Brushes.White, BorderThickness = new Thickness(0.5, 0, 0.5, 0),
+                    Height = 21, Margin = new Thickness(0, 3, 0, 3), ToolTip = band.ToolTip
+                };
+                if (band.Share != null)
+                {
+                    var share = Label(band.Share, true);
+                    share.VerticalAlignment = VerticalAlignment.Center;
+                    share.Foreground = band.LightText ? Brushes.White : Brushes.Black;
+                    strip.Child = share;
+                }
+                column.Children.Add(strip);
+                if (band.Diameter != null) column.Children.Add(Label(band.Diameter, true));
+                if (band.Layout != null) column.Children.Add(Label(band.Layout));
             }
 
-            _labelsGrid.Visibility = Visibility.Visible;
-            var labels = new string[MaxBands];
-            SlabRgb[] colors;
-            bool discrete = field.Discrete && field.DiscreteColors != null && field.DiscreteColors.Count > 0;
-            if (discrete)
+            if (area)
             {
-                colors = field.DiscreteColors.ToArray();
-                for (int i = 0; i < colors.Length && i < MaxBands; i++)
-                {
-                    if (field.DiscreteShortLabels != null && i < field.DiscreteShortLabels.Count)
-                        labels[i] = field.DiscreteShortLabels[i];
-                    else if (field.DiscreteLabels != null && i < field.DiscreteLabels.Count)
-                        labels[i] = field.DiscreteLabels[i];
-                }
+                _range.Text = "Сверху — " + (field.Key.StartsWith("Delta", StringComparison.Ordinal) ? "ΔAs" : "As") +
+                    " до указанного значения, " + (envelope ? "см²/200 мм" : "см²/м") +
+                    ". Снизу — Ø при шаге 200 мм" + (customStep ? " и выбранный сортамент." : ".");
+                if (totalArea > 0)
+                    _range.Text += $" Доли площади рассчитаны по {totalArea / 1e6:0.###} м² без проёмов.";
+                if (field.WithLap)
+                    _hint.Text = "Цвет учитывает продление в обе стороны по оси стержней. Подписи в центре КЭ показывают арматуру и длину нахлёстки в мм.";
+                if (field.Discrete && bands.Length > field.RebarOptions.Count)
+                    _hint.Text += " Знак ! означает превышение максимального типа.";
             }
             else
-            {
-                colors = SlabPalette.GetColors(field.Diverging, 10);
-                double range = field.ScaleMax - field.ScaleMin;
-                if (double.IsNaN(range) || double.IsInfinity(range) || range <= 1e-12) range = 1.0;
-                for (int i = 0; i < colors.Length && i < MaxBands - 1; i++)
-                {
-                    double value = field.ScaleMin + range * (i + 1) / colors.Length;
-                    labels[i] = value.ToString("0.##", CultureInfo.InvariantCulture);
-                }
-                labels[colors.Length < MaxBands - 1 ? colors.Length : MaxBands - 1] = field.Unit ?? "";
-            }
-
-            for (int i = 0; i < MaxBands; i++)
-            {
-                if (i < colors.Length)
-                {
-                    SlabRgb color = colors[i];
-                    _borders[i].Background = new SolidColorBrush(Color.FromRgb(color.R, color.G, color.B));
-                    _borders[i].ToolTip = labels[i];
-                }
-                else
-                {
-                    _borders[i].Background = Brushes.LightGray;
-                    _borders[i].ToolTip = null;
-                }
-                _labels[i].Text = labels[i] ?? "";
-            }
-
-            _title.Text = field.Title ?? "";
-            if (discrete && field.DiscreteLabels != null)
-            {
-                _range.Text = string.Join("\n", field.DiscreteLabels);
-            }
-            else
-            {
                 _range.Text = field.ScaleMin.ToString("0.##", CultureInfo.InvariantCulture) + " … " +
-                              field.ScaleMax.ToString("0.##", CultureInfo.InvariantCulture) + " " + field.Unit;
-            }
-            _hint.Text = hint ?? "";
+                    field.ScaleMax.ToString("0.##", CultureInfo.InvariantCulture) + " " + field.Unit;
         }
+
+        internal sealed class Band
+        {
+            public Color Color;
+            public string Upper;
+            public string Share;
+            public string Diameter;
+            public string Layout;
+            public string ToolTip;
+            public bool LightText;
+        }
+
+        internal static Band[] BuildBands(SlabField field)
+        {
+            var colors = field.Colors();
+            bool envelope = field.Key == "As200";
+            bool customStep = field.RebarOptions != null && field.RebarOptions.Any(o => o.SpacingMm != 200);
+            bool area = field.Reinforcement || field.Key.StartsWith("Delta", StringComparison.Ordinal);
+            double totalArea = field.BandAreasMm2?.Sum() ?? 0;
+            var bands = new Band[colors.Length];
+            for (int i = 0; i < colors.Length; i++)
+            {
+                var band = bands[i] = new Band();
+                bool overflow = field.Discrete && i >= field.RebarOptions.Count;
+                double upper = field.ScaleMin + (field.ScaleMax - field.ScaleMin) * (i + 1) / colors.Length;
+                if (field.Discrete && !overflow)
+                    upper = field.RebarOptions[i].AreaMm2PerM / (envelope ? 500.0 : 100.0);
+
+                string value = overflow ? ">" + (field.RebarOptions.Last().AreaMm2PerM /
+                    (envelope ? 500.0 : 100.0)).ToString("0.##", CultureInfo.InvariantCulture) : upper.ToString("0.##", CultureInfo.InvariantCulture);
+                band.Upper = value;
+                var color = Color.FromRgb(colors[i].R, colors[i].G, colors[i].B);
+                band.Color = color;
+                band.ToolTip = field.Discrete ? field.DiscreteLabels[i] : value + " " + field.Unit;
+                if (totalArea > 0)
+                {
+                    double bandArea = field.BandAreasMm2[i];
+                    double percent = 100 * bandArea / totalArea;
+                    band.Share = FormatShare(percent);
+                    double luminance = 0.2126 * color.ScR + 0.7152 * color.ScG + 0.0722 * color.ScB;
+                    band.LightText = luminance < 0.18;
+                    band.ToolTip += $"\n{bandArea / 1e6:0.###} м² из {totalArea / 1e6:0.###} м² ({percent:0.##}%)";
+                    if (!overflow && customStep)
+                    {
+                        double d = field.RebarOptions[i].DiameterMm;
+                        double combined = field.RebarOptions.Select((option, index) =>
+                            option.DiameterMm == d ? field.BandAreasMm2[index] : 0).Sum();
+                        if (combined > bandArea)
+                            band.ToolTip += $"\nВсего Ø{d:0.##} при всех шагах — {100 * combined / totalArea:0.##}%";
+                    }
+                }
+
+                if (!area) continue;
+                string diameter = "!";
+                if (!overflow)
+                {
+                    PlateRebarLayout.TryChooseDiameter(upper * (envelope ? 100 : 20), out double d, out bool aboveMax);
+                    diameter = upper <= 0 ? "—" : aboveMax ? ">Ø40" : "Ø" + d.ToString("0");
+                }
+                band.Diameter = diameter;
+                if (customStep) band.Layout = field.DiscreteShortLabels[i];
+            }
+
+            return bands;
+        }
+
+        private static string FormatShare(double percent)
+        {
+            if (percent > 0 && percent < 1) return "<1%";
+            if (percent > 99.95 && percent < 100 - 1e-9) return ">99%";
+            return percent.ToString("0.#", CultureInfo.CurrentCulture) + "%";
+        }
+
+        private static TextBlock Label(string text, bool bold = false) => new TextBlock
+        {
+            Text = text, FontSize = 11, TextAlignment = TextAlignment.Center,
+            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal
+        };
 
         public void Clear(string hint)
         {
-            _labelsGrid.Visibility = Visibility.Collapsed;
-            for (int i = 0; i < MaxBands; i++)
-            {
-                _borders[i].Background = Brushes.LightGray;
-                _borders[i].ToolTip = null;
-                _labels[i].Text = "";
-            }
+            PlaceButton.IsEnabled = false;
+            _bands.Children.Clear();
             _title.Text = "";
             _range.Text = "";
             _hint.Text = hint ?? "";

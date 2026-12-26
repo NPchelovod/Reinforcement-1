@@ -245,12 +245,21 @@ namespace Reinforcement
             wt.Name = name;
             eCWall.Name = name;
 
-            EWallTypes eWallTypes = EWallTypes.None;
-            //здесь можно было бы настроить чтобы понимать жб стена несущая кирпичная или газобетонная
-            double widthFoot = wall.Width;// — в футах(внутренние единицы)
-            double widthMM = RevitAPI.ToMm(widthFoot);
-            wt.WidthM = widthMM / 1000;
+            wt.WidthM = RevitAPI.ToMm(wall.Width) / 1000;
+            wt.EWallTypes = ClassifyWallName(name);
 
+            WallType wallType = doc.GetElement(typeId) as WallType;
+            if (wallType != null)
+            {
+
+                ReadECWallTypeLayers(wallType, typeId, wt, doc);
+            }
+
+        }
+        // Не требует активного вида или кэша элементов, в том числе для связанного документа.
+        internal static EWallTypes ClassifyWallName(string name)
+        {
+            EWallTypes eWallTypes = EWallTypes.None;
             //начинаем анализировать EWallTypes
 
             if (name.Contains("Газобетон"))
@@ -293,18 +302,9 @@ namespace Reinforcement
                 //но это может быть просто многослойная стена
                 eWallTypes = EWallTypes.AR_shutkarutorka;
             }
-            wt.EWallTypes = eWallTypes;
-
-
-
-            WallType wallType = doc.GetElement(typeId) as WallType;
-            if (wallType != null)
-            {
-
-                ReadECWallTypeLayers(wallType, typeId, wt, doc);
-            }
-
+            return eWallTypes;
         }
+
         private static Dictionary<long, ECWallType> DictWallType = new Dictionary<long, ECWallType>();
 
 

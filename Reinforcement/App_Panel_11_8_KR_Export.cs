@@ -29,6 +29,10 @@ namespace Reinforcement
                "Сохраняет фильтры, таблицу, элементы и параметры открытой спецификации Revit в JSON.",
                Properties.Resources.SaprScheduleExcelExchange, text: "Экспорт базы данных\nспецификации");
 
+            App_Helper_Button.AddMenuButton(item, "Подложки САПФИР", "LiraSapr.Commands.SaprCreateDwgCommand",
+                "Экспериментальный экспорт DWG для САПФИР. Планы КР, стены АР и сваи из выбранных связей, рамки типовых этажей.",
+                Properties.Resources.SaprExportReports, text: "Подложки\nСАПФИР");
+
             item.LargeImage = App_Helper_Button.Convert(Properties.Resources.SaprExportReports);
         }
     }

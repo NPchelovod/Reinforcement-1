@@ -6,9 +6,10 @@ using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 
-using System.Drawing;
-
 using System.Windows.Media;
+using Color = System.Windows.Media.Color;
+using Geometry = System.Windows.Media.Geometry;
+using Point = System.Windows.Point;
 
 namespace Reinforcement
 {
@@ -27,40 +28,86 @@ namespace Reinforcement
             FillPullDown(ribbonPanel, data);
         }
 
-        //private static RibbonPanel targetPanel;
         private static void FillPullDown(RibbonPanel ribbonPanel, PulldownButtonData data)
         {
             var item = ribbonPanel.AddItem(data) as PulldownButton;
-            Image OV1 = Properties.Resources.toska1;
-            Image OV2 = Properties.Resources.toska2;
-            Image OV3 = Properties.Resources.Properties;
+            if (item == null) return;
 
-            // Отдельная видимая кнопка: интерактивная инструкция по возможностям плагина.
+            item.AddPushButton(App_Helper_Button.CreateButtonDataWithIcons(
+                "Инструкция", "Инструкция", "Reinforcement.OpenInstructionCommand",
+                CreateBookIcon(16), CreateBookIcon(32),
+                @"Интерактивная инструкция по возможностям плагина из общей папки Y:\Revit\_ЕС BIM_Плагин.", null));
 
-            App_Helper_Button.AddMenuButton(item, "Инструкция", "Reinforcement.OpenInstructionCommand", "Интерактивная инструкция по возможностям плагина из общей папки Y:\\Revit\\_ЕС BIM_Плагин.", Properties.Resources.Instruction);
+            var surprise = item.AddPushButton(App_Helper_Button.CreateButtonDataWithIcons(
+                "Сюрприз", "Сюрприз", "Reinforcement.Toska_1",
+                CreateCatIcon(16), CreateCatIcon(32), "!", null));
 
-            //предполагается тест и так далее
-            App_Helper_Button.AddMenuButton(item, "Сюрприз", "Reinforcement.Toska_1", "!", OV1);
-            App_Helper_Button.AddMenuButton(item, "Время чудес", "Reinforcement.Toska_2", "?", OV2);
+            item.AddPushButton(App_Helper_Button.CreateButtonDataWithIcons(
+                "Время чудес", "Время чудес", "Reinforcement.Toska_2",
+                CreateHoneycombIcon(16), CreateHoneycombIcon(32), "?", null));
 
-           
-
-            //App_Helper_Button.CreateButton(
-            //    "Инструкция",
-            //    "Инструкция",
-            //    "Reinforcement.OpenInstructionCommand",
-            //    Properties.Resources.Instruction,
-            //    "Интерактивная инструкция по возможностям плагина",
-            //    "Открывает в браузере файл «Возможности ENS BIM.html» из общей папки Y:\\Revit\\_ЕС BIM_Плагин.",
-            //    ribbonPanel);
-
-            ///*App_Helper_Button.AddMenuButton(item, "Переопределить", "Reinforcement.PropertiesSbros", "Нажмите на эту кнопку, а затем на любую СПДС кнопку */чтобы переопределить семейство к нему относящееся", OV3);
-
-            // Устанавливаем иконку для самой PulldownButton
-            ImageSource imageSource = App_Helper_Button.Convert(OV1);
-            item.LargeImage = imageSource;
+            item.Image = surprise.Image;
+            item.LargeImage = surprise.LargeImage;
         }
 
+        private static ImageSource CreateBookIcon(int size) =>
+            RibbonImageHelper.RenderTile(size, drawing =>
+            {
+                var blue = new SolidColorBrush(Color.FromRgb(0x24, 0x68, 0xD4));
+                var ink = new SolidColorBrush(Color.FromRgb(0x18, 0x43, 0x75));
+                var gold = new SolidColorBrush(Color.FromRgb(0xFF, 0xB6, 0x19));
+
+                drawing.DrawGeometry(ink, null, Geometry.Parse("M4,9 H28 V25 Q21,24 16,27 Q11,24 4,25 Z"));
+                drawing.DrawGeometry(blue, new Pen(Brushes.White, size == 16 ? 2 : 1.4),
+                    Geometry.Parse("M6,6 Q12,6 16,9 V24 Q12,21 6,21 Z M26,6 Q20,6 16,9 V24 Q20,21 26,21 Z"));
+                drawing.DrawGeometry(gold, null, Geometry.Parse("M20,7 L24,6 V15 L22,13 L20,15 Z"));
+                if (size == 32)
+                    drawing.DrawGeometry(null, new Pen(Brushes.White, 1.4), Geometry.Parse("M8,11 L13,12.5 M8,15 L13,16.5"));
+            });
+
+        private static ImageSource CreateCatIcon(int size) =>
+            RibbonImageHelper.RenderTile(size, drawing =>
+            {
+                var ink = new SolidColorBrush(Color.FromRgb(0x18, 0x43, 0x75));
+                var fur = new SolidColorBrush(Color.FromRgb(0xAE, 0xD0, 0xFF));
+                var pink = new SolidColorBrush(Color.FromRgb(0xF5, 0x88, 0x88));
+                var outline = new Pen(ink, size == 16 ? 2.4 : 1.8)
+                {
+                    LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round
+                };
+
+                drawing.DrawGeometry(fur, outline, Geometry.Parse(
+                    "M5,17 L6,5 L13,10 Q16,9 19,10 L26,5 L27,17 C29,30 3,30 5,17 Z"));
+                drawing.DrawGeometry(pink, null, Geometry.Parse("M7.5,8 L11,11 L7,13 Z M24.5,8 L21,11 L25,13 Z"));
+                drawing.DrawEllipse(ink, null, new Point(11, 16), 1.6, 2.1);
+                drawing.DrawGeometry(null, outline, Geometry.Parse("M19,17 Q21,14 23,16"));
+                drawing.DrawGeometry(ink, null, Geometry.Parse("M13.5,19 Q16,18 18.5,19 L16,21.5 Z"));
+                if (size == 32)
+                    drawing.DrawGeometry(null, new Pen(ink, 1.4), Geometry.Parse("M12.5,21.5 Q14,24 16,21 Q18,24 19.5,21.5"));
+            });
+
+        private static ImageSource CreateHoneycombIcon(int size) =>
+            RibbonImageHelper.RenderTile(size, drawing =>
+            {
+                var amber = new SolidColorBrush(Color.FromRgb(0xAD, 0x55, 0x05));
+                var honey = new SolidColorBrush(Color.FromRgb(0xFF, 0xAE, 0x0A));
+                var gold = new SolidColorBrush(Color.FromRgb(0xFF, 0xD4, 0x39));
+                var outline = new Pen(amber, size == 16 ? 2 : 1.6) { LineJoin = PenLineJoin.Round };
+                var cell = Geometry.Parse("M0,-6.3 L5.5,-3.2 V3.2 L0,6.3 L-5.5,3.2 V-3.2 Z");
+
+                void DrawCell(double x, double y, Brush fill)
+                {
+                    drawing.PushTransform(new TranslateTransform(x, y));
+                    drawing.DrawGeometry(fill, outline, cell);
+                    if (size == 32)
+                        drawing.DrawGeometry(null, new Pen(Brushes.LemonChiffon, 1.6), Geometry.Parse("M-3.3,0 V-1.9 L0,-3.8"));
+                    drawing.Pop();
+                }
+
+                DrawCell(10.5, 11, gold);
+                DrawCell(21.5, 11, honey);
+                DrawCell(16, 20.5, honey);
+            });
     }
 
     /// <summary>

@@ -10,12 +10,43 @@ namespace Reinforcement
         FixedContour
     }
 
+    // Геометрия в координатах основного проекта, без объектов Revit.
+    internal sealed class SlabWallTrace
+    {
+        public long WallId;
+        public double KnPerM;
+        public double TonnesPerM => KnPerM / PlatePressure.KnPerTonneForce;
+        public readonly List<List<SlabPoint>> Paths = new List<List<SlabPoint>>();
+
+        // Соседние КЭ вдоль одной хорды объединяем. На повороте сохраняем вершину.
+        internal void Append(SlabPoint start, SlabPoint end, bool sameChord)
+        {
+            var path = Paths.Count == 0 ? null : Paths[Paths.Count - 1];
+            if (path == null || Math.Abs(path[path.Count - 1].X - start.X) > 1e-6 ||
+                Math.Abs(path[path.Count - 1].Y - start.Y) > 1e-6)
+            {
+                Paths.Add(new List<SlabPoint> { start, end });
+                return;
+            }
+            if (sameChord) path[path.Count - 1] = end;
+            else path.Add(end);
+        }
+    }
+
     internal sealed class SlabPointLoad
     {
         public double XMm;
         public double YMm;
         /// <summary>Положительное значение — вниз, отрицательное — вверх; единица — кН.</summary>
         public double LoadKn;
+    }
+
+    // В решатель и экспорт всегда передаём кН/м² (кПа).
+    internal static class PlatePressure
+    {
+        public const double KnPerTonneForce = 9.80665;
+        public static double ToKpa(double value, bool tonnes) => tonnes ? value * KnPerTonneForce : value;
+        public static double FromKpa(double kpa, bool tonnes) => tonnes ? kpa / KnPerTonneForce : kpa;
     }
 
     internal sealed class SlabArmOptions
@@ -257,6 +288,8 @@ namespace Reinforcement
         public double AsMinMm2PerM;
         public double QTotalKnPerM2;
         public double SelfWeightKnPerM2;
+        public double[] WallNodeLoadsKn;
+        public List<SlabWallTrace> WallTraces;
         public int PointLoadCount;
         public double PointLoadTotalKn;
         public double SolveMs;
@@ -294,6 +327,20 @@ namespace Reinforcement
         public List<SlabRgb> DiscreteColors;
         public List<string> DiscreteLabels;
         public List<string> DiscreteShortLabels;
+        public IList<PlateRebarOption> RebarOptions;
+        public Dictionary<int, List<PlatePatch>> SplitCells;
+        public bool WithLap;
+        public double[] BandAreasMm2;
+
+        public SlabRgb[] Colors() => Discrete ? DiscreteColors.ToArray() : SlabPalette.GetColors(Diverging, 10);
+
+        public int Band(int e)
+        {
+            if (Discrete) return (int)Values[e];
+            double range = ScaleMax - ScaleMin;
+            double fraction = range > 0 ? (Values[e] - ScaleMin) / range : 0;
+            return Math.Max(0, Math.Min(9, (int)Math.Floor(10 * fraction)));
+        }
     }
 
     internal struct SlabRgb

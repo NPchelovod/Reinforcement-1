@@ -274,7 +274,7 @@ namespace Reinforcement
         }
 
         public static List<SlabSupportWall> ReadSupportWalls(Document document, SlabSlabInfo slab,
-            double verticalToleranceMm, double rigidToleranceMm = 20.0)
+            double verticalToleranceMm, double rigidToleranceMm = 20.0, SlabWallLoads wallLoads = null)
         {
             var result = new List<SlabSupportWall>();
             if (document == null || slab == null) return result;
@@ -290,6 +290,7 @@ namespace Reinforcement
                 int index = 0;
                 foreach (Wall wall in walls)
                 {
+                    if (wallLoads != null && wallLoads.IsHostPartition(wall)) continue;
                     BoundingBoxXYZ box = wall.get_BoundingBox(null);
                     if (box == null) continue;
                     double wallBottom = box.Min.Z * FeetToMm;

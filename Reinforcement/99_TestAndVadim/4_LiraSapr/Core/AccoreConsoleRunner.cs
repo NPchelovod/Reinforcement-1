@@ -81,8 +81,8 @@ namespace LiraSapr.Core
 
             try
             {
-                psi.StandardOutputEncoding = Encoding.GetEncoding(866);
-                psi.StandardErrorEncoding = Encoding.GetEncoding(866);
+                psi.StandardOutputEncoding = Encoding.Unicode;
+                psi.StandardErrorEncoding = Encoding.Unicode;
             }
             catch
             {
@@ -143,18 +143,8 @@ namespace LiraSapr.Core
 
             result.TimedOut = !result.MarkerFound && !exited && stopwatch.ElapsedMilliseconds >= timeoutMs;
 
-            // даём файловым буферам закрыться
-            Thread.Sleep(150);
-
-            if (result.MarkerFound)
-            {
-                // LISP уже записал отчёт и сохранил чертёж — приложение можно закрывать
-                TryKill(process);
-            }
-            else
-            {
-                TryKill(process);
-            }
+            if (!exited && (!result.MarkerFound || !process.WaitForExit(4000))) TryKill(process);
+            if (File.Exists(markerPath)) result.MarkerFound = true;
 
             try
             {
@@ -165,6 +155,7 @@ namespace LiraSapr.Core
                 // ignore
             }
 
+            process.Dispose();
             lock (logLock) result.Log = logBuilder.ToString();
 
             if (File.Exists(markerPath))
