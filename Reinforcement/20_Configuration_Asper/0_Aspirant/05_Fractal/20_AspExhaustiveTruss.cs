@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -46,7 +46,9 @@ namespace Reinforcement.Aspirant
         private readonly int _planCount, _panelCount, _optionalCount;
         private readonly Stopwatch _watch = Stopwatch.StartNew();
         private CancellationToken _token;
-        private long _layouts, _candidates, _solves;
+        private long _layouts, _candidates;
+        private AspTrussCalls _calls;
+        private long? _firstFeasible;
         private double _bestMass = double.PositiveInfinity;
         private double _fractalMass = double.PositiveInfinity;
         private long _lastUpdate;
@@ -61,7 +63,7 @@ namespace Reinforcement.Aspirant
             _settings = settings;
             _status = status;
             _searchKind = searchKind;
-            _workers = settings.ExhaustiveWorkers == 0 ? Math.Min(4, Environment.ProcessorCount) :
+            _workers = searchKind == AspSolverKind.AlternatePaths ? 1 : settings.ExhaustiveWorkers == 0 ? Math.Min(4, Environment.ProcessorCount) :
                 Math.Max(1, Math.Min(settings.ExhaustiveWorkers, Environment.ProcessorCount));
             _token = token;
             _pipes = settings.GetTrussPipes().Distinct().OrderBy(pipe => pipe.Area).ToArray();
@@ -122,7 +124,7 @@ namespace Reinforcement.Aspirant
                 token.ThrowIfCancellationRequested();
                 if (settings.ExhaustiveRemoveOtherBars)
                 {
-                    if (AspTrussOptimization.IsPerimeterFrameBar(model, bar))
+                    if (settings.PerimeterFrameProtection && AspTrussOptimization.IsPerimeterFrameBar(model, bar))
                     {
                         required.Add(bar.Index);
                         continue;
@@ -178,6 +180,12 @@ namespace Reinforcement.Aspirant
             return new AspDiscreteTrussSearch(model, settings, status, token, AspSolverKind.Neighborhood).Solve(token);
         }
 
+        internal static AspTrussRun RunAnnealing(FModel model, AspFractalSettings settings, Action<string> status, CancellationToken token)
+        {
+            settings.ValidateTruss();
+            return new AspDiscreteTrussSearch(model, settings, status, token, AspSolverKind.Annealing).Solve(token);
+        }
+
         internal static AspTrussRun RunContinuous(FModel model, AspFractalSettings settings, Action<string> status, CancellationToken token)
         {
             settings.ValidateTruss();
@@ -191,18 +199,26 @@ namespace Reinforcement.Aspirant
             using (var budget = CancellationTokenSource.CreateLinkedTokenSource(userToken))
             {
                 _token = budget.Token;
+                _calls = new AspTrussCalls(_settings.SolveLimit, budget) { Settings = _settings };
                 if (_settings.ExhaustiveSeconds > 0)
                     budget.CancelAfter(TimeSpan.FromSeconds(_settings.ExhaustiveSeconds));
                 try
                 {
+                    if (IsExhaustive && _settings.ReduceMirrors) PrepareReflections();
                     _status?.Invoke(Dimension());
                     var start = UsesFractalStart ? PrepareFractalStart() : null;
-                    if (_searchKind == AspSolverKind.Continuous) SearchContinuous(start);
+                    if (_searchKind == AspSolverKind.AlternatePaths) SearchAlternatePaths(DiscreteGuide(start));
+                    else if (_searchKind == AspSolverKind.Continuous) SearchContinuous(start);
                     else
                     {
                         var guide = DiscreteGuide(start);
+                        bool directed = IsExhaustive && _settings.DirectedExhaustive;
+                        if (IsExhaustive && _settings.MirrorFirstExhaustive) SearchSymmetric(guide);
+                        if (directed && guide != null) ProbeSectionPairs(guide, true);
                         ProbeLayouts(guide);
+                        if (directed) ProbeSectionPairs(guide, false);
                         if (IsExhaustive) Search();
+                        else if (_searchKind == AspSolverKind.Annealing) SearchAnnealing(guide);
                         else SearchNeighborhood(guide);
                     }
                     complete = true;
@@ -217,7 +233,7 @@ namespace Reinforcement.Aspirant
             _model.Bars.AddRange((_bestModel ?? original).Bars);
 
             string interrupt = stopped ? (IsExhaustive ? "Перебор остановлен пользователем." : "Поиск остановлен пользователем.")
-                : "Достигнут лимит времени.";
+                : _calls.LimitReached ? "Достигнут лимит вызовов МКЭ." : "Достигнут лимит времени.";
             var summary = new StringBuilder()
                 .AppendLine(!IsExhaustive
                     ? (complete ? $"Метод «{SearchName}» завершён." : interrupt) +
@@ -233,8 +249,23 @@ namespace Reinforcement.Aspirant
                 .AppendLine(_settings.TrussChecks)
                 .AppendLine(_settings.IntactOnly ? "Сечения проверяются на целой схеме." :
                     "Каждый принятый вариант выдерживает все одиночные отказы в пределах заданного критерия.")
-                .AppendFormat("{0}: {1:N0}. Проверено наборов сечений: {2:N0}. Решений МКЭ при проверке: {3:N0}. Время: {4:F2} с.\n",
-                    IsExhaustive ? "Посещено топологий" : "Проб вариантов", _layouts, _candidates, _solves, _watch.Elapsed.TotalSeconds);
+                .AppendFormat("{0}: {1:N0}. Проверено наборов сечений: {2:N0}. Вызовов МКЭ за поиск: {3:N0}. Время: {4:F2} с.\n",
+                    IsExhaustive ? "Посещено топологий" : "Проб вариантов", _layouts, _candidates, _calls.Count, _watch.Elapsed.TotalSeconds);
+            if (IsExhaustive && _settings.ReduceMirrors)
+                summary.AppendLine(_maps == null ? "Обход без исключения отражений. " + _reflectionWarning :
+                    $"Пропущено зеркальных ветвей топологии {_skippedLayouts}, наборов сечений {_skippedSections}.");
+            if (IsExhaustive && _settings.MirrorFirstExhaustive)
+                summary.AppendLine(_mirrorWarning != null ? "Зеркальный проход пропущен. " + _mirrorWarning :
+                    _mirrorComplete ? $"Зеркальный проход завершён. Топологий {_mirrorLayouts}, вызовов МКЭ {_mirrorCalls}. Далее проверялись остальные варианты." :
+                    "Зеркальный проход не завершён. Общий обход ещё не начат.");
+            if (IsExhaustive && _settings.CoarseExhaustive)
+                summary.AppendLine($"Сужение шага по сортаменту. Обработано топологий {_stepLayouts}.");
+            if (IsExhaustive && _settings.DirectedExhaustive)
+                summary.AppendLine("Направленный обход. Предварительные пробы соседних труб и раскосов входят в общий бюджет.");
+            if (_searchKind == AspSolverKind.AlternatePaths) summary.AppendLine(PathSummary());
+            if (_settings.SolveLimit > 0) summary.AppendLine($"Лимит вызовов МКЭ {_settings.SolveLimit}.");
+            if (_firstFeasible.HasValue)
+                summary.AppendLine($"Вызовов МКЭ до первого допустимого варианта {_firstFeasible}.");
             if (!_settings.IntactOnly) summary.AppendLine(_settings.FailureLoading);
             if (UsesFractalStart && _settings.FractalStartKind == AspFractalStartKind.Hierarchy)
                 summary.AppendLine("Фрактальное приближение: иерархия EA без удаления стержней и без подбора по каталогу.");
@@ -242,6 +273,12 @@ namespace Reinforcement.Aspirant
                 summary.AppendLine(double.IsPositiveInfinity(_fractalMass)
                     ? "Готовый фрактальный вариант не дал верхней границы по выбранному критерию."
                     : $"Проверенная масса фрактального варианта: {_fractalMass:F3} кг.");
+            if (_searchKind == AspSolverKind.Annealing)
+                summary.AppendLine($"Отжиг. Принятых переходов с увеличением массы {_uphillMoves}.");
+            if (UsesFractalStart && _settings.FractalStartKind == AspFractalStartKind.Thin)
+                summary.AppendLine("Старт с тонкими стержнями. Исключённым элементам назначена минимальная труба для поиска.");
+            if (_disabledAtStart != null && _bestModel != null)
+                summary.AppendLine($"Возвращено стержней относительно фрактального старта {_bestModel.Bars.Count(b => !b.Disabled && _disabledAtStart[b.Index])}.");
             if (_searchKind == AspSolverKind.Continuous)
             {
                 summary.AppendFormat("Непрерывный этап: шагов L-BFGS {0}, оценок функции {1:N0}. Каталожные варианты проверяются отдельно.\n",
@@ -259,6 +296,8 @@ namespace Reinforcement.Aspirant
                 Baseline = new FSolverResult { Message = complete
                     ? "Поиск не нашёл допустимого варианта." : interrupt + " Допустимый вариант не найден." }
             };
+            result.SolverCalls = _calls.Count;
+            result.FirstFeasibleCall = _firstFeasible;
             result.SearchCompleted = complete && IsExhaustive;
             result.Interrupted = !complete;
             result.Summary = summary.ToString();
@@ -285,6 +324,9 @@ namespace Reinforcement.Aspirant
             }
         }
 
+        private bool[] _disabledAtStart;
+        private bool ThinStart => UsesFractalStart && _settings.FractalStartKind == AspFractalStartKind.Thin;
+
         private FractalStart PrepareFractalStart()
         {
             var model = Copy(_model);
@@ -293,7 +335,7 @@ namespace Reinforcement.Aspirant
                 _status?.Invoke(Dimension() + "\nФрактальное приближение: иерархия EA без удаления стержней.");
                 AspTrussOptimization.ApplyHierarchySections(model, _settings);
                 AspTrussOptimization.RestoreLoads(model, _settings, _external);
-                var baseline = AspTrussSolver.Solve(model, -1, null, false, _token);
+                var baseline = _calls.Solve(model, -1, null, false, _token);
                 var preferred = new int[_choices.Length];
                 if (baseline.Converged)
                 {
@@ -309,7 +351,7 @@ namespace Reinforcement.Aspirant
             }
 
             _status?.Invoke(Dimension() + "\nФрактальный подбор начального варианта.");
-            AspTrussOptimization.Run(model, _settings, -1, false, null, _token, _settings.ExhaustiveRemoveOtherBars);
+            AspTrussOptimization.Run(model, _settings, -1, false, null, _token, _settings.ExhaustiveRemoveOtherBars, _calls);
             var choices = MatchChoices(model);
             var active = model.Bars.Where(bar => !bar.Disabled).ToArray();
             if (choices != null && CanSurviveRemoval(active) && active.All(b => _pipes.Contains((b.A, b.Iy))) &&
@@ -317,6 +359,12 @@ namespace Reinforcement.Aspirant
             {
                 _fractalMass = _bestMass;
                 _status?.Invoke(Dimension() + $"\nПроверенная масса фрактального варианта: {_fractalMass:F3} кг.");
+            }
+            _disabledAtStart = model.Bars.Select(b => b.Disabled).ToArray();
+            if (ThinStart)
+            {
+                AspTrussOptimization.RestoreThinMembers(model, _model, _settings, _pipes[0]);
+                AspTrussOptimization.RestoreLoads(model, _settings, _external);
             }
             return new FractalStart(model, choices ?? new int[_choices.Length]);
         }
@@ -335,9 +383,132 @@ namespace Reinforcement.Aspirant
             return choices;
         }
 
+        // Приоритетный этап не исключает ни одной ветви из последующего точного обхода.
+        // Группа объединяет стержни одного уровня с одной и той же исходной трубой.
+        private void ProbeSectionPairs(Design guide, bool initial)
+        {
+            var center = initial ? guide : (ReadBest(out _) ?? guide);
+            if (center == null) return;
+            _status?.Invoke("Направленный перебор соседних сечений по одной и двум группам.");
+            var work = Copy(_model);
+            var rnd = new Random(7143);
+            var watch = Stopwatch.StartNew();
+            long begin = _calls.Count;
+            int trials = 0;
+            bool Stop() => trials >= (initial ? 128 : 12000) || _calls.Count - begin >= (initial ? 512 : 16000) ||
+                (_settings.ExhaustiveSeconds > 0 && watch.Elapsed.TotalSeconds >= (initial ? 0.05 : 0.30) * _settings.ExhaustiveSeconds);
+
+            // Сначала проверяем исходные ориентации и соседние трубы. Потом
+            // чередуем замены раскосов, симметричные и распределённые по сетке пробы.
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var layouts = new List<int[]>();
+            void Add(int[] a)
+            {
+                if (layouts.Count < Math.Max(4, 500000 / Math.Max(1, a.Length)) && seen.Add(string.Join(",", a)) && CanSurviveRemoval(Layout(work, a, a.Length, false)))
+                    layouts.Add(a);
+            }
+            Add(center.Layout);
+            if (!initial)
+            {
+                if (guide != null) Add(guide.Layout);
+                foreach (var symmetric in SymmetricProbes(center.Layout)) Add(symmetric);
+                for (int i = 0; i < Math.Min(64, _choices.Length); i++)
+                {
+                    _token.ThrowIfCancellationRequested();
+                    int g = (int)((long)i * _choices.Length / Math.Min(64, _choices.Length));
+                    for (int j = 0; j < _choices[g].Length; j++)
+                    {
+                        var a = (int[])center.Layout.Clone();
+                        a[g] = j;
+                        Add(a);
+                    }
+                }
+                for (int i = 0; i < 192; i++)
+                {
+                    _token.ThrowIfCancellationRequested();
+                    var a = new int[_choices.Length];
+                    if (CompleteProbe(a, rnd, true)) Add(a);
+                }
+            }
+            for (int radius = 1; radius <= Math.Min(initial ? 2 : 6, _pipes.Length - 1); radius++)
+            {
+                foreach (var layout in layouts)
+                {
+                    _token.ThrowIfCancellationRequested();
+                    if (Stop()) return;
+                    var active = Layout(work, layout, layout.Length, false);
+                    var groups = active.GroupBy(b => (b.Level, center.Pipes[b.Index]))
+                        .Select(g => g.Select(b => b.Index).ToArray()).OrderByDescending(g => g.Length).Take(24).ToArray();
+                    var trial = new Design(layout, (int[])center.Pipes.Clone());
+                    foreach (var b in work.Bars) b.Disabled = true;
+                    foreach (var b in active) b.Disabled = false;
+                    Interlocked.Increment(ref _layouts);
+                    if (radius == 1 && !layout.SequenceEqual(center.Layout)) Test();
+                    for (int i = 0; i < groups.Length; i++)
+                    {
+                        for (int j = i; j < groups.Length; j++)
+                        for (int a = -radius; a <= radius; a++)
+                        for (int b = (j == i ? 0 : -radius); b <= (j == i ? 0 : radius); b++)
+                        {
+                            _token.ThrowIfCancellationRequested();
+                            if (Math.Max(Math.Abs(a), Math.Abs(b)) != radius || a == 0 || (i != j && b == 0)) continue;
+                            if (Stop()) return;
+                            int pi = center.Pipes[groups[i][0]] + a;
+                            int pj = center.Pipes[groups[j][0]] + b;
+                            if (pi < 0 || pi >= _pipes.Length || pj < 0 || pj >= _pipes.Length) continue;
+                            foreach (int k in groups[i]) trial.Pipes[k] = pi;
+                            if (j != i) foreach (int k in groups[j]) trial.Pipes[k] = pj;
+                            Test();
+                            foreach (int k in groups[i]) trial.Pipes[k] = center.Pipes[k];
+                            if (j != i) foreach (int k in groups[j]) trial.Pipes[k] = center.Pipes[k];
+                        }
+                    }
+                    void Test()
+                    {
+                        trials++;
+                        if (!RespectsPipeLimit(trial, active)) return;
+                        foreach (var m in active)
+                            AspTrussOptimization.SetPipe(m, _settings, _pipes[trial.Pipes[m.Index]]);
+                        CheckCandidate(work, active);
+                    }
+                }
+            }
+        }
+
+        // Это только приоритет обхода. Несимметричные варианты остаются в Search().
+        private IEnumerable<int[]> SymmetricProbes(int[] basis)
+        {
+            if (_crossChoiceCount == 0 || _choices.Length > 512) yield break;
+            AspTrussSymmetry mirror = null;
+            try { mirror = new AspTrussSymmetry(_model); }
+            catch (InvalidOperationException) { }
+            catch (ArgumentException) { }
+            if (mirror == null) yield break;
+            var keys = _choices.Take(_crossChoiceCount).Select(group => group.Select(option =>
+                string.Join(",", option.Select(mirror.Key).OrderBy(x => x))).ToArray()).ToArray();
+            if (keys.Any(k => k.Distinct().Count() != k.Length)) yield break;
+            var blocks = Enumerable.Range(0, keys.Length).GroupBy(i =>
+                string.Join(";", keys[i].OrderBy(k => k, StringComparer.Ordinal))).Select(g => g.ToArray()).ToArray();
+            for (int n = 0; n < 96; n++)
+            {
+                _token.ThrowIfCancellationRequested();
+                int code = n;
+                var layout = (int[])basis.Clone();
+                foreach (var block in blocks)
+                {
+                    var options = keys[block[0]];
+                    string wanted = options[code % options.Length];
+                    code /= options.Length;
+                    foreach (int i in block) layout[i] = Array.IndexOf(keys[i], wanted);
+                }
+                if (code != 0) yield break;
+                yield return layout;
+            }
+        }
+
         private void ProbeLayouts(Design guide)
         {
-            if (_crossChoiceCount <= 4 && guide == null) return;
+            if (_crossChoiceCount <= 4 && guide == null && !(IsExhaustive && _settings.CoarseExhaustive)) return;
             var stopwatch = Stopwatch.StartNew();
             double seconds = _settings.ExhaustiveSeconds == 0 ? 3 : Math.Min(3, _settings.ExhaustiveSeconds * 0.4);
             var working = Copy(_model);
@@ -363,6 +534,8 @@ namespace Reinforcement.Aspirant
                 Interlocked.Increment(ref _layouts);
                 foreach (var bar in working.Bars) bar.Disabled = true;
                 foreach (var bar in active) bar.Disabled = false;
+                if (IsExhaustive && _settings.CoarseExhaustive && !MirrorLayout(working, active))
+                    ProbeSteps(working, active, guide);
                 if (guide != null && RespectsPipeLimit(guide, active))
                 {
                     foreach (var bar in active) AspTrussOptimization.SetPipe(bar, _settings, _pipes[guide.Pipes[bar.Index]]);
@@ -461,6 +634,203 @@ namespace Reinforcement.Aspirant
             foreach (int key in _supportReductions[depth][option]) available[key]++;
         }
 
+        private int[][] _maps;
+        private long _skippedLayouts, _skippedSections;
+        private string _reflectionWarning;
+
+        private void PrepareReflections()
+        {
+            // При локальной потере выбор узла механизма может зависеть от нумерации.
+            if (_settings.Geometry != FractalGeometry.Flat || _settings.AllowLocalLoss && !_settings.IntactOnly)
+            {
+                _reflectionWarning = "Требуется плоская сетка без локальной потери узлов.";
+                return;
+            }
+            try
+            {
+                var maps = new AspTrussSymmetry(_model, true).Maps;
+                // Включая периметр, фиксированные элементы и альтернативные диагонали.
+                string GroupKey(int[][] choices, int[] p) => string.Join(";", choices.Select(option =>
+                    string.Join(",", option.Select(i => p == null ? i : p[i]).OrderBy(i => i)))
+                    .OrderBy(x => x, StringComparer.Ordinal));
+                var keys = new HashSet<string>(_choices.Select(c => GroupKey(c, null)), StringComparer.Ordinal);
+                var required = new HashSet<int>(_required);
+                foreach (var p in maps)
+                {
+                    _token.ThrowIfCancellationRequested();
+                    if (keys.Count != _choices.Length || _required.Any(i => !required.Contains(p[i])) ||
+                        _choices.Any(c => !keys.Contains(GroupKey(c, p))) ||
+                        _model.Bars.Any(b => Math.Abs(_lengths[b.Index] - _lengths[p[b.Index]]) > 1e-9))
+                        throw new InvalidOperationException("Зеркальные варианты недоступны при заданных ограничениях.");
+                }
+                _maps = maps;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException)
+            {
+                _reflectionWarning = ex.Message;
+            }
+        }
+
+        // Представитель — лексикографический минимум (маска отключений, сечения).
+        // Для сечений нужны только отражения, оставившие маску неизменной.
+        internal static int ReflectionMask(FModel work, int[][] maps)
+        {
+            int mask = 0;
+            for (int r = 0; r < maps.Length; r++)
+            {
+                var p = maps[r];
+                int i = 0;
+                while (i < p.Length && work.Bars[i].Disabled == work.Bars[p[i]].Disabled) i++;
+                if (i == p.Length) mask |= 1 << r;
+                else if (work.Bars[i].Disabled) return -1;
+            }
+            return mask;
+        }
+
+        internal static bool FirstSections(FModel work, int[][] maps, int mask)
+        {
+            for (int r = 0; r < maps.Length; r++)
+            {
+                if ((mask & (1 << r)) == 0) continue;
+                var p = maps[r];
+                for (int i = 0; i < p.Length; i++)
+                {
+                    var a = work.Bars[i];
+                    if (a.Disabled || p[i] == i) continue;
+                    var b = work.Bars[p[i]];
+                    int cmp = a.A.CompareTo(b.A);
+                    if (cmp == 0) cmp = a.Iy.CompareTo(b.Iy);
+                    if (cmp > 0) return false;
+                    if (cmp < 0) break;
+                }
+            }
+            return true;
+        }
+
+        private AspTrussSymmetry _mirror;
+        private bool _mirrorComplete;
+        private long _mirrorCalls, _mirrorLayouts;
+        private string _mirrorWarning;
+        private int _stepLayouts;
+
+        // Отдельный проход связывает присутствие стержней на обеих осях.
+        // Состояние орбиты хранит знак решения и число назначивших его групп.
+        private void SearchSymmetric(Design guide)
+        {
+            try { _mirror = new AspTrussSymmetry(_model); }
+            catch (Exception e) when (e is ArgumentException || e is InvalidOperationException)
+            {
+                _mirrorWarning = e.Message;
+                return;
+            }
+            _status?.Invoke("Полный обход симметричных решёток и сечений.");
+            var working = Copy(_model);
+            var state = new int[working.Bars.Count];
+            var members = _choices.Select(g => g.SelectMany(o => o).Distinct().ToArray()).ToArray();
+            var variable = new HashSet<int>(members.SelectMany(x => x));
+            var required = new HashSet<int>(_required);
+            foreach (var bar in working.Bars)
+            {
+                if (variable.Contains(bar.Index)) continue;
+                int key = _mirror.Key(bar.Index);
+                int sign = required.Contains(bar.Index) ? 1 : -1;
+                if (state[key] * sign < 0) { _mirrorWarning = "Нет совместимой зеркальной топологии."; return; }
+                state[key] += sign;
+            }
+
+            var delta = _choices.Select((options, i) => options.Select(o =>
+                members[i].Select(b => (Key: _mirror.Key(b), Sign: o.Contains(b) ? 1 : -1)).ToArray()).ToArray()).ToArray();
+            var cursor = Enumerable.Repeat(-1, _choices.Length).ToArray();
+            long begin = _calls.Count;
+            int depth = 0;
+            while (depth >= 0)
+            {
+                _token.ThrowIfCancellationRequested();
+                ReportProgress();
+                if (depth == cursor.Length)
+                {
+                    var active = Layout(working, cursor, cursor.Length, false);
+                    if (CanSurviveRemoval(active))
+                    {
+                        foreach (var bar in working.Bars) bar.Disabled = true;
+                        foreach (var bar in active) bar.Disabled = false;
+                        _mirrorLayouts++;
+                        Interlocked.Increment(ref _layouts);
+                        if (_settings.CoarseExhaustive) ProbeSteps(working, active, guide);
+                        SearchSections(working, active, 0, _pipes.Length, true);
+                    }
+                    depth--;
+                    continue;
+                }
+                if (cursor[depth] >= 0)
+                    foreach (var item in delta[depth][cursor[depth]]) state[item.Key] -= item.Sign;
+                while (++cursor[depth] < delta[depth].Length)
+                {
+                    var changes = delta[depth][cursor[depth]];
+                    int used = 0;
+                    foreach (var item in changes)
+                    {
+                        if (state[item.Key] * item.Sign < 0) break;
+                        state[item.Key] += item.Sign;
+                        used++;
+                    }
+                    if (used == changes.Length) break;
+                    for (int i = 0; i < used; i++) state[changes[i].Key] -= changes[i].Sign;
+                }
+                if (cursor[depth] == delta[depth].Length) cursor[depth--] = -1;
+                else depth++;
+            }
+            _mirrorCalls = _calls.Count - begin;
+            _mirrorComplete = true;
+            _status?.Invoke("Симметричная часть завершена. Поиск остальных вариантов.");
+        }
+
+        private bool MirrorLayout(FModel work, IReadOnlyList<FBar> active) =>
+            _mirrorComplete && active.All(b => _mirror[b.Index].All(i => !work.Bars[i].Disabled));
+
+        // Меняется индекс трубы, упорядоченный по площади. Пробы не отсекают ветвей.
+        private void ProbeSteps(FModel work, List<FBar> active, Design guide)
+        {
+            if (_pipes.Length < 2 || _stepLayouts >= 32 || active.Count == 0) return;
+            _stepLayouts++;
+            var groups = active.GroupBy(b => b.Level).OrderByDescending(g => g.Count()).Select(g => g.ToArray()).ToArray();
+            int last = _pipes.Length - 1;
+            var center = groups.Select(g => guide == null ? last : g.Max(b => guide.Pipes[b.Index])).ToArray();
+            var seen = new HashSet<string>();
+            var winner = (int[])center.Clone();
+            bool improved = false;
+            void Try(int[] indices)
+            {
+                _token.ThrowIfCancellationRequested();
+                if (!seen.Add(string.Join(",", indices))) return;
+                for (int i = 0; i < groups.Length; i++)
+                    foreach (var b in groups[i]) AspTrussOptimization.SetPipe(b, _settings, _pipes[indices[i]]);
+                if (!CheckCandidate(work, active)) return;
+                winner = indices;
+                improved = true;
+            }
+            Try(center);
+            if (guide != null) Try(groups.Select(g => last).ToArray());
+            int step = guide == null ? _pipes.Length / 2 : Math.Min(2, last);
+            while (step > 0 && seen.Count < 128)
+            {
+                center = winner;
+                improved = false;
+                int n = Math.Min(8, groups.Length);
+                for (int i = 0; i < n && seen.Count < 128; i++)
+                for (int j = i; j < n && seen.Count < 128; j++)
+                for (int a = -1; a <= 1; a += 2)
+                for (int b = -1; b <= (i == j ? -1 : 1); b += 2)
+                {
+                    var t = (int[])center.Clone();
+                    t[i] = Math.Max(0, Math.Min(last, t[i] + step * a));
+                    if (i != j) t[j] = Math.Max(0, Math.Min(last, t[j] + step * b));
+                    Try(t);
+                }
+                if (!improved) step = step <= 2 ? step / 2 : (step + 1) / 2;
+            }
+        }
+
         private void Search()
         {
             if (_workers == 1)
@@ -556,7 +926,11 @@ namespace Reinforcement.Aspirant
             if (!CanSurviveRemoval(active)) return;
             foreach (var bar in working.Bars) bar.Disabled = true;
             foreach (var bar in active) bar.Disabled = false;
-            SearchSections(working, active, firstPipe, endPipe);
+            if (_settings.TrussPipeTypesPerLevel == 1 && MirrorLayout(working, active)) return;
+            int mask = _maps == null ? 0 : ReflectionMask(working, _maps);
+            if (mask < 0) { Interlocked.Increment(ref _skippedLayouts); return; }
+            SearchSections(working, active, firstPipe, endPipe, false,
+                _settings.TrussPipeTypesPerLevel == 1 ? 0 : mask);
         }
 
         private List<FBar> Layout(FModel working, int[] cursor, int count, bool includeAllOptional)
@@ -601,11 +975,12 @@ namespace Reinforcement.Aspirant
                     alongX[node.Index] > reserve && alongY[node.Index] > reserve && alongZ[node.Index] > reserve));
         }
 
-        private void SearchSections(FModel working, List<FBar> active, int firstPipe, int endPipe)
+        private void SearchSections(FModel working, List<FBar> active, int firstPipe, int endPipe, bool symmetric = false, int reflectionMask = 0)
         {
             // Один тип на уровень задаётся одной переменной. При большем лимите размеры назначаются по стержням.
             var groups = (_settings.TrussPipeTypesPerLevel == 1
                 ? active.GroupBy(bar => bar.Level).Select(group => group.ToArray())
+                : symmetric ? active.GroupBy(b => _mirror.Key(b.Index)).Select(g => g.ToArray())
                 : active.Select(bar => new[] { bar }))
                 .Select(bars => (Bars: bars, Length: bars.Sum(bar => _lengths[bar.Index])))
                 .OrderByDescending(group => group.Length).ToArray();
@@ -657,12 +1032,19 @@ namespace Reinforcement.Aspirant
                 for (int i = 0; i < groups.Length; i++)
                     foreach (var bar in groups[i].Bars)
                         AspTrussOptimization.SetPipe(bar, _settings, _pipes[assignment[i]]);
+                if (reflectionMask != 0 && !FirstSections(working, _maps, reflectionMask))
+                {
+                    Interlocked.Increment(ref _skippedSections);
+                    continue;
+                }
                 CheckCandidate(working, active);
             }
         }
 
         private bool CheckCandidate(FModel model, IReadOnlyList<FBar> active)
         {
+            if (MirrorLayout(model, active) && active.All(b => _mirror[b.Index].All(i =>
+                model.Bars[i].A == b.A && model.Bars[i].Iy == b.Iy))) return false;
             double mass = model.GetMassKg();
             if (mass >= Volatile.Read(ref _bestMass)) return false;
             var result = VerifyCandidate(model, active);
@@ -674,6 +1056,7 @@ namespace Reinforcement.Aspirant
             lock (_incumbentLock)
             {
                 if (mass >= _bestMass) return false;
+                if (_best == null) _firstFeasible = _calls.Count;
                 _bestModel = Copy(model);
                 _best = result;
                 AspMassPoint.Record(_massHistory, _watch.Elapsed.TotalSeconds, mass);
@@ -688,6 +1071,11 @@ namespace Reinforcement.Aspirant
             AspTrussOptimization.RestoreLoads(model, _settings, _external);
             var baseline = CheckCase(-1, null);
             if (!Acceptable(baseline, -1)) return null;
+            if (_settings.Separate)
+            {
+                baseline.Service = _calls.Solve(model, -1, null, false, _token, kind: AspLoadCase.Service);
+                if (!_settings.PassMovement(baseline, false)) return null;
+            }
 
             var cases = new List<FBarFailureResult>(active.Count);
             var scenarios = _settings.IntactOnly ? Enumerable.Empty<FBar>() :
@@ -702,15 +1090,15 @@ namespace Reinforcement.Aspirant
 
             FSolverResult CheckCase(int excluded, FSolverResult reference)
             {
-                Interlocked.Increment(ref _solves);
                 ReportProgress();
-                return AspTrussSolver.Solve(model, excluded, reference, excluded >= 0 && _settings.AllowLocalLoss,
+                return _calls.Solve(model, excluded, reference, excluded >= 0 && _settings.AllowLocalLoss,
                     _token, _settings.MaxLostNodes, _settings.FailurePullDown);
             }
 
             bool Acceptable(FSolverResult result, int excluded)
             {
-                if (!_settings.AcceptsLoss(model, result) || !(result.MaxTranslation <= _settings.TrussDisplacementMm)) return false;
+                if (!_settings.AcceptsLoss(model, result)) return false;
+                if ((excluded >= 0 || !_settings.Separate) && !_settings.PassMovement(result, excluded >= 0)) return false;
                 var lost = result.RemovedNodes.Length == 0 ? null : new HashSet<int>(result.RemovedNodes);
                 foreach (var bar in active)
                 {
@@ -741,12 +1129,12 @@ namespace Reinforcement.Aspirant
             string method = IsExhaustive ? "Перебор" : SearchName;
             string attempts = IsExhaustive ? "топологий" : "проб вариантов";
             _status(Dimension() + $"\n{method}, {duration}. {attempts}: {Interlocked.Read(ref _layouts):N0}, " +
-                $"наборов сечений {Interlocked.Read(ref _candidates):N0}, МКЭ {Interlocked.Read(ref _solves):N0}.{best}");
+                $"наборов сечений {Interlocked.Read(ref _candidates):N0}, МКЭ {_calls.Count:N0}.{best}");
         }
 
         private static FModel Copy(FModel model)
         {
-            var copy = new FModel();
+            var copy = new FModel { PerimeterBars = model.PerimeterBars };
             copy.Nodes.AddRange(model.Nodes.Select(node => node.Copy()));
             copy.Bars.AddRange(model.Bars.Select(bar => bar.Copy()));
             return copy;

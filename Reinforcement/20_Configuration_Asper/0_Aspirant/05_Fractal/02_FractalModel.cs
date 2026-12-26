@@ -1,4 +1,4 @@
-// AUDIT 2026-12-19. Модель данных линейного расчёта. Для P0.3 нужны GroupId/SectionId,
+﻿// AUDIT 2026-12-19. Модель данных линейного расчёта. Для P0.3 нужны GroupId/SectionId,
 // для P0.2 — нагрузки по случаям, для P0.1 — полный вектор усилий по концам.
 // Подробности и порядок доработки: 05_Fractal/AUDIT.md.
 using System;
@@ -15,6 +15,8 @@ namespace Reinforcement.Aspirant
         public double Z;
         public bool Fixed;
         public double Fx, Fy, Fz;
+        // Компоненты нормативной нагрузки повторно собираются из грузовых граней.
+        internal double WeightZ, LongZ, ShortZ;
 
         internal FNode Copy() => (FNode)MemberwiseClone();
 
@@ -84,6 +86,9 @@ namespace Reinforcement.Aspirant
         public readonly List<FNode> Nodes = new List<FNode>();
         public readonly List<FBar> Bars = new List<FBar>();
 
+        // Индексы поясов и стоек внешней границы. Вычисляются по грузовым граням.
+        internal HashSet<int> PerimeterBars;
+
         public int DofCount
         {
             get { return Nodes.Count * 6; }
@@ -143,6 +148,7 @@ namespace Reinforcement.Aspirant
                 Nodes[i].Fx = 0;
                 Nodes[i].Fy = 0;
                 Nodes[i].Fz = 0;
+                Nodes[i].WeightZ = Nodes[i].LongZ = Nodes[i].ShortZ = 0;
             }
         }
 

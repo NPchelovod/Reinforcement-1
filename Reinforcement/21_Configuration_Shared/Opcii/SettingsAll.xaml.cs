@@ -23,7 +23,7 @@ namespace Reinforcement
     ///  • «Пути» — запасной источник обновления и общая рабочая папка.
     ///  • «Обновление» — запуск обновлятора и диагностика автозапуска.
     ///
-    /// Настройки вкладки «Заполнения» и выбранный рабочий набор сохраняются в файл
+    /// Числа на вкладке «Заполнения» и выбранный отдел сохраняются в файл
     /// (см. <see cref="PluginSettings"/>) и живут между запусками Revit.
     /// «Сохранить» применяет их и НЕ закрывает окно — так удобно подбирать
     /// коэффициент, глядя на выноску в модели.
@@ -49,8 +49,10 @@ namespace Reinforcement
             _document = document;
             InitializeComponent();
             Loaded += SettingsWindow_Loaded;
+            updaterTimer.Tick += (s, e) => RefreshLocalState();
             Closed += (sender, args) =>
             {
+                updaterTimer.Stop();
                 _settingsEvent?.Dispose();
                 _settingsEvent = null;
                 _pendingRevitAction = null;
@@ -91,7 +93,7 @@ namespace Reinforcement
             chk_GroupPass.IsChecked = !AnyChangeClass.CorrectGroop;
 
             string status = !App_Folders.UserIsAvtor ? "Рядовой" : "Командир";
-            txtPluginVersion.Text = GetDatePluginText + $", Пользователь: {status}";
+            txtPluginVersion.Text = $"ЕС BIM   •   {GetStringFromDate(App_Folders.DatePluginDll)}   •   {App_Folders.UserName_MachineName}   •   {status}";
 
             logErrorsShow.IsChecked = AppErrors.LookErrorsAdmin;
             chkUpdater.IsChecked = AnyChangeClass.AllUpdater;
@@ -118,13 +120,13 @@ namespace Reinforcement
 
             txtAlternativePluginFolder.Text = PluginSettings.AlternativePluginFolder;
             txtAlternativeUpdaterFolder.Text = PluginSettings.AlternativeUpdaterFolder;
-            txtActivePluginFolder.Text = "Источник DLL при запуске Revit: " + (App_Folders.PluginSourceAtStartup.Directory ?? "недоступен");
-            txtActiveUpdaterFolder.Text = "Источник EXE при запуске Revit: " + (App_Folders.UpdaterSourceDirectoryAtStartup ?? "недоступен");
+            txtActivePluginFolder.Text = "Плагин   •   " + (App_Folders.PluginSourceAtStartup.Directory ?? "недоступен");
+            txtActiveUpdaterFolder.Text = "Апдейтер   •   " + (App_Folders.UpdaterSourceDirectoryAtStartup ?? "недоступен");
             txtAlternativeMainFolder.Text = PluginSettings.AlternativeMainFolder;
             txtActiveMainFolder.Text = App_Folders.IsTempFolders
                 ? "Общая папка недоступна. Статистика сохраняется локально."
-                : "Общая папка в этом сеансе: " + App_Folders.FolderMain;
-            txtSettingsPath.Text = "Файл настроек: " + (PluginSettings.FilePath ?? "недоступен");
+                : "Общая папка   •   " + App_Folders.FolderMain;
+            txtSettingsPath.Text = PluginSettings.FilePath ?? "Файл недоступен";
 
             ControlVersion(App_History.ReadData());
             OtherProp();
@@ -149,22 +151,133 @@ namespace Reinforcement
             }
         }
 
+        private readonly System.Windows.Threading.DispatcherTimer updaterTimer =
+            new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        private string sourceInfo = "";
+        private bool autoEnabled;
+
         private void SettingsTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (ReferenceEquals(e.OriginalSource, sender) && tabUpdater?.IsSelected == true)
-                RefreshUpdaterState();
+            if (!ReferenceEquals(e.OriginalSource, sender) || !IsLoaded) return;
+            if (tabUpdater.IsSelected) RefreshUpdaterState();
+            else updaterTimer.Stop();
         }
 
-        private void RefreshUpdaterState()
-        {
-            if (txtUpdaterStartError == null) return;
+        private void RefreshUpdater_Click(object sender, RoutedEventArgs e) => RefreshUpdaterState();
 
-            txtUpdaterIsStart.Text = "UpdaterIsStart = " + UpdaterPlagina.UpdaterIsStart.ToString().ToLowerInvariant();
-            txtUpdaterProcess.Text = App_Folders.IsExistProcessCurent(App_Folders.UpdaterNameProcess)
-                ? "Процесс UpdaterENS обнаружен."
-                : "Процесс UpdaterENS не обнаружен.";
-            txtUpdaterStartStatus.Text = UpdaterPlagina.LastStartUpdateStatus ?? "Попытка запуска ещё не зарегистрирована.";
-            txtUpdaterStartError.Text = UpdaterPlagina.LastStartUpdateError ?? "Нет сохранённой ошибки запуска.";
+        private async void RefreshUpdaterState()
+        {
+            if (!IsLoaded || !tabUpdater.IsSelected) return;
+            if (!updaterTimer.IsEnabled) updaterTimer.Start();
+            if (!btnRefreshUpdater.IsEnabled) return;
+            btnRefreshUpdater.IsEnabled = false;
+            txtCopyState.Text = "";
+            txtVersionState.Text = "Проверяем доступность новой версии…";
+            txtBuildDates.Text = "";
+            sourceInfo = "";
+            try
+            {
+                autoEnabled = UpdaterPlagina.AutomaticUpdatesEnabled;
+                RefreshLocalState();
+                // Сетевые обращения не выполняются в потоке интерфейса. Revit API здесь не нужен.
+                var source = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    var dll = App_Folders.ResolvePluginSource();
+                    return new { dll.Directory, dll.DateUtc, dll.FromAdmin, dll.Corporate,
+                        Exe = App_Folders.ResolveUpdaterSource(),
+                        Installed = App_Folders.GetPluginDllTimeUtc(App_Folders.TargetPluginDir) };
+                });
+                if (!IsLoaded) return;
+                string DateText(DateTime d) => d == DateTime.MinValue ? "нет данных" : d.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss");
+                bool unavailable = source.DateUtc == DateTime.MinValue || source.Installed == DateTime.MinValue;
+                bool newer = source.DateUtc > source.Installed;
+                txtVersionState.Text = source.DateUtc == DateTime.MinValue ? "Источник плагина недоступен" :
+                    source.Installed == DateTime.MinValue ? "Не удалось проверить установленный файл" :
+                    newer ? "Доступно обновление" : "Новой версии нет";
+                txtVersionState.Foreground = unavailable ? System.Windows.Media.Brushes.SaddleBrown :
+                    newer ? System.Windows.Media.Brushes.SteelBlue : System.Windows.Media.Brushes.SeaGreen;
+                txtBuildDates.Text = $"Установлено  {DateText(source.Installed)}     •     В источнике  {DateText(source.DateUtc)}" +
+                    $"\nПоследняя проверка  {DateTime.Now:HH:mm:ss}";
+                string channel = source.Directory == null ? "нет доступа" :
+                    (source.Corporate ? "корпоративный" : "альтернативный") + (source.FromAdmin ? ", Admin" : ", основной");
+                sourceInfo = $"Канал DLL  {channel}\nИсточник DLL  {source.Directory ?? "недоступен"}\nИсточник EXE  {source.Exe ?? "недоступен"}";
+            }
+            catch (Exception error)
+            {
+                txtVersionState.Text = "Проверка не завершена";
+                txtBuildDates.Text = error.Message;
+            }
+            finally
+            {
+                btnRefreshUpdater.IsEnabled = true;
+                if (IsLoaded && tabUpdater.IsSelected) RefreshLocalState();
+            }
+        }
+
+        private static int[] SessionPids(string name, int session)
+        {
+            var list = Process.GetProcessesByName(name);
+            try { return list.Where(p => p.SessionId == session).Select(p => p.Id).OrderBy(id => id).ToArray(); }
+            finally { foreach (var p in list) p.Dispose(); }
+        }
+
+        private void RefreshLocalState()
+        {
+            try
+            {
+                int session, pid;
+                using (var current = Process.GetCurrentProcess()) { session = current.SessionId; pid = current.Id; }
+                var revits = SessionPids("Revit", session);
+                var watchers = SessionPids(App_Folders.UpdaterNameProcess, session);
+                bool active = UpdaterPlagina.WatcherRunning();
+                bool multi = active && UpdaterPlagina.SupportsMultipleRevit();
+                txtUpdaterProcess.Text = (active ? "Автообновление активно" :
+                    autoEnabled ? "Апдейтер не запущен" : "Автообновление отключено") +
+                    $"     •     Открыто экземпляров Revit  {revits.Length}";
+                txtUpdaterAdvice.Text = active && !multi
+                    ? "Апдейтер не подтвердил поддержку нескольких Revit. Проверьте версию UpdaterENS.exe у администратора."
+                    : active
+                    ? "Можно закрывать Revit в любом порядке. Если доступна новая версия, дождитесь окончания обновления перед выключением ПК."
+                    : autoEnabled ? "Проверьте источники на вкладке «Пути» и запустите автообновление."
+                    : "Автозапуск отключён в конфигурации плагина. Доступно ручное обновление.";
+                txtUpdaterStartStatus.Text = "Запуск из этого Revit. " +
+                    (UpdaterPlagina.LastStartUpdateStatus ?? "Нет данных.");
+                txtUpdaterStartError.Text = UpdaterPlagina.LastStartUpdateError ?? "";
+                btnStartUpdater.IsEnabled = !active && autoEnabled && _settingsEvent != null && _pendingRevitAction == null;
+                string Ids(int[] ids) => ids.Length == 0 ? "нет" : string.Join(", ", ids);
+                txtProcessIds.Text = $"Сеанс Windows  {session}     •     Этот Revit  {pid}\nRevit PID  {Ids(revits)}     •     UpdaterENS PID  {Ids(watchers)}";
+                var journal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ENS_Updater", "sessions.log");
+                string mode = !active ? "нет процесса" : multi ? "до выхода из всех Revit" : "старый EXE или запуск ещё не завершён";
+                var paths = $"Режим ожидания  {mode}\n" +
+                    $"ПК  {Environment.MachineName}     •     Автозапуск  {(autoEnabled ? "включён" : "отключён")}\n" +
+                    $"Установка  {App_Folders.TargetPluginDir}\nКэш EXE  {App_Folders.TempUpdaterExe ?? "нет данных"}\n" +
+                    $"DLL при запуске  {App_Folders.PluginSourceAtStartup.Directory ?? "недоступен"}\n" +
+                    $"EXE при запуске  {App_Folders.UpdaterSourceDirectoryAtStartup ?? "недоступен"}\n" +
+                    $"Журнал  {journal}\n" + sourceInfo;
+                if (txtUpdaterPaths.Text != paths) txtUpdaterPaths.Text = paths;
+                var lines = File.Exists(journal) ? File.ReadLines(journal).Take(50).ToArray() : new string[0];
+                var history = lines.Length == 0 ? "Пока нет записей. Журнал ведёт новая версия UpdaterENS." : string.Join("\r\n", lines);
+                if (txtUpdaterHistory.Text != history) txtUpdaterHistory.Text = history;
+                var last = lines.FirstOrDefault(l => l.Contains("Установлено файлов") || l.Contains("Ошибка") || l.Contains("Новой версии нет"));
+                txtLastUpdate.Text = last == null ? "Завершённых проверок в журнале пока нет." :
+                    "Последний результат  " + last.Split(new[] { ". Источник " }, StringSplitOptions.None)[0];
+            }
+            catch (Exception error) { txtUpdaterStartError.Text = "Ошибка диагностики. " + error.Message; }
+        }
+
+        private void CopyUpdater_Click(object sender, RoutedEventArgs e)
+        {
+            RefreshLocalState();
+            try
+            {
+                Clipboard.SetText(string.Join(Environment.NewLine, new[] {
+                    $"ЕС BIM   {DateTime.Now:dd.MM.yyyy HH:mm:ss}", txtVersionState.Text, txtBuildDates.Text,
+                    txtUpdaterProcess.Text, txtUpdaterStartStatus.Text, txtUpdaterStartError.Text, txtUpdaterAction.Text,
+                    txtManualUpdaterStatus.Text, txtProcessIds.Text, txtUpdaterPaths.Text, txtUpdaterHistory.Text
+                }.Where(s => !string.IsNullOrWhiteSpace(s))));
+                txtCopyState.Text = "Скопировано в буфер обмена. Отчёт содержит локальные и сетевые пути.";
+            }
+            catch (Exception error) { txtCopyState.Text = error.Message; }
         }
 
         private void OpenManualUpdater_Click(object sender, RoutedEventArgs e)
@@ -285,7 +398,7 @@ namespace Reinforcement
                 txtNewVersion.Text = string.IsNullOrWhiteSpace(release?.Message)
                     ? $"Доступна сборка от {GetStringFromDate(check.NewestSourceDateLocal)}. Описание выпуска не найдено."
                     : $"Доступна {release.GetMessegeVersion()}";
-                txtNewVersion.Foreground = System.Windows.Media.Brushes.Red;
+                txtNewVersion.Foreground = System.Windows.Media.Brushes.SteelBlue;
             }
             else
             {
@@ -322,7 +435,7 @@ namespace Reinforcement
             if (App_Folders.IsTempFolders)
             {
                 txtShareDostup.Text = "Общая папка недоступна. Статистика сохраняется локально.";
-                txtShareDostup.Foreground = System.Windows.Media.Brushes.Red;
+                txtShareDostup.Foreground = System.Windows.Media.Brushes.SaddleBrown;
                 txtShareDostup.Visibility = Visibility.Visible;
             }
 
@@ -428,11 +541,11 @@ namespace Reinforcement
 
             string where;
             if (UserOtdelInfo.IsSelectable(saved))
-                where = $"Запомнено в файле: {UserOtdelInfo.GetName(saved)}.";
+                where = $"Сохранён отдел «{UserOtdelInfo.GetName(saved)}».";
             else if (saved == EUserOtdel.Engineer)
                 where = "В файле записан «инженер (отдел не уточнён)» — выберите конкретный отдел.";
             else
-                where = "В файле настроек отдел ещё не записан — при сохранении выбор запомнится.";
+                where = "Выберите отдел и нажмите «Сохранить».";
 
             txtUserOtdelHint.Text = option == null ? where : option.Hint + " " + where;
         }
@@ -471,6 +584,7 @@ namespace Reinforcement
             if (PluginSettings.TryNormalizeFolderPath(field.Text, out folder)) return true;
 
             tabPaths.IsSelected = true;
+            field.BringIntoView();
             field.Focus();
             txtStatus.Foreground = System.Windows.Media.Brushes.Red;
             txtStatus.Text = $"Укажите полный путь к {description} или оставьте поле пустым.";
@@ -579,21 +693,18 @@ namespace Reinforcement
 
         private void ResetFills_Click(object sender, RoutedEventArgs e)
         {
-            PluginSettings.ResetToDefaults();
-
-            chkFillAuthor.IsChecked = PluginSettings.FillAuthor;
-            chkFillCubic.IsChecked = PluginSettings.FillCubicApproval;
-            chkFillCubicNumber.IsChecked = PluginSettings.IsCubicNumberEnabled(_document);
-            chkFillShelf.IsChecked = PluginSettings.FillShelfWidth;
-
-            txtCorrection.Text = FormatNumber(PluginSettings.IsoCpeurWidthCorrection);
-            txtExtra25.Text = FormatNumber(PluginSettings.ShelfExtra25mm);
-            txtExtra35.Text = FormatNumber(PluginSettings.ShelfExtra35mm);
-
+            // До сохранения редактируем только форму. Не сбрасываем нумерацию в других документах.
+            chkFillAuthor.IsChecked = PluginSettings.DefaultFillAuthor;
+            chkFillCubic.IsChecked = PluginSettings.DefaultFillCubicApproval;
+            chkFillCubicNumber.IsChecked = false;
+            chkFillShelf.IsChecked = PluginSettings.DefaultFillShelfWidth;
+            txtCorrection.Text = FormatNumber(PluginSettings.DefaultIsoCpeurWidthCorrection);
+            txtExtra25.Text = FormatNumber(PluginSettings.DefaultShelfExtra25mm);
+            txtExtra35.Text = FormatNumber(PluginSettings.DefaultShelfExtra35mm);
             UpdateShelfPreview();
 
             txtStatus.Foreground = System.Windows.Media.Brushes.DimGray;
-            txtStatus.Text = "Значения сброшены. Нажмите «Сохранить», чтобы записать их в файл.";
+            txtStatus.Text = "Заполнения сброшены. Нажмите «Сохранить», чтобы применить изменения.";
         }
 
         private void CancelButton_Click(object sender, RoutedEventArgs e)
@@ -638,96 +749,77 @@ namespace Reinforcement
 
             // принимаем и «1,09» и «1.09» независимо от текущей культуры
             string normalized = text.Trim().Replace(',', '.');
-            return double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+            return double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
+                   !double.IsNaN(value) && !double.IsInfinity(value);
         }
 
-        private bool TryReadNumbers(out double correction, out double extra25, out double extra35)
+        private bool TryReadNumbers(out double correction, out double extra25, out double extra35, bool showError = true)
         {
-            correction = PluginSettings.IsoCpeurWidthCorrection;
-            extra25 = PluginSettings.ShelfExtra25mm;
-            extra35 = PluginSettings.ShelfExtra35mm;
-
-            if (!TryParseNumber(txtCorrection.Text, out double c) || c < 0.5 || c > 2.0)
+            bool Invalid(TextBox field, string message)
             {
-                MessageBox.Show(this,
-                    "Коэффициент поправки должен быть числом от 0,5 до 2,0.\r\n" +
-                    "Эталон: 1,092557.",
-                    "Настройки", MessageBoxButton.OK, MessageBoxImage.Warning);
-                txtCorrection.Focus();
-                txtCorrection.SelectAll();
+                if (showError)
+                {
+                    tabFills.IsSelected = true;
+                    field.BringIntoView();
+                    field.Focus();
+                    field.SelectAll();
+                    txtStatus.Foreground = System.Windows.Media.Brushes.Firebrick;
+                    txtStatus.Text = message;
+                }
                 return false;
             }
 
-            if (!TryParseNumber(txtExtra25.Text, out double e25) || e25 < 0 || e25 > 20)
-            {
-                MessageBox.Show(this,
-                    "Добавка для шрифта 2,5 мм должна быть числом от 0 до 20 мм.",
-                    "Настройки", MessageBoxButton.OK, MessageBoxImage.Warning);
-                txtExtra25.Focus();
-                txtExtra25.SelectAll();
-                return false;
-            }
-
-            if (!TryParseNumber(txtExtra35.Text, out double e35) || e35 < 0 || e35 > 20)
-            {
-                MessageBox.Show(this,
-                    "Добавка для шрифта 3,5 мм должна быть числом от 0 до 20 мм.",
-                    "Настройки", MessageBoxButton.OK, MessageBoxImage.Warning);
-                txtExtra35.Focus();
-                txtExtra35.SelectAll();
-                return false;
-            }
-
-            correction = c;
-            extra25 = e25;
-            extra35 = e35;
+            extra25 = extra35 = 0;
+            if (!TryParseNumber(txtCorrection.Text, out correction) || correction < 0.5 || correction > 2)
+                return Invalid(txtCorrection, "Введите коэффициент ширины от 0,5 до 2.");
+            if (!TryParseNumber(txtExtra25.Text, out extra25) || extra25 < 0 || extra25 > 20)
+                return Invalid(txtExtra25, "Добавка для шрифта 2,5 мм должна быть от 0 до 20 мм.");
+            if (!TryParseNumber(txtExtra35.Text, out extra35) || extra35 < 0 || extra35 > 20)
+                return Invalid(txtExtra35, "Добавка для шрифта 3,5 мм должна быть от 0 до 20 мм.");
             return true;
         }
 
-        /// <summary>
-        /// Контрольный расчёт: сколько получится ширина полки при текущих значениях полей.
-        /// Цифры те же, что увидит апдейтер (FontDiagnostics меряет тем же способом).
-        /// </summary>
         private void UpdateShelfPreview()
         {
-            if (txtShelfPreview == null) return;
-
-            try
+            if (gap35 == null || result35 == null || formula35 == null) return;
+            void ClearPreview(string message)
             {
-                double correction, extra25, extra35;
-                if (!TryParseNumber(txtCorrection.Text, out correction))
-                    correction = PluginSettings.IsoCpeurWidthCorrection;
-                if (!TryParseNumber(txtExtra25.Text, out extra25))
-                    extra25 = PluginSettings.ShelfExtra25mm;
-                if (!TryParseNumber(txtExtra35.Text, out extra35))
-                    extra35 = PluginSettings.ShelfExtra35mm;
-
-                var sb = new StringBuilder();
-                sb.AppendLine($"Контроль «{FontDiagnostics.ControlText}»:");
-
-                foreach (float height in new[] { 3.5f, 2.5f })
-                {
-                    double textMm = FontDiagnostics.MeasureTextMm(FontDiagnostics.ControlText, height);
-                    if (textMm <= 0)
-                    {
-                        sb.AppendLine($"  {height:0.0} мм: шрифт недоступен, ширина не считается");
-                        continue;
-                    }
-
-                    double extra = height > 3.0f ? extra35 : extra25;
-                    double shelf = textMm * correction + extra;
-
-                    sb.AppendLine($"  {height:0.0} мм: текст {textMm:0.00} мм × {correction:0.######} " +
-                                  $"+ {extra:0.##} = полка {shelf:0.00} мм");
-                }
-
-                sb.Append("  («+ добавка» прибавляется к каждой выноске)");
-                txtShelfPreview.Text = sb.ToString();
+                txtShelfPreview.Text = message;
+                bar25.Width = bar35.Width = new GridLength(0);
+                gap25.Width = gap35.Width = new GridLength(1, GridUnitType.Star);
+                result25.Text = result35.Text = "—";
+                formula25.Text = formula35.Text = "";
             }
-            catch
+
+            if (!TryReadNumbers(out double factor, out double extra25, out double extra35, showError: false))
             {
-                txtShelfPreview.Text = "Контрольный расчёт недоступен.";
+                ClearPreview("Проверьте коэффициент и добавки. Допустимый диапазон указан под каждым полем.");
+                return;
             }
+
+            string sample = FontDiagnostics.ControlText;
+            double text25 = FontDiagnostics.MeasureTextMm(sample, 2.5f, out string family);
+            double text35 = FontDiagnostics.MeasureTextMm(sample, 3.5f);
+            if (text25 <= 0 || text35 <= 0)
+            {
+                ClearPreview("Не удалось измерить ширину текста.");
+                return;
+            }
+
+            double shelf25 = text25 * factor + extra25;
+            double shelf35 = text35 * factor + extra35;
+            double max = Math.Max(shelf25, shelf35);
+            txtShelfPreview.Text = $"«{sample}»    •    " +
+                (string.Equals(family, FontDiagnostics.RequestedFamily, StringComparison.OrdinalIgnoreCase)
+                    ? family : $"Вместо {FontDiagnostics.RequestedFamily} используется {family}");
+            result25.Text = $"{shelf25:0.00} мм";
+            result35.Text = $"{shelf35:0.00} мм";
+            formula25.Text = $"{text25:0.00} × {factor:0.######} + {extra25:0.###}";
+            formula35.Text = $"{text35:0.00} × {factor:0.######} + {extra35:0.###}";
+            bar25.Width = new GridLength(shelf25, GridUnitType.Star);
+            gap25.Width = new GridLength(max - shelf25, GridUnitType.Star);
+            bar35.Width = new GridLength(shelf35, GridUnitType.Star);
+            gap35.Width = new GridLength(max - shelf35, GridUnitType.Star);
         }
 
         // ====================================================================
@@ -816,6 +908,8 @@ namespace Reinforcement
                 }
 
                 Clipboard.SetText(txtData.Text);
+                txtStatus.Foreground = System.Windows.Media.Brushes.SeaGreen;
+                txtStatus.Text = "Данные документа и плагина скопированы.";
             }
             catch (Exception ex)
             {

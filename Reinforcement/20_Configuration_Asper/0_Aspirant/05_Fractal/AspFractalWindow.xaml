@@ -2,12 +2,25 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Reinforcement.Aspirant"
-        Title="Фрактальная схема" Width="1070" Height="680" MinWidth="720" MinHeight="440"
+        Title="Управление схемой" Width="1060" Height="735" MinWidth="720" MinHeight="480"
+        Background="#F3F6FA" FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         TextOptions.TextFormattingMode="Display">
-    <!-- AUDIT 2026-12-19: нет вкладок проверок СП 16, оптимизации, динамики и импорта испытаний.
-         См. 05_Fractal/AUDIT.md. -->
     <Window.Resources>
+        <Style TargetType="GroupBox">
+            <Setter Property="Padding" Value="10,6,10,10"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+            <Setter Property="BorderBrush" Value="#C8D5E2"/>
+            <Setter Property="Foreground" Value="#183755"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#455E73"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,3,0,7"/>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Padding" Value="10,6"/>
+        </Style>
         <Style x:Key="CommandButton" TargetType="Button">
             <Setter Property="Margin" Value="0,0,6,5"/>
             <Setter Property="Padding" Value="11,4"/>
@@ -30,72 +43,106 @@
         </DataTemplate>
     </Window.Resources>
     <DockPanel Margin="12" LastChildFill="True">
-        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
+            <ComboBox DockPanel.Dock="Right" x:Name="CalculationList" Width="238" Padding="6,4"
+                      AutomationProperties.Name="Расчёт для просмотра" SelectionChanged="Runs_Changed"
+                      ToolTip="Переключает таблицу, отчёт и данные для экспорта в ЛИРА-САПР"/>
+            <TextBlock DockPanel.Dock="Right" Margin="10,0,7,0" VerticalAlignment="Center" Text="Просмотр"/>
+            <TextBlock x:Name="SchemeInfo" VerticalAlignment="Center" FontWeight="SemiBold"
+                       Foreground="#173E60" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+            <Button x:Name="ImportJson" Style="{StaticResource CommandButton}" Content="Открыть JSON…" Click="Import_Click"
+                    ToolTip="Заменить стержни схемы в проекте. Обычные балки сохранятся."/>
             <Button x:Name="BuildButton" Style="{StaticResource CommandButton}" Content="Построить схему"
-                    Click="Build_Click" ToolTip="По контуру плиты и опорам на активном виде"/>
+                    Click="Build_Click" ToolTip="Новая сетка по плите заменит прежнюю схему и начнёт новую историю"/>
             <Button x:Name="SolveButton" Style="{StaticResource CommandButton}" Content="Расчёт схемы"
-                    Click="Solve_Click" ToolTip="Для отдельного сценария отказа выделите одну балку в Revit"/>
-            <CheckBox x:Name="ExcludePicked" Content="Исключить выбранный стержень" Margin="0,3,10,5"
-                      ToolTip="Для отдельного расчёта исключается одна балка, выделенная в Revit. Нагрузки сохраняются."/>
-            <Button x:Name="StopButton" Style="{StaticResource CommandButton}" Content="Стоп" Click="Stop_Click" ToolTip="Остановить построение, расчёт или показ деформации."/>
+                    FontWeight="SemiBold" Background="#C6E8F9" BorderBrush="#4785A7"
+                    Click="Solve_Click" ToolTip="Выполнить расчёт с текущими параметрами и сохранить результат в JSON"/>
+            <Button x:Name="StopButton" Style="{StaticResource CommandButton}" Content="Стоп" Click="Stop_Click"
+                    ToolTip="Остановить построение, расчёт или показ деформации"/>
             <Button x:Name="ResetButton" Style="{StaticResource CommandButton}" Content="Сброс геометрии" Click="Reset_Click"/>
-            <Button x:Name="SupportButton" Style="{StaticResource CommandButton}" Content="Балки по опорам" Click="Support_Click"/>
-            <Button x:Name="ExportJson" Style="{StaticResource CommandButton}" Content="Экспорт JSON" Click="Export_Click"/>
-            <Button x:Name="ExportLira" Style="{StaticResource CommandButton}" Content="Экспорт ЛИРА-САПР 2024"
-                    Click="ExportLira_Click" ToolTip="Записать исходную геометрию и нагрузки выбранного расчёта и сценария в текстовую задачу ВИЗОР-САПР"/>
-            <Button x:Name="ImportJson" Style="{StaticResource CommandButton}" Content="Обновить по JSON" Click="Import_Click"/>
-            <Button x:Name="ExportExcel" Style="{StaticResource CommandButton}" Content="Экспорт Excel" Click="Export_Click"/>
-            <Button x:Name="ImportExcel" Style="{StaticResource CommandButton}" Content="Обновить по Excel" Click="Import_Click"/>
-            <Button x:Name="PointsButton" Style="{StaticResource CommandButton}" Content="Точки балок" Click="Points_Click"/>
+            <Button x:Name="SaveButton" Style="{StaticResource CommandButton}" Content="Сохранить параметры" Click="Save_Click"
+                    ToolTip="Запомнить настройки по умолчанию. Для запуска расчёта сохранять их не требуется."/>
+            <Button x:Name="ExportJson" Style="{StaticResource CommandButton}" Content="Сохранить JSON…" Click="Export_Click"/>
         </WrapPanel>
-        <Grid DockPanel.Dock="Bottom" Margin="0,8,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="125"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock x:Name="StatusText" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,8,0"/>
-            <ProgressBar x:Name="Progress" Grid.Column="1" Height="9" Minimum="0" Maximum="1"/>
-        </Grid>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="105" Height="8" Minimum="0" Maximum="1"/>
+            <StackPanel Margin="0,0,10,0">
+                <TextBlock x:Name="StatusText" TextWrapping="Wrap"/>
+                <TextBlock x:Name="AutoSaveText" TextTrimming="CharacterEllipsis" Foreground="#455E73"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+            </StackPanel>
+        </DockPanel>
         <TabControl x:Name="Tabs">
-            <TabItem Header="Параметры">
-                <DockPanel Margin="10">
-                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-                        <Button x:Name="SaveButton" Style="{StaticResource CommandButton}" Content="Сохранить параметры" Click="Save_Click"/>
-                    </WrapPanel>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <WrapPanel Margin="0,0,8,0">
-                            <StackPanel Width="323" Margin="0,0,12,8">
-                                <GroupBox Header="Геометрия и сечение" Padding="8" Margin="0,0,0,8">
+            <TabItem Header="Схема и нагрузки">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <WrapPanel Margin="12">
+                        <StackPanel Width="466" Margin="0,0,16,0">
+                            <GroupBox Header="Геометрия и опоры">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Hint}" Text="Выделите плиту без проёмов на активном виде. После изменения геометрии или опор постройте схему заново."/>
                                     <StackPanel x:Name="GeometryFields"/>
-                                </GroupBox>
-                                <GroupBox Header="Нагрузки" Padding="8">
-                                    <StackPanel x:Name="LoadFields"/>
-                                </GroupBox>
-                            </StackPanel>
-                            <StackPanel Width="323" Margin="0,0,12,8">
-                                <GroupBox Header="Жёсткость" Padding="8" Margin="0,0,0,8">
-                                    <StackPanel>
-                                        <StackPanel x:Name="MaterialFields"/>
-                                        <TextBlock Margin="0,5,0,8" TextWrapping="Wrap"
-                                                   Text="Множитель равен произведению коэффициентов уровня, роли и стержня. По сортаменту он задаёт целевое EI. При снятой галочке применяется прежнее масштабирование E и G."/>
-                                        <TextBlock FontWeight="SemiBold" Text="По уровням"/>
-                                        <ItemsControl x:Name="LevelFactors" ItemTemplate="{StaticResource FactorInput}"/>
-                                        <TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="По ролям"/>
-                                        <ItemsControl x:Name="RoleFactors" ItemTemplate="{StaticResource FactorInput}"/>
-                                    </StackPanel>
-                                </GroupBox>
-                                <GroupBox Header="Решатели, сценарии и показ" Padding="8">
+                                </StackPanel>
+                            </GroupBox>
+                            <GroupBox Header="Труба и материал">
+                                <StackPanel>
+                                    <StackPanel x:Name="SectionFields"/>
+                                    <StackPanel x:Name="MaterialFields"/>
+                                </StackPanel>
+                            </GroupBox>
+                        </StackPanel>
+                        <StackPanel Width="466">
+                            <GroupBox Header="Нагрузки">
+                                <StackPanel x:Name="LoadFields"/>
+                            </GroupBox>
+                            <GroupBox Header="Показ результата в Revit">
+                                <StackPanel x:Name="DisplayFields"/>
+                            </GroupBox>
+                            <Expander x:Name="FrameFactors" Header="Коэффициенты жёсткости рамы" Padding="8">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Hint}" Text="Произведение коэффициентов уровня, роли и стержня задаёт целевое EI трубы по сортаменту. Без сортамента оно масштабирует E и G."/>
+                                    <ItemsControl x:Name="LevelFactors" ItemTemplate="{StaticResource FactorInput}"/>
+                                    <ItemsControl x:Name="RoleFactors" ItemTemplate="{StaticResource FactorInput}"/>
+                                </StackPanel>
+                            </Expander>
+                        </StackPanel>
+                    </WrapPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="Расчёт и отказы">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <WrapPanel Margin="12">
+                        <StackPanel Width="466" Margin="0,0,16,0">
+                            <GroupBox Header="Метод расчёта">
+                                <StackPanel>
                                     <StackPanel x:Name="CalculationFields"/>
-                                </GroupBox>
-                            </StackPanel>
-                        </WrapPanel>
-                    </ScrollViewer>
-                </DockPanel>
+                                    <TextBlock x:Name="MethodHint" Style="{StaticResource Hint}"/>
+                                    <StackPanel x:Name="SearchFields"/>
+                                </StackPanel>
+                            </GroupBox>
+                            <GroupBox x:Name="DesignGroup" Header="Подбор сечений">
+                                <StackPanel x:Name="DesignFields"/>
+                            </GroupBox>
+                        </StackPanel>
+                        <StackPanel Width="466">
+                            <GroupBox Header="Сценарии отказа">
+                                <StackPanel>
+                                    <StackPanel x:Name="FailureFields"/>
+                                    <CheckBox x:Name="ExcludePicked" Content="Рассчитать только отказ выбранного стержня" Margin="0,4,0,4"
+                                              ToolTip="Выделите одну балку схемы в Revit. Подбор сечений пропускается."/>
+                                    <TextBlock x:Name="FailureHint" Style="{StaticResource Hint}"/>
+                                </StackPanel>
+                            </GroupBox>
+                            <GroupBox x:Name="LimitsGroup" Header="Ограничения фермы">
+                                <StackPanel x:Name="LimitFields"/>
+                            </GroupBox>
+                        </StackPanel>
+                    </WrapPanel>
+                </ScrollViewer>
             </TabItem>
             <TabItem x:Name="BarsTab" Header="Стержни">
                 <DockPanel Margin="10">
-                    <TabControl DockPanel.Dock="Top" x:Name="CalculationTabs" SelectionChanged="Runs_Changed"
-                                Padding="0" Margin="0,0,0,8"/>
                     <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,7">
                         <Label Content="Геометрия" Target="{Binding ElementName=GeometryMode}"/>
                         <ComboBox x:Name="GeometryMode" MinWidth="170" Margin="0,0,8,4" VerticalAlignment="Center"
@@ -209,6 +256,39 @@
                     </WrapPanel>
                     <local:AspMassPlot x:Name="MassPlot"/>
                 </DockPanel>
+            </TabItem>
+            <TabItem Header="Обмен и сервис">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="12">
+                        <GroupBox Header="Архив схемы">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Hint}" Text="После каждого запуска программа сохраняет исходную сетку и все расчёты в один новый JSON. Для восстановления нажмите «Открыть JSON»."/>
+                                <TextBox x:Name="FolderPath" Padding="5" IsReadOnly="True" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <WrapPanel>
+                                    <Button x:Name="ExportExcel" Style="{StaticResource CommandButton}" Content="Сохранить Excel…" Click="Export_Click"/>
+                                    <Button x:Name="ImportExcel" Style="{StaticResource CommandButton}" Content="Открыть Excel…" Click="Import_Click"
+                                            ToolTip="Заменить текущую сетку стержнями из книги"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </GroupBox>
+                        <GroupBox Header="Независимая проверка">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Hint}" Text="Выберите расчёт наверху окна и сценарий на вкладке «Стержни». Для исходных данных используются текущие параметры."/>
+                                <Button x:Name="ExportLira" HorizontalAlignment="Left" Style="{StaticResource CommandButton}"
+                                        Content="Экспорт в ЛИРА-САПР 2024…" Click="ExportLira_Click"/>
+                            </StackPanel>
+                        </GroupBox>
+                        <GroupBox Header="Вспомогательные команды Revit">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Hint}" Text="«Балки по опорам» соединяет опоры попарно. Эти балки существуют отдельно от расчётной сетки. Чтобы получить координаты, выделите адаптивные балки в Revit."/>
+                                <WrapPanel>
+                                    <Button x:Name="SupportButton" Style="{StaticResource CommandButton}" Content="Балки по опорам" Click="Support_Click"/>
+                                    <Button x:Name="PointsButton" Style="{StaticResource CommandButton}" Content="Точки балок" Click="Points_Click"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </GroupBox>
+                    </StackPanel>
+                </ScrollViewer>
             </TabItem>
             <TabItem x:Name="ReportTab" Header="Отчёт">
                 <TextBox x:Name="ReportText" Margin="10" Padding="8" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"

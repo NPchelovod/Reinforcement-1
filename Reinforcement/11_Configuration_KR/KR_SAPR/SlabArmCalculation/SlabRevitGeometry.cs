@@ -5,28 +5,13 @@ using Autodesk.Revit.DB;
 
 namespace Reinforcement
 {
-    internal sealed class SlabTriangle2
-    {
-        public SlabPoint A;
-        public SlabPoint B;
-        public SlabPoint C;
-    }
-
-    internal sealed class SlabSlabInfo
+    internal sealed class SlabSlabInfo : SlabRegion
     {
         public Floor Floor;
         public string Name = "";
         public string LevelName = "";
         public string MaterialName = "";
         public string ConcreteClass = "B25";
-        public double ThicknessMm = 200.0;
-        public double TopZmm;
-        public double MinX;
-        public double MaxX;
-        public double MinY;
-        public double MaxY;
-        public double AreaMm2;
-        public readonly List<SlabTriangle2> FaceTriangles = new List<SlabTriangle2>();
     }
 
     internal static class SlabRevitGeometry
@@ -41,7 +26,7 @@ namespace Reinforcement
                 .Cast<Floor>()
                 .Where(floor => floor.Category != null)
                 .OrderBy(floor => GetLevelElevation(document, floor))
-                .ThenBy(floor => floor.Id.IntegerValue)
+                .ThenBy(floor => floor.Id.Value)
                 .ToList();
         }
 
@@ -99,19 +84,28 @@ namespace Reinforcement
 
         public static SlabSlabInfo ReadSlab(Floor floor, Document document)
         {
+            var info = ReadFace(floor, document, out var face);
+            CubicOpenings.Read(floor, face, info.Openings, Project);
+            return info;
+        }
+
+        private static SlabSlabInfo ReadFace(Floor floor, Document document, out PlanarFace topFace,
+            bool optional = false)
+        {
             if (floor == null) throw new ArgumentNullException(nameof(floor));
             if (document == null) throw new ArgumentNullException(nameof(document));
 
             SlabSlabInfo info = ReadSlabSummary(floor, document);
             GeometryElement geometry = floor.get_Geometry(new Options
             {
-                ComputeReferences = true,
+                ComputeReferences = false,
                 IncludeNonVisibleObjects = false
             });
             var solids = new List<Solid>();
             CollectSolids(geometry, solids);
 
-            PlanarFace topFace = null;
+            topFace = null;
+            Solid topSolid = null;
             double topArea = -1.0;
             foreach (Solid solid in solids)
             {
@@ -124,13 +118,25 @@ namespace Reinforcement
                     {
                         topArea = planar.Area;
                         topFace = planar;
+                        topSolid = solid;
                     }
                 }
             }
+            if (topFace == null && optional) return null;
             if (topFace == null)
                 throw new InvalidOperationException("Не найдена горизонтальная верхняя грань плиты. Расчёт поддерживает горизонтальные плиты.");
 
             info.TopZmm = topFace.Origin.Z * FeetToMm;
+            // Учитываем фактическую подошву тела после подрезки в Revit. Редактируемая
+            // толщина в форме задаёт жёсткость, но не сдвигает сечение поиска колонн.
+            if (topFace.FaceNormal.Z > 0.999999)
+            {
+                var underside = topSolid.Faces.OfType<PlanarFace>()
+                    .Where(f => f.FaceNormal.Z < -0.999999)
+                    .OrderByDescending(f => f.Area).FirstOrDefault();
+                if (underside != null && underside.Origin.Z < topFace.Origin.Z)
+                    info.SupportZmm = underside.Origin.Z * FeetToMm;
+            }
             info.AreaMm2 = Math.Max(1.0, topFace.Area * FeetToMm * FeetToMm);
 
             Mesh mesh = topFace.Triangulate(0.5);
@@ -158,6 +164,105 @@ namespace Reinforcement
             return info;
         }
 
+        private static SlabPoint Project(XYZ p) => new SlabPoint(p.X * FeetToMm, p.Y * FeetToMm);
+
+        public static List<SlabSlabInfo> ReadAssembly(Floor floor, Document document, bool includeAdjacent)
+        {
+            var seed = ReadFace(floor, document, out var seedFace);
+            var faces = new Dictionary<long, PlanarFace> { [floor.Id.Value] = seedFace };
+            var cache = new Dictionary<long, SlabSlabInfo> { [floor.Id.Value] = seed };
+            var parts = includeAdjacent && floor.Category?.Id.Value == (long)BuiltInCategory.OST_Floors
+                ? SlabAssembly.Connected(seed, Neighbors)
+                : new List<SlabSlabInfo> { seed };
+
+            foreach (var part in parts)
+                CubicOpenings.Read(part.Floor, faces[part.Floor.Id.Value], part.Openings, Project);
+            return parts;
+
+            IEnumerable<SlabSlabInfo> Neighbors(SlabSlabInfo part)
+            {
+                // Быстрый фильтр только отбирает кандидатов. Стыки проверяются по треугольникам,
+                // в том числе после подрезки соединённых в Revit тел.
+                using (var bounds = Bounds(part, part.BottomZmm - 1, part.TopZmm + 1))
+                using (var collector = new FilteredElementCollector(document))
+                {
+                    foreach (Floor other in collector.OfClass(typeof(Floor)).OfCategory(BuiltInCategory.OST_Floors)
+                        .WherePasses(new BoundingBoxIntersectsFilter(bounds)).Cast<Floor>())
+                    {
+                        long id = other.Id.Value;
+                        if (!cache.TryGetValue(id, out var candidate))
+                        {
+                            candidate = ReadFace(other, document, out var face, true);
+                            cache.Add(id, candidate);
+                            if (candidate != null) faces.Add(id, face);
+                        }
+                        if (candidate != null) yield return candidate;
+                    }
+                }
+            }
+        }
+
+        private static Outline Bounds(SlabRegion part, double bottom, double top) =>
+            new Outline(new XYZ(part.MinX - 1, part.MinY - 1, bottom) / FeetToMm,
+                        new XYZ(part.MaxX + 1, part.MaxY + 1, top) / FeetToMm);
+
+        public static List<SlabColumn> ReadColumns(Document document, SlabSlabInfo part, bool architectural)
+        {
+            var result = new List<SlabColumn>();
+            var categories = new List<BuiltInCategory> { BuiltInCategory.OST_StructuralColumns };
+            if (architectural) categories.Add(BuiltInCategory.OST_Columns);
+            // Плоскость проходит на 1 мм ниже подошвы, внутри тела колонны,
+            // даже если Revit подрезал её точно по низу перекрытия.
+            double z = (part.BottomZmm - 1) / FeetToMm;
+            using (var plane = Plane.CreateByNormalAndOrigin(-XYZ.BasisZ, new XYZ(0, 0, z)))
+            using (var bounds = Bounds(part, part.BottomZmm - 1, part.BottomZmm))
+            using (var collector = new FilteredElementCollector(document))
+            {
+                foreach (Element column in collector.WhereElementIsNotElementType()
+                    .WherePasses(new ElementMulticategoryFilter(categories))
+                    .WherePasses(new BoundingBoxIntersectsFilter(bounds)))
+                {
+                    try
+                    {
+                        var solids = new List<Solid>();
+                        CollectSolids(column.get_Geometry(new Options { DetailLevel = ViewDetailLevel.Fine }), solids);
+                        var section = new List<SlabTriangle2>();
+                        foreach (var solid in solids)
+                        {
+                            if (Math.Abs(solid.Volume) < 1e-9) continue;
+                            using (var lower = BooleanOperationsUtils.CutWithHalfSpace(solid, plane))
+                            {
+                                if (lower == null || Math.Abs(lower.Volume) < 1e-9) continue;
+                                foreach (Face surface in lower.Faces)
+                                {
+                                    if (!(surface is PlanarFace cap) || cap.FaceNormal.Z < 0.999999 ||
+                                        Math.Abs(cap.Origin.Z - z) > 1e-6) continue;
+                                    Mesh mesh = cap.Triangulate(0.5);
+                                    for (int i = 0; i < mesh.NumTriangles; i++)
+                                    {
+                                        var t = mesh.get_Triangle(i);
+                                        section.Add(new SlabTriangle2
+                                        {
+                                            A = Project(t.get_Vertex(0)), B = Project(t.get_Vertex(1)),
+                                            C = Project(t.get_Vertex(2))
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        if (section.Count > 0)
+                            result.Add(new SlabColumn { Id = column.Id.Value, Region = part, Section = section });
+                    }
+                    catch (Exception error)
+                    {
+                        throw new InvalidOperationException("Не удалось получить сечение колонны ID " +
+                            column.Id + " под плитой ID " + part.Floor.Id + ". " + error.Message, error);
+                    }
+                }
+            }
+            return result;
+        }
+
         /// <summary>Попадает ли точка в план плиты (по триангуляции верхней грани).</summary>
         public static bool ContainsPoint(SlabSlabInfo slab, double xMm, double yMm)
         {
@@ -165,7 +270,7 @@ namespace Reinforcement
             if (xMm < slab.MinX - 1e-6 || xMm > slab.MaxX + 1e-6 ||
                 yMm < slab.MinY - 1e-6 || yMm > slab.MaxY + 1e-6)
                 return false;
-            return IsInsideFace(slab.FaceTriangles, xMm, yMm);
+            return PlateGrid.IsInsideFace(slab.FaceTriangles, xMm, yMm) && !slab.Openings.Contains(xMm, yMm);
         }
 
         public static List<SlabSupportWall> ReadSupportWalls(Document document, SlabSlabInfo slab,
@@ -173,37 +278,43 @@ namespace Reinforcement
         {
             var result = new List<SlabSupportWall>();
             if (document == null || slab == null) return result;
-            double slabBottom = slab.TopZmm - slab.ThicknessMm;
-            var walls = new FilteredElementCollector(document)
-                .OfClass(typeof(Wall))
-                .Cast<Wall>()
-                .Where(wall => wall.WallType != null && wall.WallType.Kind != WallKind.Curtain)
-                .ToList();
-            int index = 0;
-            foreach (Wall wall in walls)
+            double slabBottom = slab.BottomZmm;
+            using (var bounds = Bounds(slab, slabBottom - verticalToleranceMm, slabBottom + verticalToleranceMm))
+            using (var collector = new FilteredElementCollector(document))
             {
-                BoundingBoxXYZ box = wall.get_BoundingBox(null);
-                if (box == null) continue;
-                double wallBottom = box.Min.Z * FeetToMm;
-                double wallTop = box.Max.Z * FeetToMm;
-                if (wallTop < slabBottom - verticalToleranceMm) continue;
-                if (wallBottom > slabBottom + verticalToleranceMm) continue;
-
-                LocationCurve location = wall.Location as LocationCurve;
-                if (location == null || location.Curve == null) continue;
-                IList<XYZ> points = location.Curve.Tessellate();
-                if (points == null || points.Count < 2) continue;
-                var polyline = new List<SlabPoint>();
-                foreach (XYZ point in points)
-                    polyline.Add(new SlabPoint(point.X * FeetToMm, point.Y * FeetToMm));
-                result.Add(new SlabSupportWall
+                var walls = collector.OfClass(typeof(Wall))
+                    .WherePasses(new BoundingBoxIntersectsFilter(bounds))
+                    .Cast<Wall>()
+                    .Where(wall => wall.WallType != null && wall.WallType.Kind != WallKind.Curtain)
+                    .ToList();
+                int index = 0;
+                foreach (Wall wall in walls)
                 {
-                    Index = index++,
-                    Name = GetTypeName(wall),
-                    WidthMm = Math.Abs(wall.Width) * FeetToMm,
-                    IsRigid = wallTop > slab.TopZmm + rigidToleranceMm,
-                    Polyline = polyline
-                });
+                    BoundingBoxXYZ box = wall.get_BoundingBox(null);
+                    if (box == null) continue;
+                    double wallBottom = box.Min.Z * FeetToMm;
+                    double wallTop = box.Max.Z * FeetToMm;
+                    if (wallTop < slabBottom - verticalToleranceMm) continue;
+                    if (wallBottom > slabBottom + verticalToleranceMm) continue;
+
+                    LocationCurve location = wall.Location as LocationCurve;
+                    if (location == null || location.Curve == null) continue;
+                    IList<XYZ> points = location.Curve.Tessellate();
+                    if (points == null || points.Count < 2) continue;
+                    var polyline = new List<SlabPoint>();
+                    foreach (XYZ point in points)
+                        polyline.Add(new SlabPoint(point.X * FeetToMm, point.Y * FeetToMm));
+                    result.Add(new SlabSupportWall
+                    {
+                        Index = index++,
+                        WallId = wall.Id.Value,
+                        RegionNodes = slab.NodeIndices,
+                        Name = GetTypeName(wall),
+                        WidthMm = Math.Abs(wall.Width) * FeetToMm,
+                        IsRigid = wallTop > slab.TopZmm + rigidToleranceMm,
+                        Polyline = polyline
+                    });
+                }
             }
             return result;
         }
@@ -211,117 +322,8 @@ namespace Reinforcement
         public static SlabFeMesh BuildMesh(SlabSlabInfo slab, double requestedMeshSizeMm, int maxElements)
         {
             if (slab == null) throw new ArgumentNullException(nameof(slab));
-            return BuildMeshFromTriangles(slab.FaceTriangles, slab.MinX, slab.MaxX, slab.MinY, slab.MaxY,
-                slab.AreaMm2, requestedMeshSizeMm, maxElements, slab.TopZmm, "плиты");
-        }
-
-        /// <summary>
-        /// Общий построитель сетки Q4 по плоскому контуру. Используется плитой и стеной.
-        /// </summary>
-        public static SlabFeMesh BuildMeshFromTriangles(IList<SlabTriangle2> triangles,
-            double minX, double maxX, double minY, double maxY, double areaMm2,
-            double requestedMeshSizeMm, int maxElements, double topZmm, string name = "контура")
-        {
-            if (triangles == null || triangles.Count == 0)
-                throw new InvalidOperationException("Не задан плоский контур для сетки.");
-            if (maxElements < 20) maxElements = 20;
-            double width = maxX - minX;
-            double height = maxY - minY;
-            if (width <= 1.0 || height <= 1.0)
-                throw new InvalidOperationException("Габариты " + name + " некорректны.");
-
-            double h = requestedMeshSizeMm > 0.0
-                ? requestedMeshSizeMm
-                : Math.Sqrt(Math.Max(1.0, areaMm2) / maxElements);
-            h = Math.Max(50.0, h);
-
-            SlabFeMesh mesh = null;
-            for (int attempt = 0; attempt < 12; attempt++)
-            {
-                mesh = BuildMeshOnce(triangles, minX, maxX, minY, maxY, topZmm, h);
-                if (mesh.Elements.Count <= maxElements) break;
-                h *= 1.12;
-            }
-            if (mesh == null || mesh.Elements.Count == 0)
-                throw new InvalidOperationException("Сетка не попала внутрь " + name + ". Увеличьте шаг сетки или проверьте геометрию.");
-            return mesh;
-        }
-
-        private static SlabFeMesh BuildMeshOnce(IList<SlabTriangle2> triangles,
-            double minX, double maxX, double minY, double maxY, double topZmm, double h)
-        {
-            double width = maxX - minX;
-            double height = maxY - minY;
-            int nx = Math.Max(1, (int)Math.Ceiling(width / h));
-            int ny = Math.Max(1, (int)Math.Ceiling(height / h));
-            nx = Math.Min(nx, 400);
-            ny = Math.Min(ny, 400);
-            double dx = width / nx;
-            double dy = height / ny;
-
-            var mesh = new SlabFeMesh
-            {
-                TopZmm = topZmm,
-                MinX = minX, MaxX = maxX,
-                MinY = minY, MaxY = maxY,
-                DxMm = dx, DyMm = dy
-            };
-            var nodeMap = new Dictionary<long, int>();
-            Func<int, int, int> getNode = delegate (int i, int j)
-            {
-                long key = ((long)i << 32) | (uint)j;
-                int index;
-                if (nodeMap.TryGetValue(key, out index)) return index;
-                index = mesh.Nodes.Count;
-                nodeMap[key] = index;
-                mesh.Nodes.Add(new SlabFeNode
-                {
-                    Index = index,
-                    X = minX + i * dx,
-                    Y = minY + j * dy
-                });
-                return index;
-            };
-
-            for (int j = 0; j < ny; j++)
-            {
-                for (int i = 0; i < nx; i++)
-                {
-                    double cx = minX + (i + 0.5) * dx;
-                    double cy = minY + (j + 0.5) * dy;
-                    if (!IsInsideFace(triangles, cx, cy)) continue;
-                    int n0 = getNode(i, j);
-                    int n1 = getNode(i + 1, j);
-                    int n2 = getNode(i + 1, j + 1);
-                    int n3 = getNode(i, j + 1);
-                    mesh.Elements.Add(new SlabFeQuad
-                    {
-                        Index = mesh.Elements.Count,
-                        Nodes = new[] { n0, n1, n2, n3 }
-                    });
-                }
-            }
-            return mesh;
-        }
-
-        private static bool IsInsideFace(IList<SlabTriangle2> triangles, double x, double y)
-        {
-            for (int i = 0; i < triangles.Count; i++)
-            {
-                SlabTriangle2 t = triangles[i];
-                double d1 = Cross(t.A, t.B, x, y);
-                double d2 = Cross(t.B, t.C, x, y);
-                double d3 = Cross(t.C, t.A, x, y);
-                bool hasNeg = d1 < -1e-7 || d2 < -1e-7 || d3 < -1e-7;
-                bool hasPos = d1 > 1e-7 || d2 > 1e-7 || d3 > 1e-7;
-                if (!(hasNeg && hasPos)) return true;
-            }
-            return false;
-        }
-
-        private static double Cross(SlabPoint a, SlabPoint b, double x, double y)
-        {
-            return (b.X - a.X) * (y - a.Y) - (b.Y - a.Y) * (x - a.X);
+            return PlateGrid.BuildMeshFromTriangles(slab.FaceTriangles, slab.MinX, slab.MaxX, slab.MinY, slab.MaxY,
+                slab.AreaMm2, requestedMeshSizeMm, maxElements, slab.TopZmm, "плиты", slab.Openings);
         }
 
         private static void CollectSolids(GeometryElement geometry, List<Solid> solids)
@@ -338,7 +340,7 @@ namespace Reinforcement
                 GeometryInstance instance = obj as GeometryInstance;
                 if (instance != null)
                 {
-                    GeometryElement symbol = instance.GetSymbolGeometry();
+                    GeometryElement symbol = instance.GetInstanceGeometry();
                     CollectSolids(symbol, solids);
                 }
             }

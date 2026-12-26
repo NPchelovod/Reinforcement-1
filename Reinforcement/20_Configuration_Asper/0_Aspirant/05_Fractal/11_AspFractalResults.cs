@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -44,7 +44,7 @@ namespace Reinforcement.Aspirant
                 model.Nodes.AddRange(nodes);
                 model.Bars.AddRange(bars);
                 envelope = new AspTrussEnvelope(model, run.Cases[0].Solution,
-                    run.Cases.Skip(1).Select(c => new FBarFailureResult(c.ExcludedBar, c.Solution)), settings);
+                    run.Cases.Skip(1).Where(c => !c.Service).Select(c => new FBarFailureResult(c.ExcludedBar, c.Solution)), settings);
             }
             if (model == null && settings.TrussMode && settings.TrussCheckSp16 && solution?.Converged == true)
             {

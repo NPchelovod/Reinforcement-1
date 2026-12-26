@@ -76,6 +76,7 @@ namespace Reinforcement
         Оформление,
         Выбор,
         САПР,
+        Расчёт = 8,
         CopyКубики = 9,
         ИмпортЭкспорт,
         ОВплит,
@@ -130,6 +131,7 @@ namespace Reinforcement
             { EPanels.Оформление, "Оформление" },
             { EPanels.Выбор, "Выбор/Анализ" },
             { EPanels.САПР, "САПР" },
+            { EPanels.Расчёт, "Расчёт" },
             { EPanels.CopyКубики, "Copy/Кубики" },
             { EPanels.ИмпортЭкспорт, "Импорт/Экспорт" },
             { EPanels.ОВплит, "ОВ плит" },
@@ -311,15 +313,12 @@ namespace Reinforcement
 
                         case EPanels.СПДС:
                             App_Panel_11_0_KR_SPDS.KR_SPDS(panel, TabName);
-                            RibbonImageHelper.StyleKr1Panel(panel);
                             break;
                         case EPanels.СхематичноеАрмирование:
                             App_Panel_11_1_KR_SketchReinf.KR_SketchReinf(panel, TabName);
-                            RibbonImageHelper.StyleKr1Panel(panel);
                             break;
                         case EPanels.ДетальноеАрмирование:
                             App_Panel_11_2_KR_DetailReinf.KR_DetailReinf(panel, TabName);
-                            RibbonImageHelper.StyleKr1Panel(panel);
                             break;
 
                         case EPanels.Оформление:
@@ -330,6 +329,10 @@ namespace Reinforcement
                             break;
                         case EPanels.САПР:
                             App_Panel_11_5_KR_SAPR.KR_SAPR(panel, TabName);
+                            break;
+
+                        case EPanels.Расчёт:
+                            App_Panel_11_6_KR_Calculation.KR_Calculation(panel, TabName);
                             break;
 
                         case EPanels.CopyКубики:
@@ -578,6 +581,8 @@ namespace Reinforcement
       
         public Result OnShutdown(UIControlledApplication application)
         {
+            IsShuttingDown = true;
+            UpdaterPlagina.EnsureWatcherAtShutdown();
             try { WorkNabor_Control.Shutdown(); }
             catch (Exception ex) { AppErrors.LogError(ex); }
 
@@ -617,7 +622,7 @@ namespace Reinforcement
 
             ExportStat(true);
 
-            IsShuttingDown = true;//закрылся
+
             return Result.Succeeded;
         }
 

@@ -7,7 +7,7 @@ namespace Reinforcement
     internal static class SlabSupportBuilder
     {
         public static SlabSupportSet Build(SlabFeMesh mesh, SlabSupportMode mode,
-            IList<SlabSupportWall> walls, double wallBandToleranceMm)
+            IList<SlabSupportWall> walls, double wallBandToleranceMm, IList<SlabColumn> columns = null)
         {
             int nodeCount = mesh.Nodes.Count;
             var set = new SlabSupportSet
@@ -18,8 +18,8 @@ namespace Reinforcement
 
             if (mode == SlabSupportMode.Walls)
             {
-                var rigidWalls = new HashSet<int>();
-                var hingedWalls = new HashSet<int>();
+                var rigidWalls = new HashSet<long>();
+                var hingedWalls = new HashSet<long>();
                 if (walls != null)
                 {
                     for (int w = 0; w < walls.Count; w++)
@@ -29,58 +29,30 @@ namespace Reinforcement
                         double halfWidth = Math.Max(0.0, wall.WidthMm) * 0.5;
                         for (int n = 0; n < nodeCount; n++)
                         {
+                            if (wall.RegionNodes != null && !wall.RegionNodes.Contains(n)) continue;
                             SlabFeNode node = mesh.Nodes[n];
                             double distance = DistanceToPolyline(node.X, node.Y, wall.Polyline);
                             if (distance > halfWidth + wallBandToleranceMm) continue;
                             if (wall.IsRigid)
                             {
                                 set.Rigid[n] = true;
-                                rigidWalls.Add(w);
+                                rigidWalls.Add(wall.WallId ?? w);
                             }
                             else
                             {
                                 set.Hinged[n] = true;
-                                hingedWalls.Add(w);
+                                hingedWalls.Add(wall.WallId ?? w);
                             }
                         }
                     }
                 }
                 set.RigidWallCount = rigidWalls.Count;
                 set.HingedWallCount = hingedWalls.Count;
+                SlabAssembly.AddColumns(mesh, set, columns);
             }
             else
             {
-                var edgeCounts = new Dictionary<long, int>();
-                for (int e = 0; e < mesh.Elements.Count; e++)
-                {
-                    int[] nodes = mesh.Elements[e].Nodes;
-                    for (int k = 0; k < 4; k++)
-                    {
-                        int a = nodes[k];
-                        int b = nodes[(k + 1) % 4];
-                        long key = MakeEdgeKey(a, b);
-                        int count;
-                        edgeCounts.TryGetValue(key, out count);
-                        edgeCounts[key] = count + 1;
-                    }
-                }
-                bool fixedContour = mode == SlabSupportMode.FixedContour;
-                foreach (var pair in edgeCounts)
-                {
-                    if (pair.Value != 1) continue;
-                    int a = (int)(pair.Key >> 32);
-                    int b = (int)(pair.Key & 0xffffffffL);
-                    if (fixedContour)
-                    {
-                        set.Rigid[a] = true;
-                        set.Rigid[b] = true;
-                    }
-                    else
-                    {
-                        set.Hinged[a] = true;
-                        set.Hinged[b] = true;
-                    }
-                }
+                FixExterior(mesh, set, mode == SlabSupportMode.FixedContour);
             }
 
             for (int n = 0; n < nodeCount; n++)
@@ -117,11 +89,84 @@ namespace Reinforcement
             return set;
         }
 
-        private static long MakeEdgeKey(int a, int b)
+        // Обходим пустые ячейки от внешней границы по сторонам. Проёмы остаются свободными.
+        private static void FixExterior(SlabFeMesh mesh, SlabSupportSet set, bool rigid)
         {
-            int min = Math.Min(a, b);
-            int max = Math.Max(a, b);
-            return ((long)min << 32) | (uint)max;
+            int width = (int)Math.Round((mesh.MaxX - mesh.MinX) / mesh.DxMm) + 2;
+            int height = (int)Math.Round((mesh.MaxY - mesh.MinY) / mesh.DyMm) + 2;
+            var cells = new int[width * height];
+            var indices = new int[mesh.Elements.Count];
+            for (int i = 0; i < indices.Length; i++)
+            {
+                var node = mesh.Nodes[mesh.Elements[i].Nodes[0]];
+                int x = (node.I >= 0 ? node.I : (int)Math.Round((node.X - mesh.MinX) / mesh.DxMm)) + 1;
+                int y = (node.J >= 0 ? node.J : (int)Math.Round((node.Y - mesh.MinY) / mesh.DyMm)) + 1;
+                indices[i] = x + width * y;
+                cells[indices[i]] = 1;
+            }
+            int[] offsets = { -width, 1, width, -1 };
+            var queue = new Queue<int>();
+            cells[0] = -1;
+            queue.Enqueue(0);
+            while (queue.Count > 0)
+            {
+                int cell = queue.Dequeue();
+                foreach (int offset in offsets)
+                {
+                    int next = cell + offset;
+                    if (next < 0 || next >= cells.Length || cells[next] != 0) continue;
+                    if (Math.Abs(cell % width - next % width) > 1) continue;
+                    cells[next] = -1;
+                    queue.Enqueue(next);
+                }
+            }
+            bool[] fixedNodes = rigid ? set.Rigid : set.Hinged;
+            for (int i = 0; i < indices.Length; i++)
+            {
+                int[] nodes = mesh.Elements[i].Nodes;
+                for (int k = 0; k < 4; k++)
+                {
+                    if (cells[indices[i] + offsets[k]] != -1) continue;
+                    fixedNodes[nodes[k]] = fixedNodes[nodes[(k + 1) % 4]] = true;
+                }
+            }
+        }
+
+        public static bool IsConnected(SlabFeMesh mesh)
+        {
+            // Контакт в единственном узле не заменяет общее ребро.
+            var edges = new Dictionary<long, int>();
+            var parent = new int[mesh.Elements.Count];
+            int Root(int index)
+            {
+                while (parent[index] != index)
+                {
+                    parent[index] = parent[parent[index]];
+                    index = parent[index];
+                }
+                return index;
+            }
+
+            int parts = parent.Length;
+            for (int i = 0; i < parent.Length; i++)
+            {
+                parent[i] = i;
+                int[] nodes = mesh.Elements[i].Nodes;
+                for (int k = 0; k < 4; k++)
+                {
+                    int a = nodes[k], b = nodes[(k + 1) % 4];
+                    long edge = ((long)Math.Min(a, b) << 32) | (uint)Math.Max(a, b);
+                    if (edges.TryGetValue(edge, out int other))
+                    {
+                        int first = Root(i), second = Root(other);
+                        if (first == second) continue;
+                        parent[second] = first;
+                        parts--;
+                    }
+                    else edges.Add(edge, i);
+                }
+            }
+            return parts == 1;
         }
 
         private static bool HasNonCollinearPoints(List<SlabPoint> points)
@@ -191,7 +236,9 @@ namespace Reinforcement
     {
         private const double Poisson = 0.2;
         private const double ShearFactor = 5.0 / 6.0;
-        private const int MaxIterations = 4000;
+        // Для плиты 24×30 м с четырьмя стенами при сетке 500 мм (2880 КЭ) нужно ~5300 итераций;
+        // прежний лимит 4000 не давал сходимости.
+        private const int MaxIterations = 20000;
         private const double RelativeTolerance = 1e-9;
 
         public static SlabArmResult Solve(SlabFeMesh mesh, SlabSupportSet supports,
@@ -212,16 +259,36 @@ namespace Reinforcement
                 result.SlabName = "";
                 return result;
             }
+            if (!SlabSupportBuilder.IsConnected(mesh))
+            {
+                result.Message = "Сетка распалась на части. Уменьшите шаг или разделите расчётные участки.";
+                return result;
+            }
             if (concrete == null) concrete = SlabMaterialTable.Get("B25");
             if (rebar == null) rebar = SlabRebarTable.Get("A500C");
 
-            double thickness = Math.Max(1.0, options.ThicknessMm);
-            double cover = Math.Max(0.0, options.CoverMm);
-            double barDiameter = Math.Max(1.0, options.BarDiameterMm);
-            double h0 = thickness - cover - barDiameter * 0.5;
-            if (h0 <= 10.0)
+            double thickness = options.ThicknessMm;
+            double cover = options.CoverMm;
+            double dBar = options.BarDiameterMm;
+            double spacing = options.BackgroundSpacingMm;
+            if (!PlateSection.Finite(thickness) || !PlateSection.Finite(cover) ||
+                !PlateSection.Finite(dBar) || !PlateSection.Finite(spacing) ||
+                cover < 0 || dBar < 6 || dBar > 40 || spacing < 0 ||
+                (spacing > 0 && spacing <= dBar) || thickness <= 2 * cover + 4 * dBar)
             {
-                result.Message = "Защитный слой и диаметр арматуры не оставляют рабочей высоты сечения.";
+                result.Message = "Проверьте сечение. Ø 6–40 мм, шаг фона больше Ø или 0. Две сетки должны помещаться между защитными слоями.";
+                return result;
+            }
+            double outer = thickness - cover - 0.5 * dBar;
+            result.H0X = options.OuterY ? outer - dBar : outer;
+            result.H0Y = options.OuterY ? outer : outer - dBar;
+            result.Diameter = dBar;
+            result.BackgroundSpacing = spacing;
+            result.BackgroundArea = spacing == 0 ? 0 : Math.PI * dBar * dBar * 250 / spacing;
+
+            if (elementLoadKnPerM2 != null && elementLoadKnPerM2.Length != mesh.Elements.Count)
+            {
+                result.Message = "Число нагрузок не соответствует числу КЭ.";
                 return result;
             }
 
@@ -278,19 +345,28 @@ namespace Reinforcement
                 }
             }
             result.FreeDofCount = freeCount;
+            if (supports.RigidNodeCount + supports.HingedNodeCount >= nodeCount)
+            {
+                result.Message = "Все перемещения w закреплены. Уменьшите шаг сетки и проверьте опоры.";
+                return result;
+            }
 
-            double[] Ke = BuildElementStiffness(mesh.DxMm, mesh.DyMm, D, Ds);
+            var matrices = new double[elementCount][];
+            var centers = new double[elementCount][];
             double[] zero = new double[12];
             double[] F = new double[freeCount];
             double[] diag = new double[freeCount];
             int[][] elemFree = new int[elementCount][];
-            double area = mesh.DxMm * mesh.DyMm;
             for (int e = 0; e < elementCount; e++)
             {
                 double qElement = qTotal;
                 if (elementLoadKnPerM2 != null && e < elementLoadKnPerM2.Length)
                     qElement = Math.Max(0.0, elementLoadKnPerM2[e]);
-                double nodeLoad = qElement * 0.001 * area / 4.0;
+                double[] nodal = new double[4];
+                SlabFeNode[] vertices = Array.ConvertAll(mesh.Elements[e].Nodes, i => mesh.Nodes[i]);
+                double[] Ke = matrices[e] = BuildElementStiffness(vertices,D,Ds,nodal,qElement,
+                    elementLoadKnPerM2 != null ? options : null, mesh);
+                centers[e] = Bending(vertices,0,0);
                 int[] nodes = mesh.Elements[e].Nodes;
                 int[] localFree = new int[12];
                 for (int k = 0; k < 4; k++)
@@ -301,7 +377,7 @@ namespace Reinforcement
                     localFree[local + 1] = freeIndex[baseDof + 1];
                     localFree[local + 2] = freeIndex[baseDof + 2];
                     int wFree = freeIndex[baseDof];
-                    if (wFree >= 0) F[wFree] += nodeLoad;
+                    if (wFree >= 0) F[wFree] += nodal[k];
                 }
                 for (int i = 0; i < 12; i++)
                 {
@@ -312,7 +388,13 @@ namespace Reinforcement
             }
 
             if (pointLoads != null && pointLoads.Count > 0)
-                ApplyPointLoads(mesh, freeIndex, F, pointLoads);
+            {
+                if (!ApplyPointLoads(mesh, freeIndex, F, pointLoads))
+                {
+                    result.Message = "Свая за пределами сетки КЭ. Проверьте контур и проёмы, уменьшите шаг сетки.";
+                    return result;
+                }
+            }
 
             var watch = Stopwatch.StartNew();
             double[] u = new double[freeCount];
@@ -334,11 +416,16 @@ namespace Reinforcement
                 }
                 double rz = Dot(r, z);
                 double bnorm = Math.Sqrt(Dot(F, F));
+                if (!PlateSection.Finite(bnorm))
+                {
+                    result.Message = "Недопустимая величина нагрузки.";
+                    return result;
+                }
                 if (bnorm > 1e-12)
                 {
                     for (iterations = 1; iterations <= MaxIterations; iterations++)
                     {
-                        Multiply(mesh, Ke, elemFree, p, ap, freeCount);
+                        Multiply(matrices, elemFree, p, ap, freeCount);
                         double pap = Dot(p, ap);
                         if (!(pap > 0.0) || double.IsInfinity(pap) || double.IsNaN(pap))
                         {
@@ -395,7 +482,6 @@ namespace Reinforcement
             double[] my = new double[elementCount];
             double[] mxy = new double[elementCount];
             double[] elementW = new double[elementCount];
-            double[] Bcenter = BuildBendingMatrix(mesh.DxMm, mesh.DyMm, 0.0, 0.0);
             double[] curvature = new double[3];
             double[] moments = new double[3];
             for (int e = 0; e < elementCount; e++)
@@ -407,7 +493,7 @@ namespace Reinforcement
                 for (int c = 0; c < 3; c++)
                 {
                     double s = 0.0;
-                    for (int j = 0; j < 12; j++) s += Bcenter[c * 12 + j] * zero[j];
+                    for (int j = 0; j < 12; j++) s += centers[e][c * 12 + j] * zero[j];
                     curvature[c] = s;
                 }
                 for (int r = 0; r < 3; r++)
@@ -426,6 +512,11 @@ namespace Reinforcement
             double[] asYBottom = new double[elementCount];
             double[] asXTop = new double[elementCount];
             double[] asYTop = new double[elementCount];
+            result.LimitRatio = new double[elementCount];
+            double[][] areas = { asXBottom, asYBottom, asXTop, asYTop };
+            double[] depths = { result.H0X, result.H0Y, result.H0X, result.H0Y };
+            double worst = 1;
+            int critical = -1, direction = -1, over = 0;
             double maxMx = 0.0, maxMy = 0.0;
             double maxAsXb = 0.0, maxAsYb = 0.0, maxAsXt = 0.0, maxAsYt = 0.0;
             double maxDeflection = 0.0;
@@ -436,19 +527,30 @@ namespace Reinforcement
             }
             for (int e = 0; e < elementCount; e++)
             {
-                double absMxy = Math.Abs(mxy[e]);
-                double mxb = Math.Max(0.0, mx[e] + absMxy);
-                double myb = Math.Max(0.0, my[e] + absMxy);
-                double mxt = Math.Max(0.0, -mx[e] + absMxy);
-                double myt = Math.Max(0.0, -my[e] + absMxy);
-                double axb = mxb * 1000.0 / (0.9 * rebar.Rs * h0);
-                double ayb = myb * 1000.0 / (0.9 * rebar.Rs * h0);
-                double axt = mxt * 1000.0 / (0.9 * rebar.Rs * h0);
-                double ayt = myt * 1000.0 / (0.9 * rebar.Rs * h0);
-                asXBottom[e] = Math.Max(AsMin, axb);
-                asYBottom[e] = Math.Max(AsMin, ayb);
-                asXTop[e] = Math.Max(AsMin, axt);
-                asYTop[e] = Math.Max(AsMin, ayt);
+                for (int j = 0; j < 4; j++)
+                {
+                    double moment = PlateSection.DesignMoment(mx[e], my[e], mxy[e], j);
+                    double limit = PlateSection.Limit(depths[j], concrete.Rb, rebar.Rs);
+                    double ratio = moment / limit;
+                    if (!PlateSection.Finite(ratio))
+                    {
+                        result.Message = "Некорректный результат в КЭ " + (e + 1) + ". Проверьте нагрузки и размеры.";
+                        return result;
+                    }
+                    result.LimitRatio[e] = Math.Max(result.LimitRatio[e], 100 * ratio);
+                    if (moment > limit)
+                    {
+                        if (ratio > worst)
+                        {
+                            worst = ratio;
+                            critical = e;
+                            direction = j;
+                        }
+                        continue;
+                    }
+                    areas[j][e] = PlateSection.Required(moment, depths[j], concrete.Rb, rebar.Rs, AsMin);
+                }
+                if (result.LimitRatio[e] > 100) over++;
                 if (Math.Abs(mx[e]) > maxMx) maxMx = Math.Abs(mx[e]);
                 if (Math.Abs(my[e]) > maxMy) maxMy = Math.Abs(my[e]);
                 if (asXBottom[e] > maxAsXb) maxAsXb = asXBottom[e];
@@ -457,6 +559,18 @@ namespace Reinforcement
                 if (asYTop[e] > maxAsYt) maxAsYt = asYTop[e];
             }
 
+            if (critical >= 0)
+            {
+                SlabPoint center = PlateSection.Center(mesh, critical);
+                result.Message = string.Format("Подбор остановлен. В {0} КЭ превышен предел сечения без сжатой арматуры. " +
+                    "КЭ №{1} (X {2:F0}, Y {3:F0} мм), {4}, Mрасч = {5:F2} при Mlim = {6:F2} кН·м/м. " +
+                    "Проверьте локальные пики, толщину и расчётную схему.",
+                    over, critical + 1, center.X, center.Y, PlateSection.LayerName(direction, elementLoadKnPerM2 != null),
+                    PlateSection.DesignMoment(mx[critical], my[critical], mxy[critical], direction) / 1e6,
+                    PlateSection.Limit(depths[direction], concrete.Rb, rebar.Rs) / 1e6);
+                return result;
+            }
+            result.ElementW = elementW;
             result.Success = true;
             result.Mesh = mesh;
             result.W = W;
@@ -479,7 +593,6 @@ namespace Reinforcement
             result.TopZmm = mesh.TopZmm;
             result.ThicknessMm = thickness;
             result.CoverMm = cover;
-            result.H0Mm = h0;
             result.AsMinMm2PerM = AsMin;
             result.QTotalKnPerM2 = qTotal;
             result.SelfWeightKnPerM2 = selfWeight;
@@ -499,7 +612,8 @@ namespace Reinforcement
             result.RigidNodes = supports.RigidNodeCount;
             result.HingedNodes = supports.HingedNodeCount;
             result.SupportDescription = options.SupportMode == SlabSupportMode.Walls
-                ? "стены: жёстких " + supports.RigidWallCount + ", шарнирных " + supports.HingedWallCount
+                ? "стены: жёстких " + supports.RigidWallCount + ", шарнирных " + supports.HingedWallCount +
+                    (supports.ColumnIds.Count == 0 ? "" : ", колонн " + supports.ColumnIds.Count)
                 : (options.SupportMode == SlabSupportMode.HingedContour ? "шарнирно по контуру" : "жёстко по контуру");
             if (options.VerticalLoadKnPerM2 > 0.0)
             {
@@ -511,7 +625,7 @@ namespace Reinforcement
             return result;
         }
 
-        private static void ApplyPointLoads(SlabFeMesh mesh, int[] freeIndex, double[] forces,
+        private static bool ApplyPointLoads(SlabFeMesh mesh, int[] freeIndex, double[] forces,
             IList<SlabPointLoad> pointLoads)
         {
             for (int p = 0; p < pointLoads.Count; p++)
@@ -539,11 +653,25 @@ namespace Reinforcement
                         load.YMm < minY - tolerance || load.YMm > maxY + tolerance)
                         continue;
 
-                    double dx = n1.X - n0.X;
-                    double dy = n3.Y - n0.Y;
-                    if (Math.Abs(dx) < 1e-9 || Math.Abs(dy) < 1e-9) continue;
-                    double xi = (load.XMm - n0.X) / dx;
-                    double eta = (load.YMm - n0.Y) / dy;
+                    // Обратное билинейное отображение для нагрузки внутри Q4.
+                    double xi = 0.5, eta = 0.5;
+                    bool located = false;
+                    for (int iter = 0; iter < 12; iter++)
+                    {
+                        double bx = n1.X - n0.X, by = n1.Y - n0.Y;
+                        double cx = n3.X - n0.X, cy = n3.Y - n0.Y;
+                        double dx = n2.X - n3.X - bx, dy = n2.Y - n3.Y - by;
+                        double rx = load.XMm - n0.X - xi*bx - eta*cx - xi*eta*dx;
+                        double ry = load.YMm - n0.Y - xi*by - eta*cy - xi*eta*dy;
+                        if (Math.Abs(rx)+Math.Abs(ry) < tolerance) { located = true; break; }
+                        bx += eta*dx; by += eta*dy;
+                        cx += xi*dx; cy += xi*dy;
+                        double det = bx*cy-by*cx;
+                        if (Math.Abs(det) < 1e-10) break;
+                        xi += (rx*cy-ry*cx)/det;
+                        eta += (ry*bx-rx*by)/det;
+                    }
+                    if (!located) continue;
                     if (xi < -tolerance || xi > 1.0 + tolerance ||
                         eta < -tolerance || eta > 1.0 + tolerance)
                         continue;
@@ -562,25 +690,9 @@ namespace Reinforcement
                     break;
                 }
 
-                // Точка на границе/в вырезе: не теряем нагрузку, относим к ближайшему узлу.
-                if (!applied && mesh.Nodes.Count > 0)
-                {
-                    int nearest = 0;
-                    double best = double.MaxValue;
-                    for (int n = 0; n < mesh.Nodes.Count; n++)
-                    {
-                        double dx = mesh.Nodes[n].X - load.XMm;
-                        double dy = mesh.Nodes[n].Y - load.YMm;
-                        double distance = dx * dx + dy * dy;
-                        if (distance < best)
-                        {
-                            best = distance;
-                            nearest = n;
-                        }
-                    }
-                    AddNodeForce(forces, freeIndex, nearest, forceN);
-                }
+                if (!applied) return false;
             }
+            return true;
         }
 
         private static void AddNodeForce(double[] forces, int[] freeIndex, int node, double force)
@@ -589,7 +701,7 @@ namespace Reinforcement
             if (free >= 0) forces[free] += force;
         }
 
-        private static void Multiply(SlabFeMesh mesh, double[] ke, int[][] elemFree,
+        private static void Multiply(double[][] matrices, int[][] elemFree,
             double[] vector, double[] result, int freeCount)
         {
             Array.Clear(result, 0, freeCount);
@@ -597,6 +709,7 @@ namespace Reinforcement
             for (int e = 0; e < elemFree.Length; e++)
             {
                 int[] lf = elemFree[e];
+                double[] ke = matrices[e];
                 for (int i = 0; i < 12; i++) local[i] = lf[i] >= 0 ? vector[lf[i]] : 0.0;
                 for (int i = 0; i < 12; i++)
                 {
@@ -610,25 +723,77 @@ namespace Reinforcement
             }
         }
 
-        private static double[] BuildElementStiffness(double a, double b, double[,] D, double[,] Ds)
+        private static readonly int[] U = { -1, 1, 1, -1 };
+        private static readonly int[] V = { -1, -1, 1, 1 };
+
+        private static double[] BuildElementStiffness(SlabFeNode[] vertices, double[,] D, double[,] Ds,
+            double[] nodal, double q, SlabArmOptions wall, SlabFeMesh mesh)
         {
             double[] K = new double[144];
-            double detJ = a * b / 4.0;
-            double g = 1.0 / Math.Sqrt(3.0);
-            double[] points = { -g, g };
-            for (int ix = 0; ix < 2; ix++)
+            double g = 1/Math.Sqrt(3);
+            for (int p = 0; p < 4; p++)
             {
-                for (int iy = 0; iy < 2; iy++)
+                double u = U[p]*g, v = V[p]*g;
+                double[] shear = new double[24];
+                double[] bend = Bending(vertices,u,v,shear,out double det);
+                AccumulateBending(K,bend,D,det);
+                AccumulateShear(K,shear,Ds,det);
+                double intensity = q;
+                if (wall != null && (wall.LateralLoadTopKnPerM2 != 0 || wall.LateralLoadBottomKnPerM2 != 0))
                 {
-                    double xi = points[ix];
-                    double eta = points[iy];
-                    double[] B = BuildBendingMatrix(a, b, xi, eta);
-                    AccumulateBending(K, B, D, detJ);
+                    double y = 0;
+                    for (int i = 0; i < 4; i++) y += Shape(i,u,v)*vertices[i].Y;
+                    double t = (y-mesh.MinY)/(mesh.MaxY-mesh.MinY);
+                    intensity = (1-t)*wall.LateralLoadBottomKnPerM2 + t*wall.LateralLoadTopKnPerM2;
+                }
+                for (int i = 0; i < 4; i++) nodal[i] += Shape(i,u,v)*det*intensity*0.001;
+            }
+            return K;
+        }
+
+        private static double Shape(int i, double u, double v) => 0.25*(1+U[i]*u)*(1+V[i]*v);
+
+        private static double[] Bending(SlabFeNode[] nodes, double u, double v)
+        {
+            return Bending(nodes,u,v,null,out _);
+        }
+
+        // Изопараметрический Q4. Сдвиг MITC4 интерполируется в ковариантных
+        // компонентах с середин рёбер, затем переносится в X,Y через J^(-T).
+        private static double[] Bending(SlabFeNode[] nodes, double u, double v, double[] shear, out double det)
+        {
+            var b = new double[36];
+            double xu = 0, yu = 0, xv = 0, yv = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                double du = 0.25*U[i]*(1+V[i]*v), dv = 0.25*V[i]*(1+U[i]*u);
+                xu += du*nodes[i].X; yu += du*nodes[i].Y;
+                xv += dv*nodes[i].X; yv += dv*nodes[i].Y;
+            }
+            det = xu*yv-xv*yu;
+            if (!(det > 1e-8)) throw new InvalidOperationException("Недопустимый якобиан четырёхугольника.");
+            for (int i = 0; i < 4; i++)
+            {
+                int k = 3*i;
+                double du = 0.25*U[i]*(1+V[i]*v), dv = 0.25*V[i]*(1+U[i]*u);
+                double dx = (yv*du-yu*dv)/det, dy = (xu*dv-xv*du)/det;
+                b[k+1] = b[24+k+2] = dx;
+                b[12+k+2] = b[24+k+1] = dy;
+                if (shear == null) continue;
+                shear[k] = dx;
+                shear[12+k] = dy;
+                var acrossU = nodes[i ^ 1];
+                var acrossV = nodes[i ^ 3];
+                for (int axis = 0; axis < 2; axis++)
+                {
+                    double value = axis == 0 ? nodes[i].X : nodes[i].Y;
+                    double su = 0.5*du*(value - (axis == 0 ? acrossU.X : acrossU.Y));
+                    double sv = 0.5*dv*(value - (axis == 0 ? acrossV.X : acrossV.Y));
+                    shear[k+1+axis] = (yv*su-yu*sv)/det;
+                    shear[12+k+1+axis] = (xu*sv-xv*su)/det;
                 }
             }
-            double[] Bs = BuildShearMatrix(a, b, 0.0, 0.0);
-            AccumulateShear(K, Bs, Ds, detJ * 4.0);
-            return K;
+            return b;
         }
 
         private static void AccumulateBending(double[] K, double[] B, double[,] D, double detJ)
@@ -666,58 +831,6 @@ namespace Reinforcement
                     }
                     K[i * 12 + j] += s * detJ;
                 }
-            }
-        }
-
-        private static double[] BuildBendingMatrix(double a, double b, double xi, double eta)
-        {
-            double[] B = new double[36];
-            double[] dNdx = new double[4];
-            double[] dNdy = new double[4];
-            Derivatives(a, b, xi, eta, dNdx, dNdy);
-            for (int i = 0; i < 4; i++)
-            {
-                int c = i * 3;
-                B[0 * 12 + c + 1] = dNdx[i];
-                B[1 * 12 + c + 2] = dNdy[i];
-                B[2 * 12 + c + 1] = dNdy[i];
-                B[2 * 12 + c + 2] = dNdx[i];
-            }
-            return B;
-        }
-
-        private static double[] BuildShearMatrix(double a, double b, double xi, double eta)
-        {
-            double[] B = new double[24];
-            double[] N = new double[4];
-            double[] dNdx = new double[4];
-            double[] dNdy = new double[4];
-            Derivatives(a, b, xi, eta, dNdx, dNdy);
-            N[0] = 0.25 * (1.0 - xi) * (1.0 - eta);
-            N[1] = 0.25 * (1.0 + xi) * (1.0 - eta);
-            N[2] = 0.25 * (1.0 + xi) * (1.0 + eta);
-            N[3] = 0.25 * (1.0 - xi) * (1.0 + eta);
-            for (int i = 0; i < 4; i++)
-            {
-                int c = i * 3;
-                B[0 * 12 + c] = dNdx[i];
-                B[0 * 12 + c + 1] = N[i];
-                B[1 * 12 + c] = dNdy[i];
-                B[1 * 12 + c + 2] = N[i];
-            }
-            return B;
-        }
-
-        private static void Derivatives(double a, double b, double xi, double eta, double[] dNdx, double[] dNdy)
-        {
-            double[] dndxi = { -0.25 * (1.0 - eta), 0.25 * (1.0 - eta), 0.25 * (1.0 + eta), -0.25 * (1.0 + eta) };
-            double[] dndeta = { -0.25 * (1.0 - xi), -0.25 * (1.0 + xi), 0.25 * (1.0 + xi), 0.25 * (1.0 - xi) };
-            double sx = 2.0 / a;
-            double sy = 2.0 / b;
-            for (int i = 0; i < 4; i++)
-            {
-                dNdx[i] = dndxi[i] * sx;
-                dNdy[i] = dndeta[i] * sy;
             }
         }
 

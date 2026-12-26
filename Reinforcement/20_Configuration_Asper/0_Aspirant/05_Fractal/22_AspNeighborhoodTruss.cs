@@ -22,6 +22,50 @@ namespace Reinforcement.Aspirant
             internal Design Copy() => new Design((int[])Layout.Clone(), (int[])Pipes.Clone());
         }
 
+        private long _uphillMoves;
+
+        // Независимые цепочки с общим лучшим проверенным вариантом. Подъём по
+        // массе допустим только между схемами, прошедшими весь набор проверок.
+        private void SearchAnnealing(Design reference)
+        {
+            var options = new ParallelOptions { MaxDegreeOfParallelism = _workers, CancellationToken = _token };
+            Parallel.For(0, _workers, options, worker =>
+            {
+                var random = new Random(19937 + worker * 7919);
+                var working = Copy(_model);
+                var current = ReadBest(out double mass);
+                const int steps = 3000;
+                for (int step = 0; step < steps; step++)
+                {
+                    _token.ThrowIfCancellationRequested();
+                    ReportProgress();
+                    var trial = current?.Copy() ?? RandomStart(reference, random);
+                    if (trial == null || (current != null && !Move(trial, random.Next(10) == 0 ? 2 : 1, random))) continue;
+                    var active = Layout(working, trial.Layout, trial.Layout.Length, false);
+                    if (!CanSurviveRemoval(active) || !RespectsPipeLimit(trial, active)) continue;
+                    if (current != null && current.Layout.SequenceEqual(trial.Layout) &&
+                        active.All(b => trial.Pipes[b.Index] == current.Pipes[b.Index])) continue;
+                    Interlocked.Increment(ref _layouts);
+                    foreach (var bar in working.Bars) bar.Disabled = true;
+                    foreach (var bar in active)
+                    {
+                        bar.Disabled = false;
+                        AspTrussOptimization.SetPipe(bar, _settings, _pipes[trial.Pipes[bar.Index]]);
+                    }
+                    double candidate = working.GetMassKg();
+                    double temperature = 0.04 * Math.Pow(0.0025, (double)step / (steps - 1));
+                    if (candidate > mass && random.NextDouble() >= Math.Exp((mass - candidate) /
+                        (Math.Max(mass, 1e-9) * temperature))) continue;
+                    var result = VerifyCandidate(working, active);
+                    if (result == null) continue;
+                    if (candidate > mass) Interlocked.Increment(ref _uphillMoves);
+                    PublishCandidate(working, result, candidate);
+                    current = trial;
+                    mass = candidate;
+                }
+            });
+        }
+
         private void SearchNeighborhood(Design reference)
         {
             var options = new ParallelOptions { MaxDegreeOfParallelism = _workers, CancellationToken = _token };
@@ -125,6 +169,22 @@ namespace Reinforcement.Aspirant
         private Design DiscreteGuide(FractalStart start)
         {
             if (start == null) return null;
+            if (ThinStart)
+            {
+                // В дискретной задаче восстанавливаем только разрешённые элементы.
+                // Конфликтующие раскосы остаются альтернативами одной панели.
+                var layout = (int[])start.Choices.Clone();
+                for (int g = _crossChoiceCount; g < layout.Length; g++) layout[g] = 0;
+                var thin = start.Model.Bars.Select(b => RoundPipe(b.A, b.Iy)).ToArray();
+                foreach (var level in start.Model.Bars.GroupBy(b => b.Level))
+                {
+                    var kept = level.Where(b => !_disabledAtStart[b.Index]).Select(b => thin[b.Index]).Distinct().ToArray();
+                    if (kept.Length < _settings.TrussPipeTypesPerLevel) continue;
+                    int smallest = kept.Min();
+                    foreach (var bar in level.Where(b => _disabledAtStart[b.Index])) thin[bar.Index] = smallest;
+                }
+                return new Design(layout, thin);
+            }
             var catalogDesign = Encode(start.Model);
             if (catalogDesign != null) return catalogDesign;
 

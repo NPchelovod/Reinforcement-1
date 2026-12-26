@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Security.Cryptography.X509Certificates;
 using System.Runtime.InteropServices;
 using System.Globalization;
@@ -15,6 +16,85 @@ using System.Text;                                   // Encoding для писа
 
 namespace UpdaterENS
 {
+    /// <summary>
+    /// Ждём сигнал Windows от одного живого процесса. Пока он существует, обновлять
+    /// всё равно нельзя. После каждого выхода заново получаем актуальный список.
+    /// </summary>
+    internal sealed class RevitProcesses
+    {
+        private readonly string name;
+        private readonly int session;
+
+        internal RevitProcesses(string processName)
+        {
+            name = processName;
+            using (var current = Process.GetCurrentProcess()) session = current.SessionId;
+        }
+
+        private bool Find(out Process found)
+        {
+            found = null;
+            Process[] snapshot = null;
+            try
+            {
+                snapshot = Process.GetProcessesByName(name);
+                foreach (var process in snapshot)
+                {
+                    if (process.SessionId != session) continue;
+                    found = process;
+                    break;
+                }
+                return true;
+            }
+            catch (InvalidOperationException) { return false; }
+            catch (System.ComponentModel.Win32Exception) { return false; }
+            finally
+            {
+                if (snapshot != null)
+                    foreach (var process in snapshot)
+                        if (process != found) process.Dispose();
+            }
+        }
+
+        internal bool AnyRunning()
+        {
+            if (!Find(out var process)) return true; // Не удалось проверить — заменять нельзя.
+            if (process == null) return false;
+            process.Dispose();
+            return true;
+        }
+
+        internal void WaitUntilClosed()
+        {
+            while (true)
+            {
+                if (Find(out var process))
+                {
+                    if (process == null) return;
+                    using (process)
+                    {
+                        try
+                        {
+                            // Если PID успели переиспользовать, не ждём посторонний процесс.
+                            using (var live = Process.GetProcessById(process.Id))
+                            {
+                                if (live.HasExited || !string.Equals(live.ProcessName, name, StringComparison.OrdinalIgnoreCase)
+                                    || live.SessionId != session) continue;
+                                live.WaitForExit();
+                            }
+                            continue;
+                        }
+                        catch (ArgumentException) { continue; } // Процесс уже завершился.
+                        catch (InvalidOperationException) { continue; }
+                        catch (System.ComponentModel.Win32Exception) { } // Например, иной уровень прав.
+                    }
+                }
+                // Только если Windows временно не даёт перечислить процессы или открыть дескриптор.
+                Thread.Sleep(250);
+            }
+        }
+    }
+
     class Program
     {
         public static bool rezervCopy = false;
@@ -33,84 +113,88 @@ namespace UpdaterENS
         {
             Success,
             NothingToDo,
+            Deferred,
             Failed
+        }
+
+        // Имя совпадает с предыдущими версиями. По умолчанию область mutex — сеанс Windows.
+        internal const string MutexName = "UpdaterENS_SingleInstance_7E1B4F6A";
+        internal static readonly RevitProcesses Hosts = new RevitProcesses("Revit");
+
+        // Короткий локальный журнал доступен из настроек даже при отказе сетевого диска.
+        internal static void Record(string message)
+        {
+            try
+            {
+                var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ENS_Updater");
+                Directory.CreateDirectory(dir);
+                var path = Path.Combine(dir, "sessions.log");
+                var previous = File.Exists(path) ? File.ReadLines(path).Take(49).ToArray() : new string[0];
+                var entry = DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss") + "  " +
+                    message.Replace('\n', ' ').Replace('\r', ' ');
+                File.WriteAllLines(path, new[] { entry }.Concat(previous), Encoding.UTF8);
+            }
+            catch (Exception ex) { Trace.WriteLine(ex.Message); }
         }
 
         [STAThread]
         static void Main(string[] args)
         {
-            const string MutexName = "UpdaterENS_SingleInstance_7E1B4F6A";
-
-            bool createdNew;
-            using (var mutex = new Mutex(initiallyOwned: false, name: MutexName, createdNew: out createdNew))
+            if (args.Length < 4 || !int.TryParse(args[0], out int pid) || pid <= 0)
             {
-                bool acquired;
-                try
-                {
-                    acquired = mutex.WaitOne(TimeSpan.Zero, exitContext: false);
-                }
-                catch (AbandonedMutexException)
-                {
-                    acquired = true;
-                }
+                MessageBox.Show("Не переданы параметры обновления или неверен PID Revit.",
+                    "ENS BIM Updater", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
 
-                if (!acquired)
-                {
-                    Console.WriteLine("UpdaterENS is already running. Exiting.");
-                    return;
-                }
+            using (var mutex = new Mutex(false, MutexName))
+            {
+                try { if (!mutex.WaitOne(0)) return; }
+                catch (AbandonedMutexException) { } // После сбоя право владения уже получено.
 
                 try
                 {
-                    if (args.Length < 4)
-                    {
-                        MessageBox.Show(
-                            "UpdaterENS: не переданы параметры командной строки.",
-                            "ENS BIM Updater", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        return;
-                    }
-
-                    if (!int.TryParse(args[0], out int pid))
-                    {
-                        MessageBox.Show(
-                            "UpdaterENS: неверный PID процесса Revit.",
-                            "ENS BIM Updater", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        return;
-                    }
-
-                    // Ждём закрытия Revit с проверкой, что PID всё ещё принадлежит Revit,
-                    // и с ограничением по времени (см. WaitForProcessExit).
-                    if (!WaitForProcessExit(pid, null)) return;
-
-                    if (!IsUpdateNeeded(args))
-                    {
-                        return;
-                    }
-
-                    System.Windows.Forms.Application.EnableVisualStyles();
-                    System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
-
-                    using (var form = new UpdateForm(args))
-                    {
-                        System.Windows.Forms.Application.Run(form);
-                    }
+                    // PID родителя остаётся для журнала. Время жизни обновления определяют
+                    // все Revit текущего сеанса, в том числе открытые после запуска EXE.
+                    using (var protocol = new EventWaitHandle(true, EventResetMode.ManualReset, MutexName + "_AllRevit"))
+                        Watch(args, pid);
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"UI error: {ex.Message}. Falling back to console mode.");
-                    try
-                    {
-                        RunUpdate(args);
-                    }
-                    catch (Exception ex2)
-                    {
-                        Console.WriteLine($"Fatal: {ex2.Message}");
-                    }
+                    // Не запускать вторую установку из catch в обход проверки Revit.
+                    Record("Ошибка наблюдения за Revit. " + ex.Message);
                 }
-                finally
+                finally { mutex.ReleaseMutex(); }
+            }
+        }
+
+        private static void Watch(string[] args, int pid)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            while (true)
+            {
+                using (var current = Process.GetCurrentProcess())
+                    Record($"Ожидание выхода из Revit. Инициатор PID {pid}, сеанс {current.SessionId}, UpdaterENS PID {current.Id}.");
+                Hosts.WaitUntilClosed();
+                var check = Task.Run(() => IsUpdateNeeded(args));
+                // Быстрый ответ "актуально" не требует окна. Медленная сетевая папка
+                // не должна задерживать первое сообщение пользователю.
+                ((IAsyncResult)check).AsyncWaitHandle.WaitOne(250);
+                if (Hosts.AnyRunning()) continue;
+                if (check.Status == TaskStatus.RanToCompletion && !check.Result)
                 {
-                    try { mutex.ReleaseMutex(); } catch { }
+                    Record("Новой версии нет.");
+                    if (Hosts.AnyRunning()) continue;
+                    break;
                 }
+
+                using (var form = new UpdateForm(args, check))
+                {
+                    Application.Run(form);
+                    if (form.Deferred) continue;
+                }
+                if (!Hosts.AnyRunning()) break;
             }
         }
 
@@ -138,7 +222,11 @@ namespace UpdaterENS
             }
 
             string sourceDir = ChoosePluginSource(args, mainSourceDir, adminSourceDir, isAuthor);
-            return sourceDir != null && !PathsEqual(sourceDir, targetDir) && HasNewerMainDll(sourceDir, targetDir);
+            if (sourceDir == null)
+            {
+                throw new IOException("Источник обновления недоступен.");
+            }
+            return !PathsEqual(sourceDir, targetDir) && HasNewerMainDll(sourceDir, targetDir);
         }
 
         public static UpdateOutcome RunUpdate(string[] args, CancellationToken token = default(CancellationToken))
@@ -170,10 +258,12 @@ namespace UpdaterENS
                 isAuthor = false;
             }
 
+            if (Hosts.AnyRunning()) return UpdateOutcome.Deferred;
             logFile = ResolveLogFile(logFile);
+            Record("Начато обновление. Подробный журнал " + (logFile ?? "недоступен"));
             TrimLogIfNeeded(logFile);
 
-            Log(logFile, $"Update started at {DateTime.Now}. Waiting for process {pid} to exit...");
+            Log(logFile, $"Update started at {DateTime.Now}. Revit closed (launcher PID {pid}).");
             Log(logFile, $"Format: {(legacyFormat ? "LEGACY" : "NEW")}");
             Log(logFile, $"Mode  : {(isAuthor ? "AUTHOR" : "USER")}");
             Log(logFile, $"Main source : {mainSourceDir}");
@@ -185,47 +275,43 @@ namespace UpdaterENS
 
             try
             {
-                if (!WaitForProcessExit(pid, logFile)) return UpdateOutcome.Failed;
+                if (Hosts.AnyRunning()) return UpdateOutcome.Deferred;
 
                 string sourceDir = ChoosePluginSource(args, mainSourceDir, adminSourceDir, isAuthor);
                 if (sourceDir == null)
                 {
-                    Log(logFile, "Источник с Reinforcement.dll недоступен. Обновление пропущено.");
-                    return UpdateOutcome.NothingToDo;
+                    Record("Ошибка. Источник с Reinforcement.dll недоступен.");
+                    Log(logFile, "Источник с Reinforcement.dll недоступен.");
+                    return UpdateOutcome.Failed;
                 }
                 if (PathsEqual(sourceDir, targetDir) || !HasNewerMainDll(sourceDir, targetDir))
                     return UpdateOutcome.NothingToDo;
 
-                SleepInterruptible(3000, token);
-
-                if (!WaitForOtherRevitProcesses(pid, logFile, token))
-                {
-                    Log(logFile, "Обновление прервано: остались открытые окна Revit.");
-                    return UpdateOutcome.Failed;
-                }
-
                 if (!WaitForTargetDllsFree(targetDir, logFile, token))
                 {
-                    Log(logFile, "Target dlls remained locked after retries. Aborting.");
+                    if (Hosts.AnyRunning()) return UpdateOutcome.Deferred;
+                    Record("Ошибка доступа к DLL в " + targetDir);
+                    Log(logFile, "Не удалось получить доступ к файлам плагина.");
                     return UpdateOutcome.Failed;
                 }
 
-                sourceDir = ChoosePluginSource(args, mainSourceDir, adminSourceDir, isAuthor);
-                if (sourceDir == null || PathsEqual(sourceDir, targetDir) || !HasNewerMainDll(sourceDir, targetDir))
-                    return UpdateOutcome.NothingToDo;
-
+                if (Hosts.AnyRunning()) return UpdateOutcome.Deferred;
                 const string certSourceDir = @"Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\Сертифицирование\Certs";
                 if (Directory.Exists(certSourceDir)) EnsureCertificate(certSourceDir, logFile);
 
+                if (Hosts.AnyRunning()) return UpdateOutcome.Deferred;
                 Log(logFile, $"Resolved plugin source: {sourceDir}");
 
                 List<string> updatedFiles;
+                ProgressCallback?.Invoke("Подготовка файлов…");
                 int copied = CopyFilesAtomically(sourceDir, targetDir, backupDir,
                                                  out updatedFiles, logFile, token);
+                if (copied < 0) return UpdateOutcome.Deferred;
                 Log(logFile, $"Update completed. Files updated: {copied}");
 
                 if (copied > 0)
                 {
+                    Record($"Установлено файлов {copied}. Источник {sourceDir}. Назначение {targetDir}");
                     SaveUpdateInfoJson(logFile, sourceDir, targetDir,
                                        copied, updatedFiles, isAuthor, pid);
                 }
@@ -239,6 +325,7 @@ namespace UpdaterENS
             }
             catch (Exception ex)
             {
+                Record("Ошибка установки. " + ex.Message);
                 Log(logFile, $"Fatal error: {ex.Message}");
                 return UpdateOutcome.Failed;
             }
@@ -274,7 +361,7 @@ namespace UpdaterENS
         static void Log(string logFile, string message)
         {
             Console.WriteLine(message);
-            try { ProgressCallback?.Invoke(message); } catch { }
+
 
             if (!string.IsNullOrEmpty(logFile))
             {
@@ -293,128 +380,6 @@ namespace UpdaterENS
         // -------------------------------------------------------------------
 
         /// <summary>
-        /// Максимальное ожидание закрытия Revit. Заведомо больше рабочего дня:
-        /// при превышении времени файлы плагина остаются на месте.
-        /// </summary>
-        private const int MaxWaitForRevitMs = 6 * 60 * 60 * 1000;
-
-        /// <summary>
-        /// Ждёт закрытия процесса Revit по PID.
-        ///
-        /// PID в Windows переиспользуется: пока мы ждали, Revit мог закрыться, а его
-        /// PID — достаться другому процессу. Тогда WaitForExit без проверки повис бы
-        /// навсегда. Поэтому проверяем имя процесса и ограничиваем ожидание.
-        /// </summary>
-        static bool WaitForProcessExit(int pid, string logFile)
-        {
-            Process process;
-            try
-            {
-                process = Process.GetProcessById(pid);
-            }
-            catch (ArgumentException)
-            {
-                Log(logFile, $"Процесс {pid} не найден. Считаем, что он уже закрыт.");
-                return true;
-            }
-
-            using (process)
-            {
-                string processName = null;
-                try { processName = process.ProcessName; }
-                catch { /* процесс мог закрыться между вызовами */ }
-
-                if (processName != null &&
-                    processName.IndexOf("Revit", StringComparison.OrdinalIgnoreCase) < 0)
-                {
-                    // PID уже принадлежит не Revit — ждать нечего
-                    Log(logFile,
-                        $"PID {pid} теперь принадлежит процессу '{processName}', а не Revit. " +
-                        "Считаем, что Revit уже закрыт.");
-                    return true;
-                }
-
-                Log(logFile, $"Ожидание закрытия процесса {pid}" +
-                             (processName != null ? $" ({processName})" : "") + "...");
-
-                bool exited;
-                try
-                {
-                    exited = process.WaitForExit(MaxWaitForRevitMs);
-                }
-                catch (Exception ex)
-                {
-                    Log(logFile, $"Ожидание процесса {pid} прервано ошибкой: {ex.Message}");
-                    return false;
-                }
-
-                if (!exited)
-                {
-                    Log(logFile,
-                        $"Процесс {pid} не закрылся за {MaxWaitForRevitMs / 60000} мин. " +
-                        "Обновление пропущено.");
-                }
-                return exited;
-            }
-        }
-
-        /// <summary>
-        /// Ждёт закрытия чужих процессов Revit. Прерывается при отмене token.
-        /// </summary>
-        static bool WaitForOtherRevitProcesses(int ownPid, string logFile,
-                                       CancellationToken token = default(CancellationToken))
-        {
-            const int maxAttempts = 15;
-            int attempt = 0;
-
-            while (attempt < maxAttempts)
-            {
-                attempt++;
-                Process[] others;
-                try
-                {
-                    others = Process.GetProcessesByName("Revit")
-                                    .Where(p => p.Id != ownPid)
-                                    .ToArray();
-                }
-                catch (Exception ex)
-                {
-                    Log(logFile, $"Ошибка получения списка процессов Revit: {ex.Message}");
-                    return false;
-                }
-
-                int count = others.Length;
-                if (count == 0)
-                {
-                    if (attempt > 1)
-                        Log(logFile, "Все процессы Revit закрыты. Продолжаем обновление.");
-                    return true;
-                }
-
-                int delaySec = attempt <= 5 ? 10 : 30;
-
-                Log(logFile, $"Ожидание закрытия другого процесса Revit: " +
-                             string.Join(", ", others.Select(p => p.Id)) +
-                             $". Попытка {attempt}/{maxAttempts}. Повтор через {delaySec} сек...");
-
-                foreach (var p in others) p.Dispose();
-
-                try
-                {
-                    SleepInterruptible(delaySec * 1000, token);
-                }
-                catch (OperationCanceledException)
-                {
-                    Log(logFile, "Ожидание других процессов Revit отменено.");
-                    return false;
-                }
-            }
-
-            Log(logFile, "Другие процессы Revit так и не были закрыты (исчерпаны все попытки).");
-            return false;
-        }
-
-        /// <summary>
         /// Проверяет, что все .dll в target-папке доступны для записи.
         /// Прерывается при отмене token.
         /// </summary>
@@ -423,6 +388,7 @@ namespace UpdaterENS
         {
             for (int attempt = 0; attempt <= delaysSec.Length; attempt++)
             {
+                if (Hosts.AnyRunning()) return false;
                 List<string> locked;
                 try
                 {
@@ -453,13 +419,18 @@ namespace UpdaterENS
                     return false;
                 }
 
+                ProgressCallback?.Invoke("Windows ещё освобождает файлы плагина. Повторим автоматически…");
                 int delay = delaysSec[attempt];
                 Log(logFile, $"{locked.Count} target dll(s) still locked. " +
                              $"Retry in {delay} s... ({string.Join(", ", locked.Select(Path.GetFileName))})");
 
                 try
                 {
-                    SleepInterruptible(delay * 1000, token);
+                    for (int i = 0; i < delay; ++i)
+                    {
+                        SleepInterruptible(1000, token);
+                        if (Hosts.AnyRunning()) return false;
+                    }
                 }
                 catch (OperationCanceledException)
                 {
@@ -565,7 +536,19 @@ namespace UpdaterENS
                 .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            // Копии заменяемых файлов для откката. Держим локально, в папке плагина
+            // Копирование с сервера может длиться минуты. Последняя проверка
+            // непосредственно перед заменой. При повторном запуске ждём снова.
+            if (Hosts.AnyRunning())
+            {
+                try { Directory.Delete(tempSubdir, recursive: true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                Log(logFile, "Revit запущен снова. Установка отложена.");
+                return -1;
+            }
+
+            ProgressCallback?.Invoke("Установка файлов плагина…");
+            // Копии заменяемых файлов для отката. Держим локально, в папке плагина
             // (тот же том, что и цель): бэкап на шаре ненадёжен — если она недоступна,
             // File.Replace вообще не сможет записать копию, и обновление сорвётся.
             string rollbackDir = Path.Combine(targetDir, $".rollback_tmp_{Guid.NewGuid():N}");
@@ -1473,282 +1456,124 @@ namespace UpdaterENS
     // ===================================================================
     //  Форма обновления
     // ===================================================================
-    public class UpdateForm : Form
+    public sealed class UpdateForm : Form
     {
         private readonly string[] args;
-        private Label statusLabel;
-        private Button retryButton;
-        private Button closeButton;
+        private readonly Task<bool> check;
+        private readonly Label title = new Label();
+        private readonly Label detail = new Label();
+        private readonly ProgressBar progress = new ProgressBar();
+        private readonly Button retry = new Button();
+        private readonly Button close = new Button();
+        private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+        private bool busy = true;
+        internal bool Deferred { get; private set; }
 
-        private volatile bool updateInProgress = false;
-
-        /// <summary>
-        /// Пользователь нажал «Повторить» во время ожидания. Текущая операция
-        /// отменяется, а новая запускается сразу после выхода рабочего потока —
-        /// так два копирования не работают с одной папкой одновременно.
-        /// </summary>
-        private volatile bool _restartRequested = false;
-        private bool allowClose = false;
-
-        private int _updateGeneration = 0;
-        private CancellationTokenSource _currentCts;
-        private bool _firstStart = true;
-
-        public UpdateForm(string[] args)
+        internal UpdateForm(string[] args, Task<bool> check)
         {
             this.args = args;
-            BuildUi();
-        }
-
-        private void BuildUi()
-        {
-            Text = "ENS BIM Updater";
-            Size = new Size(560, 340);
-            MinimumSize = new Size(520, 300);
+            this.check = check;
+            Text = "Обновление ЕС BIM";
+            Font = new Font("Segoe UI", 10f);
+            AutoScaleMode = AutoScaleMode.Font;
+            ClientSize = new Size(488, 196);
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
-
-            // Сворачивание и крестик (закрытие блокируется OnFormClosing)
-            ControlBox = true;
-            MinimizeBox = true;
             MaximizeBox = false;
-
             TopMost = true;
-            ShowInTaskbar = true;
             BackColor = Color.White;
-            Font = new Font("Segoe UI", 9.75f);
 
-            statusLabel = new System.Windows.Forms.Label
+            title.SetBounds(24, 20, 440, 36);
+            title.Font = new Font(Font.FontFamily, 14f, FontStyle.Bold);
+            title.ForeColor = Color.FromArgb(18, 64, 96);
+            title.Text = "Проверяем обновления ЕС BIM";
+            detail.SetBounds(24, 66, 440, 70);
+            detail.Text = "Все экземпляры Revit закрыты. Проверяем версию плагина…";
+            progress.SetBounds(24, 149, 440, 8);
+            progress.Style = ProgressBarStyle.Marquee;
+            retry.SetBounds(174, 140, 168, 36);
+            retry.Text = "Повторить попытку";
+            retry.Click += async (s, e) => await InstallAsync();
+            close.SetBounds(352, 140, 112, 36);
+            close.Text = "Закрыть";
+            close.Click += (s, e) => Close();
+            close.Visible = retry.Visible = false;
+            Controls.AddRange(new Control[] { title, detail, progress, retry, close });
+            timer.Tick += (s, e) =>
             {
-                Left = 15,
-                Top = 15,
-                Width = 510,
-                Height = 210,
-                Text = "Начато обновление ENS BIM...",
-                AutoSize = false,
-                Font = new Font("Segoe UI", 10f),
+                // Окно ошибки, оставленное открытым, не должно мешать следующему сеансу.
+                if (!retry.Visible || Program.Hosts.AnyRunning()) Finish(retry.Visible);
             };
-            Controls.Add(statusLabel);
-
-            // «Повторить» — доступна всегда (показывается в StartUpdate)
-            retryButton = new Button
-            {
-                Text = "Повторить попытку",
-                Left = 15,
-                Top = 240,
-                Width = 245,
-                Height = 40,
-                Visible = false,
-                Enabled = true,
-            };
-            retryButton.Click += (s, e) => RetryClicked();
-            Controls.Add(retryButton);
-
-            closeButton = new Button
-            {
-                Text = "Закрыть",
-                Left = 280,
-                Top = 240,
-                Width = 245,
-                Height = 40,
-                Visible = false,
-            };
-            closeButton.Click += (s, e) =>
-            {
-                allowClose = true;
-                Close();
-            };
-            Controls.Add(closeButton);
+            FormClosed += (s, e) => timer.Dispose();
         }
 
-        protected override void OnShown(EventArgs e)
+        protected override async void OnShown(EventArgs e)
         {
             base.OnShown(e);
-            StartUpdate();
+            try
+            {
+                await Task.Yield();
+                bool needed = await check;
+                if (Program.Hosts.AnyRunning()) { Finish(true); return; }
+                if (!needed) { Program.Record("Новой версии нет."); Finish(false); return; }
+                await InstallAsync();
+            }
+            catch (Exception ex) { Program.Record("Ошибка проверки. " + ex.Message); ShowFailure(); }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (updateInProgress && !allowClose)
-            {
-                e.Cancel = true;
-                return;
-            }
+            if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
             base.OnFormClosing(e);
         }
 
-        /// <summary>
-        /// «Повторить попытку». Если обновление уже идёт (например, идёт 30-секундное
-        /// ожидание закрытия Revit или освобождения DLL), не ждём конца паузы:
-        /// отменяем текущую операцию и сразу запускаем новый проход.
-        /// </summary>
-        private void RetryClicked()
+        private void Finish(bool deferred)
         {
-            if (!updateInProgress)
-            {
-                _restartRequested = false;
-                StartUpdate();
-                return;
-            }
-
-            _restartRequested = true;
-
-            // Кнопку гасим до старта нового прохода, чтобы не копить нажатия.
-            retryButton.Enabled = false;
-            statusLabel.Text = "Обновление ENS BIM...\r\n\r\nПерезапуск...";
-
-            try
-            {
-                _currentCts?.Cancel();
-            }
-            catch
-            {
-            }
+            Deferred = deferred;
+            busy = false;
+            Close();
         }
 
-        private void StartUpdate()
+        private async Task InstallAsync()
         {
-            // Обновление уже идёт. Второй поток начал бы менять те же файлы —
-            // два CopyFilesAtomically по одной папке дают гонку и битую сборку.
-            // Перезапуск во время работы идёт через RetryClicked: он отменяет
-            // текущий проход, и новый стартует после выхода рабочего потока.
-            if (updateInProgress) return;
+            timer.Stop();
+            busy = true;
+            TopMost = true;
+            close.Visible = retry.Visible = false;
+            progress.Visible = true;
+            title.Text = "Начато обновление ЕС BIM";
+            const string notice = "\r\nНе запускайте Revit и не выключайте компьютер.";
+            detail.Text = "Проверяем файлы плагина…" + notice;
+            var ui = new Progress<string>(text => { if (busy && !IsDisposed) detail.Text = text + notice; });
+            Program.ProgressCallback = ((IProgress<string>)ui).Report;
+            Program.UpdateOutcome result;
+            try { result = await Task.Run(() => Program.RunUpdate(args)); }
+            catch (Exception ex) { Program.Record("Ошибка установки. " + ex.Message); result = Program.UpdateOutcome.Failed; }
+            finally { Program.ProgressCallback = null; }
 
-            _restartRequested = false;
-
-            // ---- 1. Отменяем предыдущую операцию ----
-            var previousCts = _currentCts;
-            _currentCts = new CancellationTokenSource();
-            var myCts = _currentCts;
-            var token = myCts.Token;
-
-            int myGeneration = Interlocked.Increment(ref _updateGeneration);
-
-            try { previousCts?.Cancel(); } catch { }
-
-            // ---- 2. Состояние формы ----
-            updateInProgress = true;
-            allowClose = false;
-
-            retryButton.Visible = true;
-
-            // Во время ожиданий кнопка активна: нажатие прервёт паузу и начнёт заново.
-            retryButton.Enabled = true;
-            closeButton.Visible = false;
-
-            statusLabel.Text = _firstStart
-                ? "Начато обновление ENS BIM...\r\n\r\nПодготовка..."
-                : "Перезапуск проверки обновления...\r\n\r\nПодготовка...";
-            _firstStart = false;
-
-            // ---- 3. Callback для лога ----
-            Program.ProgressCallback = msg =>
-            {
-                if (IsDisposed || !IsHandleCreated) return;
-                if (InvokeRequired)
-                {
-                    try { BeginInvoke(new Action(() => SetStatus(msg))); } catch { }
-                    return;
-                }
-                SetStatus(msg);
-            };
-
-            // ---- 4. Рабочий поток ----
-            var thread = new Thread(() =>
-            {
-                Program.UpdateOutcome outcome;
-
-                try
-                {
-                    outcome = Program.RunUpdate(args, token);
-                }
-                catch (OperationCanceledException)
-                {
-                    outcome = Program.UpdateOutcome.Failed;
-                }
-                catch (Exception ex)
-                {
-                    try { Program.ProgressCallback?.Invoke($"Fatal: {ex.Message}"); } catch { }
-                    outcome = Program.UpdateOutcome.Failed;
-                }
-
-                if (myGeneration != Volatile.Read(ref _updateGeneration))
-                    return;
-
-                try
-                {
-                    BeginInvoke(new Action(() =>
-                    {
-                        if (myGeneration != Volatile.Read(ref _updateGeneration))
-                            return;
-
-                        // Пользователь нажал «Повторить» — текущий проход отменён,
-                        // сразу запускаем новый (старый поток уже завершился).
-                        if (_restartRequested)
-                        {
-                            _restartRequested = false;
-                            updateInProgress = false;
-                            StartUpdate();
-                            return;
-                        }
-
-                        OnUpdateCompleted(outcome);
-                    }));
-                }
-                catch { }
-            })
-            {
-                IsBackground = true,
-                Name = "UpdateWorker"
-            };
-            thread.Start();
+            if (result == Program.UpdateOutcome.Deferred) { Program.Record("Revit запущен снова. Установка отложена."); Finish(true); return; }
+            if (result == Program.UpdateOutcome.Failed) { ShowFailure(); return; }
+            if (result == Program.UpdateOutcome.NothingToDo) Program.Record("Новой версии нет.");
+            busy = false;
+            progress.Visible = false;
+            title.Text = result == Program.UpdateOutcome.Success
+                ? "ЕС BIM обновлён" : "Установлена актуальная версия";
+            detail.Text = "Можно запускать Revit или выключить компьютер.\r\nОкно закроется автоматически.";
+            timer.Interval = 1800;
+            timer.Start();
         }
 
-        private void SetStatus(string msg)
+        private void ShowFailure()
         {
-            if (msg.Length > 400) msg = msg.Substring(0, 400) + "…";
-            statusLabel.Text = "Обновление ENS BIM...\r\n\r\n" + msg;
-        }
-
-        private void OnUpdateCompleted(Program.UpdateOutcome outcome)
-        {
-            updateInProgress = false;
-            allowClose = true;
-
-            if (outcome == Program.UpdateOutcome.Success ||
-                outcome == Program.UpdateOutcome.NothingToDo)
-            {
-                retryButton.Visible = false;
-                closeButton.Visible = false;
-
-                statusLabel.Text = outcome == Program.UpdateOutcome.Success
-                    ? "Обновление ENS BIM успешно завершено.\r\n\r\nОкно закроется автоматически..."
-                    : "Обновление не требуется — установлена актуальная версия.\r\n\r\nОкно закроется автоматически...";
-
-                var timer = new System.Windows.Forms.Timer { Interval = 1800 };
-                timer.Tick += (s, e) =>
-                {
-                    timer.Stop();
-                    timer.Dispose();
-                    allowClose = true;
-                    Close();
-                };
-                timer.Start();
-            }
-            else
-            {
-                retryButton.Visible = true;
-                retryButton.Enabled = true;
-                closeButton.Visible = true;
-
-                statusLabel.Text =
-                    "Не удалось загрузить обновление ENS BIM.\r\n\r\n" +
-                    "Чтобы повторить:\r\n" +
-                    "  1. Закройте все остальные окна Revit.\r\n" +
-                    "  2. Нажмите «Повторить попытку» (можно сразу — ждать не нужно).\r\n\r\n" +
-                    "Подробности — в лог-файле.\r\n" +
-                    "Пока окно открыто, обновление можно запустить заново.";
-            }
+            if (Program.Hosts.AnyRunning()) { Finish(true); return; }
+            busy = false;
+            TopMost = false;
+            progress.Visible = false;
+            title.Text = "Не удалось обновить ЕС BIM";
+            detail.Text = "Проверьте подключение к папке обновлений и доступ к файлам плагина. Затем повторите попытку.";
+            close.Visible = retry.Visible = true;
+            timer.Interval = 1000;
+            timer.Start();
         }
     }
     [DataContract]

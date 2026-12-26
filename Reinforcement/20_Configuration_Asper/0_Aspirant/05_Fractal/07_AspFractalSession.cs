@@ -74,15 +74,16 @@ namespace Reinforcement.Aspirant
             Action<int> progress, CancellationToken token) =>
             RunAsync(document, doc => Install(doc, archive, Restore(doc), null, token, progress).MissingSections, token);
 
-        internal static (int Updated, int Created, int MissingSections) Import(Document doc, AspArchive archive)
+        internal static (int Updated, int Created, int Removed, int MissingSections) Import(Document doc, AspArchive archive)
         {
             CheckIdle();
             string id = archive.SchemeId.ToString("D");
-            var storage = AspArchiveStorage.Find(doc).FirstOrDefault(item => AspArchiveStorage.Scheme(item) == id);
+            var storage = AspArchiveStorage.Find(doc).Where(item => AspArchiveStorage.Scheme(item) == id)
+                .OrderByDescending(AspArchiveStorage.SavedTicks).FirstOrDefault();
             return Install(doc, archive, null, storage);
         }
 
-        private static (int Updated, int Created, int MissingSections) Install(Document doc,
+        private static (int Updated, int Created, int Removed, int MissingSections) Install(Document doc,
             AspArchive input, DocumentScheme previous, DataStorage storage,
             CancellationToken token = default, Action<int> progress = null)
         {
@@ -108,20 +109,39 @@ namespace Reinforcement.Aspirant
             FamilySymbol symbol = null;
             Level beamLevel = null;
             double referenceZ = positions[archive.Nodes.FirstOrDefault(node => node.Fixed)?.Index ?? 0].Z;
-            bool batchPlacement = storage == null && input.Beams.All(identity => identity == null);
+            // Архив другой схемы может содержать те же числовые ID. Сопоставляем
+            // экземпляры только внутри текущего документа по метке и UniqueId.
+            var reuse = new FamilyInstance[archive.Bars.Length];
+            var obsolete = new List<ElementId>();
+            foreach (var beam in AspArchiveStorage.TaggedBeams(doc))
+            {
+                token.ThrowIfCancellationRequested();
+                if (AspArchiveStorage.TryGetBarIndex(beam, archive.SchemeId, out int index) &&
+                    index >= 0 && index < reuse.Length &&
+                    string.Equals(beam.Symbol?.FamilyName, settings.BeamFamilyName, StringComparison.OrdinalIgnoreCase))
+                {
+                    bool localMatch = local?.Beams[index]?.UniqueId == beam.UniqueId;
+                    if (localMatch || (reuse[index] == null && input.Beams[index]?.UniqueId == beam.UniqueId))
+                    {
+                        if (reuse[index] != null) obsolete.Add(reuse[index].Id);
+                        reuse[index] = beam;
+                        continue;
+                    }
+                }
+                obsolete.Add(beam.Id);
+            }
+            int removed = obsolete.Count;
+            bool batchPlacement = reuse.All(beam => beam == null);
+            var reusedVisibility = new List<(FamilyInstance Beam, bool Disabled)>();
             (FamilyInstance Beam, FBeamBinding Binding)[] batch = null;
             int batchStart = 0;
             using (var transaction = new Transaction(doc, "Фрактальная схема: геометрия и архив"))
             {
                 Start(transaction);
-                if (previous != null)
-                {
-                    var ids = previous.Archive.Beams.Select((identity, index) =>
-                            FindBeam(doc, previous.Archive.SchemeId, index, identity)?.Id)
-                        .Where(id => id != null).ToList();
-                    ids.Add(previous.StorageId);
-                    doc.Delete(ids);
-                }
+                // При импорте сохраняем историю других схем в DataStorage. Перестроение
+                // по плите, как и раньше, начинает новую историю.
+                if (previous != null) obsolete.Add(previous.StorageId);
+                if (obsolete.Count > 0) doc.Delete(obsolete);
 
                 for (int i = 0; i < archive.Bars.Length; i++)
                 {
@@ -146,8 +166,8 @@ namespace Reinforcement.Aspirant
                     }
                     else
                     {
-                        beam = FindBeam(doc, archive.SchemeId, i, local?.Beams[i]) ??
-                            FindBeam(doc, archive.SchemeId, i, input.Beams[i]);
+                        beam = reuse[i];
+                        if (beam != null) reusedVisibility.Add((beam, false));
                         bool newBeam = beam == null;
                         var a = positions[bar.NodeA];
                         var b = positions[bar.NodeB];
@@ -173,6 +193,7 @@ namespace Reinforcement.Aspirant
                     progress?.Invoke(i + 1);
                 }
 
+                AspArchiveStorage.ApplyVariantVisibility(doc.ActiveView, reusedVisibility);
                 if (storage == null) storage = DataStorage.Create(doc);
                 token.ThrowIfCancellationRequested();
                 var revision = AspArchiveStorage.Save(storage, archive);
@@ -181,7 +202,7 @@ namespace Reinforcement.Aspirant
                 Schemes[doc] = new DocumentScheme(archive, bindings, storage.Id, revision);
             }
             SchemeChanged?.Invoke(doc);
-            return (bindings.Count - created, created, missingSections);
+            return (bindings.Count - created, created, removed, missingSections);
         }
 
         private static (FamilyInstance Beam, FBeamBinding Binding)[] TryPlaceBatch(

@@ -1,7 +1,4 @@
-// AUDIT 2026-12-19. UI покрывает геометрию, линейный расчёт, сценарии и показ.
-// Нет вкладок проверок, оптимизации, динамики и импорта испытаний.
-// См. 05_Fractal/AUDIT.md, P0.3–P0.4 и P1.
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -41,6 +38,12 @@ namespace Reinforcement.Aspirant
         {
             _revit = revit;
             InitializeComponent();
+            try { FolderPath.Text = AspArchiveFiles.AutoSaveDirectory; }
+            catch (System.IO.DirectoryNotFoundException error) { FolderPath.Text = error.Message; }
+            Tabs.SelectionChanged += (sender, args) =>
+            {
+                if (ReferenceEquals(args.OriginalSource, Tabs) && BarsTab.IsSelected && _barView == null) RenderBars();
+            };
             var scheme = AspFractalSession.GetScheme(revit.Document);
             if (scheme == null) InitSettings(AspFractalSettings.Load());
             Groups.ItemsSource = new[] { "Без группировки", "Роль", "Уровень", "Роль → уровень",
@@ -76,16 +79,17 @@ namespace Reinforcement.Aspirant
         private void InitSettings(AspFractalSettings settings)
         {
             _readFields.Clear();
-            foreach (var section in new[] { GeometryFields, LoadFields, MaterialFields, CalculationFields })
+            foreach (var section in new[] { GeometryFields, SectionFields, LoadFields, MaterialFields, CalculationFields,
+                FailureFields, SearchFields, DesignFields, LimitFields, DisplayFields })
                 section.Children.Clear();
             var geometry = new ComboBox { ItemsSource = new[] { "Плоская решётка", "Купол" }, SelectedIndex = (int)settings.Geometry };
-            AddField(GeometryFields, "Форма", geometry);
+            AddField(GeometryFields, "Форма", geometry, 180);
             var familyName = new TextBox
             {
                 Text = settings.BeamFamilyName, Padding = new Thickness(4, 2, 4, 2),
                 ToolTip = "Имя загруженного семейства в браузере проекта."
             };
-            AddField(GeometryFields, "Имя семейства стержней", familyName, 150);
+            AddField(GeometryFields, "Имя семейства стержней", familyName, 180);
             _readFields.Add(value =>
             {
                 value.BeamFamilyName = familyName.Text.Trim();
@@ -93,25 +97,43 @@ namespace Reinforcement.Aspirant
                     throw new InvalidOperationException("Укажите имя загруженного семейства стержней.");
             });
             _readFields.Add(value => value.Geometry = (FractalGeometry)geometry.SelectedIndex);
-            var trussMode = AddCheck(GeometryFields, "Шарнирная ферма и оптимизация по уровням", settings.TrussMode, (s, v) => s.TrussMode = v);
+            var trussMode = AddCheck(GeometryFields, "Шарнирная ферма с подбором сечений", settings.TrussMode, (s, v) => s.TrussMode = v);
 
             AddInteger(GeometryFields, "Глубина дробления (0–5)", settings.Depth, 0, 5, (s, v) => s.Depth = v);
-            AddNumber(GeometryFields, "Строительная высота, мм", settings.StructuralDepthMm, 0, (s, v) => s.StructuralDepthMm = v);
-            AddCheck(GeometryFields, "Строить вниз, опоры в верхнем поясе", settings.BuildDownward,
+            var height = AddNumber(GeometryFields, "Строительная высота, мм", settings.StructuralDepthMm, 0, (s, v) => s.StructuralDepthMm = v);
+            var downward = AddCheck(GeometryFields, "Строить вниз, опоры в верхнем поясе", settings.BuildDownward,
                 (s, v) => s.BuildDownward = v);
-            AddNumber(GeometryFields, "Стрела купола, мм (0 — авто)", settings.RiseMm, 0, (s, v) => s.RiseMm = v, true);
-            AddNumber(GeometryFields, "Ферма: допуск опор, мм", settings.TrussSupportToleranceMm, 0,
+            var rise = AddNumber(GeometryFields, "Стрела купола, мм (0 — авто)", settings.RiseMm, 0, (s, v) => s.RiseMm = v, true);
+            var tolerance = AddNumber(GeometryFields, "Допуск опор, мм", settings.TrussSupportToleranceMm, 0,
                 (s, v) => s.TrussSupportToleranceMm = v, true);
-            AddCheck(GeometryFields, "Рама: подбирать трубу по сортаменту", settings.UsePipeCatalog, (s, v) => s.UsePipeCatalog = v);
-            AddNumber(GeometryFields, "Базовый диаметр, мм", settings.DiameterMm, 1, (s, v) => s.DiameterMm = v);
-            AddNumber(GeometryFields, "Базовая стенка, мм", settings.WallMm, 0.5, (s, v) => s.WallMm = v);
-            AddNumber(GeometryFields, "Плотность, кг/м³", settings.DensityKgM3, 0, (s, v) => s.DensityKgM3 = v);
+            var framePipes = AddCheck(SectionFields, "Рама: подбирать трубу по сортаменту", settings.UsePipeCatalog, (s, v) => s.UsePipeCatalog = v);
+            AddNumber(SectionFields, "Базовый диаметр, мм", settings.DiameterMm, 1, (s, v) => s.DiameterMm = v);
+            AddNumber(SectionFields, "Базовая стенка, мм", settings.WallMm, 0.5, (s, v) => s.WallMm = v);
+            AddNumber(SectionFields, "Плотность, кг/м³", settings.DensityKgM3, 0, (s, v) => s.DensityKgM3 = v);
             AddCheck(LoadFields, "Учитывать собственный вес", settings.IncludeSelfWeight, (s, v) => s.IncludeSelfWeight = v);
             AddNumber(LoadFields, "Постоянная, кПа", settings.PermanentLoadKPa, 0, (s, v) => s.PermanentLoadKPa = v, true);
             AddNumber(LoadFields, "Временная, кПа", settings.AreaLoadKPa, 0, (s, v) => s.AreaLoadKPa = v, true);
             AddInteger(LoadFields, "Сектор временной (0 — вся плита)", settings.VariableLoadSector, 0, 6, (s, v) => s.VariableLoadSector = v);
             AddNumber(LoadFields, "Узловая добавка, Н", settings.NodeLoadN, 0, (s, v) => s.NodeLoadN = v, true);
 
+            var separate = AddCheck(LoadFields, "Раздельные сочетания для фермы (СП 20, СП 385)",
+                settings.SeparateCombinations, (s, v) => s.SeparateCombinations = v);
+            separate.ToolTip = "В выключенном режиме действует прежний общий предел |U|. Включите для проверки |Uz| при эксплуатации и отказах. Узловые добавки считаются постоянными.";
+            var combinations = new StackPanel();
+            LoadFields.Children.Add(combinations);
+            var actionType = new ComboBox { ItemsSource = new[] { "Люди · 0,35 при отказе", "Снег · 0,5 при отказе" },
+                SelectedIndex = settings.SnowLoad ? 1 : 0 };
+            AddField(combinations, "Источник временной Q", actionType, 198);
+            _readFields.Add(s => s.SnowLoad = actionType.SelectedIndex == 1);
+            var longInput = AddNumber(combinations, "Длительная D, кПа", settings.LongLoadKPa, 0, (s,v) => s.LongLoadKPa = v, true);
+            longInput.ToolTip = "На весь план. Не дублируйте ту часть Q, которая учитывается пониженным значением.";
+            AddNumber(combinations, "Прочность · γ для постоянной G", settings.PermanentGamma, 1, (s,v) => s.PermanentGamma = v, true);
+            AddNumber(combinations, "Прочность · γ для веса труб W", settings.SteelWeightGamma, 1, (s,v) => s.SteelWeightGamma = v, true);
+            AddNumber(combinations, "Прочность · γ × ψ для D", settings.LongDesignFactor, 0, (s,v) => s.LongDesignFactor = v);
+            var serviceFactor = AddNumber(combinations, "Прогиб · доля Q от 0 до 1", settings.ServiceQ, 0, (s,v) => s.ServiceQ = v, true, 1, 122, true);
+            serviceFactor.ToolTip = "По эксплуатационному требованию СП 20, раздел 15 и приложения Д, Л. Укажите долю для вашей задачи.";
+            combinations.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
+                Text = "Одна кратковременная Q. Для прочности коэффициент от людей 1,3 при Q < 2 кПа, иначе 1,2. Для снега 1,4. При отказе G, W и D входят полностью. Узловые силы относятся к G." });
             AddNumber(MaterialFields, "Базовый E, МПа", settings.E_MPa, 1, (s, v) => s.E_MPa = v);
             AddNumber(MaterialFields, "Коэффициент Пуассона ν", settings.PoissonRatio, -1,
                 (s, v) => s.PoissonRatio = v, maximum: 0.5);
@@ -121,6 +143,12 @@ namespace Reinforcement.Aspirant
             RoleFactors.ItemsSource = roles;
             _readFields.Add(value =>
             {
+                if (value.TrussMode)
+                {
+                    for (int i = 0; i < levels.Length; i++) value.SetLevelFactor(i, settings.GetLevelFactor(i));
+                    foreach (var role in Roles) value.SetRoleFactor(role, settings.GetRoleFactor(role));
+                    return;
+                }
                 for (int i = 0; i < levels.Length; i++)
                     value.SetLevelFactor(i, ReadNumber(levels[i].Name, levels[i].Text, 0, false, double.PositiveInfinity));
                 for (int i = 0; i < roles.Length; i++)
@@ -131,29 +159,54 @@ namespace Reinforcement.Aspirant
                 ItemsSource = AspTrussMethods.All, DisplayMemberPath = nameof(AspTrussMethod.Name),
                 SelectedValuePath = nameof(AspTrussMethod.Kind), SelectedValue = settings.Solver
             };
-            AddField(CalculationFields, "Решатели", solver, 220);
-            _readFields.Add(value => value.Solver = (AspSolverKind)solver.SelectedValue);
-            var timeLimit = AddInteger(CalculationFields, "Лимит поиска, с (0 — без лимита)", settings.ExhaustiveSeconds, 0, 86400,
+            AddField(CalculationFields, "Метод", solver, 300);
+            _readFields.Add(value => value.Solver = value.TrussMode ? (AspSolverKind)solver.SelectedValue : AspSolverKind.Fractal);
+            var timeLimit = AddInteger(SearchFields, "Лимит поиска, с (0 — без лимита)", settings.ExhaustiveSeconds, 0, 86400,
                 (s, v) => s.ExhaustiveSeconds = v, 78);
             timeLimit.ToolTip = "1800 секунд = 30 минут. Лимит включает фрактальный старт.";
-            var workers = AddInteger(CalculationFields, "Потоки поиска (0 — авто)", settings.ExhaustiveWorkers, 0, 256,
+            var calls = AddInteger(SearchFields, "Вызовы МКЭ (0 — без лимита)", settings.SolveLimit, 0, int.MaxValue,
+                (s, v) => s.SolveLimit = v, 96);
+            calls.ToolTip = "Общий лимит для всех потоков, включая старт и сценарии. Для сравнения стартов задайте 1 поток и время 0.";
+            var workers = AddInteger(SearchFields, "Потоки поиска (0 — авто)", settings.ExhaustiveWorkers, 0, 256,
                 (s, v) => s.ExhaustiveWorkers = v, 78);
             workers.ToolTip = "1 — последовательный поиск. Авто использует до четырёх логических процессоров.";
-            var seed = AddCheck(CalculationFields, "Использовать фрактальное приближение", settings.ExhaustiveUseFractalSeed,
+            var seed = AddCheck(SearchFields, "Фрактальный старт", settings.ExhaustiveUseFractalSeed,
                 (s, v) => s.ExhaustiveUseFractalSeed = v);
+            var directed = AddCheck(SearchFields, "Направленный перебор труб и раскосов", settings.DirectedExhaustive,
+                (s, v) => s.DirectedExhaustive = v);
+            directed.ToolTip = "Сначала меняются соседние размеры у одной или двух групп труб и направления раскосов. После проб выполняется полный обход. Пробы входят в лимит МКЭ.";
+            var skipMirrors = AddCheck(SearchFields, "Исключать зеркальные копии при полном обходе",
+                settings.ReduceMirrors, (s, v) => s.ReduceMirrors = v);
+            skipMirrors.ToolTip = "Сохраняет несимметричные варианты. Проверяет одну копию из отражений по двум осям. При несовпадении исходных данных фильтр отключится.";
+            var symmetricFirst = AddCheck(SearchFields, "Сначала все симметричные варианты", settings.MirrorFirstExhaustive,
+                (s, v) => s.MirrorFirstExhaustive = v);
+            symmetricFirst.ToolTip = "После необязательного старта связывает раскосы и трубы по двум осям, затем проверяет остальные схемы. При лимите поиск может закончиться на первом этапе.";
+            var coarse = AddCheck(SearchFields, "Крупный шаг по сортаменту с уточнением", settings.CoarseExhaustive,
+                (s, v) => s.CoarseExhaustive = v);
+            coarse.ToolTip = "Для проб по уровням начальный шаг равен половине ряда, с фрактальным стартом — двум позициям. Шаг уменьшается до единицы. Полный обход сохраняется.";
             var seedKind = new ComboBox
             {
-                ItemsSource = new[] { "Готовая фрактальная схема", "Иерархия EA без удаления" },
+                ItemsSource = new[] { "Подбор с возвратом стержней", "Иерархия EA без удаления", "Исключённые → тонкие трубы" },
                 SelectedIndex = (int)settings.FractalStartKind,
-                ToolTip = "Готовая схема берёт подобранные трубы и раскосы. Иерархия сохраняет исходные стержни и назначает непрерывные площади по уровню."
+                ToolTip = "Подбор сохраняет трубы и разрешает вернуть удалённые стержни. В третьем режиме они начинают с минимальной трубы. Конфликтующие раскосы остаются альтернативами."
             };
-            AddField(CalculationFields, "Тип старта", seedKind, 190);
+            AddField(SearchFields, "Тип старта", seedKind, 246);
             _readFields.Add(value => value.FractalStartKind = (AspFractalStartKind)seedKind.SelectedIndex);
-            var removal = AddCheck(CalculationFields, "Разрешить удаление прочих стержней", settings.ExhaustiveRemoveOtherBars,
+            var removal = AddCheck(SearchFields, "Разрешить удаление прочих стержней", settings.ExhaustiveRemoveOtherBars,
                 (s, v) => s.ExhaustiveRemoveOtherBars = v);
-            var intact = AddCheck(CalculationFields, "Только целая схема (без отказов)", settings.IntactOnly,
+            var pipes = new TextBox { Text = settings.AllowedTrussPipes, Padding = new Thickness(4, 2, 4, 2),
+                ToolTip = "Оставьте поле пустым для всего выбранного ряда. Чтобы ограничить ряд для всех решателей фермы, перечислите D×t через пробел, например 89×3 114×4 159×5." };
+            AddField(DesignFields, "Только трубы D×t (необязательно)", pipes, 208);
+            _readFields.Add(s => s.AllowedTrussPipes = pipes.Text.Trim());
+            var mirror = AddCheck(DesignFields, "Зеркальная симметрия по двум осям", settings.MirrorFractal,
+                (s, v) => s.MirrorFractal = s.Geometry == FractalGeometry.Flat && s.TrussMode && s.Solver == AspSolverKind.Fractal && v);
+            mirror.ToolTip = "Прямоугольник с симметричными опорами, нагрузками и чётным числом ячеек по обеим осям. Раскосы и сечения меняются группами.";
+            var perimeter = AddCheck(DesignFields, "Применять правило сохранения контура", settings.PerimeterFrameProtection,
+                (s, v) => s.PerimeterFrameProtection = v);
+            perimeter.ToolTip = "Не удалять при подборе несущие пояса и стойки наружного контура. Диагонали контура можно исключать.";
+            var intact = AddCheck(FailureFields, "Только целая схема (без отказов)", settings.IntactOnly,
                 (s, v) => s.IntactOnly = v);
-            var pullDown = AddCheck(CalculationFields, "Отказ PullDown", settings.FailurePullDown,
+            var pullDown = AddCheck(FailureFields, "Отказ PullDown", settings.FailurePullDown,
                 (s, v) => s.FailurePullDown = v);
             pullDown.ToolTip = "Приложить к двум узлам усилия, противоположные действию удалённого стержня до отказа. Эквивалентный статический расчёт.";
             var lossMode = new ComboBox
@@ -161,44 +214,98 @@ namespace Reinforcement.Aspirant
                 ItemsSource = new[] { "Сохранение всех узлов", "Допустимая локальная потеря" },
                 SelectedIndex = (int)settings.NodeLossMode
             };
-            AddField(CalculationFields, "Критерий отказа", lossMode, 200);
+            AddField(FailureFields, "Критерий отказа", lossMode, 246);
             _readFields.Add(value => value.NodeLossMode = (AspNodeLossMode)lossMode.SelectedIndex);
-            var maxLostNodes = AddInteger(CalculationFields, "Потерянных узлов, максимум", settings.MaxLostNodes, 1,
+            var maxLostNodes = AddInteger(FailureFields, "Потерянных узлов, максимум", settings.MaxLostNodes, 1,
                 AspTrussSolver.LocalLossLimit, (s, v) => s.MaxLostNodes = v, 72);
-            var maxLostLoad = AddNumber(CalculationFields, "Потерянная нагрузка, %", settings.MaxLostVerticalLoadPercent,
+            var maxLostLoad = AddNumber(FailureFields, "Потерянная нагрузка, %", settings.MaxLostVerticalLoadPercent,
                 0, (s, v) => s.MaxLostVerticalLoadPercent = v, true, 100, 72, true);
             maxLostLoad.ToolTip = "Доля суммы модулей вертикальных узловых нагрузок, снятой при потере узлов. От 0 до 100%.";
-            var autoScenarios = AddInteger(CalculationFields, "Автосценарии отказа (0–12)", settings.FailureScenarioCount, 0, 12,
+            var autoScenarios = AddInteger(FailureFields, "Автосценарии отказа (0–500)", settings.FailureScenarioCount, 0, 500,
                 (s, v) => s.FailureScenarioCount = v);
-            var sp16 = AddCheck(CalculationFields, "По СП 16", settings.TrussCheckSp16, (s, v) => s.TrussCheckSp16 = v);
+            var sp16 = AddCheck(LimitFields, "Проверки стержней по СП 16", settings.TrussCheckSp16, (s, v) => s.TrussCheckSp16 = v);
             sp16.ToolTip = "Осевое усилие, общая устойчивость и гибкость круглых труб шарнирной фермы.";
-            AddNumber(CalculationFields, "Ферма: сопротивление Ry, МПа", settings.TrussResistanceMPa, 0,
+            AddNumber(LimitFields, "Сопротивление Ry, МПа", settings.TrussResistanceMPa, 0,
                 (s, v) => s.TrussResistanceMPa = v);
-            var gammaC = AddNumber(CalculationFields, "СП 16: коэффициент γc", settings.Sp16GammaC, 0,
+            var gammaC = AddNumber(LimitFields, "СП 16: коэффициент γc", settings.Sp16GammaC, 0,
                 (s, v) => s.Sp16GammaC = v, false, 1.1, 122, true);
             gammaC.ToolTip = "Коэффициент условий работы по таблице 1 СП 16. По умолчанию 1,0.";
-            var lengthFactor = AddNumber(CalculationFields, "СП 16: множитель длины μ", settings.Sp16LengthFactor, 0,
+            var lengthFactor = AddNumber(LimitFields, "СП 16: множитель длины μ", settings.Sp16LengthFactor, 0,
                 (s, v) => s.Sp16LengthFactor = v);
             lengthFactor.ToolTip = "Расчётная длина в обеих плоскостях равна μ × длина между узлами. По умолчанию μ = 1.";
-            var euler = AddNumber(CalculationFields, "Ферма: запас к силе Эйлера", settings.TrussBucklingReserve, 0,
+            var euler = AddNumber(LimitFields, "Запас к силе Эйлера", settings.TrussBucklingReserve, 0,
                 (s, v) => s.TrussBucklingReserve = v);
 
+            var movement = AddNumber(LimitFields, "Ограничение, мм", settings.TrussDisplacementMm, 0, (s, v) => s.TrussDisplacementMm = v);
+            var movementLabel = (TextBlock)((DockPanel)movement.Parent).Children.OfType<Label>().Single().Content;
+            movement.ToolTip = "При раздельных сочетаниях задайте предел по применимому требованию СП 20. Значение 50 мм служит примером.";
+            var span = AddNumber(LimitFields, "Отказ · расчётный пролёт L, мм", settings.FailureSpanMm, 0, (s,v) => s.FailureSpanMm = v, true);
+            var hint = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            LimitFields.Children.Add(hint);
+            void ShowSpan()
+            {
+                hint.Text = double.TryParse(span.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double value) && value > 0
+                    ? $"При отказе |Uz| ≤ L/30 = {value/30:G5} мм. Проверьте применимость п. 5.4 СП 385, условия опирания и анкеровки."
+                    : "Обоснуйте пролёт для L/30. Это прогиб системы относительно неподвижных опор, а не длина трубы.";
+            }
+            span.TextChanged += (sender, args) => ShowSpan();
+            ShowSpan();
             void UpdateSolverFields()
             {
                 var method = solver.SelectedItem as AspTrussMethod;
-                bool budgeted = method?.SupportsBudget == true;
-                timeLimit.IsEnabled = workers.IsEnabled = removal.IsEnabled = budgeted;
+                bool truss = trussMode.IsChecked == true;
+                bool flat = geometry.SelectedIndex == (int)FractalGeometry.Flat;
+                height.IsEnabled = downward.IsEnabled = flat;
+                rise.IsEnabled = !flat;
+                tolerance.IsEnabled = truss;
+                framePipes.Visibility = truss ? Visibility.Collapsed : Visibility.Visible;
+                ((FrameworkElement)rise.Parent).Visibility = flat ? Visibility.Collapsed : Visibility.Visible;
+                ((FrameworkElement)height.Parent).Visibility = downward.Visibility = flat ? Visibility.Visible : Visibility.Collapsed;
+                ((FrameworkElement)tolerance.Parent).Visibility = truss ? Visibility.Visible : Visibility.Collapsed;
+                FrameFactors.Visibility = truss ? Visibility.Collapsed : Visibility.Visible;
+                DesignGroup.Visibility = LimitsGroup.Visibility = CalculationFields.Visibility =
+                    truss ? Visibility.Visible : Visibility.Collapsed;
+                bool budgeted = truss && method?.SupportsBudget == true;
+                mirror.Visibility = truss && !budgeted && flat ? Visibility.Visible : Visibility.Collapsed;
+                SearchFields.Visibility = budgeted ? Visibility.Visible : Visibility.Collapsed;
+                skipMirrors.Visibility = symmetricFirst.Visibility = coarse.Visibility = directed.Visibility = method?.Kind == AspSolverKind.Exhaustive ? Visibility.Visible : Visibility.Collapsed;
+                workers.IsEnabled = method?.Kind != AspSolverKind.AlternatePaths;
                 seed.IsEnabled = method?.SupportsFractalStart == true;
                 seedKind.IsEnabled = seed.IsEnabled && seed.IsChecked == true;
                 bool checkFailures = intact.IsChecked != true;
+                separate.Visibility = truss ? Visibility.Visible : Visibility.Collapsed;
+                bool split = truss && separate.IsChecked == true;
+                combinations.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
+                movementLabel.Text = split ? "Целая · предел |Uz|, мм" : "Общий предел |U|, мм";
+                ((FrameworkElement)span.Parent).Visibility = hint.Visibility =
+                    split && checkFailures ? Visibility.Visible : Visibility.Collapsed;
+                ExcludePicked.IsEnabled = checkFailures && (!truss || method?.SupportsManualFailure == true);
+                if (!ExcludePicked.IsEnabled) ExcludePicked.IsChecked = false;
+                MethodHint.Text = !truss ? "Пространственная рама с жёсткими узлами. Для подбора труб включите шарнирную ферму и перестройте схему." :
+                    method?.Kind == AspSolverKind.Exhaustive ? "Полный перебор для небольших сеток. Минимум подтверждается только после завершения перебора." :
+                    method?.Kind == AspSolverKind.AlternatePaths ?
+                        (intact.IsChecked == true ? "Поиск по усилиям целой схемы. Для оценки резервных путей включите отказы." :
+                        "AP+DS. Оценка перераспределения усилий, возврат связей и поиск труб и раскосов. Один поток. Фрактальный старт добавляет FD.") :
+                    method?.Kind == AspSolverKind.Neighborhood ? "Локальные изменения раскосов и сечений. Поиск сохраняет лучший проверенный вариант." :
+                    method?.Kind == AspSolverKind.Annealing ? "Имитация отжига меняет раскосы и трубы, допускает временный рост массы и сохраняет лучший проверенный вариант." :
+                    method?.Kind == AspSolverKind.Continuous ? "Сначала непрерывные площади, затем выбор труб и проверка дискретного варианта." :
+                    "Подбор по уровням жёсткости. В истории сохраняются начальная ферма и результат подбора.";
+                FailureHint.Text = !checkFailures ? "Проверяется только неповреждённая схема." :
+                    budgeted ? "Для каждого принятого варианта проверяются все одиночные отказы активных стержней." :
+                    "Для ручного сценария выделите один стержень в Revit. Для автоматического выбора снимите выделение.";
+                ((FrameworkElement)autoScenarios.Parent).Visibility = !budgeted ? Visibility.Visible : Visibility.Collapsed;
+                ExcludePicked.Visibility = !budgeted ? Visibility.Visible : Visibility.Collapsed;
                 autoScenarios.IsEnabled = checkFailures && !budgeted;
                 pullDown.IsEnabled = checkFailures;
                 sp16.IsEnabled = trussMode.IsChecked == true;
                 gammaC.IsEnabled = lengthFactor.IsEnabled = sp16.IsEnabled && sp16.IsChecked == true;
                 euler.IsEnabled = sp16.IsEnabled && sp16.IsChecked != true;
                 lossMode.IsEnabled = checkFailures && trussMode.IsChecked == true;
-                maxLostNodes.IsEnabled = maxLostLoad.IsEnabled = lossMode.IsEnabled && lossMode.SelectedIndex == (int)AspNodeLossMode.AllowLocalLoss;
+                ((FrameworkElement)lossMode.Parent).Visibility = truss ? Visibility.Visible : Visibility.Collapsed;
+                ((FrameworkElement)maxLostNodes.Parent).Visibility = ((FrameworkElement)maxLostLoad.Parent).Visibility =
+                    lossMode.IsEnabled && lossMode.SelectedIndex == (int)AspNodeLossMode.AllowLocalLoss ? Visibility.Visible : Visibility.Collapsed;
             }
+            geometry.SelectionChanged += (sender, args) => UpdateSolverFields();
             solver.SelectionChanged += (sender, args) => UpdateSolverFields();
             seed.Checked += (sender, args) => UpdateSolverFields();
             seed.Unchecked += (sender, args) => UpdateSolverFields();
@@ -206,22 +313,24 @@ namespace Reinforcement.Aspirant
             trussMode.Checked += (sender, args) => UpdateSolverFields();
             trussMode.Unchecked += (sender, args) => UpdateSolverFields();
             intact.Checked += (sender, args) => UpdateSolverFields();
+            separate.Checked += (sender, args) => UpdateSolverFields();
+            separate.Unchecked += (sender, args) => UpdateSolverFields();
             intact.Unchecked += (sender, args) => UpdateSolverFields();
             sp16.Checked += (sender, args) => UpdateSolverFields();
             sp16.Unchecked += (sender, args) => UpdateSolverFields();
             UpdateSolverFields();
-            AddInteger(CalculationFields, "Ферма: максимум типоразмеров на уровень", settings.TrussPipeTypesPerLevel, 1, 16,
+            AddInteger(DesignFields, "Типоразмеров на уровень (1–16)", settings.TrussPipeTypesPerLevel, 1, 16,
                 (s, v) => s.TrussPipeTypesPerLevel = v);
-            AddCheck(CalculationFields, "Ферма: ограничить подбор сортаментом", settings.TrussUseCatalog,
+            AddCheck(DesignFields, "Ограничить подбор сортаментом", settings.TrussUseCatalog,
                 (s, v) => s.TrussUseCatalog = v);
-            AddNumber(CalculationFields, "Ферма: множитель EA соседнего уровня", settings.TrussLevelRatio, 0, (s, v) => s.TrussLevelRatio = v);
-            AddNumber(CalculationFields, "Ферма: предел перемещения, мм", settings.TrussDisplacementMm, 0, (s, v) => s.TrussDisplacementMm = v);
-            AddCheck(CalculationFields, "Покадровая анимация деформации", settings.AnimateDeformation, (s, v) => s.AnimateDeformation = v);
-            AddInteger(CalculationFields, "Кадры (0 — без показа)", settings.Frames, 0, 200, (s, v) => s.Frames = v);
-            AddNumber(CalculationFields, "Интервал кадров, с", settings.IntervalSeconds, 0.2, (s, v) => s.IntervalSeconds = v,
+            var ratio = AddNumber(DesignFields, "Множитель EA соседнего уровня", settings.TrussLevelRatio, 0, (s, v) => s.TrussLevelRatio = v);
+            ratio.ToolTip = "1 — равномерный старт. Для иерархического старта задайте число между 0 и 1, например 0,65.";
+            AddCheck(DisplayFields, "Покадровая анимация деформации", settings.AnimateDeformation, (s, v) => s.AnimateDeformation = v);
+            AddInteger(DisplayFields, "Кадры (0 — без показа)", settings.Frames, 0, 200, (s, v) => s.Frames = v);
+            AddNumber(DisplayFields, "Интервал кадров, с", settings.IntervalSeconds, 0.2, (s, v) => s.IntervalSeconds = v,
                 true, int.MaxValue / 1000.0);
-            AddCheck(CalculationFields, "Автомасштаб деформаций", settings.AutoScale, (s, v) => s.AutoScale = v);
-            AddNumber(CalculationFields, "Предел масштаба", settings.MaxScale, 0, (s, v) => s.MaxScale = v);
+            AddCheck(DisplayFields, "Автомасштаб деформаций", settings.AutoScale, (s, v) => s.AutoScale = v);
+            AddNumber(DisplayFields, "Предел масштаба", settings.MaxScale, 0, (s, v) => s.MaxScale = v);
         }
 
         private TextBox AddNumber(Panel panel, string label, double initial, double minimum, Action<AspFractalSettings, double> apply,
@@ -229,7 +338,8 @@ namespace Reinforcement.Aspirant
         {
             var input = new TextBox { Text = initial.ToString("R", CultureInfo.CurrentCulture), Padding = new Thickness(4, 2, 4, 2) };
             AddField(panel, label, input, width);
-            _readFields.Add(settings => apply(settings, ReadNumber(label, input.Text, minimum, includeMinimum, maximum, includeMaximum)));
+            _readFields.Add(settings => apply(settings, IsApplicable(input)
+                ? ReadNumber(label, input.Text, minimum, includeMinimum, maximum, includeMaximum) : initial));
             return input;
         }
 
@@ -240,6 +350,7 @@ namespace Reinforcement.Aspirant
             AddField(panel, label, input, width);
             _readFields.Add(settings =>
             {
+                if (!IsApplicable(input)) { apply(settings, initial); return; }
                 int number;
                 if (!int.TryParse(input.Text, out number) || number < minimum || number > maximum)
                     throw new InvalidOperationException($"«{label}» требует целого числа от {minimum} до {maximum}.");
@@ -256,13 +367,22 @@ namespace Reinforcement.Aspirant
             return input;
         }
 
+        private static bool IsApplicable(Control input)
+        {
+            // IsVisible также ложно на соседней вкладке. Учитываем только скрытые
+            // группы параметров, а не то, какая вкладка открыта сейчас.
+            for (FrameworkElement item = input; item != null && !(item is TabItem); item = item.Parent as FrameworkElement)
+                if (item.Visibility == Visibility.Collapsed || !item.IsEnabled) return false;
+            return true;
+        }
+
         private static void AddField(Panel panel, string label, Control input, double width = 122)
         {
             var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
             input.Width = width;
             DockPanel.SetDock(input, Dock.Right);
             row.Children.Add(input);
-            row.Children.Add(new Label { Content = label, Target = input, Padding = new Thickness(0, 2, 4, 2) });
+            row.Children.Add(new Label { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, Target = input, Padding = new Thickness(0, 2, 4, 2) });
             panel.Children.Add(row);
         }
 
@@ -361,6 +481,7 @@ namespace Reinforcement.Aspirant
                 throw new InvalidOperationException("Для сценария со стержнем выделите одну балку схемы в Revit. Для автоподбора снимите выделение и отключите исключение.");
             AspFractalRunner.Start(document.Document, scheme, settings, !settings.IntactOnly && picked.Count == 1 ? picked[0].BarIndex : -1, exclude, this);
             scheme.LastSettings = settings;
+            AutoSaveText.Text = "";
             _calculationActive = true;
             Progress.Value = 0;
             Progress.IsIndeterminate = true;
@@ -460,6 +581,7 @@ namespace Reinforcement.Aspirant
             var run = ActiveRun;
             var scenario = run == null ? null : Cases.SelectedItem as AspResultCase;
             string variant = run == null ? "Исходные данные" : run.Title;
+            if (scenario?.Service == true) variant += " - эксплуатация";
             if (scenario?.ExcludedBar >= 0) variant += " - без стержня " + (scenario.ExcludedBar + 1);
             AspFractalSettings settings = null;
             if (run == null)
@@ -471,7 +593,7 @@ namespace Reinforcement.Aspirant
             await ExportFileAsync("Текстовая задача ЛИРА-САПР (*.txt)|*.txt", ".txt", "ЛИРА - " + variant, path =>
             {
                 if (run != null)
-                    AspArchiveFiles.SaveLira(path, run.Nodes, run.Bars, scenario?.ExcludedBar ?? -1,
+                    AspArchiveFiles.SaveLira(path, archive.CaseNodes(run, scenario), run.Bars, scenario?.ExcludedBar ?? -1,
                         AspFractalSettings.FromText(run.Settings).TrussMode,
                         scenario?.Solution.RemovedNodes == null ? null : new HashSet<int>(scenario.Solution.RemovedNodes),
                         scenario?.Solution.PullDownLoads);
@@ -489,6 +611,7 @@ namespace Reinforcement.Aspirant
             {
                 Filter = filter, AddExtension = true, DefaultExt = extension, FileName = fileName
             };
+            if (extension == ".json") SetJsonDirectory(dialog);
             if (dialog.ShowDialog(this) != true) return;
             string path = dialog.FileName;
             SetFileBusy(true);
@@ -502,23 +625,38 @@ namespace Reinforcement.Aspirant
             finally { if (!_closed) SetFileBusy(false); }
         }
 
+        private void SetJsonDirectory(FileDialog dialog)
+        {
+            try
+            {
+                dialog.InitialDirectory = System.IO.Directory.CreateDirectory(AspArchiveFiles.AutoSaveDirectory).FullName;
+            }
+            catch (Exception error)
+            {
+                // Ручной импорт и экспорт остаются доступны даже без доступа к Документам.
+                SetAutoSave(error.Message, true);
+            }
+        }
+
         private async void Import_Click(object sender, RoutedEventArgs args)
         {
             bool excel = sender == ImportExcel;
             if (_fileBusy) return;
             var dialog = new OpenFileDialog { Filter = FileFilter(excel), CheckFileExists = true };
+            if (!excel) SetJsonDirectory(dialog);
             if (dialog.ShowDialog(this) != true) return;
+            string path = dialog.FileName;
             SetFileBusy(true);
             StatusText.Text = "Чтение и проверка архива…";
             try
             {
-                var archive = await Task.Run(() => AspArchiveFiles.Load(dialog.FileName, excel));
+                var archive = await Task.Run(() => AspArchiveFiles.Load(path, excel));
                 if (_closed) return;
                 Run(document => AspFractalSession.Import(document.Document, archive), result =>
                 {
                     GeometryMode.SelectedIndex = 0;
                     Tabs.SelectedItem = BarsTab;
-                    StatusText.Text = $"Импорт завершён. Обновлено балок: {result.Updated}, создано: {result.Created}.";
+                    StatusText.Text = $"Стержней удалено {result.Removed}, обновлено {result.Updated}, создано {result.Created}.";
                     if (result.MissingSections > 0)
                         StatusText.Text += $" У {result.MissingSections} балок не удалось заполнить стороны сечения.";
                 });
@@ -608,6 +746,7 @@ namespace Reinforcement.Aspirant
             bool running = _calculationActive || _buildActive;
             bool ready = !_requestPending && !_fileBusy;
             bool hasScheme = _scheme != null;
+            CalculationList.IsEnabled = ready && !running && hasScheme;
             BuildButton.IsEnabled = ready && !running;
             SolveButton.IsEnabled = ready && !running && hasScheme;
             StopButton.IsEnabled = running;
@@ -638,11 +777,15 @@ namespace Reinforcement.Aspirant
             if (_revit.Document.Equals(document)) LoadScheme(AspFractalSession.GetScheme(document));
         }
 
-        private AspCalculation ActiveRun => (CalculationTabs.SelectedItem as TabItem)?.Tag as AspCalculation;
+        private AspCalculation ActiveRun => (CalculationList.SelectedItem as ComboBoxItem)?.Tag as AspCalculation;
 
         private void LoadScheme(AspFractalSession.DocumentScheme scheme)
         {
             _scheme = scheme;
+            ExcludePicked.IsChecked = false;
+            BarFilter.Clear();
+            AutoSaveText.Text = "";
+            GeometryMode.SelectedIndex = 0;
             ColorLegend.Visibility = Visibility.Collapsed;
             if (scheme != null) InitSettings(scheme.LastSettings);
             StatusText.Text = scheme == null ? "Выделите плиту в Revit и постройте схему или импортируйте архив." : "Схема открыта.";
@@ -654,12 +797,15 @@ namespace Reinforcement.Aspirant
             _changingRuns = true;
             try
             {
-                CalculationTabs.Items.Clear();
-                CalculationTabs.Items.Add(new TabItem { Header = "Исходные данные" });
-                if (_scheme != null)
-                    foreach (var run in _scheme.Archive.Calculations.OrderBy(run => run.Number))
-                        CalculationTabs.Items.Add(new TabItem { Header = run.Title, Tag = run });
-                CalculationTabs.SelectedItem = CalculationTabs.Items.Cast<TabItem>()
+                var archive = _scheme?.Archive;
+                SchemeInfo.Text = archive == null ? "Пространственная схема  ·  Сетка не построена" :
+                    $"Узлов {archive.Nodes.Length:N0}    ·    Стержней {archive.Bars.Length:N0}    ·    Расчётов {archive.Calculations.Length}";
+                CalculationList.Items.Clear();
+                CalculationList.Items.Add(new ComboBoxItem { Content = "Исходные данные" });
+                if (archive != null)
+                    foreach (var run in archive.Calculations.OrderByDescending(run => run.Number))
+                        CalculationList.Items.Add(new ComboBoxItem { Content = run.Title, Tag = run, ToolTip = run.Summary?.Split('\n')[0] });
+                CalculationList.SelectedItem = CalculationList.Items.Cast<ComboBoxItem>()
                     .First(item => ReferenceEquals(item.Tag, selected));
             }
             finally { _changingRuns = false; }
@@ -669,7 +815,7 @@ namespace Reinforcement.Aspirant
 
         private void Runs_Changed(object sender, SelectionChangedEventArgs args)
         {
-            if (!_changingRuns && ReferenceEquals(args.OriginalSource, CalculationTabs)) RefreshCases();
+            if (!_changingRuns && ReferenceEquals(args.OriginalSource, CalculationList)) RefreshCases();
         }
 
         private void RefreshCases()
@@ -698,6 +844,12 @@ namespace Reinforcement.Aspirant
         private void RenderBars()
         {
             if (Bars == null) return;
+            if (!BarsTab.IsSelected)
+            {
+                _barView = null;
+                Bars.ItemsSource = null;
+                return;
+            }
             var rows = _scheme != null ? AspBarRow.Create(_scheme, ActiveRun, ActiveRun == null ? null : Cases.SelectedItem as AspResultCase) : new List<AspBarRow>();
             _barCount = rows.Count;
             Sp16SlendernessColumn.Visibility = rows.Any(row => row.Slenderness.HasValue) ? Visibility.Visible : Visibility.Collapsed;
@@ -772,6 +924,12 @@ namespace Reinforcement.Aspirant
         {
             if (!_closed) update();
         }));
+
+        internal void SetAutoSave(string detail, bool failed) => UpdateOnUi(() =>
+        {
+            AutoSaveText.Foreground = failed ? Brushes.Firebrick : Brushes.DarkSlateGray;
+            AutoSaveText.Text = (failed ? "Ошибка автосохранения JSON. " : "Автосохранение JSON  ·  ") + detail;
+        });
 
         internal void SetStatus(string status) => UpdateOnUi(() => StatusText.Text = status);
         internal void SetDetail(string detail) => UpdateOnUi(() => ReportText.Text = detail);

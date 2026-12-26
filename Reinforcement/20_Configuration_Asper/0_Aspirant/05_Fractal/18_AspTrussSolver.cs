@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -42,6 +42,9 @@ namespace Reinforcement.Aspirant
         internal double Utilization(double force)
         {
             if (double.IsNaN(force) || double.IsInfinity(force)) return double.PositiveInfinity;
+            // Численный шум около нуля не должен переключать предел гибкости
+            // между сжатием и растяжением у зеркальных стержней.
+            if (_compressionLimit != 0 && Math.Abs(force) <= 1e-9 * Tension) force = 0;
             if (force > 0) return Math.Max(force / Tension, Slenderness / 400.0); // Table 33, static loads.
             double ratio = -force / Compression;
             if (_compressionLimit == 0) return ratio;
@@ -79,7 +82,8 @@ namespace Reinforcement.Aspirant
             !bar.Disabled && bar.Index != excluded && (lost == null || (!lost.Contains(bar.NodeA) && !lost.Contains(bar.NodeB)));
 
         internal static FSolverResult Solve(FModel model, int excluded, FSolverResult reference,
-            bool allowLocalLoss, CancellationToken token, int maxLostNodes = LocalLossLimit, bool pullDown = false)
+            bool allowLocalLoss, CancellationToken token, int maxLostNodes = LocalLossLimit, bool pullDown = false,
+            AspFractalSettings settings = null, AspLoadCase kind = AspLoadCase.Strength)
         {
             var watch = Stopwatch.StartNew();
             var lost = new HashSet<int>();
@@ -103,7 +107,7 @@ namespace Reinforcement.Aspirant
                 int pivot = system.Factor(token);
                 if (pivot < 0)
                 {
-                    result = system.Solve(reference, release, excluded, token);
+                    result = system.Solve(reference, release, excluded, token, settings, kind);
                     break;
                 }
                 int node = system.MechanismNode(pivot);
@@ -119,7 +123,7 @@ namespace Reinforcement.Aspirant
             }
             result.PullDownLoads = release;
             result.RemovedNodes = lost.OrderBy(i => i).ToArray();
-            result.RemovedLoadZ = lost.Sum(i => model.Nodes[i].Fz);
+            result.RemovedLoadZ = lost.Sum(i => settings?.LoadZ(model.Nodes[i], kind) ?? model.Nodes[i].Fz);
             result.ElapsedMs = watch.Elapsed.TotalMilliseconds;
             if (lost.Count > 0)
                 result.Message += $" Утрачены узлы: {string.Join(", ", result.RemovedNodes.Select(i => i + 1))}." +
@@ -176,13 +180,26 @@ namespace Reinforcement.Aspirant
                 _ordered = order.ToArray();
                 _map = Enumerable.Repeat(-1, count).ToArray();
                 for (int i = 0; i < _ordered.Length; i++) _map[_ordered[i]] = i * 3;
-                _band = 2;
+                // Профиль Холецкого ограничен первым связанным узлом каждой строки.
+                // У удалённых друг от друга узлов не резервируем общую ширину ленты.
+                var first = Enumerable.Range(0, order.Count).Select(i => 3 * i).ToArray();
                 foreach (var bar in Members)
-                    if (_map[bar.NodeA] >= 0 && _map[bar.NodeB] >= 0)
-                        _band = Math.Max(_band, Math.Abs(_map[bar.NodeA] - _map[bar.NodeB]) + 2);
+                {
+                    int a = _map[bar.NodeA], b = _map[bar.NodeB];
+                    if (a < 0 || b < 0) continue;
+                    int block = Math.Max(a, b) / 3;
+                    first[block] = Math.Min(first[block], Math.Min(a, b));
+                }
                 int length = order.Count * 3;
                 _lower = new double[length][];
-                for (int i = 0; i < length; i++) _lower[i] = new double[Math.Min(i, _band) + 1];
+                for (int i = 0; i < length; i++)
+                {
+                    int width = i - first[i / 3];
+                    _band = Math.Max(_band, width);
+                    _lower[i] = new double[width + 1];
+                }
+                var c = new double[6];
+                var indices = new int[2];
                 foreach (var bar in Members)
                 {
                     token.ThrowIfCancellationRequested();
@@ -191,8 +208,10 @@ namespace Reinforcement.Aspirant
                     if (!(delta.Length > 1e-6) || !(stiffness > 0) || !AspFractalSettings.IsFinite(stiffness))
                         throw new InvalidOperationException($"Некорректная длина или EA стержня №{bar.Index + 1}.");
                     var d = delta.Normalized();
-                    var c = new[] { -d.X, -d.Y, -d.Z, d.X, d.Y, d.Z };
-                    var indices = new[] { _map[bar.NodeA], _map[bar.NodeB] };
+                    c[0] = -d.X; c[1] = -d.Y; c[2] = -d.Z;
+                    c[3] = d.X; c[4] = d.Y; c[5] = d.Z;
+                    indices[0] = _map[bar.NodeA];
+                    indices[1] = _map[bar.NodeB];
                     for (int i = 0; i < 6; i++)
                     {
                         if (indices[i / 3] < 0) continue;
@@ -221,7 +240,8 @@ namespace Reinforcement.Aspirant
                     {
                         double sum = row[i - j];
                         var other = _lower[j];
-                        for (int k = start; k < j; k++) sum -= row[i - k] * other[j - k];
+                        int common = Math.Max(start, j - other.Length + 1);
+                        for (int k = common; k < j; k++) sum -= row[i - k] * other[j - k];
                         row[i - j] = sum / other[0];
                         row[0] -= row[i - j] * row[i - j];
                     }
@@ -252,14 +272,16 @@ namespace Reinforcement.Aspirant
                 {
                     double sum = values[i];
                     for (int j = i + 1; j < Math.Min(values.Length, i + _band + 1); j++)
-                        sum -= _lower[j][j - i] * values[j];
+                        if (j - i < _lower[j].Length) sum -= _lower[j][j - i] * values[j];
                     values[i] = sum / _lower[i][0];
                 }
             }
 
-            internal FSolverResult Solve(FSolverResult reference, double[] release, int excluded, CancellationToken token)
+            internal FSolverResult Solve(FSolverResult reference, double[] release, int excluded, CancellationToken token,
+                AspFractalSettings settings, AspLoadCase kind)
             {
                 double[] loads = _model.GetLoadVector();
+                settings?.Combine(_model, loads, kind);
                 if (release != null) AspFailureLoads.Add(loads, _model.Bars[excluded], release);
                 double[] initial = reference?.U;
                 var result = new FSolverResult

@@ -1,4 +1,4 @@
-// AUDIT 2026-12-19. Генератор и один вектор нагрузок работают. Для P0.2 нужны
+﻿// AUDIT 2026-12-19. Генератор и один вектор нагрузок работают. Для P0.2 нужны
 // отдельные случаи/сочетания нагрузок; для P0.3 — группы и сортамент.
 // См. 05_Fractal/AUDIT.md.
 using System;
@@ -235,6 +235,7 @@ namespace Reinforcement.Aspirant
                     Sector = triangle.Sector
                 });
             }
+            IdentifyPerimeter(model, result.LoadFaces, settings);
             AssignLoads(model, result.LoadFaces, settings, result, token);
             result.Model = model;
             return result;
@@ -366,6 +367,7 @@ namespace Reinforcement.Aspirant
                     result.LoadFaces.Add(new AspLoadFace { A = a + upper, B = b + upper, C = c + upper, D = d + upper });
                 }
             }
+            IdentifyPerimeter(model, result.LoadFaces, settings);
             AssignLoads(model, result.LoadFaces, settings, result, token);
             result.Model = model;
             return result;
@@ -411,10 +413,45 @@ namespace Reinforcement.Aspirant
             }
         }
 
+        internal static void IdentifyPerimeter(FModel model, IReadOnlyList<AspLoadFace> faces, AspFractalSettings settings)
+        {
+            if (!settings.TrussMode || settings.Geometry != FractalGeometry.Flat || faces.Count == 0) return;
+            int offset = model.Nodes.Count / 2;
+            if (offset == 0 || model.Nodes.Count != 2 * offset) return;
+            // Ребро внешней границы встречается только в одной грузовой ячейке.
+            var edges = new HashSet<long>();
+            void Toggle(int a, int b)
+            {
+                long key = Key(a % offset, b % offset);
+                if (!edges.Add(key)) edges.Remove(key);
+            }
+            foreach (var face in faces)
+            {
+                Toggle(face.A, face.B);
+                Toggle(face.B, face.C);
+                if (face.D < 0) Toggle(face.C, face.A);
+                else { Toggle(face.C, face.D); Toggle(face.D, face.A); }
+            }
+            var boundary = new HashSet<int>();
+            foreach (long key in edges)
+            {
+                boundary.Add((int)(key >> 32));
+                boundary.Add((int)(key & uint.MaxValue));
+            }
+            model.PerimeterBars = new HashSet<int>();
+            foreach (var bar in model.Bars)
+            {
+                int a = bar.NodeA % offset, b = bar.NodeB % offset;
+                if (bar.Role == FBarRole.Vertical ? boundary.Contains(a) :
+                    (bar.Role == FBarRole.UpperChord || bar.Role == FBarRole.LowerChord) && edges.Contains(Key(a, b)))
+                    model.PerimeterBars.Add(bar.Index);
+            }
+        }
+
         internal static void AssignLoads(FModel model, IReadOnlyList<AspLoadFace> faces,
             AspFractalSettings settings, FractalBuildResult result, CancellationToken token = default)
         {
-            if (faces.Count == 0 && (settings.PermanentLoadKPa > 0 || settings.AreaLoadKPa > 0))
+            if (faces.Count == 0 && (settings.PermanentLoadKPa > 0 || settings.AreaLoadKPa > 0 || settings.LongLoad > 0))
                 throw new InvalidOperationException("В схеме отсутствуют грузовые грани для нагрузки по площади.");
             if (settings.VariableLoadSector != 0 && !faces.Any(face => face.Sector == settings.VariableLoadSector))
                 throw new InvalidOperationException("В схеме отсутствует заданный сектор временной нагрузки.");
@@ -430,6 +467,8 @@ namespace Reinforcement.Aspirant
                     double weight = bar.MassPerMm * length * G;
                     model.Nodes[bar.NodeA].Fz -= weight * 0.5;
                     model.Nodes[bar.NodeB].Fz -= weight * 0.5;
+                    model.Nodes[bar.NodeA].WeightZ -= weight * 0.5;
+                    model.Nodes[bar.NodeB].WeightZ -= weight * 0.5;
                     result.SelfWeightN += weight;
                 }
             }
@@ -449,7 +488,7 @@ namespace Reinforcement.Aspirant
                     throw new InvalidOperationException("В расчётной сетке найдена вырожденная грузовая грань.");
                 sumArea += faceArea;
                 bool variableLoadApplies = settings.VariableLoadSector == 0 || face.Sector == settings.VariableLoadSector;
-                double permanentForce = settings.PermanentLoadKPa * 1e-3 * faceArea;
+                double permanentForce = (settings.PermanentLoadKPa + settings.LongLoad) * 1e-3 * faceArea;
                 double variableForce = variableLoadApplies ? settings.AreaLoadKPa * 1e-3 * faceArea : 0;
                 result.PermanentLoadN += permanentForce;
                 result.VariableLoadN += variableForce;
@@ -459,6 +498,16 @@ namespace Reinforcement.Aspirant
                 b.Fz -= forcePerNode;
                 c.Fz -= forcePerNode;
                 if (d != null) d.Fz -= forcePerNode;
+                if (settings.Separate)
+                {
+                    double count = d == null ? 3 : 4;
+                    foreach (var node in new[] { a, b, c, d })
+                        if (node != null)
+                        {
+                            node.ShortZ -= variableForce / count;
+                            node.LongZ -= settings.LongLoad * 1e-3 * faceArea / count;
+                        }
+                }
             }
             if (result.AreaMm2 > 0 && Math.Abs(sumArea - result.AreaMm2) > 1e-8 * result.AreaMm2)
                 throw new InvalidOperationException("Площади расчётной сетки и контура не совпадают.");

@@ -12,6 +12,7 @@ namespace Reinforcement
         public double RsMpa;
         public double RbtMpa;
         public RebarSurfaceType Surface;
+        public double Percent;
     }
 
     /// <summary>
@@ -49,14 +50,20 @@ namespace Reinforcement
             }
         }
 
-        public void Show(SlabFeMesh mesh, SlabField field, double topZmm, SlabLapSettings lap = null)
+        /// <summary>Размещает числа в центрах КЭ в шахматном порядке. Возвращает число созданных подписей.</summary>
+        public int Show(SlabFeMesh mesh, SlabField field, double topZmm, SlabLapSettings lap = null)
         {
-            if (_document == null || !_document.IsValidObject || mesh == null || field == null) return;
-            if (field.Values == null || field.Values.Length == 0) return;
+            if (_document == null || !_document.IsValidObject || mesh == null || field == null) return 0;
+            if (field.Values == null || field.Values.Length == 0) return 0;
             View view = _document.ActiveView;
             if (view == null)
                 throw new InvalidOperationException("Откройте план этажа для показа чисел по КЭ.");
+            if (view.GetCategoryHidden(new ElementId(BuiltInCategory.OST_TextNotes)))
+                throw new InvalidOperationException(
+                    "В активном виде скрыта категория «Текстовые заметки» — числа по КЭ не будут видны. " +
+                    "Включите категорию в видимости вида или снимите шаблон вида.");
 
+            int created;
             using (var transaction = new Transaction(_document, "ЕС: числа по КЭ"))
             {
                 transaction.Start();
@@ -101,8 +108,10 @@ namespace Reinforcement
                     _document.Regenerate();
                     DetailElementOrderUtils.BringToFront(_document, view, noteIds);
                 }
+                created = noteIds.Count;
                 transaction.Commit();
             }
+            return created;
         }
 
         /// <summary>Числа ставим через один КЭ в шахматном порядке.</summary>
@@ -112,8 +121,8 @@ namespace Reinforcement
             int[] nodes = mesh.Elements[elementIndex].Nodes;
             if (nodes == null || nodes.Length < 4) return false;
             SlabFeNode node = mesh.Nodes[nodes[0]];
-            int i = (int)Math.Round((node.X - mesh.MinX) / mesh.DxMm);
-            int j = (int)Math.Round((node.Y - mesh.MinY) / mesh.DyMm);
+            int i = node.I >= 0 ? node.I : (int)Math.Round((node.X - mesh.MinX) / mesh.DxMm);
+            int j = node.J >= 0 ? node.J : (int)Math.Round((node.Y - mesh.MinY) / mesh.DyMm);
             return ((i + j) & 1) == 0;
         }
 
@@ -148,7 +157,7 @@ namespace Reinforcement
                 string label = overflow
                     ? "40+"
                     : diameter.ToString("0", CultureInfo.InvariantCulture);
-                if (lap != null && lap.UseLap && lap.RsMpa > 0.0 && lap.RbtMpa > 0.0)
+                if (!overflow && lap != null && lap.UseLap && lap.RsMpa > 0.0 && lap.RbtMpa > 0.0)
                     label += LapSuffix(diameter, lap);
                 return label;
             }
@@ -181,23 +190,12 @@ namespace Reinforcement
             if (lap == null || !lap.UseLap || diameter <= 0.0) return "";
             try
             {
-                var input = new RebarAnchorageInput
-                {
-                    RsMpa = lap.RsMpa,
-                    RbtMpa = lap.RbtMpa,
-                    DiameterMm = diameter,
-                    Eta1 = RebarAnchorageCalculator.DefaultEta1(lap.Surface),
-                    Eta2 = 1.0,
-                    Alpha = 1.2,
-                    Kisp = 1.0,
-                    StressState = RebarStressState.Tension
-                };
-                double lapLength = RebarAnchorageCalculator.Calculate(input).LengthMm;
-                return " / " + Math.Round(lapLength, 0).ToString("0", CultureInfo.InvariantCulture);
+                double length = RebarAnchorageCalculator.TensionLap(diameter,lap.RsMpa,lap.RbtMpa,lap.Surface,lap.Percent);
+                return " / " + Math.Ceiling(length).ToString("0", CultureInfo.InvariantCulture);
             }
-            catch
+            catch (ArgumentException)
             {
-                return "";
+                return " / ?";
             }
         }
 

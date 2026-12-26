@@ -1,4 +1,4 @@
-// AUDIT 2026-12-19. Линейный квазистатический решатель; это не нормативная проверка
+﻿// AUDIT 2026-12-19. Линейный квазистатический решатель; это не нормативная проверка
 // прогрессирующего обрушения. В FSolverResult не хватает полного вектора усилий,
 // проверок СП 16 и K_s. См. 05_Fractal/AUDIT.md, P0.1–P0.4.
 using System;
@@ -12,6 +12,8 @@ namespace Reinforcement.Aspirant
     /// <summary>Результаты расчёта фрактальной схемы.</summary>
     public sealed class FSolverResult
     {
+        [NonSerialized] internal FSolverResult Service;
+        [NonSerialized] internal FSolverResult BeforeFailure;
         public double[] U;              // перемещения по всем степеням свободы, мм
         public int Iterations;
         public double Residual;

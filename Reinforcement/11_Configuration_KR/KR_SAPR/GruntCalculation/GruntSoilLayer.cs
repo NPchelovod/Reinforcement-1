@@ -1,175 +1,96 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
+using System.Globalization;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Reinforcement
 {
-
-    public class DataLayer
+    public sealed class SoilLayer
     {
-        public double ZRelative { get; set; }
-        public double ZAbs { get; set; }
-        public string NumLayer { get; set; }
-        public double KZB { get; set; }
-        public double A { get; set; }
+        public int LayerNumber { get; set; }
+        public double OtmTop { get; set; }
         public double Density { get; set; }
-        public double Mpa { get; set; }
-        public double YiHi { get; set; }
-        public double SYiHi { get; set; }
+        public double? Saturated { get; set; }
+        public double Elasticity { get; set; }
+        public double? Reload { get; set; }
 
-        public double Pz { get; set; }
-        public double P0 { get; set; }
-
-        public double P0minesPz { get; set; }
-        //public double PzP { get; set; }
-        public double AddOsadka { get; set; }
-        public double Osadka { get; set; }
-       
-
-        public double SzY0 { get; set; }
-        public double SzY { get; set; }
-
-        public double AddOsadka2 { get; set; }
-        public double Osadka2 { get; set; }
-        public bool Water { get; set; }
-
-        public DataLayer(double zRelative, double zAbs, string numLayer, double kZB,
-                         double a,bool water, double density, double mpa, double yiHi,
-                         double sYiHi,
-                         double sZP0,
-                         double SzP,
-                         double pminesPz,
-                         double szY0,
-                         double szY,
-                         double addOsadka, double osadka, double addOsadka2, double osadka2)
+        public SoilLayer(int number, double density, double elasticity, double top)
         {
-            ZRelative = Math.Round(zRelative, 2);
-            ZAbs = Math.Round(zAbs, 2);
-            NumLayer = numLayer;
-            Water = water;
-
-
-            KZB = Math.Round(kZB, 4);
-            A = Math.Round(a, 4);
-
-            Density = Math.Round(density, 3);
-
-            Mpa = Math.Round(mpa, 3);
-            YiHi = Math.Round(yiHi, 3);
-            SYiHi = Math.Round(sYiHi, 3);
-            
-            P0 = Math.Round(sZP0, 3);
-            Pz = Math.Round(SzP, 3);
-
-            P0minesPz = Math.Round(pminesPz, 3);
-            //PzP = Math.Round(pzP, 2);
-
-            SzY0 = szY0;
-            SzY = szY;
-            //в милиметры!!!!
-            AddOsadka = Math.Round(addOsadka*1000,3);
-            Osadka = Math.Round(osadka*1000,3);
-
-            //по другой формуле
-            AddOsadka2 = Math.Round(addOsadka2*1000,3);
-            Osadka2 = Math.Round(osadka2*1000,3);
-        }
-    }
-
-
-
-    public class SoilLayer : INotifyPropertyChanged
-    {
-        private int _layerNumber;
-        private double _density;
-        private double _elasticity;
-        private double _depth=0;
-        private bool _water;
-        public int LayerNumber
-        {
-            get => _layerNumber;
-            set
-            {
-                if (_layerNumber != value)
-                {
-                    _layerNumber = value;
-                    OnPropertyChanged(nameof(LayerNumber));
-                }
-            }
-        }
-
-        public double Density
-        {
-            get => _density;
-            set
-            {
-                if (Math.Abs(_density - value) > 0.001)
-                {
-                    _density = value;
-                    OnPropertyChanged(nameof(Density));
-                }
-            }
-        }
-
-        public double Elasticity
-        {
-            get => _elasticity;
-            set
-            {
-                if (Math.Abs(_elasticity - value) > 0.001)
-                {
-                    _elasticity = value;
-                    OnPropertyChanged(nameof(Elasticity));
-                }
-            }
-        }
-        public double OtmTop
-        {
-            get => _depth;
-            set
-            {
-                if (Math.Abs(_depth - value) > 0.001)
-                {
-                    _depth = value;
-                    OnPropertyChanged(nameof(OtmTop));
-                }
-            }
-        }
-        public bool Water
-        {
-            get => _water;
-            set
-            {
-                if (_water!= value)
-                {
-                    _water = value;
-                    OnPropertyChanged(nameof(Water));
-                }
-            }
-        }
-
-        public SoilLayer(int layerNumber, double density, double elasticity, double depth, bool water = false)
-        {
-            LayerNumber = layerNumber;
+            LayerNumber = number;
             Density = density;
             Elasticity = elasticity;
-            OtmTop = depth;
-
+            OtmTop = top;
         }
 
-        //public SoilLayer()
-        //{
+        public SoilLayer Copy() => (SoilLayer)MemberwiseClone();
+    }
 
-        //}
-        public event PropertyChangedEventHandler PropertyChanged;
+    public sealed class DataLayer
+    {
+        public int NumLayer { get; set; }
+        public double ZRelative { get; set; }
+        public double ZAbs { get; set; }
+        public double Thickness { get; set; }
+        public double Density { get; set; }
+        public double Mpa { get; set; }
+        public double Reload { get; set; }
+        public double A { get; set; }
+        public double Total { get; set; }
+        public double Pore { get; set; }
+        public double Effective => Total - Pore;
+        public double Applied { get; set; }
+        public double Excavated { get; set; }
+        public double Initial => Effective - Excavated;
+        public double PrimaryMm { get; set; }
+        public double SecondaryMm { get; set; }
+        public string Color { get; set; }
+        public double Intensity => Increment/Thickness;
+        public double Increment => PrimaryMm + SecondaryMm;
+        public double SettlementMm { get; set; }
+    }
 
-        protected virtual void OnPropertyChanged(string propertyName)
+    internal static class GroundInput
+    {
+        internal static bool Finite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+
+        internal static double Number(string input, string name, bool positive = false)
         {
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+            if (!double.TryParse((input ?? "").Trim().Replace(',', '.'), NumberStyles.Float,
+                CultureInfo.InvariantCulture, out double v) || !Finite(v) || (positive && v <= 0))
+                throw new ArgumentException(name + (positive ? " — нужно положительное число." : " — проверьте число."));
+            return v;
+        }
+
+        internal static int Count(string input, string name)
+        {
+            double n = Number(input,name,true);
+            if (n != Math.Truncate(n) || n > int.MaxValue)
+                throw new ArgumentException(name + " — нужно целое число.");
+            return (int)n;
+        }
+
+        internal static double? Optional(string input, string name, bool positive = false)
+        {
+            if (string.IsNullOrWhiteSpace(input)) return null;
+            return Number(input,name,positive);
+        }
+
+        internal static List<SoilLayer> Profile(IEnumerable<SoilLayer> source, double earth)
+        {
+            var layers = source.Select(x => x.Copy()).OrderByDescending(x => x.OtmTop).ToList();
+            if (layers.Count == 0 || Math.Abs(layers[0].OtmTop-earth) > 1e-6)
+                throw new ArgumentException("Кровля верхнего слоя должна совпадать с отметкой земли.");
+            for (int i = 0; i < layers.Count; i++)
+            {
+                SoilLayer layer = layers[i];
+                layer.LayerNumber = i+1;
+                if (!Finite(layer.OtmTop) || (i > 0 && layers[i-1].OtmTop-layer.OtmTop < 0.000001))
+                    throw new ArgumentException("У слоёв должны быть разные отметки кровли.");
+                if (new[] { layer.Density, layer.Elasticity, layer.Reload ?? 1, layer.Saturated ?? 1 }
+                        .Any(v => !Finite(v) || v <= 0) || layer.Saturated <= 1 || layer.Saturated < layer.Density)
+                    throw new ArgumentException("Слой " + (i+1) + ". Нужны положительные ρ, E, Eₑ. Для ρнас требуется значение выше 1 и не ниже ρ.");
+            }
+            return layers;
         }
     }
 }

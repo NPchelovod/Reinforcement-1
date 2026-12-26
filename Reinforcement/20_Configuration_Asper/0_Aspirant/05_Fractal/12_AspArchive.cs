@@ -1,4 +1,4 @@
-// AUDIT 2026-12-19. Версия архива 1. Новые поля (нагрузки, проверки, оптимизация,
+﻿// AUDIT 2026-12-19. Версия архива 1. Новые поля (нагрузки, проверки, оптимизация,
 // динамика) требуют версии 2 и миграции. Не хранить полные U для каждого кандидата.
 // См. 05_Fractal/AUDIT.md, P0.5.
 using System;
@@ -57,6 +57,28 @@ namespace Reinforcement.Aspirant
                 Beams = new AspBeamIdentity[built.Model.Bars.Count], Calculations = Array.Empty<AspCalculation>()
             };
 
+        internal FNode[] CaseNodes(AspCalculation run, AspResultCase scenario)
+        {
+            var settings = AspFractalSettings.FromText(run.Settings);
+            if (!settings.Separate) return run.Nodes;
+            var model = new FModel();
+            model.Nodes.AddRange(run.Nodes.Select(n => n.Copy()));
+            model.Bars.AddRange(run.Bars);
+            var vector = model.GetLoadVector();
+            FractalGridBuilder.AssignLoads(model, LoadFaces, settings, new FractalBuildResult());
+            foreach (var n in model.Nodes) n.Fz = vector[6 * n.Index + 2];
+            settings.Combine(model, vector, scenario?.ExcludedBar >= 0 ? AspLoadCase.Accident :
+                scenario?.Service == true ? AspLoadCase.Service : AspLoadCase.Strength);
+            foreach (var n in model.Nodes)
+            {
+                int i = n.Index * 6;
+                n.Fx = vector[i];
+                n.Fy = vector[i + 1];
+                n.Fz = vector[i + 2];
+            }
+            return model.Nodes.ToArray();
+        }
+
         internal FModel CreateModel(AspFractalSettings settings)
         {
             var original = AspFractalSettings.FromText(Settings);
@@ -65,9 +87,10 @@ namespace Reinforcement.Aspirant
             var model = new FModel();
             model.Nodes.AddRange(Nodes.Select(node => node.Copy()));
             model.Bars.AddRange(Bars.Select(bar => bar.Copy()));
+            FractalGridBuilder.IdentifyPerimeter(model, LoadFaces, settings);
             bool sameSection = settings.SameSection(original);
             bool rebuildSections = settings.TrussMode || settings.UsePipeCatalog || original.UsePipeCatalog;
-            bool recalculateLoads = !settings.SameLoads(original) ||
+            bool recalculateLoads = settings.Separate || !settings.SameLoads(original) ||
                 (settings.IncludeSelfWeight && (!sameSection || rebuildSections));
             double[] additionalLoads = null;
             if (recalculateLoads)
@@ -160,7 +183,8 @@ namespace Reinforcement.Aspirant
                 foreach (var entry in run.Cases)
                 {
                     Require(entry != null && entry.ExcludedBar >= -1 && entry.ExcludedBar < Bars.Length &&
-                        excludedBars.Add(entry.ExcludedBar) && entry.Solution != null && !string.IsNullOrWhiteSpace(entry.Name) &&
+                        (!entry.Service || (entry.ExcludedBar == -1 && runSettings.Separate && entry != run.Cases[0])) &&
+                        excludedBars.Add(entry.Service ? -2 : entry.ExcludedBar) && entry.Solution != null && !string.IsNullOrWhiteSpace(entry.Name) &&
                         Finite(entry.Scale) && entry.Scale > 0 && (entry.Paths == null || entry.Paths.All(i => i >= 0 && i < Bars.Length)),
                         "Некорректный сценарий расчёта.");
                     var solution = entry.Solution;
@@ -302,6 +326,7 @@ namespace Reinforcement.Aspirant
         public string Name { get; set; }
         public FSolverResult Solution;
         public int ExcludedBar;
+        public bool Service;
         public HashSet<int> Paths;
         public double Scale = 1;
     }

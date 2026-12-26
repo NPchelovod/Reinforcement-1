@@ -1,9 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-
 namespace Reinforcement
 {
     public static class DepthZ
@@ -47,132 +42,37 @@ namespace Reinforcement
         static double[] zi_coords = { 0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.4, 2.8, 3.2, 3.6, 4.0, 4.4, 4.8, 5.2, 5.6, 6.0, 6.4, 6.8, 7.2, 7.6, 8.0, 8.4, 8.8, 9.2, 9.6, 10.0, 10.4, 10.8, 11.2, 11.6, 12.0 };
         static double[] eta_coords = { 1.0, 1.4, 1.8, 2.4, 3.2, 5.0, 10.0 };
 
-        //public static void com()
-        //{
-        //    //var a1 = GetExtrapol(1.6, 1.4);
-        //    //var a2 = GetExtrapol(7.2, 3.2);
-        //    var a3 = GetExtrapol(4, 1.519802);
-        //    int c = 0;
-        //}
-        public static double GetExtrapol(double zk, double nb)
+        // СП 22, табл. 5.8. Последний столбец соответствует полосе при η ≥ 10.
+        public static double GetExtrapol(double xi, double eta)
         {
-            // Находим индексы
-            int i = Array.BinarySearch(zi_coords, zk);
-            int j = Array.BinarySearch(eta_coords, nb);
-
-            // Если точное совпадение
-            if (i >= 0 && j >= 0)
+            if (xi < 0 || eta < 1 || !GroundInput.Finite(xi) || !GroundInput.Finite(eta))
+                throw new ArgumentException("Недопустимые аргументы коэффициента α.");
+            eta = Math.Min(eta,10);
+            int j = 0;
+            while (j < eta_coords.Length-2 && eta > eta_coords[j+1]) j++;
+            double t = (eta-eta_coords[j])/(eta_coords[j+1]-eta_coords[j]);
+            double Value(int column)
             {
-                return K_table[i, j];
+                if (xi > 12)
+                {
+                    // За таблицей продолжаем каждый столбец по решению Буссинеска,
+                    // нормированному на последнюю ординату, чтобы не было скачка.
+                    double ratio = eta_coords[column];
+                    return K_table[30,column]*Influence(xi,ratio)/Influence(12,ratio);
+                }
+                int i = Math.Min(29,(int)Math.Floor(xi/0.4));
+                double f = (xi-zi_coords[i])/0.4;
+                return (1-f)*K_table[i,column] + f*K_table[i+1,column];
             }
-
-            // Определяем окружающие индексы
-            i = i < 0 ? ~i - 1 : i;
-            j = j < 0 ? ~j - 1 : j;
-
-            // Проверяем границы
-            i = Math.Max(0, Math.Min(i, zi_coords.Length - 2));
-            j = Math.Max(0, Math.Min(j, eta_coords.Length - 2));
-
-            // Билинейная интерполяция
-            double z1 = zi_coords[i];
-            double z2 = zi_coords[i + 1];
-            double n1 = eta_coords[j];
-            double n2 = eta_coords[j + 1];
-
-            double f11 = K_table[i, j];
-            double f12 = K_table[i, j + 1];
-            double f21 = K_table[i + 1, j];
-            double f22 = K_table[i + 1, j + 1];
-
-            // Интерполяция
-            double r1 = ((n2 - nb) * f11 + (nb - n1) * f12) / (n2 - n1);
-            double r2 = ((n2 - nb) * f21 + (nb - n1) * f22) / (n2 - n1);
-
-            return ((z2 - zk) * r1 + (zk - z1) * r2) / (z2 - z1);
+            return (1-t)*Value(j) + t*Value(j+1);
         }
-        //public static double GetExtrapol(double zk,double nb)
-        //{
-        //    //надо найти 4 значения какие экстраполируем
-        //    double z1 = 0;
-        //    double z2 = 0;
 
-        //    int indexZ1 = 0;
-        //    int indexZ2 = 0;
-        //    for (int i = 0; i < zi_coords.Length-1; i++)
-        //    {
-        //        indexZ1 = i;
-        //        indexZ2= i+1;
-        //        z1 = zi_coords[i];
-        //        z2 = zi_coords[i+1];
-
-
-        //        if (z1<= zk && z2> zk)
-        //        {
-        //            break;
-        //        }
-        //    }
-        //    //также ищем ню самое ближнее
-        //    double n1 = 0;
-        //    double n2 = 0;
-
-        //    int indexN1 = 0;
-        //    int indexN2 = 0;
-        //    for (int i = 0; i < eta_coords.Length - 1; i++)
-        //    {
-        //        indexN1 = i;
-        //        indexN2 = i + 1;
-        //        n1 = eta_coords[i];
-        //        n2 = eta_coords[i + 1];
-
-
-        //        if (n1 <= nb && n2 > nb)
-        //        {
-        //            break;
-        //        }
-        //    }
-        //    double z1n1 = K_table[indexZ1, indexN1];
-        //    double z1n2 = K_table[indexZ1, indexN2];
-
-        //    double z2n1 = K_table[indexZ2, indexN1];
-        //    double z2n2 = K_table[indexZ2, indexN2];
-
-        //    //экстраполируем данные!!!
-        //    double d1 = Interpol(n1, n2, z1n1, z1n2, nb);
-        //    double d2 = Interpol(n1, n2, z2n1, z2n2, nb);
-        //    double d3 = Interpol(z1, z2, d1,d2, zk);
-
-        //    return d3;
-        //}
-
-        public static double Interpol(double x1, double x2, double y1, double y2, double x)
+        private static double Influence(double xi, double ratio)
         {
-            if (Math.Abs(x2 - x1) < 1e-10)  // защита от деления на 0
-                return (y1 + y2) / 2.0;
-
-            return y1 + (y2 - y1) * (x - x1) / (x2 - x1);
+            double m = 1/xi, n = ratio/xi;
+            if (ratio >= 10) return 2/Math.PI*(Math.Atan(m)+m/(1+m*m));
+            double r = Math.Sqrt(1+m*m+n*n);
+            return 2/Math.PI*(Math.Atan(m*n/r) + m*n/r*(1/(1+m*m)+1/(1+n*n)));
         }
-
-
-
-        public static double GetK(double xi, double eta)
-        {
-            int i = FindIndex(zi_coords, xi);  // ближайший индекс ξ
-            int j = FindIndex(eta_coords, eta); // ближайший индекс η
-            return K_table[i, j];
-        }
-
-        static int FindIndex(double[] coords, double value)
-        {
-            int idx = 0;
-            double minDiff = Math.Abs(coords[0] - value);
-            for (int k = 1; k < coords.Length; k++)
-            {
-                double diff = Math.Abs(coords[k] - value);
-                if (diff < minDiff) { minDiff = diff; idx = k; }
-            }
-            return idx;
-        }
-
     }
 }

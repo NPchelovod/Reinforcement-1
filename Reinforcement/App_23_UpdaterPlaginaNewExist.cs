@@ -9,7 +9,7 @@ namespace Reinforcement
         public static CheckResult NewVersionData = new CheckResult();
         public static void GetResult(bool forceShow = false, CheckResult? checkedUpdate = null)
         {
-            if (existShow) return;//уже быд
+            if (App.IsShuttingDown || existShow) return;
             if (!UpdaterPlagina.UpdaterIsStart) return;
             if (App.OnGroupCurrent.InGroop) return;
             
@@ -96,7 +96,7 @@ namespace Reinforcement
                 $"Есть свежее обновление от {r.NewestSourceDateLocal:yyyy-MM-dd HH:mm},\n" +
                 $"в то время как ваш плагин от {r.CurrentDateLocal:yyyy-MM-dd HH:mm}.\n\n" +
                 textNewVersion + "\n\n" +
-                "Закройте Revit для автоматического обновления. (на 30 сек.)";
+                "Обновление начнётся после выхода из всех экземпляров Revit. Дождитесь его завершения перед выключением компьютера.";
 
             // ===== Кнопка автозакрытия Revit временно отключена =====
             //td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,

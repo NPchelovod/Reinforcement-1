@@ -19,7 +19,7 @@ namespace Reinforcement
         private readonly ComboBox _concreteCombo = new ComboBox { Width = 150, Height = 26 };
         private readonly ComboBox _diameterCombo = new ComboBox { Width = 150, Height = 26 };
         private readonly RadioButton _anchorageRadio = new RadioButton { Content = "Анкеровка арматуры", Margin = new Thickness(0, 0, 0, 6) };
-        private readonly RadioButton _lapRadio = new RadioButton { Content = "Нахлестка арматуры", IsChecked = true, Margin = new Thickness(0, 0, 0, 6) };
+        private readonly RadioButton _lapRadio = new RadioButton { Content = "Нахлёстка арматуры", IsChecked = true, Margin = new Thickness(0, 0, 0, 6) };
         private readonly RadioButton _tensionRadio = new RadioButton { Content = "Растянутая арматура", IsChecked = true, Margin = new Thickness(0, 0, 0, 6) };
         private readonly RadioButton _compressionRadio = new RadioButton { Content = "Сжатая арматура", Margin = new Thickness(0, 0, 0, 6) };
         private readonly RadioButton _smoothRadio = new RadioButton { Content = "Гладкая", Margin = new Thickness(0, 0, 0, 6) };
@@ -64,32 +64,52 @@ namespace Reinforcement
             Margin = new Thickness(0, 6, 0, 0)
         };
 
+        private readonly TextBox _percent = new TextBox { Text = "50", Height = 25, Width = 65 };
+        private readonly TextBlock _caption = new TextBlock { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0,12,0,4) };
+        private readonly ListBox _lengths = new ListBox { BorderThickness = new Thickness(0) };
+        private readonly Button _copy = new Button { Content = "Копировать расчёт", Width = 160, Height = 30 };
         private bool _initializing;
 
-        internal RebarAnchorageWindow()
+        internal RebarAnchorageWindow(string steel = "A500C", string concrete = "B25", double diameter = 16,
+            double percent = 50, RebarSurfaceType surface = RebarSurfaceType.HotRolled)
         {
-            Title = "Анкеровка ненапрягаемой арматуры по СП";
-            Width = 1060;
-            Height = 720;
+            Title = "Анкеровка и нахлёстка";
+            Width = 1120;
+            Height = 810;
             MinWidth = 900;
             MinHeight = 560;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.CanResizeWithGrip;
             BuildContent();
             LoadDefaults();
+            _rebarCombo.SelectedItem = steel;
+            _concreteCombo.SelectedItem = concrete;
+            string selectedDiameter = diameter.ToString("0.##",CultureInfo.InvariantCulture);
+            if (!_diameterCombo.Items.Contains(selectedDiameter))
+                _diameterCombo.ItemsSource = RebarAnchorageTables.Diameters.Concat(new[] { selectedDiameter }).ToArray();
+            _diameterCombo.SelectedItem = selectedDiameter;
+            _percent.Text = percent.ToString("0.##",CultureInfo.InvariantCulture);
+            SelectSurface(surface);
             Recalculate();
+        }
+
+        private void SelectSurface(RebarSurfaceType surface)
+        {
+            _smoothRadio.IsChecked = surface == RebarSurfaceType.Smooth;
+            _coldRadio.IsChecked = surface == RebarSurfaceType.ColdDeformed;
+            _hotRadio.IsChecked = surface == RebarSurfaceType.HotRolled;
         }
 
         private void BuildContent()
         {
             var root = new Grid();
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(470) });
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(410) });
 
             var left = new StackPanel { Margin = new Thickness(16) };
             left.Children.Add(new TextBlock
             {
-                Text = "Анкеровка ненапрягаемой арматуры по СП",
+                Text = "Анкеровка и нахлёстка",
                 FontSize = 20,
                 FontWeight = FontWeights.Bold,
                 Margin = new Thickness(0, 0, 0, 2)
@@ -102,7 +122,7 @@ namespace Reinforcement
             });
 
             var form = new Grid();
-            form.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(175) });
+            form.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
             form.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             for (int i = 0; i < 3; i++) form.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             AddLabel(form, 0, 0, "Класс арматуры:");
@@ -129,29 +149,32 @@ namespace Reinforcement
             left.Children.Add(surfaceGroup);
 
             var coeffGrid = new Grid { Margin = new Thickness(0, 10, 0, 0) };
-            coeffGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(175) });
+            coeffGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
             coeffGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            coeffGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(175) });
+            coeffGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
             coeffGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             AddLabel(coeffGrid, 0, 0, "k_исп (≤ 1):");
             WpfSet(coeffGrid, _kispBox, 0, 1);
             AddLabel(coeffGrid, 0, 2, "η2 (влияние диаметра):");
             WpfSet(coeffGrid, _eta2Box, 0, 3);
+            _eta2Box.IsReadOnly = true;
+            _eta2Box.ToolTip = "Автоматически по диаметру. Для Ø36 и Ø40 принято 0,9.";
+            _eta2Box.Background = Brushes.WhiteSmoke;
             left.Children.Add(coeffGrid);
+            var splice = new WrapPanel { Margin = new Thickness(0,6,0,0) };
+            splice.Children.Add(new TextBlock { Text = "Стыкуется в одном расчётном сечении, %    ", VerticalAlignment = VerticalAlignment.Center });
+            splice.Children.Add(_percent);
+            left.Children.Add(splice);
+            left.Children.Add(_caption);
 
-            left.Children.Add(new TextBlock
-            {
-                Text = "Расчётная длина анкеровки с учётом конструктивных требований, мм:",
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 14, 0, 2)
-            });
             left.Children.Add(new Border
             {
-                BorderBrush = Brushes.Gray,
+                BorderBrush = Brushes.SteelBlue,
                 BorderThickness = new Thickness(1),
                 Background = Brushes.White,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 MinWidth = 170,
+                Padding = new Thickness(6,3,6,3),
                 Child = _resultText
             });
 
@@ -169,6 +192,16 @@ namespace Reinforcement
             var reset = new Button { Content = "Сбросить значения", Width = 150, Height = 30, Margin = new Thickness(0, 0, 8, 0) };
             reset.Click += (s, e) => ResetValues();
             buttons.Children.Add(reset);
+            _copy.Click += (s,e) =>
+            {
+                try
+                {
+                    Clipboard.SetText(_caption.Text + "  " + _resultText.Text + Environment.NewLine +
+                        _formulaText.Text + Environment.NewLine + _formulaNote.Text);
+                }
+                catch (Exception error) { _statusText.Text = error.Message; }
+            };
+            buttons.Children.Add(_copy);
             left.Children.Add(buttons);
             left.Children.Add(_statusText);
 
@@ -185,12 +218,25 @@ namespace Reinforcement
                 BorderBrush = Brushes.LightGray,
                 BorderThickness = new Thickness(1, 0, 0, 0),
                 Background = new SolidColorBrush(Color.FromRgb(248, 248, 248)),
-                Child = BuildDataPanel()
+                Child = new TabControl
+                {
+                    Items =
+                    {
+                        new TabItem { Header = "Длины по Ø", Content = _lengths },
+                        new TabItem { Header = "Сопротивления и коэффициенты", Content = BuildDataPanel() }
+                    }
+                }
             };
             Grid.SetColumn(right, 1);
             root.Children.Add(right);
 
             Content = root;
+            _lengths.SelectionChanged += (s,e) =>
+            {
+                if (!(_lengths.SelectedItem is ListBoxItem row) || row.Tag == null) return;
+                object selected = row.Tag;
+                Dispatcher.BeginInvoke(new Action(() => _diameterCombo.SelectedItem = selected));
+            };
         }
 
         private GroupBox MakeRadioGroup(string header, params RadioButton[] buttons)
@@ -378,7 +424,7 @@ namespace Reinforcement
 
         private void AttachRecalculate(TextBox box)
         {
-            box.LostFocus += (s, e) => { if (!_initializing) Recalculate(); };
+            box.TextChanged += (s, e) => { if (!_initializing) Recalculate(); };
             box.KeyDown += (s, e) =>
             {
                 if (e.Key == System.Windows.Input.Key.Enter && !_initializing) Recalculate();
@@ -396,12 +442,19 @@ namespace Reinforcement
                 _rebarCombo.SelectedItem = "A500C";
                 _concreteCombo.SelectedItem = "B25";
                 _diameterCombo.SelectedItem = "16";
-                _rebarCombo.SelectionChanged += (s, e) => { if (!_initializing) Recalculate(); };
+                _rebarCombo.SelectionChanged += (s,e) =>
+                {
+                    if (_initializing) return;
+                    string name = Convert.ToString(_rebarCombo.SelectedItem);
+                    SelectSurface(name == "A240" ? RebarSurfaceType.Smooth :
+                        name == "B500" ? RebarSurfaceType.ColdDeformed : RebarSurfaceType.HotRolled);
+                    Recalculate();
+                };
                 _concreteCombo.SelectionChanged += (s, e) => { if (!_initializing) Recalculate(); };
                 _diameterCombo.SelectionChanged += (s, e) => { if (!_initializing) Recalculate(); };
 
                 AttachRecalculate(_kispBox);
-                AttachRecalculate(_eta2Box);
+                AttachRecalculate(_percent);
                 AttachRecalculate(_etaSmoothBox);
                 AttachRecalculate(_etaColdBox);
                 AttachRecalculate(_etaHotBox);
@@ -450,6 +503,7 @@ namespace Reinforcement
                 _alphaCompressionLapBox.Text = "0.9";
                 _kispBox.Text = "1";
                 _eta2Box.Text = "1";
+                _percent.Text = "50";
             }
             finally
             {
@@ -463,6 +517,18 @@ namespace Reinforcement
             if (_initializing) return;
             try
             {
+                _copy.IsEnabled = false;
+                _lengths.Items.Clear();
+                _resultText.Text = "—";
+                _formulaText.Text = _formulaNote.Text = _caption.Text = "";
+                bool lap = _lapRadio.IsChecked == true;
+                _percent.IsEnabled = lap;
+                double percent = 50;
+                if (lap && (!TryParse(_percent.Text,out percent) || percent <= 0 || percent > 100))
+                {
+                    _statusText.Text = "Укажите долю стыков от 0 до 100% без нуля.";
+                    return;
+                }
                 string rebarName = Convert.ToString(_rebarCombo.SelectedItem);
                 string concreteName = Convert.ToString(_concreteCombo.SelectedItem);
                 if (string.IsNullOrEmpty(rebarName) || string.IsNullOrEmpty(concreteName))
@@ -479,7 +545,6 @@ namespace Reinforcement
                 if (!TryParse(rbtBox.Text, out double rbt) || rbt <= 0.0 ||
                     !TryParse(rsBox.Text, out double rs) || rs <= 0.0 ||
                     !TryParse(Convert.ToString(_diameterCombo.SelectedItem), out double diameter) || diameter <= 0.0 ||
-                    !TryParse(_eta2Box.Text, out double eta2) || eta2 <= 0.0 ||
                     !TryParse(_kispBox.Text, out double kisp) || kisp <= 0.0 || kisp > 1.0 + 1e-9)
                 {
                     _statusText.Text = "Проверьте числовые значения исходных данных и коэффициент k_исп (0…1).";
@@ -488,7 +553,8 @@ namespace Reinforcement
                 }
 
                 bool tension = _tensionRadio.IsChecked == true;
-                bool lap = _lapRadio.IsChecked == true;
+                double eta2 = RebarAnchorageCalculator.Eta2(diameter);
+                _eta2Box.Text = eta2.ToString("0.0");
                 RebarSurfaceType surface = _smoothRadio.IsChecked == true
                     ? RebarSurfaceType.Smooth
                     : (_coldRadio.IsChecked == true ? RebarSurfaceType.ColdDeformed : RebarSurfaceType.HotRolled);
@@ -511,8 +577,11 @@ namespace Reinforcement
                     return;
                 }
 
+                var state = tension ? RebarStressState.Tension : RebarStressState.Compression;
+                if (lap) alpha = RebarAnchorageCalculator.LapAlpha(surface,state,percent,alpha);
                 var input = new RebarAnchorageInput
                 {
+                    Mode = lap ? RebarAnchorageMode.Lap : RebarAnchorageMode.Anchorage,
                     RsMpa = rs,
                     RbtMpa = rbt,
                     DiameterMm = diameter,
@@ -523,7 +592,11 @@ namespace Reinforcement
                     StressState = tension ? RebarStressState.Tension : RebarStressState.Compression
                 };
                 RebarAnchorageResult result = RebarAnchorageCalculator.Calculate(input);
-                _resultText.Text = Math.Round(result.LengthMm, 0).ToString("0", CultureInfo.InvariantCulture) + " мм";
+                _caption.Text = (lap ? "Нахлёстка" : "Анкеровка") + "   •   " + rebarName + "  Ø" + diameter +
+                    "   •   " + concreteName + (tension ? "   •   растяжение" : "   •   сжатие") + (lap ? "   •   " + percent + "%" : "");
+                _resultText.Foreground = Brushes.MidnightBlue;
+                _resultText.Text = Math.Ceiling(result.LengthMm) + " мм";
+                _copy.IsEnabled = true;
                 _formulaText.Text =
                     "l = α · (Rs · ds) / (η1 · η2 · Rbt · 4) · k_исп\n" +
                     "= " + alpha.ToString("0.###", CultureInfo.InvariantCulture) +
@@ -534,11 +607,32 @@ namespace Reinforcement
                     rbt.ToString("0.###", CultureInfo.InvariantCulture) + " · 4) · " +
                     kisp.ToString("0.###", CultureInfo.InvariantCulture) + " = " +
                     Math.Round(result.CalculatedLengthMm, 2).ToString("0.##", CultureInfo.InvariantCulture) + " мм";
-                _formulaNote.Text = result.ConstructiveMinimumApplied
-                    ? "Принято по конструктивному минимуму: " +
-                      Math.Round(result.ConstructiveMinimumMm, 0).ToString("0", CultureInfo.InvariantCulture) + " мм."
-                    : "Конструктивный минимум не определяет результат.";
-                _statusText.Text = "";
+                _formulaNote.Text = string.Format("Базовая длина {0:F1} мм. Минимум {1:F1} мм {2}. " +
+                    "Принято по {3} с округлением вверх до миллиметра.",
+                    result.BaseLengthMm,result.ConstructiveMinimumMm,
+                    lap ? "по п. 10.3.30 (0,4α₂l₀, 20d, 250 мм)" : "по п. 10.3.25 (0,3l₀, 15d, 200 мм)",
+                    result.ConstructiveMinimumApplied ? "минимуму" : "расчёту");
+                _statusText.Text = (surface == RebarSurfaceType.Smooth ? "Для гладкой арматуры проверьте загибы по п. 10.3.22. " : "") +
+                    (lap ? "Проверьте поперечное армирование и расстояния между стыками по п. 10.3.30. " : "") +
+                    (rebarName == "A300" ? "А300 — справочное значение, уточните Rs по проекту." : "");
+                _lengths.Items.Add(new ListBoxItem { Content = "Ø, мм         l₀, мм         Мин., мм     Принято, мм",
+                    FontWeight = FontWeights.Bold, IsEnabled = false, Padding = new Thickness(12) });
+                foreach (string d in RebarAnchorageTables.Diameters)
+                {
+                    input.DiameterMm = double.Parse(d,CultureInfo.InvariantCulture);
+                    input.Eta2 = RebarAnchorageCalculator.Eta2(input.DiameterMm);
+                    var row = RebarAnchorageCalculator.Calculate(input);
+                    bool current = input.DiameterMm == diameter;
+                    _lengths.Items.Add(new ListBoxItem
+                    {
+                        Tag = d, Padding = new Thickness(12,7,12,7),
+                        FontFamily = new FontFamily("Consolas"), FontSize = 14,
+                        Background = current ? Brushes.LightCyan : Brushes.White,
+                        FontWeight = current ? FontWeights.Bold : FontWeights.Normal,
+                        Content = string.Format("{0,3}  {1,9:F1}   {2,9:F1}   {3,8:0}", d,
+                            row.BaseLengthMm,row.ConstructiveMinimumMm,Math.Ceiling(row.LengthMm))
+                    });
+                }
             }
             catch (Exception error)
             {
@@ -550,7 +644,7 @@ namespace Reinforcement
         private static bool TryParse(string text, out double value)
         {
             string normalized = (text ?? "").Trim().Replace(',', '.');
-            return double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+            return double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && !double.IsInfinity(value) && !double.IsNaN(value);
         }
     }
 }

@@ -1,623 +1,138 @@
 <Window x:Class="Reinforcement.GruntAnswerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:Reinforcement"
-        mc:Ignorable="d"
-        Title="Результаты расчета осадки свайного фундамента" 
-        Height="600" 
-        Width="1500"
-        WindowStartupLocation="CenterOwner"
-        >
-
-    <Grid Margin="10">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-
-        <!-- Заголовок -->
-        <StackPanel Grid.Row="0" Margin="0,0,0,10">
-            <TextBlock Text="Результаты расчета осадки свайного фундамента методом послойного суммирования" 
-                       FontSize="16" 
-                       FontWeight="Bold"
-                       Foreground="#FF007ACC"/>
-            <TextBlock x:Name="txtSummary" 
-                       FontSize="12"
-                       Foreground="Gray"
-                       Margin="0,5,0,0"
-                       TextWrapping="Wrap"/>
-        </StackPanel>
-
-        <!-- Таблица данных -->
-        <DataGrid x:Name="dgDataLayers" 
-                  Grid.Row="1" 
-                  ItemsSource="{Binding LayersDataOC}"
-                  AutoGenerateColumns="False"
-                  CanUserAddRows="False"
-                  CanUserDeleteRows="False"
-                  IsReadOnly="True"
-                  SelectionMode="Single"
-                  SelectionUnit="FullRow"
-                  GridLinesVisibility="Horizontal"
-                  RowHeight="25"
-                  Margin="0,0,0,10"
-                  AlternatingRowBackground="#FFF0F0"
-                  ScrollViewer.CanContentScroll="True"
-                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                  ScrollViewer.VerticalScrollBarVisibility="Auto">
-
-            <DataGrid.Columns>
-                <!-- № слоя -->
-                <DataGridTextColumn Header="№" 
-                                    Width="50">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Порядковый номер расчетного слоя" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="Слои нумеруются сверху вниз от подошвы фундамента"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="NumLayer"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Center"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- Относительная глубина Z -->
-                <DataGridTextColumn Header="Z, м" 
-                                    Width="80">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Относительная глубина от подошвы фундамента" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="Z - расстояние от подошвы условного фундамента"/>
-                                        <TextBlock Text="Расчет ведется от Z=0 (подошва) вниз"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="ZRelative" StringFormat="N2"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- Абсолютная отметка -->
-                <DataGridTextColumn Header="Абс. отм., м" 
-                                    Width="90">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Абсолютная отметка низа расчетного слоя" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="В системе абсолютных отметок (например, относительно Балтийской системы высот)"/>
-                                        <TextBlock Text="Отрицательные значения - ниже нулевой отметки"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="ZAbs" StringFormat="N2"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- Коэффициент 2Z/B -->
-                <DataGridTextColumn Header="2Z/B" 
-                                    Width="70">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Относительная глубина" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="2Z/B - безразмерный параметр"/>
-                                        <TextBlock Text="Z - глубина от подошвы"/>
-                                        <TextBlock Text="B - ширина фундамента"/>
-                                        <TextBlock Text="Используется для определения коэффициента α"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="KZB" StringFormat="N2"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- Коэффициент A -->
-                <DataGridTextColumn Header="α" 
-                                    Width="70">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Коэффициент распределения напряжений" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="α - определяется по таблицам СНиП/СП"/>
-                                        <TextBlock Text="Зависит от 2Z/B и отношения сторон фундамента L/B"/>
-                                        <TextBlock Text="Уменьшается с глубиной"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="A" StringFormat="N4"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-                <!-- Наличие воды -->
-                <DataGridCheckBoxColumn Header="Вода"
-                    Width="60">
-                    <DataGridCheckBoxColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Наличие грунтовых вод"
-                                   FontWeight="Bold"/>
-                                        <TextBlock Text="Отметьте, если слой находится ниже уровня грунтовых вод (УГВ)"/>
-                                        <TextBlock Text="Влияет на расчёт плотности грунта (взвешенное состояние)"/>
-                                        <TextBlock Text="Используется при расчёте напряжений и осадки"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridCheckBoxColumn.HeaderStyle>
-                    <DataGridCheckBoxColumn.Binding>
-                        <Binding Path="Water"/>
-                    </DataGridCheckBoxColumn.Binding>
-                    <DataGridCheckBoxColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="HorizontalAlignment" Value="Center"/>
-                        </Style>
-                    </DataGridCheckBoxColumn.CellStyle>
-                </DataGridCheckBoxColumn>
-                
-                <!-- Плотность -->
-                <DataGridTextColumn Header="ρ, т/м³" 
-                                    Width="80">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Плотность грунта" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="ρ - плотность грунта в расчетном слое, т/м³"/>
-                                        <TextBlock Text="С учетом природной влажности"/>
-                                        <TextBlock Text="Для грунтов ниже УГВ - плотность во взвешенном состоянии"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="Density" StringFormat="N3"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- Модуль деформации -->
-                <DataGridTextColumn Header="E, МПа" 
-                                    Width="80">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Модуль деформации грунта" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="E - модуль деформации, МПа"/>
-                                        <TextBlock Text="Определяется по лабораторным испытаниям или табличным значениям"/>
-                                        <TextBlock Text="Основная характеристика для расчета осадки"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="Mpa" StringFormat="N2"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- γi*hi -->
-                <DataGridTextColumn Header="γ·h, т/м²" 
-                                    Width="80">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Напряжение от веса слоя грунта" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="γ·h = ρ·g·h"/>
-                                        <TextBlock Text="γ - удельный вес грунта, т/м³"/>
-                                        <TextBlock Text="h - толщина расчетного слоя, м"/>
-                                        <TextBlock Text="Вес столба грунта высотой h"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="YiHi" StringFormat="N2"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- Σγi*hi -->
-                <DataGridTextColumn Header="σ_zg, т/м²" 
-                                    Width="85">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Напряжение от собственного веса грунта" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="σ_zg = Σ(γi·hi)"/>
-                                        <TextBlock Text="Суммарное напряжение от веса вышележащих слоев грунта"/>
-                                        <TextBlock Text="Увеличивается с глубиной"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="SYiHi" StringFormat="N2"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- P0 -->
-                <DataGridTextColumn Header="P₀, т/м²" 
-                                    Width="80">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Дополнительное давление на подошве" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="P₀ = σ_zp₀ - дополнительное давление от сооружения"/>
-                                        <TextBlock Text="На уровне подошвы фундамента (Z=0)"/>
-                                        <TextBlock Text="Равно разности среднего давления и природного"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="P0" StringFormat="N2"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- P(z) -->
-                <DataGridTextColumn Header="σ_zp, т/м²" 
-                                    Width="85">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Дополнительное напряжение на глубине Z" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="σ_zp = P₀·α"/>
-                                        <TextBlock Text="Дополнительное вертикальное напряжение от сооружения"/>
-                                        <TextBlock Text="Уменьшается с глубиной по закону α"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="Pz" StringFormat="N2"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- P0 - σzp -->
-                <DataGridTextColumn Header="P₀-σ_zp, т/м²" 
-                                    Width="90">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Разность давлений" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="P₀ - σ_zp"/>
-                                        <TextBlock Text="Показывает уменьшение дополнительного давления с глубиной"/>
-                                        <TextBlock Text="На подошве равно 0, с глубиной увеличивается"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="P0minesPz" StringFormat="N2"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- Дополнительная осадка -->
-                <DataGridTextColumn Header="ΔS, мм" 
-                                    Width="80">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Осадка расчетного слоя" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="ΔS = β·(σ_zp·h)/E"/>
-                                        <TextBlock Text="β = 0.8 - безразмерный коэффициент"/>
-                                        <TextBlock Text="h - толщина слоя, м"/>
-                                        <TextBlock Text="E - модуль деформации, МПа"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="AddOsadka" StringFormat="N1"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- Суммарная осадка -->
-                <DataGridTextColumn Header="ΣS, мм" 
-                                    Width="80">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Суммарная осадка фундамента" 
-                                                   FontWeight="Bold"/>
-                                        <TextBlock Text="ΣS = Σ(ΔSi)"/>
-                                        <TextBlock Text="Сумма осадок всех вышележащих слоев"/>
-                                        <TextBlock Text="Конечная осадка фундамента на глубине Z"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="Osadka" StringFormat="N1"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-                
-                <!-- y(z) -->
-                <DataGridTextColumn Header="σ_zy, т/м²" 
-                    Width="85">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Напряжение от вынутого грунта котлована на глубине Z" 
-                                   FontWeight="Bold"/>
-                                        <TextBlock Text="σ_zy = Y₀·α"/>
-                                        <TextBlock Text="Y₀ - Напряжение от вынутого грунта котлована"/>
-                                        <TextBlock Text="Уменьшается с глубиной по закону α"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="SzY" StringFormat="N2"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-                <!-- Дополнительная осадка2 -->
-                <DataGridTextColumn Header="ΔS2, мм" 
-                    Width="80">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Осадка расчетного слоя" 
-                                   FontWeight="Bold"/>
-                                        <TextBlock Text="ΔS2 = β·h((σ_zp-σ_zy)/E+σ_zy/5E)"/>
-                                        <TextBlock Text="β = 0.8 - безразмерный коэффициент"/>
-                                        <TextBlock Text="h - толщина слоя, м"/>
-                                        <TextBlock Text="E - модуль деформации, МПа"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="AddOsadka2" StringFormat="N1"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-                <!-- Суммарная осадка2 -->
-                <DataGridTextColumn Header="ΣS2, мм" 
-                    Width="80">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                            <Setter Property="ToolTip">
-                                <Setter.Value>
-                                    <StackPanel>
-                                        <TextBlock Text="Суммарная осадка фундамента" 
-                                   FontWeight="Bold"/>
-                                        <TextBlock Text="ΣS2 = Σ(ΔS2i)"/>
-                                        <TextBlock Text="Сумма осадок всех вышележащих слоев"/>
-                                        <TextBlock Text="Конечная осадка фундамента на глубине Z"/>
-                                    </StackPanel>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                    <DataGridTextColumn.Binding>
-                        <Binding Path="Osadka2" StringFormat="N1"/>
-                    </DataGridTextColumn.Binding>
-                    <DataGridTextColumn.CellStyle>
-                        <Style TargetType="DataGridCell">
-                            <Setter Property="TextBlock.TextAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.CellStyle>
-                </DataGridTextColumn>
-
-
-
-
-
-            </DataGrid.Columns>
-        </DataGrid>
-
-        <!-- Итоговая информация -->
-        <Grid Grid.Row="2">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-
-            <StackPanel Grid.Column="0" Orientation="Vertical" VerticalAlignment="Center">
-                <TextBlock x:Name="txtTotalSettlement" 
-                           FontSize="14" 
-                           FontWeight="Bold"
-                           Foreground="Red"
-                           Margin="5,2,5,2"/>
-                <TextBlock x:Name="txtCompressibleThickness"
-                           FontSize="14"
-                           Foreground="Blue"
-                           Margin="5,2,5,2"/>
-                <TextBlock x:Name="txtConditionCheck"
-                           FontSize="12"
-                           Foreground="Green"
-                           Margin="5,2,5,2"/>
+        Width="1260" Height="795" MinWidth="880" MinHeight="550" Background="#F3F6FA"
+        WindowStartupLocation="CenterOwner" Language="ru-RU" Title="Осадка по глубине">
+    <Window.Resources>
+        <Style TargetType="DataGrid">
+            <Setter Property="AutoGenerateColumns" Value="False"/>
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+            <Setter Property="HorizontalGridLinesBrush" Value="#DEE7EF"/>
+            <Setter Property="AlternatingRowBackground" Value="#F6F9FC"/>
+            <Setter Property="RowStyle">
+                <Setter.Value>
+                    <Style TargetType="DataGridRow">
+                        <Style.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="BorderBrush" Value="#377595"/>
+                                <Setter Property="BorderThickness" Value="0,1,0,1"/>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="RowHeight" Value="29"/>
+            <Setter Property="ColumnHeaderHeight" Value="32"/>
+            <Setter Property="HeadersVisibility" Value="Column"/>
+            <Setter Property="CanUserSortColumns" Value="False"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="SelectionMode" Value="Single"/>
+            <Setter Property="CellStyle">
+                <Setter.Value>
+                    <Style TargetType="DataGridCell">
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="DataGridCell">
+                                    <Border Background="{TemplateBinding Background}">
+                                        <ContentPresenter VerticalAlignment="Center" Margin="4,0"/>
+                                    </Border>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="16">
+        <Border DockPanel.Dock="Top" Background="White" Padding="14,10" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" Foreground="#123C60" TextWrapping="Wrap"/>
+                <TextBlock x:Name="Summary" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="#465B70"/>
             </StackPanel>
-
-            <!-- Кнопки -->
-            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="btnExport" 
-                        Content="Экспорт в CSV" 
-                        Padding="10,5" 
-                        Margin="5" 
-                        Click="BtnExport_Click"
-                        Background="#FF107C10"
-                        Foreground="White"
-                        FontWeight="Bold"
-                        ToolTip="Сохранить результаты расчета в файл CSV для Excel"/>
-                <Button x:Name="btnClose" 
-                        Content="Закрыть" 
-                        Padding="10,5" 
-                        Margin="5" 
-                        Click="BtnClose_Click"
-                        ToolTip="Закрыть окно с результатами"/>
-            </StackPanel>
-        </Grid>
-    </Grid>
+        </Border>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <Button DockPanel.Dock="Right" Content="Закрыть" Padding="15,6" Click="Close_Click" Margin="8,0,0,0"/>
+            <Button DockPanel.Dock="Right" Content="Сохранить CSV" Padding="15,6" Click="Export_Click" Background="#165780" Foreground="White"/>
+            <TextBlock x:Name="Notes" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="#874717" Margin="0,0,10,0"/>
+        </DockPanel>
+        <Border DockPanel.Dock="Left" Width="254" Background="White" Padding="12" Margin="0,0,10,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top">
+                    <TextBlock Text="Осадка по глубине" FontSize="15" FontWeight="SemiBold" Foreground="#123C60"/>
+                    <ComboBox x:Name="Mode" Margin="0,8,0,4" SelectedIndex="0" Height="27">
+                        <ComboBoxItem Content="Осадка на метр, мм/м"/>
+                        <ComboBoxItem Content="Вклад интервала Δs, мм"/>
+                        <ComboBoxItem Content="Накопленная Σs, мм"/>
+                    </ComboBox>
+                    <Border Height="10" Margin="0,4,0,0" x:Name="Ramp"/>
+                    <DockPanel><TextBlock Text="0"/><TextBlock HorizontalAlignment="Right" x:Name="Peak"/></DockPanel>
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Bottom" x:Name="Probe" TextWrapping="Wrap" Height="68" Foreground="#194663" Margin="0,4,0,0"/>
+                <Grid Margin="0,6">
+                    <Image x:Name="Chart" Stretch="Fill" Cursor="Hand" MouseLeftButtonDown="Chart_Click"/>
+                    <Canvas x:Name="Labels" IsHitTestVisible="False" ClipToBounds="True"/>
+                </Grid>
+            </DockPanel>
+        </Border>
+        <TabControl x:Name="Tables">
+            <TabItem Header="Интервалы" Padding="14,6">
+                <DockPanel Margin="6">
+                    <TextBlock DockPanel.Dock="Top" Text="z отсчитывается от острия свай. Напряжения даны на нижней границе интервала в кПа. Для осадки использованы средние по границам. Цвет Δs показывает вклад интервала, от голубого до красного." TextWrapping="Wrap" Foreground="#41586E" Margin="4,5,4,10"/>
+                    <DataGrid x:Name="Steps" FrozenColumnCount="3" EnableRowVirtualization="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Слой" Width="46" Binding="{Binding NumLayer}"/>
+                            <DataGridTextColumn Header="z, м" Width="68" Binding="{Binding ZRelative, StringFormat=F3}"/>
+                            <DataGridTextColumn Header="Отм., м" Width="75" Binding="{Binding ZAbs, StringFormat=F3}"/>
+                            <DataGridTextColumn Header="h, м" Width="65" Binding="{Binding Thickness, StringFormat=F4}"/>
+                            <DataGridTemplateColumn Header="Δs, мм" Width="90">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{Binding Color}" Padding="5,4">
+                                            <TextBlock Text="{Binding Increment,StringFormat=F5}" Foreground="#112B44" FontWeight="SemiBold"/>
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Σs, мм" Width="80" Binding="{Binding SettlementMm, StringFormat=F3}"/>
+                            <DataGridTextColumn Header="мм/м" Width="72" Binding="{Binding Intensity, StringFormat=F3}"/>
+                            <DataGridTextColumn Header="E, МПа" Width="72" Binding="{Binding Mpa, StringFormat=F2}"/>
+                            <DataGridTextColumn Header="Eₑ, МПа" Width="75" Binding="{Binding Reload, StringFormat=F2}"/>
+                            <DataGridTextColumn Header="ρ, т/м³" Width="72" Binding="{Binding Density, StringFormat=F3}"/>
+                            <DataGridTextColumn Header="α" Width="70" Binding="{Binding A, StringFormat=F4}"/>
+                            <DataGridTextColumn Header="Σγh" Width="85" Binding="{Binding Total, StringFormat=F2}"/>
+                            <DataGridTextColumn Header="u" Width="85" Binding="{Binding Pore, StringFormat=F2}"/>
+                            <DataGridTextColumn Header="σ′zg" Width="85" Binding="{Binding Effective, StringFormat=F2}"/>
+                            <DataGridTextColumn Header="σzp" Width="85" Binding="{Binding Applied, StringFormat=F2}"/>
+                            <DataGridTextColumn Header="σzy" Width="85" Binding="{Binding Excavated, StringFormat=F2}"/>
+                            <DataGridTextColumn Header="σ′zu" Width="85" Binding="{Binding Initial, StringFormat=F2}"/>
+                            <DataGridTextColumn Header="Δs₁, мм" Width="88" Binding="{Binding PrimaryMm, StringFormat=F5}"/>
+                            <DataGridTextColumn Header="Δs₂, мм" Width="88" Binding="{Binding SecondaryMm, StringFormat=F5}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Вклад слоёв" Padding="14,6">
+                <DataGrid x:Name="Totals">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Слой" Width="58" Binding="{Binding Number}"/>
+                        <DataGridTextColumn Header="Верх, м" Width="85" Binding="{Binding Top, StringFormat=F3}"/>
+                        <DataGridTextColumn Header="Низ, м" Width="85" Binding="{Binding Bottom, StringFormat=F3}"/>
+                        <DataGridTextColumn Header="h, м" Width="75" Binding="{Binding Thickness, StringFormat=F3}"/>
+                        <DataGridTextColumn Header="E, МПа" Width="75" Binding="{Binding E, StringFormat=F2}"/>
+                        <DataGridTextColumn Header="Δs, мм" Width="85" Binding="{Binding Sum, StringFormat=F3}"/>
+                        <DataGridTextColumn Header="Доля, %" Width="80" Binding="{Binding Share, StringFormat=F1}"/>
+                        <DataGridTemplateColumn Header="Доля осадки основания" Width="*" MinWidth="150">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <ProgressBar Value="{Binding Share, Mode=OneWay}" Foreground="#217C91" Height="12" BorderThickness="0"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
 </Window>

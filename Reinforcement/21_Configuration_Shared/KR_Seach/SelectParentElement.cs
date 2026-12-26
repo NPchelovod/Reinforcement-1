@@ -38,8 +38,7 @@ namespace Reinforcement
                 session = new ElementSearchSession(doc);
                 Sessions.Add(session);
             }
-
-            session.OpenWindow(uiApp.MainWindowHandle, uidoc.ActiveView is ViewSchedule);
+            session.OpenWindow(uiApp.MainWindowHandle, uidoc.ActiveView is ViewSchedule, uidoc.Selection.GetElementIds().Count > 0);
             return Result.Succeeded;
         }
 
@@ -79,14 +78,14 @@ namespace Reinforcement
             }), DispatcherPriority.Background);
         }
 
-        public void OpenWindow(IntPtr owner, bool fromSchedule)
+        public void OpenWindow(IntPtr owner, bool fromSchedule, bool hasSelection)
         {
             if (Window != null)
             {
                 if (Window.WindowState == WindowState.Minimized)
                     Window.WindowState = WindowState.Normal;
 
-                Window.PresetFromActiveView(fromSchedule);
+                Window.PresetFromActiveView(fromSchedule, hasSelection);
                 Window.Activate();
                 return;
             }
@@ -100,7 +99,7 @@ namespace Reinforcement
                 Window.Title += " — " + Document.Title;
                 new WindowInteropHelper(Window).Owner = owner;
                 Window.Closed += (s, e) => ReleaseWindow();
-                Window.PresetFromActiveView(fromSchedule);
+                Window.PresetFromActiveView(fromSchedule, hasSelection);
                 Window.Show();
             }
             catch
@@ -311,6 +310,7 @@ namespace Reinforcement
 
         /// <summary>Категория выделенного элемента — ею можно сузить весь поиск.</summary>
         public BuiltInCategory Category = BuiltInCategory.INVALID;
+        public string CategoryName;
     }
 
     internal sealed class SearchResult
@@ -385,29 +385,6 @@ namespace Reinforcement
             }
             if (request == null) return;
 
-            if (!IsSessionDocument(uidoc))
-            {
-                _session.Window?.ShowStatus("Активируйте модель, для которой открыто это окно поиска.");
-                return;
-            }
-
-            // «Взять только выделенное» — один быстрый шаг, порции не нужны
-            if (_cancelRequested)
-            {
-                _session.Window?.ShowStatus("Поиск отменён.");
-                return;
-            }
-            if (request.FromSelectionOnly)
-            {
-                try { ApplyResult(SearchFromSelection(uidoc), uidoc, selectInModel: false); }
-                catch (Exception ex)
-                {
-                    AppErrors.LogError(ex);
-                    _session.Window?.ShowStatus("Ошибка чтения выделения: " + ex.Message);
-                }
-                return;
-            }
-
             _run = new SearchRun { Request = request };
             ContinueRun(uidoc);
         }
@@ -438,7 +415,7 @@ namespace Reinforcement
                     return;
                 }
 
-                more = StepRun();
+                more = StepRun(uidoc);
             }
             catch (OperationCanceledException)
             {
@@ -454,10 +431,8 @@ namespace Reinforcement
 
             if (more)
             {
-                if (_run.Stage == ESearchStage.Buckets)
-                    _session.Window?.UpdateProgress(_run.BucketIndex, _run.Matched.Count, true);
-                else
-                    _session.Window?.UpdateProgress(_run.CandidateIndex, _run.Candidates.Count, false);
+                _session.Window?.UpdateProgress(_run.CandidateIndex, _run.Candidates.Count,
+                    _run.Matched.Count, _run.PendingViews.Count);
 
                 _session.RequestNextBatch(this);
                 return;
@@ -479,7 +454,8 @@ namespace Reinforcement
 
             if (cancelled)
             {
-                _session.Window?.ShowStatus("Поиск отменён.");
+                _session.Window?.ShowStatus(_session.LastFoundIds.Count == 0
+                    ? "Поиск отменён." : "Поиск отменён. Сохранён предыдущий результат.");
                 return;
             }
 
@@ -489,11 +465,19 @@ namespace Reinforcement
                 return;
             }
 
-            ApplyResult(BuildResult(run), uidoc);
+            try
+            {
+                ApplyResult(BuildResult(run), uidoc, !run.Request.FromSelectionOnly);
+            }
+            catch (Exception ex)
+            {
+                AppErrors.LogError(ex);
+                _session.Window?.ShowStatus("Не удалось вывести результаты поиска. " + ex.Message);
+            }
         }
 
         /// <summary>Показать результат: выделить найденное в модели и обновить окно.</summary>
-        private void ApplyResult(SearchResult result, UIDocument uidoc, bool selectInModel = true)
+        private void ApplyResult(SearchResult result, UIDocument uidoc, bool selectInModel)
         {
             if (result == null) return;
 
@@ -501,15 +485,18 @@ namespace Reinforcement
             _session.LastFoundIds.AddRange(result.Ids);
             _session.LastBuckets = result.Buckets;
 
-            bool canSelect = !selectInModel || IsSessionDocument(uidoc);
-            if (selectInModel && canSelect && result.Ids.Count > 0)
+            string hint = null;
+            if (selectInModel && result.Ids.Count > 0)
             {
                 try { uidoc.Selection.SetElementIds(result.Ids); }
-                catch (Exception ex) { AppErrors.LogError(ex); }
+                catch (Exception ex)
+                {
+                    AppErrors.LogError(ex);
+                    hint = "Revit не смог выделить результат. Нажмите «Показать».";
+                }
             }
 
-            _session.Window?.UpdateReport(result.Report, result.Ids.Count, canSelect ? null :
-                "Активируйте модель, чтобы выделить результат.");
+            _session.Window?.UpdateReport(result.Report, result.Ids.Count, hint);
         }
 
         /// <summary>
@@ -668,52 +655,32 @@ namespace Reinforcement
 
         public string GetName() => "Поиск элементов";
 
-        // ---------------------------------------------------------------
-        // ===================================================================
-        //  Поиск шагами: подготовка → элементы → группировка
-        //
-        //  Раньше весь поиск шёл одним куском внутри Execute. Пока он работал,
-        //  главный поток Revit был занят: окно не перерисовывалось, и кнопку
-        //  «Отменить» нажать было невозможно — клик доходил только после
-        //  окончания поиска. Теперь Execute делает одну порцию и просит
-        //  следующую через Idling, поэтому между порциями поток свободен:
-        //  Revit жив, кнопка работает, флаг отмены доходит.
-        // ===================================================================
-
-        /// <summary>Сколько элементов разбираем за одно срабатывание.</summary>
-        private const int ElementBatchSize = 2000;
-
-        /// <summary>Сколько найденных элементов группируем за одно срабатывание.</summary>
-        private const int BucketBatchSize = 5000;
-
-        private enum ESearchStage
-        {
-            Prepare,
-            Elements,
-            Buckets,
-            Done,
-        }
+        // Бюджет на один ExternalEvent. Отдельный вызов API (например, сбор вида)
+        // может занять больше времени. Между вызовами не сохраняем коллектора Revit.
+        private const int BatchMilliseconds = 100;
 
         /// <summary>Состояние поиска, которое переживает паузу между порциями.</summary>
         private sealed class SearchRun
         {
             public SearchRequest Request;
 
-            public ESearchStage Stage = ESearchStage.Prepare;
-
-            /// <summary>Кандидаты: уже отфильтрованные по типу и «пригодности» элемента.</summary>
-            public List<ElementId> Candidates = new List<ElementId>();
+            public readonly System.Diagnostics.Stopwatch Timer = System.Diagnostics.Stopwatch.StartNew();
+            public bool Prepared;
+            public readonly Queue<ElementId> PendingViews = new Queue<ElementId>();
+            public HashSet<ElementId> Seen;
+            public readonly List<ElementId> Candidates = new List<ElementId>();
             public int CandidateIndex;
-
             public readonly List<ElementId> Matched = new List<ElementId>();
-
-            public SearchBuckets Buckets;
+            public readonly SearchBuckets Buckets = new SearchBuckets();
             public Dictionary<ElementId, (string Name, string Number)> ViewToSheet;
-            public int BucketIndex;
-
+            public readonly Dictionary<ElementId, (string Family, string Type, bool Matches)> Types =
+                new Dictionary<ElementId, (string, string, bool)>();
+            public string FamilyQuery;
+            public string TypeQuery;
+            public bool UseTypeFilter;
+            public string[] ParameterNames;
+            public int Skipped;
             public string Header = "";
-
-            /// <summary>Причина, по которой искать нечего. Заполняется в Prepare.</summary>
             public string FatalReport;
 
             // Фильтры, уже разобранные: галочки и пустые значения учтены.
@@ -731,7 +698,8 @@ namespace Reinforcement
             public string ParamValue2;
             public bool UseParamFilter;
             public bool UseParamFilter2;
-
+            public readonly List<(string Name, string Fallback, string Text)> TextFilters =
+                new List<(string, string, string)>();
         }
 
         private SearchRun _run;
@@ -739,126 +707,79 @@ namespace Reinforcement
         /// <summary>Идёт ли сейчас порционный поиск.</summary>
         public bool IsRunning => _run != null;
 
-        // ---------------------------------------------------------------
-        //  «Взять только выделенное» — один быстрый шаг, порции не нужны
-        // ---------------------------------------------------------------
-        private static SearchResult SearchFromSelection(UIDocument uidoc)
+        private bool StepRun(UIDocument uidoc)
         {
-            var result = new SearchResult();
+            var batch = System.Diagnostics.Stopwatch.StartNew();
+            SearchRun run = _run;
             Document doc = uidoc.Document;
-            ICollection<ElementId> selection = uidoc.Selection.GetElementIds();
-            if (selection == null || selection.Count == 0)
+            if (!run.Prepared)
             {
-                result.Report = "В модели ничего не выделено.";
-                return result;
+                if (!PrepareRun(uidoc)) return false;
+                run.Prepared = true;
             }
 
-            foreach (ElementId id in selection)
+            // Снимок Id. На листе один экземпляр может присутствовать на нескольких видах.
+            while (run.PendingViews.Count > 0)
             {
+                ElementId viewId = run.PendingViews.Dequeue();
+                using (var collector = viewId == null ? new FilteredElementCollector(doc) : CollectOnView(doc, viewId))
+                {
+                    if (run.Request.Category != BuiltInCategory.INVALID)
+                        collector.OfCategory(run.Request.Category);
+                    var ids = collector.WhereElementIsNotElementType().ToElementIds();
+                    if (run.Seen == null) run.Candidates.AddRange(ids);
+                    else
+                    {
+                        foreach (ElementId id in ids)
+                            if (run.Seen.Add(id)) run.Candidates.Add(id);
+                    }
+                }
+                if (batch.ElapsedMilliseconds >= BatchMilliseconds) return true;
+            }
+            run.Seen = null;
+
+            // Параметры экземпляра и типа действительны только внутри этой порции.
+            var cache = run.ParameterNames == null ? null : new ParameterCache(doc, run.ParameterNames);
+            while (run.CandidateIndex < run.Candidates.Count)
+            {
+                if (_cancelRequested) throw new OperationCanceledException();
+                ElementId id = run.Candidates[run.CandidateIndex++];
                 try
                 {
-                    Element element = doc.GetElement(id);
-                    if (element?.IsValidObject == true && !(element is ViewSchedule))
-                        result.Ids.Add(id);
+                    ProcessCandidate(doc, run, id, cache);
                 }
-                catch (RevitInvalidObjectException error)
+                catch (RevitInvalidObjectException ex)
                 {
-                    AppErrors.LogError(error);
+                    if (run.Skipped++ == 0) AppErrors.LogError(ex);
                 }
+                if (batch.ElapsedMilliseconds >= BatchMilliseconds) break;
             }
-
-            if (result.Ids.Count == 0)
-            {
-                result.Report = "В выделении нет доступных элементов. Обновите выделение в Revit.";
-                return result;
-            }
-
-            ParameterCache.For(doc)?.Clear();
-            var viewToSheet = BuildViewToSheetMap(doc);
-            result.Buckets = new SearchBuckets();
-            int withoutSummary = 0;
-            foreach (ElementId id in result.Ids)
-            {
-                try
-                {
-                    AddToBuckets(doc, id, result.Buckets, viewToSheet);
-                }
-                catch (RevitInvalidObjectException error)
-                {
-                    AppErrors.LogError(error);
-                    withoutSummary++;
-                }
-            }
-
-            int count = result.Ids.Count;
-            result.Report = ComposeReport($"Источник: выделение в модели (экз.: {count})", count, result.Buckets);
-            if (withoutSummary > 0)
-                result.Report += $"\nДанные для сводки недоступны у {withoutSummary} элементов выделения.";
-            return result;
-        }
-
-        // ---------------------------------------------------------------
-        //  Шаги
-        // ---------------------------------------------------------------
-
-        /// <summary>Один шаг поиска. true — работа не закончена, нужна ещё порция.</summary>
-        private bool StepRun()
-        {
-            switch (_run.Stage)
-            {
-                case ESearchStage.Prepare:
-                    if (!PrepareRun())
-                    {
-                        _run.Stage = ESearchStage.Done;
-                        return false;
-                    }
-                    _run.Stage = ESearchStage.Elements;
-                    return true;
-
-                case ESearchStage.Elements:
-                    ProcessCandidates(ElementBatchSize);
-                    if (_run.CandidateIndex < _run.Candidates.Count) return true;
-
-                    if (_run.Matched.Count == 0)
-                    {
-                        _run.FatalReport = "Ничего не найдено по заданным фильтрам.";
-                        _run.Stage = ESearchStage.Done;
-                        return false;
-                    }
-
-                    _run.Buckets = new SearchBuckets();
-                    _run.ViewToSheet = BuildViewToSheetMap(_session.Document);
-                    _run.BucketIndex = 0;
-                    _run.Stage = ESearchStage.Buckets;
-                    return true;
-
-                case ESearchStage.Buckets:
-                    ProcessBuckets(BucketBatchSize);
-                    if (_run.BucketIndex < _run.Matched.Count) return true;
-                    _run.Stage = ESearchStage.Done;
-                    return false;
-            }
-
-            return false;
+            return run.CandidateIndex < run.Candidates.Count;
         }
 
         /// <summary>
         /// Разбор условий: что и где ищем и какие элементы вообще стоит перебирать.
         /// false — искать нечего, причина в <see cref="SearchRun.FatalReport"/>.
         /// </summary>
-        private bool PrepareRun()
+        private bool PrepareRun(UIDocument uidoc)
         {
             Document doc = _session.Document;
             SearchRequest req = _run.Request;
 
-            // Между поисками модель могла измениться (переименовали параметр, поменяли
-            // привязку) — кэш разрешений начинаем с чистого листа. Внутри одного поиска
-            // он работает на полную.
-            ParameterCache.For(doc)?.Clear();
+            if (req.FromSelectionOnly)
+            {
+                _run.Candidates.AddRange(uidoc.Selection.GetElementIds());
+                if (_run.Candidates.Count == 0)
+                {
+                    _run.FatalReport = "В модели ничего не выделено.";
+                    return false;
+                }
+                _run.Header = $"Источник: выделение в модели (экз.: {_run.Candidates.Count})";
+                return true;
+            }
 
-            // ----- 1) Фильтры -----
-            string famQuery = SafeTrim(req.FamilyName);
-            string typeQuery = SafeTrim(req.TypeName);
+            string famQuery = _run.FamilyQuery = SafeTrim(req.FamilyName);
+            string typeQuery = _run.TypeQuery = SafeTrim(req.TypeName);
 
             // снятая галочка фильтра = условие не применяется, даже если в поле есть текст
             _run.SectionFilter = req.SectionEnabled ? SafeTrim(req.Section) : "";
@@ -928,69 +849,19 @@ namespace Reinforcement
                 scopeLabel = "вид: " + doc.ActiveView.Name;
             }
 
-            // ----- 3) Отбираем типоразмеры (только если задан семейство/тип) -----
-            HashSet<ElementId> targetSymbolIds = null;
-            string familyLabel = null;
-            string typeLabel = null;
-
-            if (useTypeFilter)
+            _run.UseTypeFilter = useTypeFilter;
+            if (scopeViews == null)
+                _run.PendingViews.Enqueue(null);
+            else
             {
-                targetSymbolIds = new HashSet<ElementId>();
-                int tCounter = 0;
-
-                foreach (ElementType type in new FilteredElementCollector(doc)
-                             .WhereElementIsElementType().OfType<ElementType>())
-                {
-                    if ((tCounter++ & 0x3F) == 0 && _cancelRequested)
-                        throw new OperationCanceledException();
-
-                    if (!string.IsNullOrEmpty(famQuery) &&
-                        !NameMatches(SafeTrim(type.FamilyName), famQuery, req.NameStartsWith))
-                        continue;
-
-                    if (!string.IsNullOrEmpty(typeQuery) &&
-                        !NameMatches(SafeTrim(type.Name), typeQuery, req.TypeNameStartsWith))
-                        continue;
-
-                    targetSymbolIds.Add(type.Id);
-                    if (familyLabel == null) familyLabel = SafeTrim(type.FamilyName);
-                    if (typeLabel == null) typeLabel = SafeTrim(type.Name);
-                }
-
-                if (targetSymbolIds.Count == 0)
-                {
-                    _run.FatalReport = string.Format(
-                        "Типоразмеры по фильтру не найдены (семейство «{0}», тип «{1}»{2}).",
-                        famQuery, typeQuery, req.NameStartsWith ? ", сравнение по префиксу" : "");
-                    return false;
-                }
+                if (scopeViews.Count > 1) _run.Seen = new HashSet<ElementId>();
+                foreach (ElementId viewId in scopeViews) _run.PendingViews.Enqueue(viewId);
             }
 
-            // ----- 4) Кандидаты -----
-            // Берём только то, что вообще может быть найдено: без видов, листов,
-            // уровней, сеток и опорных плоскостей. Если категория известна
-            // (параметры взяты из выделения) — сразу ограничиваем ею сборщик,
-            // это отсекает почти всё лишнее на стороне Revit.
-            var seen = scopeViews == null ? null : new HashSet<ElementId>();
-            IEnumerable<ElementId> views = scopeViews ?? (IEnumerable<ElementId>)new ElementId[] { null };
-            foreach (ElementId viewId in views)
-            {
-                using (var collector = viewId == null ? new FilteredElementCollector(doc) : CollectOnView(doc, viewId))
-                {
-                    if (req.Category != BuiltInCategory.INVALID) collector.OfCategory(req.Category);
-                    collector.WhereElementIsNotElementType();
+            if (useNamedFilters || _run.UseParamFilter || _run.UseParamFilter2)
+                PrepareParameterFilters(_run);
 
-                    foreach (Element el in collector)
-                    {
-                        if (_cancelRequested) throw new OperationCanceledException();
-                        if (targetSymbolIds != null && !targetSymbolIds.Contains(el.GetTypeId())) continue;
-                        if (!IsSearchableElement(el)) continue;
-                        if (seen == null || seen.Add(el.Id)) _run.Candidates.Add(el.Id);
-                    }
-                }
-            }
-
-            // ----- 5) Шапка отчёта -----
+            // В отчёте указываем сам запрос, в том числе при поиске по префиксу.
             string header = $"Область: {scopeLabel}";
             if (req.ManualInput)
                 header += " | ввод вручную (по полям окна)";
@@ -1020,84 +891,87 @@ namespace Reinforcement
                 header += $" | параметр «{_run.ParamFilter}» содержит «{_run.ParamValue}»";
             if (_run.UseParamFilter2)
                 header += $" | параметр «{_run.ParamFilter2}» содержит «{_run.ParamValue2}»";
-            if (useTypeFilter)
-                header += $" | семейство «{familyLabel}»"
-                          + (req.NameStartsWith ? " (по префиксу)" : "");
-            if (!string.IsNullOrEmpty(typeQuery))
-                header += $" [{typeLabel}]" + (req.TypeNameStartsWith ? " (по префиксу)" : "");
+            if (famQuery.Length > 0)
+                header += $" | семейство «{famQuery}»" + (req.NameStartsWith ? " (по префиксу)" : "");
+            if (typeQuery.Length > 0)
+                header += $" | тип «{typeQuery}»" + (req.TypeNameStartsWith ? " (по префиксу)" : "");
 
             _run.Header = header;
             return true;
         }
 
-        /// <summary>Разобрать очередную порцию кандидатов.</summary>
-        private void ProcessCandidates(int count)
+        private static void ProcessCandidate(Document doc, SearchRun run, ElementId id, ParameterCache cache)
         {
-            Document doc = _session.Document;
-            SearchRun run = _run;
-
-            int end = Math.Min(run.Candidates.Count, run.CandidateIndex + count);
-
-            for (; run.CandidateIndex < end; run.CandidateIndex++)
+            Element el = doc.GetElement(id);
+            if (el?.IsValidObject != true)
             {
-                if (_cancelRequested)
-                    throw new OperationCanceledException();
-
-                Element el = doc.GetElement(run.Candidates[run.CandidateIndex]);
-                if (el == null) continue;
-
-                if (!MatchesNamedFilters(doc, el, run.Request, run.SectionFilter, run.ElementMarkFilter,
-                        run.TypeElementFilter, run.MarkFilter, run.ConstructionMarkFilter,
-                        run.LastAuthorFilter, run.AdskNoteFilter, run.CommentsFilter))
-                    continue;
-
-                if (run.UseParamFilter)
-                {
-                    string actual = GetParameterValue(doc, el, run.ParamFilter);
-                    if (actual == null) continue;
-                    if (actual.IndexOf(run.ParamValue, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                }
-
-                if (run.UseParamFilter2)
-                {
-                    string actual = GetParameterValue(doc, el, run.ParamFilter2);
-                    if (actual == null) continue;
-                    if (actual.IndexOf(run.ParamValue2, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                }
-
-                run.Matched.Add(el.Id);
+                run.Skipped++;
+                return;
             }
+
+            (string Family, string Type, bool Matches) names = default;
+            if (run.Request.FromSelectionOnly)
+            {
+                if (el is ViewSchedule) return;
+            }
+            else
+            {
+                if (run.UseTypeFilter)
+                {
+                    names = ReadType(doc, run, el);
+                    if (!names.Matches) return;
+                }
+                if (!IsSearchableElement(el)) return;
+                if (cache != null && !MatchesFilters(cache, el, run)) return;
+            }
+
+            // Для сводки используем уже открытый экземпляр. Карта нужна только
+            // элементам с видом-владельцем, в том числе внутри групп.
+            if (!run.UseTypeFilter) names = ReadType(doc, run, el);
+            if (run.ViewToSheet == null &&
+                (el.OwnerViewId != ElementId.InvalidElementId || el.GroupId != ElementId.InvalidElementId))
+                run.ViewToSheet = BuildViewToSheetMap(doc);
+            AddToBuckets(doc, el, run.Buckets, run.ViewToSheet, names.Family, names.Type);
+            run.Matched.Add(id);
         }
 
-        /// <summary>Сгруппировать очередную порцию найденного по листам и видам.</summary>
-        private void ProcessBuckets(int count)
+        // Имена и сравнение вычисляются один раз на встреченный типоразмер.
+        private static (string Family, string Type, bool Matches) ReadType(Document doc, SearchRun run, Element el)
         {
-            SearchRun run = _run;
+            ElementId id = el is ElementType ? el.Id : el.GetTypeId();
+            if (id == null || id == ElementId.InvalidElementId)
+                return ("<не семейство>", "<без типа>", false);
+            if (run.Types.TryGetValue(id, out var names)) return names;
 
-            int end = Math.Min(run.Matched.Count, run.BucketIndex + count);
-
-            for (; run.BucketIndex < end; run.BucketIndex++)
+            Element type = el as ElementType ?? doc.GetElement(id);
+            if (type is ElementType symbol)
             {
-                if (_cancelRequested)
-                    throw new OperationCanceledException();
-
-                AddToBuckets(_session.Document, run.Matched[run.BucketIndex], run.Buckets, run.ViewToSheet);
+                string family = SafeTrim(symbol.FamilyName);
+                string name = SafeTrim(symbol.Name);
+                bool matches = !run.UseTypeFilter ||
+                    ((run.FamilyQuery.Length == 0 || NameMatches(family, run.FamilyQuery, run.Request.NameStartsWith)) &&
+                     (run.TypeQuery.Length == 0 || NameMatches(name, run.TypeQuery, run.Request.TypeNameStartsWith)));
+                names = (family, name, matches);
             }
+            else
+                names = ("<не семейство>", type == null ? "<без типа>" : SafeTrim(type.Name), false);
+            run.Types.Add(id, names);
+            return names;
         }
 
         private static SearchResult BuildResult(SearchRun run)
         {
             var result = new SearchResult();
 
-            if (!string.IsNullOrEmpty(run.FatalReport))
-            {
-                result.Report = run.FatalReport;
-                return result;
-            }
-
             result.Ids = run.Matched;
             result.Buckets = run.Buckets;
-            result.Report = ComposeReport(run.Header, run.Matched.Count, run.Buckets);
+            result.Report = run.FatalReport ?? (run.Matched.Count == 0
+                ? (run.Request.FromSelectionOnly ? "В выделении нет доступных элементов."
+                    : "Ничего не найдено по заданным фильтрам.")
+                : ComposeReport(run.Header, run.Matched.Count, run.Buckets));
+            if (run.Skipped > 0)
+                result.Report += $"\r\nПропущено недоступных элементов: {run.Skipped}.";
+            result.Report += $"\r\nПроверено: {run.CandidateIndex:N0}   •   Время поиска: {run.Timer.Elapsed.TotalSeconds:0.00} с";
             return result;
         }
 
@@ -1125,72 +999,53 @@ namespace Reinforcement
             return true;
         }
 
-        // ---------------------------------------------------------------
-        /// <summary>
-        /// Именованные фильтры складываются по «И»: раздел + марка элемента + марка + учёт.
-        /// Пустое поле — условие не применяется. Все текстовые условия — «содержит»
-        /// без учёта регистра (в «ЕС_Посл Автор» может быть несколько авторов,
-        /// достаточно, чтобы среди них был искомый).
-        /// </summary>
-        private static bool MatchesNamedFilters(Document doc, Element el, SearchRequest req,
-            string sectionFilter, string elementMarkFilter, string typeElementFilter,
-            string markFilter, string constructionMarkFilter, string lastAuthorFilter,
-            string adskNoteFilter, string commentsFilter)
+        private static void PrepareParameterFilters(SearchRun run)
         {
-            if (!string.IsNullOrEmpty(sectionFilter) &&
-                !ContainsText(GetSection(doc, el), sectionFilter))
-                return false;
-
-            if (!string.IsNullOrEmpty(elementMarkFilter) &&
-                !ContainsText(GetElementMark(doc, el), elementMarkFilter))
-                return false;
-
-            if (!string.IsNullOrEmpty(typeElementFilter) &&
-                !MatchesTypeElement(doc, el, typeElementFilter))
-                return false;
-
-            if (!string.IsNullOrEmpty(markFilter) && !ContainsText(GetMark(doc, el), markFilter))
-                return false;
-
-            if (!string.IsNullOrEmpty(constructionMarkFilter) &&
-                !ContainsText(GetConstructionMark(doc, el), constructionMarkFilter))
-                return false;
-
-            if (!string.IsNullOrEmpty(lastAuthorFilter) &&
-                !ContainsText(GetParameterValue(doc, el, SearchUtils.LastAuthorParameter),
-                    lastAuthorFilter))
-                return false;
-
-            if (!string.IsNullOrEmpty(adskNoteFilter) &&
-                !ContainsText(GetParameterValue(doc, el, SearchUtils.AdskNoteParameter),
-                    adskNoteFilter))
-                return false;
-
-            if (!string.IsNullOrEmpty(commentsFilter) &&
-                !ContainsText(GetParameterValue(doc, el, SearchUtils.CommentsParameter),
-                    commentsFilter))
-                return false;
-
-            if (req.IncludeInSpec.HasValue)
+            void Add(string text, string name, string fallback = null)
             {
-                bool? included = GetYesNoParameter(doc, el, SearchUtils.IncludeInSpecParameterName);
-                if (!included.HasValue || included.Value != req.IncludeInSpec.Value) return false;
+                if (text.Length > 0) run.TextFilters.Add((name, fallback, text));
             }
 
-            return true;
+            Add(run.SectionFilter, ArmSpecParameters.Section, "ADSK_Штамп_Раздел проекта");
+            Add(run.ElementMarkFilter, ArmSpecParameters.ElementMark, "ADSK_Марка");
+            Add(run.TypeElementFilter, TypeElementParameter, "Тип элемента");
+            Add(run.ConstructionMarkFilter, ArmSpecParameters.ConstructionMark, "ADSK_Марка конструкции");
+            Add(run.LastAuthorFilter, LastAuthorParameter);
+            Add(run.AdskNoteFilter, AdskNoteParameter);
+            Add(run.CommentsFilter, CommentsParameter);
+            if (run.UseParamFilter) Add(run.ParamValue, run.ParamFilter);
+            if (run.UseParamFilter2) Add(run.ParamValue2, run.ParamFilter2);
+
+            var names = new List<string>();
+            foreach (var filter in run.TextFilters)
+            {
+                names.Add(filter.Name);
+                if (filter.Fallback != null) names.Add(filter.Fallback);
+            }
+            if (run.MarkFilter.Length > 0)
+            {
+                names.Add(ArmSpecParameters.ElementMark);
+                names.Add("ADSK_Марка");
+            }
+            if (run.Request.IncludeInSpec.HasValue) names.Add(IncludeInSpecParameterName);
+            run.ParameterNames = names.ToArray();
         }
 
-        /// <summary>
-        /// «• Тип элемента»: сначала общий параметр с точкой, затем обычное имя
-        /// «Тип элемента» (в разных шаблонах встречается и так, и так).
-        /// </summary>
-        private static bool MatchesTypeElement(Document doc, Element el, string filter)
+        private static bool MatchesFilters(ParameterCache cache, Element el, SearchRun run)
         {
-            string value = GetParameterValue(doc, el, SearchUtils.TypeElementParameter);
-            if (string.IsNullOrEmpty(value))
-                value = GetParameterValue(doc, el, "Тип элемента");
+            if (run.MarkFilter.Length > 0 && !ContainsText(GetMark(cache, el), run.MarkFilter))
+                return false;
 
-            return ContainsText(value, filter);
+            foreach (var filter in run.TextFilters)
+            {
+                string value = ReadParameterOrNull(cache.Find(el, filter.Name));
+                if (string.IsNullOrEmpty(value) && filter.Fallback != null)
+                    value = ReadParameterOrNull(cache.Find(el, filter.Fallback));
+                if (!ContainsText(value, filter.Text)) return false;
+            }
+
+            bool? include = run.Request.IncludeInSpec;
+            return !include.HasValue || ReadYesNo(cache.Find(el, IncludeInSpecParameterName)) == include;
         }
 
         private static bool ContainsText(string actual, string filter)
@@ -1236,7 +1091,8 @@ namespace Reinforcement
                         ElementMark = SafeTrim(GetElementMark(doc, el)),
                         Mark = SafeTrim(GetMark(doc, el)),
                         ConstructionMark = SafeTrim(GetConstructionMark(doc, el)),
-                        Category = ReadCategory(el)
+                        Category = ReadCategory(el),
+                        CategoryName = GetCategoryName(el)
                     };
                     string source = $"Поля заполнены по элементу {id.Value}.";
                     if (selected.Count > 1) source += $" В выделении {selected.Count} эл., взят первый элемент с типоразмером.";
@@ -1313,8 +1169,9 @@ namespace Reinforcement
         private System.Windows.Controls.TextBox _txtType;
         private CheckBox _chkNamePrefix;
         private CheckBox _chkTypePrefix;
-        private CheckBox _chkCurrentView;
-        private CheckBox _chkCurrentSheet;
+        private RadioButton _wholeModel;
+        private RadioButton _chkCurrentView;
+        private RadioButton _chkCurrentSheet;
         private System.Windows.Controls.TextBox _txtSection;
         private System.Windows.Controls.TextBox _txtElementMark;
         private System.Windows.Controls.TextBox _txtMark;
@@ -1336,13 +1193,17 @@ namespace Reinforcement
         private System.Windows.Controls.TextBox _txtParamValue;
         private System.Windows.Controls.TextBox _txtParamName2;
         private System.Windows.Controls.TextBox _txtParamValue2;
-        private CheckBox _chkTakeOnlySelection;
-        private CheckBox _chkTakeParamsFromSelection;
+        private RadioButton _chkTakeOnlySelection;
+        private RadioButton _chkTakeParamsFromSelection;
 
         /// <summary>Категория элемента, из которого взяты параметры поиска.</summary>
         private BuiltInCategory _selectionCategory = BuiltInCategory.INVALID;
-        private CheckBox _chkManualInput;
-        private GroupBox _selectionPanel;
+        private RadioButton _chkManualInput;
+        private StackPanel _form;
+        private StackPanel _criteria;
+        private ProgressBar _progress;
+        private Button _reset;
+        private TextBlock _categoryLabel;
         private Button _btnReadSelection;
         private System.Windows.Controls.TextBox _txtReport;
         private TextBlock _txtStatus;
@@ -1366,25 +1227,42 @@ namespace Reinforcement
         private void BuildUi()
         {
             Title = "Поиск элементов";
-            Width = 840;
-            Height = 800;
             MinWidth = 700;
-            MinHeight = 560;
+            MinHeight = 500;
+            Width = Math.Min(900, SystemParameters.WorkArea.Width);
+            Height = Math.Min(810, SystemParameters.WorkArea.Height);
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ShowInTaskbar = true;
+            UseLayoutRounding = true;
+            FontSize = 13;
+            var accent = Brush("#145E87");
+            var surface = Brush("#F1F5F9");
+            Foreground = Brush("#20354A");
+            Background = surface;
 
-            var root = new System.Windows.Controls.Grid { Margin = new Thickness(12) };
-            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                     // family
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                     // scope
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                     // param
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                     // selection
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                     // buttons
-            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });// report
+            var root = new System.Windows.Controls.Grid { Background = surface };
+            var inputRow = new RowDefinition { Height = new GridLength(2.7, GridUnitType.Star) };
+            root.RowDefinitions.Add(inputRow);
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition());
+            _form = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
+            // На низких экранах прокручиваются только условия. Кнопки и отчёт всегда видны.
+            var scroll = new ScrollViewer
+            {
+                Content = _form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Margin = new Thickness(12, 10, 12, 0)
+            };
+            _form.SizeChanged += (s, e) => inputRow.MaxHeight = e.NewSize.Height + scroll.Margin.Top;
+            Place(root, scroll, 0, 0);
+            _criteria = new StackPanel();
 
-            // --- Блок 1: семейство/тип ---
-            var familyPanel = new GroupBox { Header = "Семейство и типоразмер", Margin = new Thickness(0, 0, 0, 8) };
-            var fgrid = new System.Windows.Controls.Grid { Margin = new Thickness(8) };
+            var fields = new Style(typeof(System.Windows.Controls.TextBox));
+            fields.Setters.Add(new Setter(System.Windows.Controls.Control.PaddingProperty, new Thickness(6, 3, 6, 3)));
+            fields.Setters.Add(new Setter(System.Windows.Controls.Control.BorderBrushProperty, Brush("#B7C6D4")));
+            _criteria.Resources.Add(typeof(System.Windows.Controls.TextBox), fields);
+
+            var fgrid = new System.Windows.Controls.Grid();
             fgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             fgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             fgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1426,41 +1304,17 @@ namespace Reinforcement
             System.Windows.Controls.Grid.SetColumnSpan(_chkTypePrefix, 2);
             fgrid.Children.Add(_chkTypePrefix);
 
-            familyPanel.Content = fgrid;
-            System.Windows.Controls.Grid.SetRow(familyPanel, 0);
-            root.Children.Add(familyPanel);
+            var scope = new WrapPanel();
+            _wholeModel = Choice("Вся модель", true);
+            _chkCurrentView = Choice("Текущий вид");
+            _chkCurrentSheet = Choice("Текущий лист");
+            scope.Children.Add(_wholeModel);
+            scope.Children.Add(_chkCurrentView);
+            scope.Children.Add(_chkCurrentSheet);
+            _categoryLabel = new TextBlock { Foreground = accent, VerticalAlignment = VerticalAlignment.Center };
+            scope.Children.Add(_categoryLabel);
 
-            // --- Блок 2: область поиска ---
-            var scopePanel = new GroupBox { Header = "Область поиска", Margin = new Thickness(0, 0, 0, 8) };
-            var sgrid = new System.Windows.Controls.Grid { Margin = new Thickness(8) };
-            sgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            sgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            _chkCurrentView = new CheckBox
-            {
-                Content = "Только на текущем виде",
-                Margin = new Thickness(0, 2, 0, 2)
-            };
-            _chkCurrentSheet = new CheckBox
-            {
-                Content = "Только на текущем листе",
-                Margin = new Thickness(0, 2, 0, 2)
-            };
-            _chkCurrentView.Checked += (s, e) => { if (_chkCurrentSheet.IsChecked == true) _chkCurrentSheet.IsChecked = false; };
-            _chkCurrentSheet.Checked += (s, e) => { if (_chkCurrentView.IsChecked == true) _chkCurrentView.IsChecked = false; };
-
-            System.Windows.Controls.Grid.SetRow(_chkCurrentView, 0);
-            System.Windows.Controls.Grid.SetRow(_chkCurrentSheet, 1);
-            sgrid.Children.Add(_chkCurrentView);
-            sgrid.Children.Add(_chkCurrentSheet);
-
-            scopePanel.Content = sgrid;
-            System.Windows.Controls.Grid.SetRow(scopePanel, 1);
-            root.Children.Add(scopePanel);
-
-            // --- Блок 3: фильтры (можно сразу несколько, условия складываются) ---
-            var paramPanel = new GroupBox { Header = "Фильтры (условия складываются; галочка слева включает фильтр)", Margin = new Thickness(0, 0, 0, 8) };
-            var pgrid = new System.Windows.Controls.Grid { Margin = new Thickness(8) };
+            var pgrid = new System.Windows.Controls.Grid();
             // Колонки: [галочка][подпись][поле] [галочка][подпись][поле]
             pgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });               // 0: галочка
             pgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });               // 1: подпись
@@ -1581,86 +1435,55 @@ namespace Reinforcement
             _txtParamValue2 = MakeFilterBox("Значение второго параметра (без учёта регистра).");
             Place(pgrid, _txtParamValue2, 5, 6);
 
-            paramPanel.Content = pgrid;
-            System.Windows.Controls.Grid.SetRow(paramPanel, 2);
-            root.Children.Add(paramPanel);
-
-            // --- Блок 3.5: работа с выделением ---
-            _selectionPanel = new GroupBox { Header = "Работа с выделением", Margin = new Thickness(0, 0, 0, 8) };
-            var selGrid = new System.Windows.Controls.Grid { Margin = new Thickness(8) };
-            selGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            selGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            selGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            selGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            selGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            _chkTakeOnlySelection = new CheckBox
-            {
-                Content = "Взять только выделенное (для спецификаций)",
-                Margin = new Thickness(0, 2, 0, 2)
-            };
-            _chkTakeParamsFromSelection = new CheckBox
-            {
-                Content = "Взять параметры для поиска из выделенного",
-                Margin = new Thickness(0, 2, 0, 2),
-                ToolTip = "Заполняет семейство, тип, раздел и марки. Перед поиском значения можно поправить."
-            };
-            _btnReadSelection = new Button
-            {
-                Content = "Обновить из выделения",
-                Margin = new Thickness(8, 0, 0, 0),
-                Padding = new Thickness(8, 1, 8, 1)
-            };
+            var modes = new WrapPanel();
+            _chkManualInput = Choice("Ввод вручную", true);
+            _chkTakeParamsFromSelection = Choice("По образцу");
+            _chkTakeParamsFromSelection.ToolTip = "Заполнить поля по выбранному элементу и искать в его категории.";
+            _chkTakeOnlySelection = Choice("Только выделенное");
+            _chkTakeOnlySelection.ToolTip = "Взять выделение Revit без фильтров, в том числе из спецификации.";
+            _btnReadSelection = new Button { Content = "Обновить из выделения", Padding = new Thickness(10, 3, 10, 3) };
             _btnReadSelection.Click += (s, e) => ReadSelection();
-            _chkManualInput = new CheckBox
-            {
-                Content = "Ввод вручную (ничего не выделять — искать по заполненным полям)",
-                Margin = new Thickness(0, 2, 0, 2),
-                IsChecked = true,
-                ToolTip = "Семейство, тип и фильтры вводятся руками. Выделение в модели не требуется."
-            };
-
-            // Режимы взаимоисключающие
-            _chkTakeOnlySelection.Checked += (s, e) =>
-            {
-                _chkTakeParamsFromSelection.IsChecked = false;
-                _chkManualInput.IsChecked = false;
-                ApplySelectionMode();
-            };
+            modes.Children.Add(_chkManualInput);
+            modes.Children.Add(_chkTakeParamsFromSelection);
+            modes.Children.Add(_chkTakeOnlySelection);
+            modes.Children.Add(_btnReadSelection);
+            _chkManualInput.Checked += (s, e) => ApplySelectionMode();
+            _chkTakeOnlySelection.Checked += (s, e) => ApplySelectionMode();
             _chkTakeParamsFromSelection.Checked += (s, e) =>
             {
-                _chkTakeOnlySelection.IsChecked = false;
-                _chkManualInput.IsChecked = false;
                 ApplySelectionMode();
                 ReadSelection();
             };
-            _chkManualInput.Checked += (s, e) =>
-            {
-                _chkTakeOnlySelection.IsChecked = false;
-                _chkTakeParamsFromSelection.IsChecked = false;
-                ApplySelectionMode();
-            };
-            _chkTakeOnlySelection.Unchecked += (s, e) => ApplySelectionMode();
-            _chkTakeParamsFromSelection.Unchecked += (s, e) => ApplySelectionMode();
-            _chkManualInput.Unchecked += (s, e) => ApplySelectionMode();
 
-            Place(selGrid, _chkTakeOnlySelection, 0, 0);
-            Place(selGrid, _chkTakeParamsFromSelection, 0, 1);
-            Place(selGrid, _btnReadSelection, 1, 1);
-            Place(selGrid, _chkManualInput, 0, 2);
-
-            _selectionPanel.Content = selGrid;
-            System.Windows.Controls.Grid.SetRow(_selectionPanel, 3);
-            root.Children.Add(_selectionPanel);
+            _form.Children.Add(Section("Способ поиска", modes));
+            _form.Children.Add(_criteria);
+            _criteria.Children.Add(Section("Область поиска", scope));
+            _criteria.Children.Add(Section("Семейство и типоразмер", fgrid));
+            _criteria.Children.Add(Section("Фильтры", pgrid, "Элемент должен соответствовать всем отмеченным и заполненным полям."));
 
             // --- Блок 4: кнопки ---
-            var buttons = new StackPanel
+            var buttons = new WrapPanel { Margin = new Thickness(12, 4, 12, 10) };
+            var buttonStyle = new Style(typeof(Button));
+            buttonStyle.Setters.Add(new Setter(MinHeightProperty, 32.0));
+            buttonStyle.Setters.Add(new Setter(System.Windows.Controls.Control.BackgroundProperty, System.Windows.Media.Brushes.White));
+            buttonStyle.Setters.Add(new Setter(System.Windows.Controls.Control.BorderBrushProperty, Brush("#B7C6D4")));
+            buttons.Resources.Add(typeof(Button), buttonStyle);
+            _btnFind = new Button
             {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 0, 0, 8)
+                Content = "Найти", Width = 100, Margin = new Thickness(0, 0, 8, 0), IsDefault = true,
+                Background = accent, Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.SemiBold, ToolTip = "Начать поиск (Enter)"
             };
-            _btnFind = new Button { Content = "Найти", Width = 100, Margin = new Thickness(0, 0, 8, 0), IsDefault = true };
+            _btnFind.IsEnabledChanged += (s, e) =>
+            {
+                _btnFind.Background = _btnFind.IsEnabled ? accent : surface;
+            };
+            _reset = new Button
+            {
+                Content = "Сбросить", Width = 90, Margin = new Thickness(0, 0, 8, 0),
+                ToolTip = "Очистить условия и вернуться к ручному поиску по всей модели. Результат сохранится."
+            };
+            _reset.Click += (s, e) => ResetFilters();
             _btnCancel = new Button
             {
                 Content = "Отмена",
@@ -1674,14 +1497,14 @@ namespace Reinforcement
             _btnShow = new Button
             {
                 Content = "Показать",
-                Width = 110,
+                Width = 96,
                 Margin = new Thickness(0, 0, 8, 0),
                 IsEnabled = false,
                 ToolTip = "Выделить найденные элементы по Id и перейти на их вид.\r\n" +
                           "Помогает, когда после перехода по видам выделение слетело."
             };
-            _btnExcel = new Button { Content = "Выгрузить в Excel…", Width = 170, Margin = new Thickness(0, 0, 8, 0), IsEnabled = false };
-            _btnCsv = new Button { Content = "CSV…", Width = 90, IsEnabled = false };
+            _btnExcel = new Button { Content = "Выгрузить в Excel…", Width = 146, Margin = new Thickness(0, 0, 8, 0), IsEnabled = false };
+            _btnCsv = new Button { Content = "CSV…", Width = 68, IsEnabled = false };
 
             _btnFind.Click += BtnFind_Click;
 
@@ -1690,22 +1513,28 @@ namespace Reinforcement
             _btnCsv.Click += BtnCsv_Click;
 
             buttons.Children.Add(_btnFind);
-            buttons.Children.Add(_btnCancel);      // === NEW
+            buttons.Children.Add(_btnCancel);
+            buttons.Children.Add(_reset);
             buttons.Children.Add(_btnShow);
             buttons.Children.Add(_btnExcel);
             buttons.Children.Add(_btnCsv);
-            System.Windows.Controls.Grid.SetRow(buttons, 4);
-            root.Children.Add(buttons);
+            Place(root, buttons, 0, 1);
 
-            // --- Блок 5: отчёт ---
-            var reportBox = new GroupBox { Header = "Результат" };
-            var rgrid = new System.Windows.Controls.Grid { Margin = new Thickness(6) };
+            var rgrid = new System.Windows.Controls.Grid { Margin = new Thickness(12, 0, 12, 12) };
             rgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            rgrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            rgrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            rgrid.RowDefinitions.Add(new RowDefinition());
+            _progress = new ProgressBar
+            {
+                Height = 4, Maximum = 100, Visibility = System.Windows.Visibility.Collapsed,
+                Foreground = accent, Margin = new Thickness(0, 0, 0, 6)
+            };
+            Place(rgrid, _progress, 0, 1);
 
             _txtStatus = new TextBlock
             {
-                Text = "Готов к поиску.",
+                Text = "Введите семейство, тип или значение фильтра и нажмите Enter.",
+                Foreground = accent,
                 FontWeight = FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 6)
@@ -1717,23 +1546,18 @@ namespace Reinforcement
             {
                 IsReadOnly = true,
                 AcceptsReturn = true,
-                TextWrapping = TextWrapping.NoWrap,
+                TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                FontFamily = new System.Windows.Media.FontFamily("Consolas"),
-                FontSize = 12
+                BorderBrush = Brush("#CEDBE5"),
+                Padding = new Thickness(10, 6, 10, 6)
             };
-            System.Windows.Controls.Grid.SetRow(_txtReport, 1);
-            rgrid.Children.Add(_txtReport);
-
-            reportBox.Content = rgrid;
-            System.Windows.Controls.Grid.SetRow(reportBox, 5);
-            root.Children.Add(reportBox);
+            Place(rgrid, _txtReport, 0, 2);
+            Place(root, rgrid, 0, 2);
 
             _searchViews = new ElementSearchViews(StartNavigation);
-            _viewsTab = new TabItem { Header = "Виды", Content = _searchViews };
-            var tabs = new TabControl();
-            tabs.Items.Add(new TabItem { Header = "Поиск", Content = root });
+            _viewsTab = new TabItem { Header = "Виды", Content = _searchViews, Padding = new Thickness(18, 6, 18, 6) };
+            var tabs = new TabControl { Background = surface, BorderThickness = new Thickness(0) };
+            tabs.Items.Add(new TabItem { Header = "Поиск", Content = root, Padding = new Thickness(18, 6, 18, 6) });
             tabs.Items.Add(_viewsTab);
             tabs.SelectionChanged += (sender, args) =>
             {
@@ -1741,8 +1565,44 @@ namespace Reinforcement
             };
             Content = tabs;
 
-            // стартовое состояние: «Ввод вручную» включён, поля доступны
+            PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key != System.Windows.Input.Key.Escape || !_btnCancel.IsEnabled) return;
+                BtnCancel_Click(this, e);
+                e.Handled = true;
+            };
             ApplySelectionMode();
+        }
+
+        private static System.Windows.Media.Brush Brush(string color)
+            => (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(color);
+
+        private static Border Section(string title, UIElement body, string hint = null)
+        {
+            var panel = new StackPanel();
+            var header = new WrapPanel { Margin = new Thickness(0, 0, 0, 5) };
+            header.Children.Add(new TextBlock
+            {
+                Text = title, FontWeight = FontWeights.SemiBold, Foreground = Brush("#145E87"),
+                Margin = new Thickness(0, 0, 14, 0)
+            });
+            if (hint != null) header.Children.Add(new TextBlock { Text = hint, Foreground = Brush("#526779"), FontSize = 12 });
+            panel.Children.Add(header);
+            panel.Children.Add(body);
+            return new Border
+            {
+                Background = System.Windows.Media.Brushes.White, CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 8), Child = panel
+            };
+        }
+
+        private static RadioButton Choice(string text, bool selected = false)
+        {
+            return new RadioButton
+            {
+                Content = text, IsChecked = selected, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 2, 20, 2)
+            };
         }
 
         private static TextBlock MakeLabel(string text, int row, int col)
@@ -1798,13 +1658,37 @@ namespace Reinforcement
         /// </summary>
         private void ApplySelectionMode()
         {
-            bool useFilters = _chkTakeOnlySelection.IsChecked != true;
+            bool sample = _chkTakeParamsFromSelection.IsChecked == true;
+            _criteria.Visibility = _chkTakeOnlySelection.IsChecked == true ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+            _btnReadSelection.IsEnabled = sample;
+            _categoryLabel.Visibility = sample ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+            bool only = _chkTakeOnlySelection.IsChecked == true;
+            _btnFind.Content = only ? "Взять" : "Найти";
+            if (only)
+                _txtStatus.Text = "Выделите элементы в Revit и нажмите «Взять». Фильтры не применяются.";
+            else if (!sample)
+                _txtStatus.Text = "Введите семейство, тип или значение фильтра и нажмите Enter.";
+        }
 
-            _txtFamily.IsEnabled = useFilters;
-            _txtType.IsEnabled = useFilters;
-            _chkNamePrefix.IsEnabled = useFilters;
-            _chkTypePrefix.IsEnabled = useFilters;
-            _btnReadSelection.IsEnabled = _chkTakeParamsFromSelection.IsChecked == true;
+        private void ResetFilters()
+        {
+            _chkManualInput.IsChecked = true;
+            _wholeModel.IsChecked = true;
+            _selectionCategory = BuiltInCategory.INVALID;
+            _categoryLabel.Text = "";
+            _chkNamePrefix.IsChecked = _chkTypePrefix.IsChecked = false;
+            _chkSectionEnabled.IsChecked = _chkElementMarkEnabled.IsChecked = _chkMarkEnabled.IsChecked =
+                _chkTypeElementEnabled.IsChecked = _chkConstructionMarkEnabled.IsChecked = true;
+            _chkLastAuthorEnabled.IsChecked = _chkAdskNoteEnabled.IsChecked = _chkCommentsEnabled.IsChecked = false;
+            _cmbIncludeInSpec.SelectedIndex = 0;
+            foreach (var box in new[] { _txtFamily, _txtType, _txtSection, _txtMark, _txtElementMark,
+                _txtConstructionMark, _txtTypeElement, _txtLastAuthor, _txtAdskNote, _txtComments,
+                _txtParamName, _txtParamValue, _txtParamName2, _txtParamValue2 })
+                box.Clear();
+            _txtStatus.Text = _session.LastFoundIds.Count > 0
+                ? "Условия сброшены. Ниже — результат предыдущего поиска."
+                : "Условия сброшены. Введите новый запрос.";
+            _txtFamily.Focus();
         }
 
         private static System.Windows.Controls.TextBox MakeFilterBox(string toolTip)
@@ -1821,17 +1705,16 @@ namespace Reinforcement
         /// Промежуточный статус, пока поиск идёт порциями. Обновляется между порциями,
         /// поэтому видно, что процесс жив, и сколько уже обработано.
         /// </summary>
-        public void UpdateProgress(int processed, int total, bool grouping)
+        public void UpdateProgress(int processed, int total, int found, int remainingViews)
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (!_busy || _btnCancel?.IsEnabled != true) return;
-
-                _txtStatus.Text = grouping
-                    ? $"Группирую найденное… {processed} из {total}"
-                    : total > 0
-                        ? $"Ищу элементы… {processed} из {total} (можно отменить)"
-                        : "Ищу элементы… (можно отменить)";
+                if (!_busy || !_btnCancel.IsEnabled) return;
+                _progress.IsIndeterminate = remainingViews > 0 || total == 0;
+                _progress.Value = total == 0 ? 0 : 100.0 * processed / total;
+                _txtStatus.Text = remainingViews > 0
+                    ? $"Собираю элементы листа… Осталось видов: {remainingViews}"
+                    : $"Проверено {processed:N0} из {total:N0}    •    Найдено {found:N0}    •    Esc для отмены";
             }));
         }
 
@@ -1841,6 +1724,7 @@ namespace Reinforcement
             {
                 _viewRowsDirty = true;
                 _txtReport.Text = report ?? "";
+                _txtReport.ScrollToHome();
                 _txtStatus.Text = count == 0 && !string.IsNullOrWhiteSpace(report)
                     ? report.Split('\n')[0].TrimEnd('\r')
                     : $"Найдено: {count}";
@@ -1868,7 +1752,8 @@ namespace Reinforcement
             if (_session.RunReadSelection()) return;
 
             SetBusy(false);
-            _txtStatus.Text = "Revit занят. Повторите «Обновить из выделения».";
+            _chkManualInput.IsChecked = true;
+            _txtStatus.Text = "Revit занят. Выберите «По образцу» повторно.";
         }
 
         public void ShowSelectionParams(SelectionParams values, string status)
@@ -1886,10 +1771,15 @@ namespace Reinforcement
 
                     // категорию запоминаем: по ней можно сразу ограничить поиск
                     _selectionCategory = values.Category;
+                    _categoryLabel.Text = values.Category == BuiltInCategory.INVALID
+                        ? "Все категории" : "Категория: " + values.CategoryName;
                 }
                 else
                 {
                     _selectionCategory = BuiltInCategory.INVALID;
+                    _categoryLabel.Text = "";
+                    _chkManualInput.IsChecked = true;
+                    status += " Сохранены прежние поля, включён ручной ввод.";
                 }
 
                 _txtStatus.Text = status;
@@ -1922,12 +1812,14 @@ namespace Reinforcement
             }));
         }
 
-        public void PresetFromActiveView(bool fromSchedule)
+        public void PresetFromActiveView(bool fromSchedule, bool hasSelection)
         {
             if (_busy) return;
 
             if (fromSchedule)
                 _chkTakeOnlySelection.IsChecked = true;
+            else if (!hasSelection)
+                _chkManualInput.IsChecked = true;
             else if (_chkTakeParamsFromSelection.IsChecked == true)
                 ReadSelection();
             else
@@ -1939,7 +1831,9 @@ namespace Reinforcement
             _busy = busy;
             bool hasResults = _session.LastFoundIds.Count > 0;
 
-            _selectionPanel.IsEnabled = !busy;
+            _form.IsEnabled = !busy;
+            _reset.IsEnabled = !busy;
+            _progress.Visibility = System.Windows.Visibility.Collapsed;
             _btnFind.IsEnabled = !busy;
             _btnShow.IsEnabled = !busy && hasResults;
             _btnExcel.IsEnabled = !busy && hasResults;
@@ -2028,37 +1922,16 @@ namespace Reinforcement
             bool hasParamFilter = !string.IsNullOrEmpty(paramName) && !string.IsNullOrEmpty(paramValue);
             bool hasParamFilter2 = !string.IsNullOrEmpty(paramName2) && !string.IsNullOrEmpty(paramValue2);
 
+            if (!ValidateParameterPair(_txtParamName, _txtParamValue) ||
+                !ValidateParameterPair(_txtParamName2, _txtParamValue2)) return;
+
             if (!hasTypeFilter && !hasNamedFilters && !hasParamFilter && !hasParamFilter2)
             {
-                MessageBox.Show(
-                    "Не заданы фильтры.\r\n\r\n" +
-                    "Введите семейство или тип, заполните раздел / марки / тип элемента / " +
-                    "«ЕС_Посл Автор» / «ADSK_Примечание» / «Комментарии», выберите «Учет в спецификации» " +
-                    "(можно несколько сразу) либо укажите параметры.",
-                    "Поиск элементов",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                _txtStatus.Text = "Укажите семейство, тип или хотя бы один включённый фильтр.";
+                _txtFamily.Focus();
                 return;
             }
 
-            if ((!string.IsNullOrEmpty(paramName) && string.IsNullOrEmpty(paramValue)) ||
-                (!string.IsNullOrEmpty(paramName2) && string.IsNullOrEmpty(paramValue2)))
-            {
-                MessageBox.Show(
-                    "Задан параметр, но значение не заполнено.",
-                    "Поиск элементов",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            if ((string.IsNullOrEmpty(paramName) && !string.IsNullOrEmpty(paramValue)) ||
-                (string.IsNullOrEmpty(paramName2) && !string.IsNullOrEmpty(paramValue2)))
-            {
-                MessageBox.Show(
-                    "Заполнено значение параметра, но не указано имя параметра.",
-                    "Поиск элементов",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
 
             var req = new SearchRequest
             {
@@ -2101,6 +1974,15 @@ namespace Reinforcement
             };
             StartSearch(req);
         }
+        private bool ValidateParameterPair(System.Windows.Controls.TextBox name, System.Windows.Controls.TextBox value)
+        {
+            bool hasName = SafeTrim(name.Text).Length > 0;
+            if (hasName == (SafeTrim(value.Text).Length > 0)) return true;
+            _txtStatus.Text = hasName ? "Укажите значение параметра." : "Укажите имя параметра.";
+            (hasName ? value : name).Focus();
+            return false;
+        }
+
         private void BtnCancel_Click(object sender, RoutedEventArgs e)
         {
             if (_btnCancel == null || !_btnCancel.IsEnabled) return;
@@ -2114,7 +1996,9 @@ namespace Reinforcement
         {
             SetBusy(true);
             _btnCancel.IsEnabled = true;
-            _txtStatus.Text = "Ищу элементы… (можно отменить)";
+            _progress.Visibility = System.Windows.Visibility.Visible;
+            _progress.IsIndeterminate = true;
+            _txtStatus.Text = "Собираю элементы…   •   Esc для отмены";
             if (_session.RunSearch(request)) return;
 
             SetBusy(false);
@@ -3044,8 +2928,10 @@ namespace Reinforcement
 
         /// <summary>Да/нет параметра: null — параметра нет или значение не распознано.</summary>
         public static bool? GetYesNoParameter(Document doc, Element el, string name)
+            => ReadYesNo(FindParameter(doc, el, name));
+
+        public static bool? ReadYesNo(Parameter p)
         {
-            Parameter p = FindParameter(doc, el, name);
             if (p == null) return null;
 
             try
@@ -3121,15 +3007,19 @@ namespace Reinforcement
 
         /// <summary>«Марка» экземпляра, марка типоразмера, затем «Марка элемента».</summary>
         public static string GetMark(Document doc, Element el)
+            => GetMark(ParameterCache.For(doc), el);
+
+        public static string GetMark(ParameterCache cache, Element el)
         {
             if (el == null) return "";
 
             string value = ReadParameterOrNull(el.get_Parameter(BuiltInParameter.ALL_MODEL_MARK));
             if (!string.IsNullOrEmpty(value)) return value;
 
-            Element typeEl = el as ElementType ?? GetCachedTypeElement(el, doc);
+            Element typeEl = el as ElementType ?? cache?.GetTypeElement(el);
             value = ReadParameterOrNull(typeEl?.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_MARK));
-            return value ?? GetElementMark(doc, el) ?? "";
+            return value ?? ReadParameterOrNull(cache?.Find(el, ArmSpecParameters.ElementMark))
+                         ?? ReadParameterOrNull(cache?.Find(el, "ADSK_Марка")) ?? "";
         }
 
         /// <summary>
@@ -3214,7 +3104,7 @@ namespace Reinforcement
             else if (viewEl is View v)
             {
                 viewName = v.Name;
-                if (map.TryGetValue(viewId, out var si))
+                if (map != null && map.TryGetValue(viewId, out var si))
                 {
                     sheetName = si.Name;
                     sheetNumber = si.Number;
@@ -3259,8 +3149,6 @@ namespace Reinforcement
 
         /// <summary>
         /// Добавить один элемент в группы «лист → вид → семейство/тип».
-        /// Отдельным методом — чтобы поиск мог группировать найденное порциями
-        /// (и прерывать это по кнопке «Отменить»), а не одним длинным проходом.
         /// </summary>
         public static void AddToBuckets(Document doc, ElementId id, SearchBuckets buckets,
             Dictionary<ElementId, (string Name, string Number)> viewToSheet)
@@ -3271,6 +3159,13 @@ namespace Reinforcement
             if (el?.IsValidObject != true) return;
 
             GetFamilyAndType(el, doc, out string fam, out string typ);
+            AddToBuckets(doc, el, buckets, viewToSheet, fam, typ);
+        }
+
+        public static void AddToBuckets(Document doc, Element el, SearchBuckets buckets,
+            Dictionary<ElementId, (string Name, string Number)> viewToSheet, string fam, string typ)
+        {
+            ElementId id = el.Id;
             ResolveViewAndSheet(el, doc, viewToSheet,
                 out string viewName, out string sheetName, out string sheetNum);
 

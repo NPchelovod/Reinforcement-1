@@ -31,6 +31,7 @@ namespace Reinforcement
         public double MinY;
         public double MaxY;
         public double AreaMm2;
+        public readonly PlateOpenings Openings = new PlateOpenings();
         public readonly List<SlabTriangle2> FaceTriangles = new List<SlabTriangle2>();
         public readonly List<Wall> CoaxialWalls = new List<Wall>();
         public readonly List<WallSupportZone> SupportZones = new List<WallSupportZone>();
@@ -170,6 +171,8 @@ namespace Reinforcement
                     maxY = Math.Max(maxY, Math.Max(a.Y, Math.Max(b.Y, c.Y)));
                     area += Math.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X)) * 0.5;
                 }
+                CubicOpenings.Read(segment.Wall, face, panel.Openings,
+                    p => Project(p, selected.P0, u, baseZmm));
                 panel.CoaxialWalls.Add(segment.Wall);
             }
             if (panel.FaceTriangles.Count == 0)
@@ -431,7 +434,7 @@ namespace Reinforcement
                 GeometryInstance instance = obj as GeometryInstance;
                 if (instance != null)
                 {
-                    GeometryElement symbol = instance.GetSymbolGeometry();
+                    GeometryElement symbol = instance.GetInstanceGeometry();
                     CollectSolids(symbol, solids);
                 }
             }

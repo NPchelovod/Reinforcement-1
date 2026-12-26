@@ -112,6 +112,21 @@ internal static class AspArchiveVerification
         Check(second.Nodes.Sum(node => node.Fx) == 125, "A manually entered nodal load survives a pressure change.");
         Check(second.Nodes.Select(node => node.Z).SequenceEqual(first.Nodes.Select(node => node.Z)), "Coordinate consistency");
         archive.Validate();
+        string folder = Path.Combine(args[0], "Автосохранение", "Вложенная папка");
+        var chunks = AspArchiveFiles.Pack(archive, out var packed);
+        string auto = AspArchiveFiles.AutoSave(folder, archive.SchemeId, second.Number, packed);
+        string repeat = AspArchiveFiles.AutoSave(folder, archive.SchemeId, second.Number, packed);
+        Check(auto != repeat && Directory.GetFiles(folder, "*.json").Length == 2, "No autosave is overwritten");
+        RoundTrip(AspArchiveFiles.Unpack(chunks), AspArchiveFiles.Load(auto, false));
+        try
+        {
+            AspArchiveFiles.AutoSave(folder, archive.SchemeId, second.Number, new byte[128]);
+            Check(false, "Broken payload must not be published.");
+        }
+        catch (InvalidDataException)
+        {
+            Check(Directory.GetFiles(folder).Length == 2, "Failed save leaves no temporary or corrupt JSON");
+        }
         var old = archive.Copy();
         old.Version = 1;
         old.Validate();

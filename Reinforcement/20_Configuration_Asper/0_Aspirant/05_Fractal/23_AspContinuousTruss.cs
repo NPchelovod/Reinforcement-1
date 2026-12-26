@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -32,7 +32,7 @@ namespace Reinforcement.Aspirant
 
             var point = new double[variables];
             for (int i = 0; i < groupCount; i++) point[i] = AreaCoordinate(1);
-            if (start != null)
+            if (start != null && !ThinStart)
             {
                 foreach (var cluster in start.Model.Bars.Where(b => !b.Disabled).GroupBy(b => groupByBar[b.Index]))
                     point[cluster.Key] = AreaCoordinate(cluster.Average(b => b.A) / baseArea);
@@ -54,6 +54,26 @@ namespace Reinforcement.Aspirant
                     point[offsets[g] + j] = (j == preferred ? bias : 0) - (last == preferred ? bias : 0);
             }
 
+            // При старте с тонкими стержнями масштабируем каждую исходную трубу
+            // относительно её собственного A, I и начальной доли участия.
+            double[] Participation(double[] x, out double mixed)
+            {
+                var weights = new double[belongsToChoice.Length];
+                for (int i = 0; i < weights.Length; i++) weights[i] = belongsToChoice[i] ? MinimumParticipation : 1;
+                mixed = 0;
+                for (int g = 0; g < _choices.Length; g++)
+                {
+                    var p = ChoiceWeights(x, offsets[g], _choices[g].Length);
+                    for (int option = 0; option < p.Length; option++)
+                    {
+                        mixed += p[option] * (1 - p[option]);
+                        foreach (int index in _choices[g][option])
+                            weights[index] += (1 - MinimumParticipation) * p[option];
+                    }
+                }
+                return weights;
+            }
+            var initialWeights = ThinStart ? Participation(point, out _) : null;
             using (var phase = CancellationTokenSource.CreateLinkedTokenSource(_token))
             {
                 if (_settings.ExhaustiveSeconds > 0)
@@ -83,40 +103,42 @@ namespace Reinforcement.Aspirant
 
                 double Evaluate(double[] x, FModel model, double penalty, double mixture)
                 {
+                    // Оставляем часть бюджета на округление и проверку реальных труб.
+                    if (_settings.SolveLimit > 0 && _calls.Count >= 0.52 * _settings.SolveLimit)
+                        phase.Cancel();
                     token.ThrowIfCancellationRequested();
                     Interlocked.Increment(ref _continuousEvaluations);
-                    var weights = new double[model.Bars.Count];
-                    for (int i = 0; i < weights.Length; i++) weights[i] = belongsToChoice[i] ? MinimumParticipation : 1;
-                    double mixed = 0;
-                    for (int g = 0; g < _choices.Length; g++)
-                    {
-                        var p = ChoiceWeights(x, offsets[g], _choices[g].Length);
-                        for (int option = 0; option < p.Length; option++)
-                        {
-                            mixed += p[option] * (1 - p[option]);
-                            foreach (int index in _choices[g][option])
-                                weights[index] += (1 - MinimumParticipation) * p[option];
-                        }
-                    }
+                    var weights = Participation(x, out double mixed);
                     foreach (var bar in model.Bars)
                     {
                         if (bar.Disabled) continue;
                         double factor = AreaFactor(x[groupByBar[bar.Index]]);
                         double w = weights[bar.Index];
-                        AspTrussOptimization.SetPipe(bar, _settings,
+                        if (ThinStart)
+                        {
+                            var seed = start.Model.Bars[bar.Index];
+                            w /= initialWeights[bar.Index];
+                            AspTrussOptimization.SetPipe(bar, _settings,
+                                (w * seed.A * factor, w * seed.Iy * factor * factor));
+                        }
+                        else AspTrussOptimization.SetPipe(bar, _settings,
                             (w * baseArea * factor, w * baseInertia * factor * factor));
                     }
                     AspTrussOptimization.RestoreLoads(model, _settings, _external);
-                    var solution = AspTrussSolver.Solve(model, -1, null, false, token);
+                    var solution = _calls.Solve(model, -1, null, false, token);
                     if (!solution.Converged) return 1e12;
 
+                    var service = _settings.Separate ? _calls.Solve(model, -1, null, false, token,
+                        kind: AspLoadCase.Service) : solution;
+                    if (!service.Converged) return 1e12;
                     double loss = 0;
                     double limit2 = _settings.TrussDisplacementMm * _settings.TrussDisplacementMm;
                     foreach (var n in model.Nodes)
                     {
                         if (n.Fixed) continue;
                         int i = 6 * n.Index;
-                        double x1 = solution.U[i], x2 = solution.U[i + 1], x3 = solution.U[i + 2];
+                        double x1 = _settings.Separate ? 0 : solution.U[i], x2 = _settings.Separate ? 0 : solution.U[i + 1];
+                        double x3 = service.U[i + 2];
                         loss += SmoothPenalty((x1 * x1 + x2 * x2 + x3 * x3) / limit2 - 1);
                     }
                     foreach (var b in model.Bars)
@@ -163,7 +185,7 @@ namespace Reinforcement.Aspirant
             _token.ThrowIfCancellationRequested();
             _status?.Invoke($"Непрерывный этап завершён. Шагов L-BFGS: {_continuousSteps}. Подбор реальных труб и проверка.");
             double massBeforeRounding = _bestMass;
-            RoundContinuous(point, offsets, groupCount, groupByBar, baseArea, baseInertia);
+            RoundContinuous(point, offsets, groupCount, groupByBar, baseArea, baseInertia, ThinStart ? start.Model : null);
             if (_bestMass < massBeforeRounding) _roundedMass = _bestMass;
             if (_best == null) ProbeLayouts(null);
             SearchNeighborhood(Encode(_bestModel));
@@ -186,17 +208,18 @@ namespace Reinforcement.Aspirant
         }
 
         private void RoundContinuous(double[] point, int[] offsets, int groupCount, int[] groupByBar,
-            double baseArea, double baseInertia)
+            double baseArea, double baseInertia, FModel thin)
         {
             var working = Copy(_model);
             var random = new Random(721);
             var weights = _choices.Select((branches, i) => ChoiceWeights(point, offsets[i], branches.Length)).ToArray();
             var order = weights.Select(p => Enumerable.Range(0, p.Length).OrderByDescending(i => p[i]).ToArray()).ToArray();
             double[] correction = { 0.85, 1, 1.12, 1.30, 1.55, 2, 3, 5, 8 };
-            var candidatePipes = correction.Select(scale => Enumerable.Range(0, groupCount).Select(group =>
+            var candidatePipes = correction.Select(scale => Enumerable.Range(0, thin == null ? groupCount : thin.Bars.Count).Select(i =>
             {
-                double f = AreaFactor(point[group]) * scale;
-                return RoundPipe(baseArea * f, baseInertia * f * f);
+                double f = AreaFactor(point[thin == null ? i : groupByBar[i]]) * scale;
+                return thin == null ? RoundPipe(baseArea * f, baseInertia * f * f)
+                    : RoundPipe(thin.Bars[i].A * f, thin.Bars[i].Iy * f * f);
             }).ToArray()).ToArray();
 
             for (int attempt = 0; attempt < (_choices.Length == 0 ? 1 : 64); attempt++)
@@ -228,7 +251,21 @@ namespace Reinforcement.Aspirant
                 foreach (var pipes in candidatePipes)
                 {
                     _token.ThrowIfCancellationRequested();
-                    foreach (var b in active)
+                    if (thin != null)
+                    {
+                        // Сохраняем ограничение K даже после возврата исключённых стержней.
+                        foreach (var level in active.GroupBy(b => b.Level))
+                        {
+                            var allowed = level.Select(b => pipes[b.Index]).Distinct().OrderByDescending(i => i)
+                                .Take(_settings.TrussPipeTypesPerLevel).ToArray();
+                            foreach (var bar in level)
+                            {
+                                int chosen = allowed.Last(i => i >= pipes[bar.Index]);
+                                AspTrussOptimization.SetPipe(bar, _settings, _pipes[chosen]);
+                            }
+                        }
+                    }
+                    else foreach (var b in active)
                         AspTrussOptimization.SetPipe(b, _settings, _pipes[pipes[groupByBar[b.Index]]]);
                     if (CheckCandidate(working, active)) break;
                 }

@@ -67,6 +67,7 @@ namespace Reinforcement
                 // На больших сетках это уменьшает число FilledRegion.
                 int elementCount = Math.Min(mesh.Elements.Count, values.Length);
                 int[] bands = new int[elementCount];
+                var regular = new bool[elementCount];
                 var cells = new Dictionary<long, int>(elementCount);
                 int maxI = -1, maxJ = -1;
                 for (int e = 0; e < elementCount; e++)
@@ -77,9 +78,10 @@ namespace Reinforcement
 
                     int[] nodes = mesh.Elements[e].Nodes;
                     if (nodes == null || nodes.Length < 4) continue;
+                    regular[e] = !Array.Exists(nodes, index => mesh.Nodes[index].Moved);
                     SlabFeNode node = mesh.Nodes[nodes[0]];
-                    int i = (int)Math.Round((node.X - mesh.MinX) / mesh.DxMm);
-                    int j = (int)Math.Round((node.Y - mesh.MinY) / mesh.DyMm);
+                    int i = node.I >= 0 ? node.I : (int)Math.Round((node.X - mesh.MinX) / mesh.DxMm);
+                    int j = node.J >= 0 ? node.J : (int)Math.Round((node.Y - mesh.MinY) / mesh.DyMm);
                     if (i < 0) i = 0;
                     if (j < 0) j = 0;
                     cells[CellKey(i, j)] = e;
@@ -100,9 +102,9 @@ namespace Reinforcement
 
                         int band = bands[e];
                         int runEnd = i + 1;
-                        while (runEnd <= maxI &&
+                        while (regular[e] && runEnd <= maxI &&
                                cells.TryGetValue(CellKey(runEnd, j), out int next) &&
-                               bands[next] == band)
+                               regular[next] && bands[next] == band)
                         {
                             runEnd++;
                         }

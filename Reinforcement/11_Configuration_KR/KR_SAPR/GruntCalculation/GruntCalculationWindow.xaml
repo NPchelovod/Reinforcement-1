@@ -6,433 +6,123 @@
         xmlns:local="clr-namespace:Reinforcement"
         mc:Ignorable="d"
         Title="Обработка грунта — осадка и вес здания" 
-        Height="980" 
-        Width="700"
-        WindowStartupLocation="CenterOwner">
-
-    <TabControl x:Name="MainTabs" Margin="4">
-        <TabItem Header="Осадка">
-    <Grid Margin="10">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-
-        <!-- Заголовок и основная информация -->
-        <StackPanel Grid.Row="0" Margin="0,0,0,15">
-            <TextBlock Text="Обработка грунта — осадка свайного фундамента" 
-                       FontSize="20" 
-                       FontWeight="Bold"
-                       Foreground="#FF007ACC"
-                       TextWrapping="Wrap"/>
-            <TextBlock Text="M = 0,7199·A·B·H − 504,73 — оценка массы по объёму; разбивка по весам — на вкладке «Расчёт веса здания»." 
-                       FontSize="12"
-                       Foreground="Gray"
-                       TextWrapping="Wrap"/>
-            <Button x:Name="btnTakeFromProject"
-                    Content="Взять с проекта"
-                    Margin="0,10,0,0"
-                    Padding="12,6"
-                    HorizontalAlignment="Left"
-                    Click="BtnTakeFromProject_Click"
-                    ToolTip="A и B — габарит ростверка в плане; H — от низа ростверка до верха дома (сваи не учитываются)."/>
-            <TextBlock Text="Настройте параметры и запустите обработку" 
-                       FontSize="12"
-                       Foreground="Gray"
-                       Margin="0,8,0,0"/>
-            <!-- ✅ Галочка "Динамически обнулять зависимые параметры" -->
-            <CheckBox x:Name="chkAutoResetDependent" 
-                  Content="Динамически обнулять зависимые параметры"
-                  IsChecked="True"
-                  Margin="0,10,0,0"
-                  FontSize="11"
-                  Foreground="#FF333333"
-                  VerticalAlignment="Center"/>
-        </StackPanel>
-
-        <!-- Панель настроек -->
-        <GroupBox Grid.Row="1" 
-                  Header="Параметры обработки" 
-                  Padding="10"
-                  BorderBrush="#FFCCCCCC"
-                  BorderThickness="1">
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="300"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <!-- размер в осях А -->
-                    <TextBlock Grid.Row="0" Grid.Column="0" 
-                               Text="Размер ростверка A, м" 
-                               Margin="5" 
-                               
-                               VerticalAlignment="Center"
-                               Foreground="blue"
-                               FontWeight="Bold"
-                               />
-                    <TextBox Grid.Row="0" Grid.Column="1" 
-                             x:Name="sizeA" 
-                             Text="0" 
-                             Margin="5"
-                             ToolTip="Габарит ростверка (фундаментной плиты) в плане, сторона A"
-                             TextChanged="Size_TextChanged"/>
-
-
-                    <!-- размер в осях B -->
-                    <TextBlock Grid.Row="1" Grid.Column="0" 
-                       Text="Размер ростверка B, м" 
-                       Margin="5" 
-                       VerticalAlignment="Center"
-                               Foreground="blue"
-                        FontWeight="Bold"/>
-                         <TextBox Grid.Row="1" Grid.Column="1" 
-                         x:Name="sizeB" 
-                         Text="0" 
-                         Margin="5"
-                         ToolTip="Габарит ростверка (фундаментной плиты) в плане, сторона B"
-                                  TextChanged="Size_TextChanged"/>
-                    
-                    
-                    <!-- Высота дома -->
-                    <TextBlock Grid.Row="2" Grid.Column="0" 
-                       Text="Высота дома H, м (от низа ростверка)" 
-                       Margin="5" 
-                       VerticalAlignment="Center"
-                               Foreground="blue"
-                               TextWrapping="Wrap"
-                            FontWeight="Bold"/>
-                    <TextBox Grid.Row="2" Grid.Column="1" 
-                         x:Name="sizeH" 
-                         Text="0" 
-                         Margin="5"
-                         ToolTip="Полная высота от низа ростверка до верха дома; сваи не учитываются"
-                             TextChanged="Size_TextChanged"/>
-
-                    <!-- Точные характеристики грунта -->
-                    <TextBlock Grid.Row="3" Grid.Column="0" 
-                    Text="- ИЛИ Если колонна парковки" 
-                    Margin="5" 
-                    VerticalAlignment="Center"
-                               Foreground="blue"
-                    FontWeight="Bold"/>
-                    
-                    <Button Grid.Row="3" Grid.Column="1"
-                    x:Name="btnKolProperties"
-                    Content="Колонна парковки"
-                    Margin="5,10"
-                    Padding="8,4"
-                    HorizontalAlignment="Left"
-                    Width="200"
-                    Click="BtnKolProperties_Click"/>
-
-
-
-                    <!-- Масса дома -->
-                    <TextBlock Grid.Row="4" Grid.Column="0" 
-                    Text="Масса дома (или авт) M, т" 
-                    Margin="5" 
-                    VerticalAlignment="Center"
-                               Foreground="Red"
-                            FontWeight="Bold"
-                               />
-                                    <TextBox Grid.Row="4" Grid.Column="1" 
-                      x:Name="MassHouse" 
-                      Text="0" 
-                      Margin="5"
-                      ToolTip="Масса дома. Если 0 — считается автоматически: M = 0,7199·A·B·H − 504,73. Можно задать вручную, из окна колонны парковки или с вкладки «Расчёт веса здания»."
-                                             TextChanged="Size_PileChanged"/>
-
-
-                    <!-- Формула массы -->
-                    <TextBlock Grid.Row="5" Grid.Column="0" 
-                    Text="Формула массы:" 
-                    Margin="5" 
-                    VerticalAlignment="Center"/>
-                    <TextBlock Grid.Row="5" Grid.Column="1" 
-                    Text="M = 0,7199·A·B·H − 504,73, т"
-                    Margin="5"
-                    VerticalAlignment="Center"/>
-
-
-                    
-
-
-                    <!-- масса на 1 сваю-->
-                    <TextBlock Grid.Row="6" Grid.Column="0" 
-                    Text="Нагрузка на 1 сваю, т" 
-                    Margin="5" 
-                    VerticalAlignment="Center"/>
-                                        <TextBox Grid.Row="6" Grid.Column="1" 
-                      x:Name="LoadPile" 
-                      Text="65.0" 
-                      Margin="5"
-                      ToolTip="Нагрузка на 1 сваю, т, для расчета кол-ва свай"
-                                                  TextChanged="Size_PileChanged"/>
-
-
-                    <!-- кол-во свай-->
-                    <TextBlock Grid.Row="7" Grid.Column="0" 
-                    Text="Кол-во свай (или авт), шт" 
-                    Margin="5" 
-                    VerticalAlignment="Center"
-                                  Foreground="Red"
-                        FontWeight="Bold"/>
-                                        <TextBox Grid.Row="7" Grid.Column="1" 
-                      x:Name="NumPile" 
-                      Text="0" 
-                      Margin="5"
-                      ToolTip="Кол-во свай или считается автоматически, для расчета массы свай в грунте"
-                                                 TextChanged="SizeAnswer_TextChanged"/>
-
-                    <!-- заложение сваи в грунт-->
-                    <TextBlock Grid.Row="8" Grid.Column="0" 
-                    Text="Заложение сваи в грунт, м" 
-                    Margin="5" 
-                    VerticalAlignment="Center"/>
-                                        <TextBox Grid.Row="8" Grid.Column="1" 
-                      x:Name="DepthPile" 
-                      Text="6.4" 
-                      Margin="5"
-                      ToolTip="глубина свай в грунте(обычно на 0.6 м меньше длины сваи)"
-                                                 TextChanged="SizeAnswer_TextChanged"/>
-                    
-                    <!-- сторона сваи-->
-                    <TextBlock Grid.Row="9" Grid.Column="0" 
-                    Text="Размер стороны сваи, м" 
-                    Margin="5" 
-                    VerticalAlignment="Center"/>
-                                        <TextBox Grid.Row="9" Grid.Column="1" 
-                      x:Name="aPile" 
-                      Text="0.3" 
-                      Margin="5"
-                      ToolTip="Размер стороны квадратной сваи, м"
-                                                 TextChanged="SizeAnswer_TextChanged"/>
-
-                    <!-- Критерий останова-->
-                    <TextBlock Grid.Row="10" Grid.Column="0" 
-                Text="Коэф. K (0,1;0,2;0,5) останова σzp​≤k⋅σzg" 
-
-                Margin="5" 
-                VerticalAlignment="Center"
-                          Foreground="Green"
-                        FontWeight="Bold"
-                       />
-                                <TextBox Grid.Row="10" Grid.Column="1" 
-                  x:Name="KOstanove" 
-                  Text="0.5" 
-                  Margin="5"
-                  ToolTip="критерий останова для глубины сжимаемой толщи грунта"
-                                         TextChanged="SizeAnswer_TextChanged"/>
-
-                    <!-- Средняя плотность грунта-->
-                    <TextBlock Grid.Row="11" Grid.Column="0" 
-                        Text="Средняя плотность грунта, т/м3" 
-                        Margin="5" 
-                        VerticalAlignment="Center"
-                                  Foreground="Green"
-                                FontWeight="Bold"
-                               />
-                                            <TextBox Grid.Row="11" Grid.Column="1" 
-                          x:Name="DensityGrunt" 
-                          Text="1.92" 
-                          Margin="5"
-                          ToolTip="Средняя плотность грунта, т/м3"
-                                                     TextChanged="SizeAnswer_TextChanged"/>
-                    <!-- модуль упругости-->
-                    <TextBlock Grid.Row="12" Grid.Column="0" 
-                    Text="Модуль упругости грунта, МПа" 
-                    Margin="5" 
-                    VerticalAlignment="Center"
-                                 Foreground="Green"
-                    FontWeight="Bold"/>
-                                        <TextBox Grid.Row="12" Grid.Column="1" 
-                      x:Name="eMPa" 
-                      Text="35" 
-                      Margin="5"
-                      ToolTip="для расчета осадки"
-                                                 TextChanged="SizeAnswer_TextChanged"/>
-
-                    <!-- Точные характеристики грунта -->
-                    <TextBlock Grid.Row="13" Grid.Column="0" 
-                    Text="- ИЛИ Если известен грунт" 
-                    Margin="5" 
-                    VerticalAlignment="Center"
-                                 Foreground="Green"
-                        FontWeight="Bold"
-                               />
-                    <Button Grid.Row="13" Grid.Column="1"
-                    x:Name="btnSoilProperties"
-                    Content="Точные характеристики грунта"
-                    Margin="5,10"
-                    Padding="8,4"
-                    HorizontalAlignment="Left"
-                    Width="200"
-                    Click="BtnSoilProperties_Click"/>
-
-                    <!-- отметка уровня земли-->
-                    <TextBlock Grid.Row="14" Grid.Column="0" 
-Text="- Относ/Абс. Отметка земли, м" 
-Margin="5" 
-VerticalAlignment="Center"
-                    Foreground="Gray"
-    FontWeight="Bold"
-           />
-                    <TextBox Grid.Row="14" Grid.Column="1" 
-  x:Name="OtmEarth" 
-  Text="0.0" 
-  Margin="5"
-  ToolTip="Отметка дна котлована если заданы точные характеристики грунта с их отметками то Абсолютная иначе Относительная где 0 - отметка поверхности земли"
-                             TextChanged="SizeAnswer_TextChanged"/>
-                    
-                    <!-- отметка дна котлована-->
-                    <TextBlock Grid.Row="15" Grid.Column="0" 
-                    Text="- Относ/Абс. Отметка дна котлована, м" 
-                    Margin="5" 
-                    VerticalAlignment="Center"
-                                        Foreground="Green"
-                        FontWeight="Bold"
-                               />
-                                        <TextBox Grid.Row="15" Grid.Column="1" 
-                      x:Name="OtmDno" 
-                      Text="-4.0" 
-                      Margin="5"
-                      ToolTip="Отметка дна котлована если заданы точные характеристики грунта с их отметками то Абсолютная иначе Относительная где 0 - отметка поверхности земли"
-                                                 TextChanged="SizeAnswer_TextChanged"/>
-
-
-
-                    <!-- Ответ Сжимаемая толща (сдвигаем на строку ниже) -->
-                    <TextBlock Grid.Row="16" Grid.Column="0" 
-           Text="Ответ Сжимаемая толща, м" 
-           Margin="5" 
-           VerticalAlignment="Center"          Foreground="Red"
-FontWeight="Bold"/>
-                    <TextBox Grid.Row="16" Grid.Column="1" 
-         x:Name="Compress" 
-         Text="0.0" 
-         Margin="5"
-         ToolTip="после команды выполнить"/>
-                    
-                    <!-- Ответ Сжимаемая толща минимум (сдвигаем на строку ниже) -->
-                    <TextBlock Grid.Row="17" Grid.Column="0" 
-           Text="Ответ Сжимаемая толща не менее, м" 
-           Margin="5" 
-           VerticalAlignment="Center"          Foreground="Red"
-FontWeight="Bold"/>
-                    <TextBox Grid.Row="17" Grid.Column="1" 
-         x:Name="CompressMin" 
-         Text="0.0" 
-         Margin="5"
-         ToolTip="после команды выполнить, согласно СП минимальная сжимаемая толща от габарита фундамента"/>
-
-                    <!-- Ответ осадка (сдвигаем на строку ниже) -->
-                    <TextBlock Grid.Row="18" Grid.Column="0" 
-           Text="Ответ Осадка, мм" 
-           Margin="5" 
-           VerticalAlignment="Center"          Foreground="Red"
-FontWeight="Bold"/>
-                    <TextBox Grid.Row="18" Grid.Column="1" 
-         x:Name="Osadka" 
-         Text="0.0" 
-         Margin="5"
-         ToolTip="после команды выполнить, ! без надежности γc (обычно 1,1–1,4)"/>
-
-                    <!-- Ответ осадка (сдвигаем на строку ниже)срез грунта -->
-                    <TextBlock Grid.Row="19" Grid.Column="0" 
-           Text="Отношение периметра усл.фунд к Σпер.свай" 
-           Margin="5" 
-           VerticalAlignment="Center"          Foreground="Red"
-FontWeight="Bold"/>
-                    <TextBox Grid.Row="19" Grid.Column="1" 
-         x:Name="AreaPerimeter" 
-         Text="0.0" 
-         Margin="5"
-         ToolTip="если >1 то срез происходит по сваям а не по габариту условного фундамента, чем меньше 1 тем массив грунта уверенно осаживается по габариту усл фунд"/>
-                    
-                    <!-- Ответ по слоям -->
-                    <TextBlock Grid.Row="20" Grid.Column="0" 
-                Text="- ИЛИ Ответ по слоям" 
-                Margin="5" 
-                VerticalAlignment="Center"          Foreground="Red"
-FontWeight="Bold"/>
-                    <Button Grid.Row="20" Grid.Column="1"
-                x:Name="btnAnswerSoil"
-                Content="Ответ по слоям грунта"
-                Margin="5,10"
-                Padding="8,4"
-                HorizontalAlignment="Left"
-                Width="200"
-                Background="#FFCCCCCC"
-                Foreground="White"
-                FontWeight="Bold"
-                Click="BtnAnswerSoil_Click"/>
-
-
-
-
-                </Grid>
-            </ScrollViewer>
-        </GroupBox>
-
-        <!-- Панель действий и статус -->
-        <Grid Grid.Row="2" Margin="0,15,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-
-            <!-- Статус -->
-            <TextBlock x:Name="txtStatus" 
-                       Grid.Column="0"
-                       Text="Готов к работе" 
-                       Foreground="Green"
-                       VerticalAlignment="Center"/>
-
-            <!-- Кнопки -->
-            <Button Grid.Column="1" 
-                    x:Name="btnApply" 
-                    Content="Применить и выполнить" 
-                    Background="#FF107C10" 
-                    Foreground="White"
-                    Padding="15,8"
-                    Margin="5"
-                    FontWeight="Bold"
-                    Click="ApplyAndExecute_Click"/>
-
-            <Button Grid.Column="2" 
-                    Content="Выход" 
-                    Padding="15,8"
-                    Margin="5"
-                    Click="Exit_Click"/>
-        </Grid>
-    </Grid>
+        Height="845" Width="1030" MinWidth="850" MinHeight="650" FontFamily="Segoe UI"
+        WindowStartupLocation="CenterOwner" Background="#F3F6F9">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="11,5"/>
+            <Setter Property="Margin" Value="0,0,8,6"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Padding" Value="5,4"/>
+            <Setter Property="BorderBrush" Value="#AEBFCE"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="GroupBox">
+            <Setter Property="Padding" Value="10,6,0,4"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#CFDCE6"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+    </Window.Resources>
+    <TabControl x:Name="MainTabs" Margin="8">
+        <TabItem Header="Осадка" Padding="15,6">
+            <DockPanel Margin="14">
+                <StackPanel DockPanel.Dock="Top">
+                    <TextBlock Text="Осадка свайного поля" FontSize="21" FontWeight="SemiBold" Foreground="#113E63"/>
+                    <TextBlock Text="Предварительная оценка по СП 22 и СП 24. Вертикальные квадратные сваи, единая отметка острия. Отметки задавайте в одной системе." TextWrapping="Wrap" Foreground="#526A80" Margin="0,2,0,10"/>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom">
+                    <Border Background="#EBF4FA" Padding="12,8" Margin="0,6">
+                        <StackPanel>
+                            <TextBlock x:Name="Headline" Text="Введите исходные данные" FontSize="17" Foreground="#113F61" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="Results" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock x:Name="txtStatus" TextWrapping="Wrap" Foreground="#8A4900" Margin="0,0,0,8"/>
+                    <WrapPanel>
+                        <Button x:Name="btnApply" Content="Рассчитать" Click="ApplyAndExecute_Click" FontWeight="Bold" Background="#165780" Foreground="White" Width="150"/>
+                        <Button x:Name="btnAnswerSoil" Content="Разрез, осадка и CSV" Click="BtnAnswerSoil_Click" IsEnabled="False"/>
+                        <Button Content="Закрыть" Click="Exit_Click"/>
+                    </WrapPanel>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="Inputs" Margin="0,0,8,0">
+                        <GroupBox Header="1    Ростверк и нагрузка">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <Button x:Name="btnTakeFromProject" Content="Взять с проекта" Click="BtnTakeFromProject_Click"/>
+                                    <Button Content="Колонна парковки" Click="BtnKolProperties_Click"/>
+                                    <CheckBox x:Name="chkAutoResetDependent" Content="Сбрасывать массу и число свай при изменении размеров" IsChecked="True" Margin="6,6,0,4"/>
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <StackPanel Width="145" Margin="0,0,12,8"><TextBlock Text="Длина A, м" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="sizeA" Text="" /></StackPanel>
+                                    <StackPanel Width="145" Margin="0,0,12,8"><TextBlock Text="Ширина B, м" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="sizeB" Text="" /></StackPanel>
+                                    <StackPanel Width="145" Margin="0,0,12,8"><TextBlock Text="Высота дома H, м" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="sizeH" Text="" /></StackPanel>
+                                    <StackPanel Width="174" Margin="0,0,12,8"><TextBlock Text="Масса, т  ·  0 для оценки" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="MassHouse" Text="0" /></StackPanel>
+                                    <StackPanel Width="173" Margin="0,0,12,8"><TextBlock Text="На сваю, т  ·  для оценки" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="LoadPile" Text="65" /></StackPanel>
+                                </WrapPanel>
+                                <TextBlock Text="При нулевой массе используется зависимость M = 0,7199·A·B·H − 504,73 т, минимум 40 т. Нагрузка на сваю нужна только для оценки количества." TextWrapping="Wrap" Foreground="#526A80"/>
+                            </StackPanel>
+                        </GroupBox>
+                        <GroupBox Header="2    Сваи и условная подошва">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <StackPanel Width="138" Margin="0,0,12,8"><TextBlock Text="Длина от дна, м" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="DepthPile" Text="6,4" /></StackPanel>
+                                    <StackPanel Width="138" Margin="0,0,12,8"><TextBlock Text="Сторона сваи, м" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="aPile" Text="0,3" /></StackPanel>
+                                    <StackPanel Width="150" Margin="0,0,12,8"><TextBlock Text="Свай  ·  0 для оценки" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="NumPile" Text="0" /></StackPanel>
+                                    <StackPanel Width="114" Margin="0,0,12,8"><TextBlock Text="ρ свай, т/м³" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="PileDensity" Text="2,6" /></StackPanel>
+                                    <CheckBox x:Name="AddPileMass" Content="Прибавить массу свай" IsChecked="True" Margin="4,26,0,6"/>
+                                </WrapPanel>
+                                <CheckBox x:Name="Regular" Content="Регулярное поле с одинаковым шагом по X и Y. Рассчитать границы по осям и обе добавки к осадке" Margin="0,2,0,6"/>
+                                <TextBlock Text="Без этой опции размеры подошвы равны ростверку. Результат включает только осадку грунта." Foreground="#526A80" TextWrapping="Wrap"/>
+                                <WrapPanel x:Name="FieldOptions" Visibility="Collapsed" Margin="0,8,0,0">
+                                    <StackPanel Width="106" Margin="0,0,12,8"><TextBlock Text="Свай вдоль A" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="RowsA" Text="" /></StackPanel> <StackPanel Width="106" Margin="0,0,12,8"><TextBlock Text="Свай вдоль B" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="RowsB" Text="" /></StackPanel>
+                                    <StackPanel Width="100" Margin="0,0,12,8"><TextBlock Text="Шаг, м" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="Spacing" Text="" /></StackPanel> <StackPanel Width="100" Margin="0,0,12,8"><TextBlock Text="E свай, ГПа" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="PileE" Text="30" /></StackPanel>
+                                    <StackPanel Width="105" Margin="0,0,12,8"><TextBlock Text="ν₂ грунта" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="Poisson" Text="" /></StackPanel>
+                                    <StackPanel Width="190" Margin="0,0,12,8"><TextBlock Text="E₂, МПа  ·  пусто для оценки" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="ActiveE" Text="" ToolTip="По умолчанию среднее по толщине в пределах Hс. При наличии данных задайте E₂ для активной зоны."/></StackPanel>
+                                </WrapPanel>
+                            </StackPanel>
+                        </GroupBox>
+                        <GroupBox Header="3    Грунт, вода и котлован">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <StackPanel Width="147" Margin="0,0,12,8"><TextBlock Text="Отметка земли, м" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="OtmEarth" Text="0" /></StackPanel>
+                                    <StackPanel Width="147" Margin="0,0,12,8"><TextBlock Text="Отметка дна, м" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="OtmDno" Text="-4" /></StackPanel>
+                                    <StackPanel Width="148" Margin="0,0,12,8"><TextBlock Text="Отметка УГВ, м" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="WaterLevel" Text="" ToolTip="Пусто — без порового давления. Ноль — отметка 0,000."/></StackPanel>
+                                    <StackPanel Width="145" Margin="0,0,12,8"><TextBlock Text="Отметка забоя, м" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="Borehole" Text="" ToolTip="Пусто — продолжить последний слой."/></StackPanel>
+                                    <Button Content="Редактор слоёв…" Click="BtnSoilProperties_Click" Margin="0,18,0,5"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="ProfileLabel" Text="Однородный грунт" Foreground="#155D74" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                <WrapPanel x:Name="Single">
+                                    <StackPanel Width="145" Margin="0,0,12,8"><TextBlock Text="Полная ρ, т/м³" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="DensityGrunt" Text="1,92" /></StackPanel>
+                                    <StackPanel Width="135" Margin="0,0,12,8"><TextBlock Text="ρнас, т/м³" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="SatDensity" Text="" /></StackPanel>
+                                    <StackPanel Width="125" Margin="0,0,12,8"><TextBlock Text="E, МПа" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="eMPa" Text="35" /></StackPanel>
+                                    <StackPanel Width="125" Margin="0,0,12,8"><TextBlock Text="Eₑ, МПа" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="Ee" Text="" /></StackPanel>
+                                </WrapPanel>
+                                <CheckBox x:Name="AllowEstimate" Content="ГТК 1–2, нет испытаний повторного нагружения. Разрешить Eₑ = 5E при пустом поле" Margin="0,0,0,6"/>
+                                <TextBlock Text="Без УГВ и замеров принято u = 0. Ниже УГВ принимается ρнас, при пустом поле используется полная ρ. Забой без отметки означает продолжение последнего слоя." TextWrapping="Wrap" Foreground="#526A80"/>
+                                <Expander Header="Измеренное поровое давление вместо гидростатики" Margin="0,8,0,0">
+                                    <DockPanel Margin="0,6,10,3">
+                                        <TextBox x:Name="PoreReadings" Width="215" Height="76" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto"/>
+                                        <TextBlock TextWrapping="Wrap" Margin="12,0,0,0" Foreground="#40596D"
+                                            Text="Вставьте по одной паре «отметка;давление в кПа» на строку или два столбца из Excel. В точке УГВ принято u = 0. Если УГВ пуст, укажите верхнюю точку с нулевым давлением. Нужны замеры до низа Hс. Для гидростатики оставьте это поле пустым."/>
+                                    </DockPanel>
+                                </Expander>
+                                <Expander Header="Габариты котлована и точность расчёта" Margin="0,8,0,0">
+                                    <WrapPanel Margin="0,6,0,0">
+                                        <StackPanel Width="174" Margin="0,0,12,8"><TextBlock Text="Котлован A, м  ·  авто = A" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="PitA" Text="" /></StackPanel>
+                                        <StackPanel Width="174" Margin="0,0,12,8"><TextBlock Text="Котлован B, м  ·  авто = B" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="PitB" Text="" /></StackPanel>
+                                        <StackPanel Width="146" Margin="0,0,12,8"><TextBlock Text="Шаг по глубине, м" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="Step" Text="0,1" /></StackPanel>
+                                        <StackPanel Width="145" Margin="0,0,12,8"><TextBlock Text="Критерий k  ·  СП 0,5" Foreground="#374E65" Margin="0,0,0,3"/><TextBox x:Name="KOstanove" Text="0,5" /></StackPanel>
+                                    </WrapPanel>
+                                </Expander>
+                            </StackPanel>
+                        </GroupBox>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
         </TabItem>
         <TabItem Header="Расчёт веса здания">
             <Grid Margin="10">

@@ -1,4 +1,4 @@
-// AUDIT 2026-12-19. Excel-обмен покрывает исходные данные и линейные результаты.
+﻿// AUDIT 2026-12-19. Excel-обмен покрывает исходные данные и линейные результаты.
 // Нет листов «Проверки», «Оптимизация», «Итерации», «Сравнение».
 // См. 05_Fractal/AUDIT.md, P0.5/P1.
 using System;
@@ -67,11 +67,12 @@ namespace Reinforcement.Aspirant
                         }
                         return row;
                     }))),
-                new Sheet("Сценарии", "Run Case Name ExcludedBar Scale RemovedNodes RemovedLoadZ PullDownLoads " + SolutionColumns, cases.Select(item =>
+                new Sheet("Сценарии", "Run Case Name ExcludedBar Service Scale RemovedNodes RemovedLoadZ PullDownLoads " + SolutionColumns, cases.Select(item =>
                 {
                     var row = WithKey(Object(item.Entry.Solution, serializer, "U", "AxialForces", "BendingMoments", "RemovedNodes", "PullDownLoads"), item.Run.Number, item.Index);
                     row["Name"] = item.Entry.Name;
                     row["ExcludedBar"] = item.Entry.ExcludedBar;
+                    row["Service"] = item.Entry.Service ? 1 : 0;
                     row["Scale"] = item.Entry.Scale;
                     row["RemovedNodes"] = item.Entry.Solution.RemovedNodes == null ? "" :
                         string.Join(",", item.Entry.Solution.RemovedNodes.Select(i => i.ToString(Invariant)));
@@ -223,7 +224,7 @@ namespace Reinforcement.Aspirant
                             solution.RemovedNodes = string.IsNullOrEmpty(lost) ? null : lost.Split(',').Select(i => int.Parse(i, Invariant)).ToArray();
                             solution.RemovedLoadZ = item.Value<double?>("RemovedLoadZ") ?? 0;
                             var result = new AspResultCase(item.Value<string>("Name"), solution, item.Value<int>("ExcludedBar"), null)
-                                { Scale = item.Value<double>("Scale") };
+                                { Scale = item.Value<double>("Scale"), Service = item.Value<int?>("Service") == 1 };
                             if (solution.Converged)
                             {
                                 var key = (number, caseIndex);

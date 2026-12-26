@@ -1,570 +1,389 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Reinforcement
 {
-
-
-
-    public class InitialDataFundament
+    // Отметки и длины в м. Давления в кПа, модули грунта в МПа, осадки в мм.
+    public sealed class InitialDataFundament
     {
-        public double MassHouse;
-        public double A = 0;
-        public double B = 0;
-        public double nAB;
-        public double Area;
-        public double DensityGrunt;//плотность грунта от низа кготлована до низа свай
-        public double DensityGruntAllFund;//плотность от первого слоя грунта до низа свай
-        public double DensityGruntOut=0;//плотность выкапаного грунта
+        public double A, B, MassHouse, Earth, Pit, Length, Side;
+        public int Piles;
+        public double PileDensity = 2.6;
+        public bool AddPileMass = true;
+        public double? WaterLevel, BoreholeBottom;
+        public string PressureReadings;
+        public double PitA, PitB;
+        public double Step = 0.1;
+        public double K = 0.5;
+        public bool AllowEstimate;
+        public int RowsA, RowsB;
+        public double Spacing, PileGPa, Poisson;
+        public double? ActiveModulus;
+        public bool Regular;
+        public List<SoilLayer> Layers = new List<SoilLayer>();
+        public double Toe => Pit-Length;
+        public bool EstimatedMass, EstimatedCount, OutsideCalibration;
+    }
 
-        public double NumPile;
-        public double DepthPile;
-
-        private double densityPile = 2.6;
-
-        public double MinDepthCompressive = 0;
-
-        public double AnswerDepthConpress = 0;
-        public double AnswerOsadka = 0;
-
-        public double EMPa;
-
-        public double OtmDownCotlovan = 0;// отметка дна котлована
-
-        public double OtmDown = 0;//абсолютная отметка низа условного фундамента!!!
-
-        public double DistDownFromTop = 0;//от верха до низа свай
-
-        public List<SoilLayer> SoilLayers = new List<SoilLayer>();
-
-        public List<DataLayer> DataLayers = new List<DataLayer>();
-
-        public double KOstanove = 0.5;
-
-
-        //public InitialDataFundament(double[] dataVariator) : this(dataVariator[0], dataVariator[1], dataVariator[2], dataVariator[3], dataVariator[4], dataVariator[5])
-        //{
-        //    //для вариантора
-        //}
-        //public InitialDataFundament() : this(CalculateDepth.massHouse, CalculateDepth.lenthA, CalculateDepth.lenthB, CalculateDepth.densityGrunt, CalculateDepth.numPile, CalculateDepth.depthPile, CalculateDepth.aPile, CalculateDepth.eMPa)
-        //{
-        //    //для wpf
-        //}
-
-
-        public bool existSoil = false;
-
-        public InitialDataFundament(double kOstanove, double massHouse, double lenthA, double lenthB, double densityGrunt, double numPile, double depthPile, double aPile = 0.3, double eMPa = 34, double otmEarth=0, double otmDownCotlovan=0, List<SoilLayer> soilLayers=null)
-        {
-
-            KOstanove = kOstanove;
-            MassHouse =massHouse;
-            A =Math.Max(lenthA, lenthB);
-            B=Math.Min(lenthB, lenthA);
-            nAB = A / B;
-            Area = A * B;
-            
-            NumPile = numPile;
-            DepthPile = depthPile;
-            EMPa = eMPa;
-            DensityGrunt = densityGrunt;
-            OtmDownCotlovan = otmDownCotlovan;
-            
-            if (soilLayers != null && soilLayers.Count>0)
-            {
-                existSoil= true;
-                soilLayers = soilLayers.OrderByDescending(x=>x.OtmTop).ToList();
-                SoilLayers = soilLayers;
-
-                double absOtmOneLayer = soilLayers[0].OtmTop;
-                double distUnderOneLayer = OtmDownCotlovan - absOtmOneLayer;
-                DistDownFromTop = depthPile + (distUnderOneLayer<0 ? -distUnderOneLayer : 0);
-                OtmDown = OtmDownCotlovan - depthPile;
-
-                //плотность грунта от котолована для свай ее берем среднюю на всякий случай
-                var averageGrunt = GetAverGrunt(OtmDownCotlovan, OtmDown, soilLayers);
-                DensityGrunt = averageGrunt.density;
-                EMPa = averageGrunt.mpa;
-
-                DensityGruntAllFund = GetAverGrunt(absOtmOneLayer, OtmDown, soilLayers).density;
-                DensityGruntOut = GetAverGrunt(absOtmOneLayer, OtmDownCotlovan, soilLayers).density;
-                //надо пересчитать плотность грунта
-                densityGrunt = GetAverGrunt(OtmDownCotlovan, OtmDown, soilLayers).density;
-
-                if (absOtmOneLayer - OtmDownCotlovan > 0)
-                {
-                    SzY0 = DensityGruntOut * (absOtmOneLayer - OtmDownCotlovan);
-                }
-            }
-            else
-            {
-                DistDownFromTop = depthPile + (OtmDownCotlovan < 0 ? -OtmDownCotlovan : 0);
-                OtmDown = OtmDownCotlovan - depthPile;//-DistDownFromTop;
-
-                DensityGrunt = densityGrunt;
-                DensityGruntAllFund = densityGrunt;
-                DensityGruntOut = densityGrunt;
-                if (OtmDownCotlovan < 0)
-                {
-                    SzY0 = -DensityGruntOut * OtmDownCotlovan;
-                }
-            }
-
-            //плотность грунта между фунджаментом и концом свай
-            SzQ0 = DensityGruntAllFund * DistDownFromTop;
-            
-
-
-
-            double volumePile = numPile * depthPile * aPile * aPile;
-            double massPile = volumePile * densityPile;
-
-            if (Area <= 0) { return; }
-
-
-            //и надо отнять массу вынутого грунта котлована!!!
-            SzP0 = (massPile + massHouse) / Area;
-
-            SzP0 -= SzY0;
-
-            //получается в расчете аналог следующего
-            // SzP0=там прибавляют к массе свай и дома массу грунта в сваях
-            //но затем отнимают от SzP0 давление грунта на конце свай= грунт в сваях+вырытый котлован
-            //по сути SzP0 = масса дома и свай - масса грунта вынутого/площадь понятно же
-            //
-
-            if (B < 10)
-            {
-                MinDepthCompressive = B / 2;
-            }
-            else if (B < 60)
-            {
-                MinDepthCompressive = 4 + 0.1 * B;
-            }
-            else
-            {
-                MinDepthCompressive = 10;
-            }
-
-            //double volumeGrunt = depthPile * Area;//но это грунт не тот.. а надо верхний с нижним
-            //double massPile = volumePile * densityPile;
-            //double massGrunt = volumeGrunt * densityGrunt;
-
-            
-
-            //NOtpor = massPile + massGrunt + massHouse;
-
-
-            ////среднее давление под сваями
-            //PAverUnderPile = NOtpor / Area;
-            //PNatural = densityGrunt * depthPile;
-
-            ////добавочное давление
-            //PAdd = PAverUnderPile - PNatural;
-        }
-        //public double NOtpor;
-        //public double PAverUnderPile;
-        public double SzQ0 = 0;
-        public double SzP0 = 0;
-        public double SzY0 = 0;//от собственного веса выбранного при отрывке  грунта
-        //public double PNatural;
-        //public double PAdd;
-        //сред
-
-        //в абсолютных отметкаъ
-
-        public (double density, double mpa, string layer, bool water) GetAverGrunt(double z1, double z2, List<SoilLayer> soilLayers=null)
-        {
-            bool water = false;
-            if(soilLayers==null)
-            {
-                soilLayers = SoilLayers;
-            }
-            //от z1 до z2 свойства грунта среднего по слоям
-            if(soilLayers == null|| soilLayers.Count==0)
-            {
-                return (DensityGrunt, EMPa,"HД", water);
-            }
-
-            double top = Math.Max(z1, z2);
-            double down = Math.Min(z2, z1);
-
-            if(top> soilLayers[0].OtmTop)
-            {
-                top = soilLayers[0].OtmTop;
-                down = Math.Min(top,down);
-                
-            }
-            double distance = top - down;
-            if (distance<0.0001)
-            {
-                return (DensityGrunt, EMPa, "HД", water);
-            }
-
-
-            
-            double sumL = 0;
-            double sumMPa = 0;
-            double sumDensity = 0;
-
-            bool exist = false;
-            string firstLayer = "н";
-            string secondLayer = "-н";
-            for (int i = 0; i < soilLayers.Count; i++)
-            {
-                var layer1 = soilLayers[i];
-               
-
-                if (down >= layer1.OtmTop)
-                {
-                    break;
-                }
-                double borderTop = Math.Min(layer1.OtmTop, top);
-                double borderDown = 0;
-                if (i== soilLayers.Count-1)
-                {
-                    borderDown = down;
-                }
-                else
-                {
-                    borderDown = Math.Max(soilLayers[i + 1].OtmTop, down);
-                }
-
-                double addDist = borderTop- borderDown;
-                if(addDist<0.0001)
-                {
-                    continue;
-
-                }
-                if (layer1.Water)
-                {
-                    water = true;
-                }
-
-                sumMPa += addDist * layer1.Elasticity;
-                sumDensity += addDist * layer1.Density;
-
-                distance -= addDist;
-                sumL+= addDist;
-
-                
-                if (!exist)
-                {
-                    exist = true;
-                    firstLayer = layer1.LayerNumber.ToString();
-                }
-                secondLayer = layer1.LayerNumber.ToString();
-                
-                
-                if (distance <= 0)
-                {
-                    break;
-                }
-            }
-            string answerLayer = "НД";
-
-            if(exist)
-            {
-                answerLayer = firstLayer == secondLayer ? firstLayer : firstLayer + "-" + secondLayer;
-            }
-            else
-            {
-                return (DensityGrunt, EMPa, "HД", water);
-            }
-
-            //делим пропорционально свойствам
-            double averDens = sumDensity / sumL;
-            double averMpa = sumMPa / sumL;
-
-            return (averDens, averMpa, answerLayer, water);
-        }
-
+    public sealed class GroundResult
+    {
+        public double Length, Width, Pressure, Removed, PileMass, Minimum, Depth;
+        public double E1, E2;
+        public double? Punching, Shortening;
+        public double Soil => Rows.Last().SettlementMm;
+        public double? Total => Soil + Punching + Shortening;
+        public string Stop;
+        public readonly List<DataLayer> Rows = new List<DataLayer>();
+        public readonly List<string> Notes = new List<string>();
+        public string Summary;
+        public double? WaterDepth;
+        public string InputSummary;
+        public List<SoilLayer> Profile;
+        public string Measurements;
     }
 
     public static class CalculateDepth
     {
+        private const double G = 9.80665;
+        private const double Eps = 1e-8;
 
-        //начальные значения!!!
-        public static double massHouse = 0;
-        public static double lenthA = 0;
-        public static double lenthB = 0;
-        public static double densityGrunt = 1.92;
-        public static double numPile = 0;
-        public static double depthPile = 6.4;
-        public static double aPile = 0.3;
-        public static double eMPa = 35;
-
-
-
-
-
-
-        public static double step = 0.1;
-        public static void Depth(InitialDataFundament initialDataFundament)
+        // Разрез без усреднения слоёв. Абсолютные отметки убывают вниз.
+        private sealed class Profile
         {
-            double Z = 0;
-            double SzP0 = initialDataFundament.SzP0;// Доп. давление на подошве
-            double SzQ0 = initialDataFundament.SzQ0;// Напряжение от собств. веса грунта
-            double SzQ = SzQ0;
+            private readonly List<SoilLayer> layers;
+            private readonly double? water;
+            public readonly double Bottom;
+            private readonly double[] overburden;
+            private readonly SortedList<double,double> readings = new SortedList<double,double>();
+            public bool Measured => readings.Count > 0;
+            public bool MeasurementLimit { get; private set; }
+            public double? Water => water;
+            public bool AssumedDensity;
 
-            double SzY0 = initialDataFundament.SzY0;// Напряжение от вынутого грунта
-            double osadka = 0;
-            double osadka2 = 0;
-
-
-            double z1 = initialDataFundament.OtmDown;// Отметка подошвы свай
-            double z2 = z1 - step;// Следующий слой глубже
-            if (initialDataFundament.B <= 0) { return; }
-
-            int maxIter = (int)(400 * 0.2 / step);
-            int iter = 0;
-            bool conditionMet = false;
-
-            double KOstanove = initialDataFundament.KOstanove;
-            double pressureWater = 0;
-            while (iter < maxIter)
+            public Profile(InitialDataFundament input)
             {
-                iter++;
-
-
-                Z += step;//увеличивается вниз
-
-                (double density, double mpa, string numLayer, bool water) = initialDataFundament.GetAverGrunt(z1, z2);
-                if (water)
+                layers = GroundInput.Profile(input.Layers,input.Earth);
+                water = input.WaterLevel;
+                Bottom = input.BoreholeBottom ?? Math.Min(input.Toe-500,layers.Last().OtmTop-1);
+                if (!GroundInput.Finite(Bottom) || Bottom >= layers.Last().OtmTop || Bottom >= input.Toe)
+                    throw new ArgumentException("Забой должен быть ниже кровли последнего слоя и острия свай.");
+                if (!string.IsNullOrWhiteSpace(input.PressureReadings))
                 {
-                    double newDensity = Math.Max(density - 1.0, 0.5); // Не менее 0.5 т/м³
-                    if (density - newDensity > 0)
+                    // Ключ — минус отметка, поэтому направление списка совпадает с глубиной.
+                    foreach (string line in input.PressureReadings.Split(new[] { '\r','\n' },StringSplitOptions.RemoveEmptyEntries))
                     {
-                        pressureWater += (density - newDensity) * step;
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+                        string[] pair = line.Split(';','\t');
+                        if (pair.Length != 2) throw new ArgumentException("Поровое давление задаётся парами «отметка;кПа».");
+                        double mark = GroundInput.Number(pair[0],"Отметка замера");
+                        double value = GroundInput.Number(pair[1],"Поровое давление");
+                        if (value < 0 || readings.ContainsKey(-mark))
+                            throw new ArgumentException("Недопустимы отрицательное давление и повторные отметки.");
+                        readings.Add(-mark,value);
                     }
-                    density = newDensity;
+                    if (water.HasValue && !readings.ContainsKey(-water.Value)) readings.Add(-water.Value,0);
+                    if (readings.Count < 2 || readings.Values[0] != 0 ||
+                        (water.HasValue && Math.Abs(water.Value+readings.Keys[0]) > Eps))
+                        throw new ArgumentException("Задайте УГВ или первую точку с u = 0, а ниже неё — точки измерений.");
+                    water = -readings.Keys[0];
+                    double last = -readings.Keys[readings.Count-1];
+                    if (last > Bottom)
+                    {
+                        Bottom = last;
+                        MeasurementLimit = true;
+                    }
+                    if (Bottom >= input.Toe) throw new ArgumentException("Замеры давления не достигают острия свай.");
                 }
-
-                // Коэффициент ζ = 2Z/B
-                double kZB = 2 * Z / initialDataFundament.B;
-
-
-                // Вес слоя грунта
-                double YiHi = density * step;
-
-                if(!water && pressureWater>0) 
+                if (water.HasValue && (!GroundInput.Finite(water.Value) || water.Value > input.Earth))
+                    throw new ArgumentException("УГВ задаётся отметкой не выше земли. Напорные воды требуют отдельной схемы.");
+                overburden = new double[layers.Count];
+                for (int i = 0; i < layers.Count; i++)
                 {
-                    YiHi += pressureWater;
-                    pressureWater = 0;
+                    var layer = layers[i];
+                    if (i > 0) overburden[i] = overburden[i-1] + Weight(layers[i-1],layer.OtmTop);
+                    if (water > Base(i) && layer.OtmTop > Bottom)
+                    {
+                        if (!layer.Saturated.HasValue) AssumedDensity = true;
+                        if ((layer.Saturated ?? layer.Density) <= 1)
+                            throw new ArgumentException("Проверьте насыщенную плотность в слое " + (i+1) + ".");
+                    }
                 }
-
-                SzQ += YiHi;// Σγi*hi - суммарное напряжение от собственного веса
-                //double SYiHi = SzQ;// Вертикальное напряжение от собственного веса грунта
-
-                // Дополнительное давление (от сооружения) на глубине Z
-                double a = DepthZ.GetExtrapol(kZB, initialDataFundament.nAB);
-                double SzP = SzP0 * a; //σzp = PzP
-                                       // Напряжение от вынутого грунта на глубине Z (σzy)
-                double SzY = SzY0 * a;
-
-                double PminesPz = SzP0 - SzP;
-                if (PminesPz < 0)
-                {
-                    PminesPz = 0;
-                }
-
-
-                //double mpa = initialDataFundament.EMPa;
-                double addOsadka = 0;
-                double addOsadka2 = 0;
-                if (mpa > 0)
-                {
-                    addOsadka= 0.8 * 0.01 * SzP * step / mpa;// Формула метода послойного суммирования
-                    osadka += addOsadka;
-
-                    double onesum = (SzP - SzY) * step / mpa;
-                    double twosum = (SzY) * step / (5 * mpa);
-                    addOsadka2 = 0.8 * 0.01 * (onesum + twosum);
-                    osadka2 += addOsadka2;
-
-                }
-
-                initialDataFundament.DataLayers.Add(new DataLayer(Z, z1, numLayer, kZB, a,water, density, mpa, YiHi, SzQ,
-                    SzP0, SzP, PminesPz, SzY0, SzY, addOsadka, osadka, addOsadka2, osadka2));
-
-                if (Z > initialDataFundament.MinDepthCompressive && SzP <= KOstanove * SzQ)
-                {
-                    initialDataFundament.AnswerDepthConpress = Z;
-                    initialDataFundament.AnswerOsadka = osadka;
-                    conditionMet = true;
-                    break;
-                }
-                // Абсолютные отметки уменьшаются (уходим вниз)
-                z1 -= step;//abs отметки уменьшаются вниз
-                z2 -= step;
             }
-            if (!conditionMet)
+
+            public void ValidatePressure(double earth)
             {
-                initialDataFundament.AnswerDepthConpress = initialDataFundament.MinDepthCompressive;
+                if (!Measured) return;
+                double previous = 0;
+                var marks = readings.Keys.Select(x => -x).Concat(layers.Select(l => l.OtmTop)).Concat(new[] { Bottom })
+                    .Where(z => z >= Bottom && z <= earth).Distinct().OrderByDescending(z => z);
+                foreach (double mark in marks)
+                {
+                    double stress = Effective(mark);
+                    if (stress < previous-Eps)
+                        throw new ArgumentException("Профиль с убывающим эффективным напряжением требует отдельной расчётной схемы.");
+                    previous = stress;
+                }
+            }
+
+            public double Base(int i) => i+1 < layers.Count ? layers[i+1].OtmTop : Bottom;
+
+            public SoilLayer At(double level)
+            {
+                int low = 0, high = layers.Count;
+                while (low+1 < high)
+                {
+                    int mid = (low+high)/2;
+                    if (layers[mid].OtmTop >= level-Eps) low = mid;
+                    else high = mid;
+                }
+                return layers[low];
+            }
+
+            public double Density(SoilLayer layer, double level)
+            {
+                return level < water ? layer.Saturated ?? layer.Density : layer.Density;
+            }
+
+            private double Weight(SoilLayer layer, double level)
+            {
+                double h = layer.OtmTop-level;
+                double wet = water.HasValue ? Math.Max(0,Math.Min(h,water.Value-level)) : 0;
+                return G*((h-wet)*layer.Density + wet*(layer.Saturated ?? layer.Density));
+            }
+
+            public double Total(double level)
+            {
+                SoilLayer layer = At(level);
+                return overburden[layer.LayerNumber-1] + Weight(layer,level);
+            }
+
+            private int Below(double level)
+            {
+                int low = 0, high = readings.Count;
+                while (low < high)
+                {
+                    int mid = (low+high)/2;
+                    if (readings.Keys[mid] <= -level+Eps) low = mid+1;
+                    else high = mid;
+                }
+                return low;
+            }
+
+            public double NextReading(double level)
+            {
+                int index = Below(level);
+                return index < readings.Count ? -readings.Keys[index] : Bottom;
+            }
+
+            public double Pore(double level)
+            {
+                if (!water.HasValue || level >= water.Value) return 0;
+                if (!Measured) return G*(water.Value-level);
+                int i = Below(level);
+                if (i == readings.Count)
+                {
+                    if (-level > readings.Keys[i-1]+Eps)
+                        throw new InvalidOperationException("Нет измерений на расчётной глубине.");
+                    return readings.Values[i-1];
+                }
+                double t = (-level-readings.Keys[i-1])/(readings.Keys[i]-readings.Keys[i-1]);
+                return readings.Values[i-1]+t*(readings.Values[i]-readings.Values[i-1]);
+            }
+            public double Effective(double level) => Total(level)-Pore(level);
+
+            public double AverageModulus(double top, double bottom)
+            {
+                double sum = 0;
+                for (int i = 0; i < layers.Count; i++)
+                    sum += layers[i].Elasticity * Math.Max(0,Math.Min(top,layers[i].OtmTop)-Math.Max(bottom,Base(i)));
+                return sum/(top-bottom);
             }
         }
 
+        private static bool Positive(double x) => GroundInput.Finite(x) && x > 0;
 
+        private static GroundResult Foundation(InitialDataFundament f)
+        {
+            if (!GroundInput.Finite(f.Earth) || !GroundInput.Finite(f.Pit) || f.Pit > f.Earth ||
+                !GroundInput.Finite(f.Toe) || f.Piles < 1 || !Positive(f.MassHouse) || !Positive(f.Side) ||
+                !Positive(f.Length) || !Positive(f.A) || !Positive(f.B) || !Positive(f.PitA) || !Positive(f.PitB) ||
+                !Positive(f.K) || f.K > 0.5 || !Positive(f.Step) || (f.AddPileMass && !Positive(f.PileDensity)))
+                throw new ArgumentException("Проверьте размеры, нагрузку, отметки, шаг и коэффициент 0 < k ≤ 0,5.");
+            var r = new GroundResult();
+            if (f.Piles <= 25)
+                r.Notes.Add("До 25 свай включительно. Схема большого поля неприменима для расчёта одиночной сваи или малого куста по СП 24, п. 7.4.1.");
+            double a = f.A, b = f.B;
+            if (f.Regular)
+            {
+                if (f.RowsA < 2 || f.RowsB < 2 || (long)f.RowsA*f.RowsB != f.Piles ||
+                    !Positive(f.Spacing) || f.Spacing <= 1.5*f.Side || f.Spacing >= f.Length ||
+                    !Positive(f.PileGPa) || !(f.Poisson > 0 && f.Poisson < 0.5) ||
+                    (f.ActiveModulus.HasValue && !Positive(f.ActiveModulus.Value)))
+                    throw new ArgumentException("Для регулярного поля нужны минимум 2 ряда по каждой оси, 1,5d < шаг < длины сваи, положительные модули и 0 < ν₂ < 0,5.");
+                // СП 24, 7.4.9, наружные оси и два краевых отступа.
+                double margin = Math.Min(f.Spacing,3*f.Side);
+                a = (f.RowsA-1)*f.Spacing + margin;
+                b = (f.RowsB-1)*f.Spacing + margin;
+                if (a-margin+f.Side > f.A+Eps || b-margin+f.Side > f.B+Eps)
+                    throw new ArgumentException("Крайние сваи выходят за габариты ростверка. Проверьте оси, шаг и число рядов.");
+                if (f.Piles > 25) r.Notes.Add("Проверьте применимость модели большого свайного поля.");
+            }
+            else r.Notes.Add("Условная подошва принята по ростверку. Продавливание и сжатие свай не рассчитаны.");
+            if (f.Pit < f.Earth && (f.PitA+Eps < f.A || f.PitB+Eps < f.B))
+                throw new ArgumentException("Размеры котлована меньше габаритов ростверка.");
+            r.Length = Math.Max(a,b);
+            r.Width = Math.Min(a,b);
+            r.PileMass = f.AddPileMass ? f.Piles*f.Length*f.Side*f.Side*f.PileDensity : 0;
+            r.Pressure = (f.MassHouse+r.PileMass)*G/(a*b);
+            if (!Positive(r.Pressure)) throw new ArgumentException("Не удалось определить давление под подошвой.");
+            r.Minimum = r.Width <= 10 ? r.Width/2 : Math.Min(10,4+0.1*r.Width);
+            if (f.EstimatedMass) r.Notes.Add(f.OutsideCalibration ? "Масса по объёму вне диапазона исходной выборки." : "Масса оценена по объёму здания.");
+            if (f.EstimatedCount) r.Notes.Add("Количество свай оценено по заданной нагрузке на сваю.");
+            if (f.K != 0.5) r.Notes.Add("Применён пользовательский критерий k вместо 0,5.");
+            return r;
+        }
 
+        public static GroundResult Depth(InitialDataFundament f)
+        {
+            GroundResult r = Foundation(f);
+            var soil = new Profile(f);
+            soil.ValidatePressure(f.Earth);
+            r.Profile = GroundInput.Profile(f.Layers,f.Earth);
+            if (soil.Measured)
+                r.Measurements = string.Join(Environment.NewLine, f.PressureReadings
+                    .Split(new[] { '\r','\n' },StringSplitOptions.RemoveEmptyEntries)
+                    .Where(line => !string.IsNullOrWhiteSpace(line))
+                    .Select(line => string.Join(";",line.Split(';','\t').Select(token =>
+                        GroundInput.Number(token,"Замер").ToString(System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))))));
+            r.WaterDepth = f.Toe-soil.Water;
+            if (soil.Measured) r.Notes.Add("Поровое давление интерполировано по замерам.");
+            else if (soil.Water.HasValue) r.Notes.Add("Поровое давление принято гидростатическим.");
+            else r.Notes.Add("УГВ не задан, u = 0.");
+            r.InputSummary = $"Земля {f.Earth} м, дно {f.Pit} м, забой {f.BoreholeBottom?.ToString() ?? "не задан"} м, котлован {f.PitA} × {f.PitB} м, ростверк {f.A} × {f.B} м, сваи {f.Side} × {f.Side} м длиной {f.Length} м, k = {f.K}, шаг по глубине {f.Step} м" +
+                (f.AddPileMass ? $", плотность свай {f.PileDensity} т/м³" : ", масса свай отдельно не добавлялась") +
+                (f.Regular ? $", ряды {f.RowsA} × {f.RowsB}, шаг {f.Spacing} м, E сваи {f.PileGPa} ГПа, ν₂ {f.Poisson}, E₂ {f.ActiveModulus?.ToString() ?? "по Hс"}" : "") +
+                (soil.Water.HasValue ? $", УГВ {soil.Water.Value} м" : "");
+            if (!f.BoreholeBottom.HasValue) r.Notes.Add("Забой не задан. Последний слой продолжен до расчётной границы.");
+            if (soil.AssumedDensity) r.Notes.Add("При пустой ρнас ниже УГВ использована введённая полная ρ.");
+            r.Removed = soil.Effective(f.Pit);
+            if (soil.Water > f.Pit) r.Notes.Add("УГВ выше дна котлована. Водопонижение, фильтрация и всплытие не моделируются.");
+            double pitWidth = Math.Min(f.PitA,f.PitB);
+            double pitRatio = Math.Max(f.PitA,f.PitB)/pitWidth;
+            double Alpha(double z) => DepthZ.GetExtrapol(2*z/r.Width,r.Length/r.Width);
+            double Applied(double z) => Alpha(z)*r.Pressure;
+            // Разгрузка начинается на дне котлована, нагрузка поля — на уровне острия.
+            double Excavated(double z) => r.Removed == 0 ? 0 :
+                r.Removed*DepthZ.GetExtrapol(2*(z+f.Length)/pitWidth,pitRatio);
+            double limit = f.Toe-soil.Bottom;
+            string insufficient = soil.MeasurementLimit ? "Измерения порового давления не покрывают Hс. Добавьте более глубокие замеры." :
+                f.BoreholeBottom.HasValue
+                ? "До забоя не удалось подтвердить нижнюю границу Hс. Уточните глубину изысканий."
+                : "Не найдена граница Hс до технического предела расчёта. Проверьте нагрузки и грунт.";
+            if (limit < r.Minimum) throw new InvalidOperationException(insufficient);
 
+            // Для гидростатики и положительного взвешенного веса функция монотонна.
+            double Find(double start, double end, double k)
+            {
+                bool Reached(double z) => Applied(z) <= k*soil.Effective(f.Toe-z);
+                if (Reached(start)) return start;
+                if (!Reached(end)) return double.PositiveInfinity;
+                while (end-start > 1e-7)
+                {
+                    double mid = (start+end)/2;
+                    if (mid == start || mid == end) break;
+                    if (Reached(mid)) end = mid;
+                    else start = mid;
+                }
+                return end;
+            }
+            double hc = Find(r.Minimum,limit,f.K);
+            if (!GroundInput.Finite(hc)) throw new InvalidOperationException(insufficient);
+            r.Stop = hc == r.Minimum ? "Минимальная толща" : "Критерий σzp ≤ " + f.K + " σ′zg";
+            var atBoundary = soil.At(f.Toe-hc);
+            if (atBoundary.Elasticity <= 7 && f.K > 0.2)
+            {
+                double weakBase = f.Toe-soil.Base(atBoundary.LayerNumber-1);
+                double refined = Find(hc,limit,0.2);
+                if (refined > weakBase && weakBase >= limit-Eps)
+                    throw new InvalidOperationException(insufficient + " Слабый слой не пройден.");
+                hc = Math.Min(weakBase,refined);
+                r.Stop = refined <= weakBase ? "Слабый слой, σzp ≤ 0,2 σ′zg" : "Подошва слабого слоя";
+            }
+            r.Depth = hc;
+            if (2*hc/r.Width > 12 || (r.Removed > 0 && 2*(hc+f.Length)/pitWidth > 12))
+                r.Notes.Add("Для ξ > 12 применено приближённое продолжение таблицы 5.8 по Буссинеску.");
 
-
-
-        //public static void Depth(InitialDataFundament initialDataFundament)
-        //{
-        //    double Z = 0;
-        //    double SYiHi = initialDataFundament.PNatural;// Вертикальное напряжение от собственного веса грунта
-        //    double osadka = 0;
-
-
-
-        //    double z1 = initialDataFundament.OtmDown - initialDataFundament.DepthPile;// Отметка подошвы свай
-        //    double z2 = z1 - step;// Следующий слой глубже
-        //    if (initialDataFundament.B <= 0) { return; }
-
-        //    int maxIter = (int)(400 * 0.2 / step);
-        //    int iter = 0;
-        //    bool conditionMet = false;
-        //    while (iter < maxIter)
-        //    {
-        //        iter++;
-
-
-        //        Z += step;//увеличивается вниз
-
-        //        (double density, double mpa, string numLayer) = initialDataFundament.GetAverGrunt(z1, z2);
-
-
-        //        // Коэффициент ζ = 2Z/B
-        //        double kZB = 2 * Z / initialDataFundament.B;
-
-
-        //        // Вес слоя грунта
-        //        double YiHi = density * step;
-        //        SYiHi += YiHi;
-
-        //        // Дополнительное давление (от сооружения) на глубине Z
-        //        double a = DepthZ.GetExtrapol(kZB, initialDataFundament.nAB);
-        //        double PzP = PminesPz * a; //σzp = PzP
-
-
-        //        double Pz = SYiHi;//σzg = SYiHi // минус - давление до строительства пороговое но его типо нет
-        //        double P0 = initialDataFundament.PAverUnderPile; // давление под сваями
-        //        double PminesPz = P0 - Pz;
-        //        if (PminesPz < 0)
-        //        {
-        //            PminesPz = 0;
-        //        }
-
-
-        //        //double mpa = initialDataFundament.EMPa;
-        //        double addOsadka = 0;
-        //        if (mpa > 0)
-        //        {
-        //            addOsadka = 0.8 * 0.01 * PzP * step / mpa;
-        //            osadka += addOsadka;
-        //        }
-
-        //        initialDataFundament.DataLayers.Add(new DataLayer(Z, z1, numLayer, kZB, a, density, mpa, YiHi, SYiHi, Pz, P0, PminesPz, PzP, addOsadka, osadka));
-
-        //        if (Z > initialDataFundament.MinDepthCompressive && PzP <= 0.5 * SYiHi)
-        //        {
-        //            initialDataFundament.AnswerDepthConpress = Z;
-        //            initialDataFundament.AnswerOsadka = osadka;
-        //            conditionMet = true;
-        //            break;
-        //        }
-        //        // Абсолютные отметки уменьшаются (уходим вниз)
-        //        z1 -= step;//abs отметки уменьшаются вниз
-        //        z2 -= step;
-        //    }
-        //    if (!conditionMet)
-        //    {
-        //        initialDataFundament.AnswerDepthConpress = initialDataFundament.MinDepthCompressive;
-        //    }
-        //}
-        //public (double density, double mpa, string layer) GetAverGrunt(double z1, double z2, List<SoilLayer> soilLayers = null)
-        //{
-        //    if (soilLayers == null)
-        //    {
-        //        soilLayers = SoilLayers;
-        //    }
-        //    //от z1 до z2 свойства грунта среднего по слоям
-        //    if (soilLayers == null || soilLayers.Count == 0)
-        //    {
-        //        return (DensityGrunt, EMPa, "HД");
-        //    }
-        //    SoilLayer soilLayer1 = null;//=SoilLayers[0];
-        //    int index1 = 0;
-        //    SoilLayer soilLayer2 = null;// = SoilLayers[0];
-        //    int index2 = 0;
-        //    for (int i = 0; i < soilLayers.Count; i++)
-        //    {
-        //        if (soilLayers[i].OtmTop >= z1)
-        //        {
-        //            soilLayer1 = soilLayers[i];
-        //            index1 = i;
-        //        }
-        //        else
-        //        {
-        //            break;
-        //        }
-        //    }
-        //    for (int i = index1; i < soilLayers.Count; i++)
-        //    {
-        //        if (soilLayers[i].OtmTop >= z2)
-        //        {
-        //            soilLayer2 = soilLayers[i];
-        //            index2 = i;
-        //        }
-        //        else
-        //        {
-        //            break;
-        //        }
-        //    }
-
-        //    if (soilLayer1 == null && soilLayer2 == null)
-        //    {
-        //        return (DensityGrunt, EMPa, "HД");
-        //    }
-        //    if (soilLayer1 == null)
-        //    {
-        //        return (soilLayer2.Density, soilLayer2.Elasticity, soilLayer2.LayerNumber.ToString());
-        //    }
-        //    if (soilLayer2 == null || soilLayer2 == soilLayer1)
-        //    {
-        //        return (soilLayer1.Density, soilLayer1.Elasticity, soilLayer1.LayerNumber.ToString());
-        //    }
-
-        //    //считаем сколько какого размера
-        //    double l1 = Math.Abs(soilLayers[index1 + 1].OtmTop - z1);//от следующего слоя отнимаем
-        //    double l2 = Math.Abs(soilLayer2.OtmTop - z2);
-
-        //    double addTopDens = 0;
-        //    double addDown = 0;
-        //    double addTopMpa = 0;
-
-        //    if (Math.Abs(index2 - index1) > 1)// более одного грунта пересекаем
-        //    {
-        //        for (int i = index1 + 1; i < index2; i++)
-        //        {
-        //            var soilLayer = soilLayers[i];
-        //            double h = Math.Abs(soilLayer.OtmTop - soilLayers[i + 1].OtmTop);
-
-        //            addTopDens += soilLayer.Density * h;
-        //            addDown += h;
-        //            addTopMpa += soilLayer.Elasticity * h;
-        //        }
-        //    }
-
-        //    //делим пропорционально свойствам
-        //    double averDens = (l1 * soilLayer1.Density + addTopDens + l2 * soilLayer2.Density) / (l1 + addDown + l2);
-        //    double averMpa = (l1 * soilLayer1.Elasticity + addTopMpa + l2 * soilLayer2.Elasticity) / (l1 + addDown + l2);
-
-        //    return (averDens, averMpa, soilLayer1.LayerNumber.ToString() + ", " + soilLayer2.LayerNumber.ToString());
-        //}
+            double step = Math.Min(f.Step,0.4*r.Width);
+            bool assumedReload = false;
+            double settlement = 0;
+            for (double top = 0; top < hc-Eps;)
+            {
+                var layer = soil.At(f.Toe-top);
+                double end = Math.Min(hc,Math.Min(top+step,f.Toe-soil.Base(layer.LayerNumber-1)));
+                if (soil.Measured) end = Math.Min(end,f.Toe-soil.NextReading(f.Toe-top));
+                double water = f.Toe-(soil.Water ?? f.Earth);
+                if (water > top+Eps && water < end) end = water;
+                double h = end-top;
+                if (r.Rows.Count >= 50000 || !(h > 0))
+                    throw new InvalidOperationException("Не удалось разбить разрез. Проверьте шаг и отметки.");
+                double p = (Applied(top)+Applied(end))/2;
+                double y = (Excavated(top)+Excavated(end))/2;
+                // Разделяем приращение по ветвям без повторного вычитания разгрузки.
+                double repeat = Math.Min(p,y);
+                if (repeat > 0 && !layer.Reload.HasValue)
+                {
+                    if (!f.AllowEstimate)
+                        throw new ArgumentException("Не задан Eₑ для слоя " + layer.LayerNumber +
+                            ". Введите его в разрезе или разрешите приближение для ГТК 1–2.");
+                    assumedReload = true;
+                }
+                double ee = layer.Reload ?? 5*layer.Elasticity;
+                // кПа · м / МПа численно даёт мм.
+                double first = 0.8*(p-repeat)*h/layer.Elasticity;
+                double second = 0.8*repeat*h/ee;
+                settlement += first+second;
+                if (!GroundInput.Finite(settlement)) throw new ArgumentException("Проверьте модули и нагрузки.");
+                var row = new DataLayer
+                {
+                    NumLayer = layer.LayerNumber, ZRelative = end, ZAbs = f.Toe-end, Thickness = h,
+                    Density = soil.Density(layer,f.Toe-(top+end)/2), Mpa = layer.Elasticity,
+                    Reload = repeat > 0 ? ee : 0, A = Alpha(end), Total = soil.Total(f.Toe-end),
+                    Pore = soil.Pore(f.Toe-end), Applied = Applied(end), Excavated = Excavated(end),
+                    PrimaryMm = first, SecondaryMm = second, SettlementMm = settlement
+                };
+                if (row.Initial < -1e-6 || !GroundInput.Finite(row.Effective))
+                    throw new InvalidOperationException("Проверьте эффективное напряжение после выемки.");
+                r.Rows.Add(row);
+                top = end;
+            }
+            if (r.Rows.Count == 0) throw new InvalidOperationException("Нет расчётных интервалов.");
+            if (assumedReload) r.Notes.Add("В слоях без Eₑ принято 5E для ГТК 1–2.");
+            if (f.Regular)
+            {
+                // СП 24, (7.46)–(7.49), вертикальные квадратные сваи с одинаковым шагом.
+                r.E1 = soil.AverageModulus(f.Pit,f.Toe);
+                r.E2 = f.ActiveModulus ?? soil.AverageModulus(f.Toe,f.Toe-hc);
+                if (!f.ActiveModulus.HasValue)
+                    r.Notes.Add("Для оценки E₂ принят средневзвешенный по толщине E в пределах Hс. Проверьте активную зону.");
+                double a = f.Spacing, d = f.Side;
+                double force = r.Pressure*a*a;
+                double factor = (1-f.Poisson*f.Poisson)/r.E2;
+                double sp1 = Math.PI/4*factor*r.Pressure*(a-1.5*d);
+                double sp0 = factor*(1-d/a)*force/d;
+                double ratio = r.E1/r.E2;
+                r.Punching = sp1/(sp1/sp0*(1-ratio)+ratio);
+                r.Shortening = force*(f.Length-a)/(f.PileGPa*1000*d*d);
+                if (!Positive(r.Punching.Value) || !Positive(r.Shortening.Value) || !Positive(r.Total.Value))
+                    throw new InvalidOperationException("Проверьте параметры свайного поля.");
+            }
+            r.Summary = $"Подошва {r.Length:0.###} × {r.Width:0.###} м   •   отметка {f.Toe:0.###} м   •   p = {r.Pressure:F2} кПа   •   выемка {r.Removed:F2} кПа" +
+                $"\nМасса {f.MassHouse:F2} т + сваи {r.PileMass:F2} т   •   свай {f.Piles}   •   УГВ " +
+                (soil.Water.HasValue ? $"{soil.Water:0.###} м" : "не задан") +
+                $"   •   Hmin = {r.Minimum:F2} м   •   {r.Stop}";
+            if (f.Regular)
+                r.Summary += $"\nШаг {f.Spacing:0.###} м   •   E₁ / E₂ = {r.E1:F2} / {r.E2:F2} МПа   •   ν₂ = {f.Poisson:0.###}   •   E сваи {f.PileGPa:0.##} ГПа";
+            return r;
+        }
     }
 }

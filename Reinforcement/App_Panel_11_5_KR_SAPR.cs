@@ -1,6 +1,4 @@
 using Autodesk.Revit.UI;
-using System.Drawing;
-using System.Windows.Media;
 
 namespace Reinforcement
 {
@@ -30,35 +28,30 @@ namespace Reinforcement
         {
             var item = ribbonPanel.AddItem(data) as PulldownButton;
 
-            App_Helper_Button.AddMenuButton(item, "Свай номера", "Reinforcement.NumPiles",
-                "Нумерует сваи и расставляет условные обозначения. Откройте вид, на котором видны сваи.", Properties.Resources.SaprPileNumber, text: "Нумерация\nсвай");
+            KrMenuIcons.AddMenuButton(item, "Свай номера", "Reinforcement.NumPiles",
+                "Нумерует сваи и расставляет условные обозначения. Откройте вид, на котором видны сваи.", KrMenuGlyph.NumberPiles, text: "Нумерация\nсвай");
 
-            App_Helper_Button.AddMenuButton(item, "Сваи по DWG", "Reinforcement.SetPilesByDWG",
-                "Расставляет сваи по точкам расчётной DWG-подложки на активном виде.", Properties.Resources.SaprPilesFromDwg);
+            KrMenuIcons.AddMenuButton(item, "Сваи по DWG", "Reinforcement.SetPilesByDWG",
+                "Расставляет сваи по точкам расчётной DWG-подложки на активном виде.", KrMenuGlyph.PilesFromDwg);
 
-            App_Helper_Button.AddMenuButton(item, "Заливка УГО свай", "Reinforcement.PileSymbolOverlayCommand",
+            KrMenuIcons.AddMenuButton(item, "Заливка УГО свай", "Reinforcement.PileSymbolOverlayCommand",
                 "Перерисовывает условные обозначения свай областями заливки на открытом плане по УГО или по номерам.",
-                Properties.Resources.SaprPileNumber);
+                KrMenuGlyph.PileFill);
 
-            App_Helper_Button.AddMenuButton(item, "АрмированиеРасчет", "Reinforcement.ReinforcementCalculationCommand",
-                "Расчёт армирования перекрытий, стен и фундаментов в одном окне с тремя вкладками.",
-                Properties.Resources.rashet_walls2, text: "Армирование расчет",
-                longDescription: "Одно окно с вкладками «Перекрытие», «Стены» и «Фундамент». Вкладка выбирается по выделению: стена — вкладка стен, фундаментная плита — вкладка фундамента, остальное — перекрытие.");
+            KrMenuIcons.AddMenuButton(item, "Грунт Колонка", "Reinforcement.Aspirant.CreateGroundColumn",
+                "Создаёт колонку грунта из адаптивного семейства «ЕС_Балка».", KrMenuGlyph.SoilColumn, text: "Создать колонку грунта");
+            KrMenuIcons.AddMenuButton(item, "Грунт Слои", "Reinforcement.Aspirant.ConnectGroundColumns2",
+                "Соединяет колонки грунта адаптивными элементами семейства «ЕС_Балка».", KrMenuGlyph.LinkSoil, text: "Соединить колонки грунта");
 
-            App_Helper_Button.AddMenuButton(item, "Грунт Колонка", "Reinforcement.Aspirant.CreateGroundColumn",
-                "Создаёт колонку грунта из адаптивного семейства «ЕС_Балка».", Properties.Resources.SaprSoilColumn, text: "Создать колонку грунта");
-            App_Helper_Button.AddMenuButton(item, "Грунт Слои", "Reinforcement.Aspirant.ConnectGroundColumns2",
-                "Соединяет колонки грунта адаптивными элементами семейства «ЕС_Балка».", Properties.Resources.SaprConnectSoil, text: "Соединить колонки грунта");
+            KrMenuIcons.AddMenuButton(item, "Грунт Краска", "Reinforcement.Aspirant.ColorizeGroundBeams",
+                "Настраивает цвет элементов грунта на 3D-виде.", KrMenuGlyph.ColorSoil, text: "Окрасить слои грунта");
+            KrMenuIcons.AddMenuButton(item, "Балка дотяг", "Reinforcement.Aspirant.SnapBeamEndToBeam",
+                "Подтягивает конец балки к другой балке. Перед запуском выделите одну балку.", KrMenuGlyph.JoinBeams, text: "Соединить балки");
 
-            App_Helper_Button.AddMenuButton(item, "Грунт Краска", "Reinforcement.Aspirant.ColorizeGroundBeams",
-                "Настраивает цвет элементов грунта на 3D-виде.", Properties.Resources.SaprColorSoil, text: "Окрасить слои грунта");
-            App_Helper_Button.AddMenuButton(item, "Балка дотяг", "Reinforcement.Aspirant.SnapBeamEndToBeam",
-                "Подтягивает конец балки к другой балке. Перед запуском выделите одну балку.", Properties.Resources.SaprConnectBeams, text: "Соединить балки");
+            KrMenuIcons.AddMenuButton(item, "Лестница\nМеталл", "Reinforcement.GeneratorLestnicaMK",
+                "Создаёт модель металлической лестницы.", KrMenuGlyph.Stairs, text: "Металлическая лестница");
 
-            App_Helper_Button.AddMenuButton(item, "Лестница\nМеталл", "Reinforcement.GeneratorLestnicaMK",
-                "Создаёт модель металлической лестницы.", Properties.Resources.LestnicaMK, text: "Металлическая лестница");
-
-            item.LargeImage = App_Helper_Button.Convert(Properties.Resources.ES_PilesFromDwg);
+            KrMenuIcons.SetIcon(item, KrMenuGlyph.Piles);
         }
 
         /// <summary>
@@ -70,15 +63,14 @@ namespace Reinforcement
         {
             var item = ribbonPanel.AddItem(data) as PulldownButton;
             
-            App_Helper_Button.AddMenuButton(item, "Копирование\nспецификаций", "Reinforcement.CopySelectedSchedules.CommandCopySelectedSchedules",
-                "Копирует выбранные спецификации и меняет назначение вида и фильтры марки конструкции. Можно выбрать ведомости в диспетчере, на листе или открыть нужную ведомость.", Properties.Resources.SaprCopySchedules, text: "Копировать\nспецификации");
+            KrMenuIcons.AddMenuButton(item, "Копирование\nспецификаций", "Reinforcement.CopySelectedSchedules.CommandCopySelectedSchedules",
+                "Копирует выбранные спецификации и меняет назначение вида и фильтры марки конструкции. Можно выбрать ведомости в диспетчере, на листе или открыть нужную ведомость.", KrMenuGlyph.CopySchedules, text: "Копировать\nспецификации");
 
-            App_Helper_Button.AddMenuButton(item, "Групповая правка\nспецификаций", "Reinforcement.GroupSpecification",
-                "Задаёт общее назначение выбранным спецификациям. При вводе марки обновляет их существующие фильтры марки конструкции.", Properties.Resources.SaprGroupSchedules, text: "Правка\nспецификаций");
+            KrMenuIcons.AddMenuButton(item, "Групповая правка\nспецификаций", "Reinforcement.GroupSpecification",
+                "Задаёт общее назначение выбранным спецификациям. При вводе марки обновляет их существующие фильтры марки конструкции.", KrMenuGlyph.EditSchedules, text: "Правка\nспецификаций");
 
             // Устанавливаем иконку для самой PulldownButton
-            System.Windows.Media.ImageSource imageSource = App_Helper_Button.Convert(Properties.Resources.ES_Specification);
-            item.LargeImage = imageSource;
+            KrMenuIcons.SetIcon(item, KrMenuGlyph.Schedules);
         }
 
     }

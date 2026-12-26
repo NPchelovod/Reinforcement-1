@@ -1,5 +1,5 @@
 using System;
-using System.Collections.ObjectModel;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -8,269 +8,139 @@ namespace Reinforcement
 {
     public partial class GruntSoilWindow : Window
     {
-        public static ObservableCollection<SoilLayer> SoilLayers { get; set; } = new ObservableCollection<SoilLayer>();
-        public double AverageDensity { get; private set; }
-        public double AverageElasticity { get; private set; }
-        private bool _isUpdating = false;
+        private readonly double _earth;
+        private readonly string _bottom;
+        private List<EditRow> _rows;
+        internal List<SoilLayer> Accepted { get; private set; }
 
-        private GruntCalculationWindow MainWindow;
-        public GruntSoilWindow(GruntCalculationWindow mainWindow)
+        // Редактирование строк изолировано от расчётного разреза до нажатия «Применить».
+        private sealed class EditRow
         {
-            MainWindow = mainWindow;
+            public int Index { get; set; }
+            public string Top { get; set; }
+            public string Density { get; set; }
+            public string Primary { get; set; }
+            public string Reload { get; set; }
+            public string Sat { get; set; }
+            public string Height { get; set; }
+
+            public EditRow(SoilLayer layer)
+            {
+                Top = layer.OtmTop.ToString();
+                Density = layer.Density.ToString();
+                Primary = layer.Elasticity.ToString();
+                Sat = layer.Saturated.ToString();
+                Reload = layer.Reload.ToString();
+            }
+
+            public SoilLayer Read(int i)
+            {
+                string prefix = "Строка " + (i+1) + ", ";
+                return new SoilLayer(i+1,GroundInput.Number(Density,prefix+"ρ",true),
+                    GroundInput.Number(Primary,prefix+"E",true),GroundInput.Number(Top,prefix+"кровля"))
+                {
+                    Saturated = GroundInput.Optional(Sat,prefix+"ρнас",true),
+                    Reload = GroundInput.Optional(Reload,prefix+"Eₑ",true)
+                };
+            }
+        }
+
+        internal GruntSoilWindow(GruntCalculationWindow owner,double earth,List<SoilLayer> layers)
+        {
+            Owner = owner;
             InitializeComponent();
-
-            var listPastLayers = SoilLayers.ToList();
-            
-            SoilLayers = new ObservableCollection<SoilLayer>();
-            SoilLayersGrid.ItemsSource = SoilLayers;
-            if (listPastLayers.Count == 0)
-            { // Добавляем первый слой по умолчанию
-                AddDefaultLayers();
-            }
-            else
-            {
-                foreach(var l in listPastLayers)
-                {
-                    SoilLayers.Add(l);
-                    l.PropertyChanged += NewLayer_PropertyChanged;
-                }
-            }
-            // Подписываемся на изменения в коллекции
-            //SoilLayers.CollectionChanged += (s, e) => UpdateLayerInfo();
-        }
-
-        private void AddDefaultLayers()
-        {
-
-            var _eMPa = MainWindow.eMPa.Text.Replace(".", ",");
-            var _DensityGrunt = MainWindow.DensityGrunt.Text.Replace(".", ",");
-            double.TryParse(_eMPa, out double MpaE);
-            double.TryParse(_DensityGrunt, out double  densityGrunt);
-
-            int numLayer = 0;
-            foreach(var c in SoilLayers)
-            {
-                numLayer = Math.Max(numLayer, c.LayerNumber);
-            }
-            numLayer++;
-            var newLayer = new SoilLayer(numLayer, densityGrunt, MpaE, 0.0, false);
-            SoilLayers.Add(newLayer);
-            newLayer.PropertyChanged += NewLayer_PropertyChanged;
+            _earth = earth;
+            _bottom = owner.Borehole.Text;
+            Guide.Text = $"Отметка земли {earth:0.###} м. Первая кровля совпадает с землёй. Добавление задаёт мощность последнего слоя и копирует свойства в следующий. Кнопка «Проверить» сортирует строки и обновляет мощности.";
+            ShowRows(layers.Count == 0 ? new List<SoilLayer> { owner.SingleLayer(earth) } : layers);
 
         }
 
-        private void NewLayer_PropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
+        private void ShowRows(List<SoilLayer> layers)
         {
-            
-            var val = sender?.ToString();
-
-            if(e.PropertyName== "OtmTop" && sender is SoilLayer)
+            double? bottom = GroundInput.Optional(_bottom,"Забой");
+            _rows = layers.Select(x => new EditRow(x)).ToList();
+            for (int i = 0; i < layers.Count; i++)
             {
-                var layer = (SoilLayer)sender;
-                if(layer.OtmTop!=0)
-                {
-
-                }
-                UpdateLayerInfo();
+                _rows[i].Index = i+1;
+                double? next = i+1 < layers.Count ? layers[i+1].OtmTop : bottom;
+                _rows[i].Height = next.HasValue ? (layers[i].OtmTop-next.Value).ToString("0.###") : "до Hс";
             }
-            
+            SoilLayersGrid.ItemsSource = _rows;
         }
 
-        private void BtnAddLayer_Click(object sender, RoutedEventArgs e)
+        private List<SoilLayer> Read()
         {
-            // Находим минимальную глубину (самую глубокую отметку)
-            double minDepth = SoilLayers.Count > 0 ?
-                SoilLayers.Min(l => l.OtmTop) : 0;
-
-            // Новая глубина на 2 метра глубже
-            double newDepth = minDepth - 2.0;
-
-            var _eMPa = MainWindow.eMPa.Text.Replace(".", ",");
-            var _DensityGrunt = MainWindow.DensityGrunt.Text.Replace(".", ",");
-            double.TryParse(_eMPa, out double MpaE);
-            double.TryParse(_DensityGrunt, out double densityGrunt);
-
-            int numLayer = 0;
-            foreach (var c in SoilLayers)
-            {
-                numLayer = Math.Max(numLayer, c.LayerNumber);
-            }
-            numLayer++;
-            // Добавляем новый слой с временными значениями
-            var newLayer = new SoilLayer(numLayer, densityGrunt, MpaE, newDepth);
-            SoilLayers.Add(newLayer);
-            newLayer.PropertyChanged += NewLayer_PropertyChanged;
-            // Обновляем номера и глубины
-            UpdateLayerInfo();
-        }
-        private void UpdateLayerInfo()
-        {
-            if (_isUpdating) return;
-            _isUpdating = true;
-
-            try
-            {
-                // Временная коллекция для сортировки
-                var sortedLayers = SoilLayers.OrderByDescending(l => l.OtmTop).ToList();
-
-                // Сначала обновляем свойства существующих объектов
-                //for (int i = 0; i < sortedLayers.Count; i++)
-                //{
-                //    var layer = sortedLayers[i];
-
-                //    // Обновляем номер и глубину
-                //    if (layer.LayerNumber != i + 1)
-                //        layer.LayerNumber = i + 1;
-
-                //    // Рассчитываем правильную глубину
-                //    //double correctDepth = -i * 2.0;
-                //    //if (Math.Abs(layer.OtmTop - correctDepth) > 0.001)
-                //    //    layer.OtmTop = correctDepth;
-                //}
-
-                // Теперь пересортируем коллекцию, создав новую
-                //var newCollection = new ObservableCollection<SoilLayer>(sortedLayers.OrderByDescending(l => l.OtmTop));
-
-                // Очищаем старую и добавляем отсортированные
-                SoilLayers.Clear();
-                foreach (var layer in sortedLayers)
-                {
-                    SoilLayers.Add(layer);
-                }
-                if (SoilLayers.Count > 0) {
-                    double.TryParse(MainWindow.OtmDno.Text, out var otmDno);
-
-                    if (otmDno != SoilLayers[0].OtmTop-4)
-                    {
-                        otmDno = SoilLayers[0].OtmTop-4;
-                        MainWindow.OtmDno.Text = Math.Round(otmDno,3).ToString();
-                    }
-                    
-                }
-                
-                // Обновляем отображение
-                SoilLayersGrid.Items.Refresh();
-                SoilLayersGrid.UpdateLayout();
-            }
-            finally
-            {
-                _isUpdating = false;
-            }
-        }
-        private void UpdateLayerNumbers()
-        {
-            for (int i = 0; i < SoilLayers.Count; i++)
-            {
-                SoilLayers[i].LayerNumber = i + 1;
-            }
-            SoilLayersGrid.Items.Refresh();
+            SoilLayersGrid.CommitEdit(DataGridEditingUnit.Cell,true);
+            SoilLayersGrid.CommitEdit(DataGridEditingUnit.Row,true);
+            return GroundInput.Profile(_rows.Select((row,i) => row.Read(i)),_earth);
         }
 
-        private void BtnCalculateAverage_Click(object sender, RoutedEventArgs e)
+        private void TryAction(Action action)
         {
-            if (SoilLayers.Count == 0)
-            {
-                MessageBox.Show("Нет данных для расчета");
-                return;
-            }
-
-            // Рассчитываем средневзвешенные значения по толщине слоев
-            double totalWeightedDensity = 0;
-            double totalWeightedElasticity = 0;
-            double totalThickness = 0;
-
-            // Для каждого слоя рассчитываем толщину
-            for (int i = 0; i < SoilLayers.Count; i++)
-            {
-                double layerThickness;
-                if (i == SoilLayers.Count - 1)
-                {
-                    // Последний слой - условно берем толщину 0(2 метра
-                    if (SoilLayers.Count == 1)
-                    {
-                        layerThickness = 1;
-                    }
-                    else
-                    {
-                        layerThickness = 0.0;
-                    }
-                }
-                else
-                {
-                    // Толщина слоя - разница между глубинами
-                    layerThickness = Math.Abs(SoilLayers[i + 1].OtmTop - SoilLayers[i].OtmTop);
-                }
-
-                totalWeightedDensity += SoilLayers[i].Density * layerThickness;
-                totalWeightedElasticity += SoilLayers[i].Elasticity * layerThickness;
-                totalThickness += layerThickness;
-            }
-
-            if (totalThickness > 0)
-            {
-                AverageDensity = totalWeightedDensity / totalThickness;
-                AverageElasticity = totalWeightedElasticity / totalThickness;
-
-                //MessageBox.Show($"Средняя плотность: {AverageDensity:N2} т/м³\n" +
-                //              $"Средний модуль упругости: {AverageElasticity:N2} МПа\n" +
-                //              $"Общая толщина: {totalThickness:N2} м",
-                //              "Результат расчета");
-            }
-            else
-            {
-                MessageBox.Show("Невозможно рассчитать средние значения", "Ошибка");
-            }
+            try { Info.Text = ""; action(); }
+            catch (Exception error) { Info.Text = error.Message; }
         }
 
-        private void BtnApply_Click(object sender, RoutedEventArgs e)
+        private void Insert(bool split)
         {
-            // Проверяем корректность данных
-            if (!ValidateSoilLayers())
-            {
-                MessageBox.Show("Проверьте корректность введенных данных", "Ошибка");
-                return;
-            }
+            var selected = SoilLayersGrid.SelectedItem as EditRow;
+            if (split && selected == null) throw new ArgumentException("Выберите слой для разделения.");
+            double h = GroundInput.Number(ThicknessBox.Text,"Мощность",true);
+            var layers = Read();
+            var source = split ? layers.Single(l => l.OtmTop == GroundInput.Number(selected.Top,"Кровля")) : layers.Last();
+            var add = source.Copy();
+            add.OtmTop -= h;
+            double? lower = source.LayerNumber == layers.Count ? GroundInput.Optional(_bottom,"Забой") :
+                layers[source.LayerNumber].OtmTop;
+            if (add.OtmTop <= lower) throw new ArgumentException("Новая кровля должна быть выше подошвы выбранного слоя.");
+            layers.Add(add);
+            ShowRows(GroundInput.Profile(layers,_earth));
+            var inserted = _rows[source.LayerNumber];
+            SoilLayersGrid.SelectedItem = inserted;
+            SoilLayersGrid.ScrollIntoView(inserted);
+        }
 
-            // Рассчитываем средние значения перед закрытием
-            BtnCalculateAverage_Click(sender, e);
+        private void Check_Click(object sender,RoutedEventArgs e) => TryAction(() => ShowRows(Read()));
+
+        private void Add_Click(object sender,RoutedEventArgs e) => TryAction(() => Insert(false));
+        private void Split_Click(object sender,RoutedEventArgs e) => TryAction(() => Insert(true));
+
+        private void Delete_Click(object sender,RoutedEventArgs e) => TryAction(() =>
+        {
+            int i = SoilLayersGrid.SelectedIndex;
+            if (i < 0 || _rows.Count == 1) throw new ArgumentException("Выберите строку. Для удаления всего разреза верните однородный грунт.");
+            var remaining = _rows.Where((row,index) => index != i).Select((row,index) => row.Read(index)).ToList();
+            if (i == 0) remaining[0].OtmTop = _earth;
+            ShowRows(GroundInput.Profile(remaining,_earth));
+        });
+
+        private void Paste_Click(object sender,RoutedEventArgs e) => TryAction(() =>
+        {
+            var layers = new List<SoilLayer>();
+            foreach (string line in Clipboard.GetText().Split(new[] { '\r','\n' },StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] v = line.Split('\t',';');
+                if (v.Length < 3 || v.Length > 5) throw new ArgumentException("Ожидается от 3 до 5 столбцов.");
+                var row = new EditRow(new SoilLayer(0,0,0,0))
+                    { Top=v[0], Density=v[1], Primary=v[2], Sat=v.ElementAtOrDefault(3), Reload=v.ElementAtOrDefault(4) };
+                layers.Add(row.Read(layers.Count));
+            }
+            ShowRows(GroundInput.Profile(layers,_earth));
+        });
+
+        private void Apply_Click(object sender,RoutedEventArgs e) => TryAction(() =>
+        {
+            Accepted = Read();
+            if (Accepted.Last().OtmTop <= GroundInput.Optional(_bottom,"Забой"))
+                throw new ArgumentException("Проверьте отметку забоя.");
             DialogResult = true;
-            Close();
-        }
-        private bool ValidateSoilLayers()
+        });
+
+        private void Reset_Click(object sender,RoutedEventArgs e)
         {
-            // Проверяем, что все плотности положительные
-            foreach (var layer in SoilLayers)
-            {
-                if (layer.Density <= 0)
-                {
-                    MessageBox.Show($"Плотность слоя {layer.LayerNumber} должна быть положительной", "Ошибка");
-                    return false;
-                }
-
-                if (layer.Elasticity <= 0)
-                {
-                    MessageBox.Show($"Модуль упругости слоя {layer.LayerNumber} должен быть положительным", "Ошибка");
-                    return false;
-                }
-            }
-
-            return true;
+            Accepted = new List<SoilLayer>();
+            DialogResult = true;
         }
-
-        private void BtnCancel_Click(object sender, RoutedEventArgs e)
-        {
-            DialogResult = false;
-            Close();
-        }
-
-        private void SoilLayersGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
-        {
-            // Если редактировали глубину, обновляем информацию
-            if (e.Column.DisplayIndex == 3) // Столбец с глубиной (индекс 3)
-            {
-                UpdateLayerInfo();
-            }
-        }
-
     }
 }

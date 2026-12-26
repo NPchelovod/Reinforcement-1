@@ -1,297 +1,183 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using Microsoft.Win32;
 
 namespace Reinforcement
 {
     public partial class GruntCalculationWindow : Window
     {
         private readonly RevitModelessWindow _session;
-        private bool initializ=false;
+        private GroundResult _result;
+        private List<SoilLayer> _profile = new List<SoilLayer>();
+
         internal GruntCalculationWindow(RevitModelessWindow session)
         {
             _session = session;
             InitializeComponent();
-            LoadCurrentSettings();
-            //InitializePastValues();
-            initializ=true;
+            Inputs.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(InputsChanged));
+            foreach (var check in new[] { Regular, AddPileMass, AllowEstimate })
+            {
+                check.Checked += OptionChanged;
+                check.Unchecked += OptionChanged;
+            }
         }
 
-        private void LoadCurrentSettings()
+        private void OptionChanged(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                // Загружаем текущие настройки из статического класса
-                DensityGrunt.Text = CalculateDepth.densityGrunt.ToString();
-                eMPa.Text = CalculateDepth.eMPa.ToString();
-                
-
-
-                
-
-                DepthPile.Text = 6.4.ToString();
-                LoadPile.Text = 65.0.ToString();
-                aPile.Text = 0.3.ToString();
-
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Ошибка загрузки настроек: {ex.Message}",
-                    "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            bool regular = Regular.IsChecked == true;
+            NumPile.IsEnabled = LoadPile.IsEnabled = !regular;
+            PileDensity.IsEnabled = AddPileMass.IsChecked == true;
+            FieldOptions.Visibility = regular ? Visibility.Visible : Visibility.Collapsed;
+            InvalidateAnswer();
         }
 
-        private bool massCalcFromColumn=false;//если да то пересчет
+        private void InputsChanged(object sender, TextChangedEventArgs e)
+        {
+            InvalidateAnswer();
+            if (chkAutoResetDependent.IsChecked != true) return;
+            var box = e.OriginalSource as TextBox;
+            if (box == sizeA || box == sizeB || box == sizeH) MassHouse.Text = "0";
+            if (box == MassHouse || box == LoadPile || box == sizeA || box == sizeB || box == sizeH)
+                NumPile.Text = "0";
+        }
+
+        private void InvalidateAnswer()
+        {
+            _result = null;
+            btnAnswerSoil.IsEnabled = false;
+            Headline.Text = "Нужен расчёт";
+            Results.Text = txtStatus.Text = "";
+        }
+
         public void UpdateColumn(double mass, double ar, double br)
         {
-            // ar, br — размеры ростверка
-            A = ar;
-            B = br;
-            AR = A;
-            BR = B;
-
-            // Сначала размеры: их TextChanged сбрасывает авто-массу, затем задаём массу колонны.
-            sizeA.Text = Math.Round(A, 2).ToString(CultureInfo.InvariantCulture);
-            sizeB.Text = Math.Round(B, 2).ToString(CultureInfo.InvariantCulture);
-            M = mass;
-            MassHouse.Text = Math.Round(M, 2).ToString(CultureInfo.InvariantCulture);
-
-            double.TryParse(NumPile.Text.Replace(".", ","), out numPile);
-            double.TryParse(LoadPile.Text.Replace(".", ","), out loadPile);
-            if (numPile <= 0 && loadPile > 0)
-            {
-                numPile = Math.Ceiling(M / loadPile);
-                NumPile.Text = numPile.ToString(CultureInfo.InvariantCulture);
-            }
+            sizeA.Text = Math.Round(ar,2).ToString(CultureInfo.InvariantCulture);
+            sizeB.Text = Math.Round(br,2).ToString(CultureInfo.InvariantCulture);
+            MassHouse.Text = Math.Round(mass,2).ToString(CultureInfo.InvariantCulture);
+            NumPile.Text = "0";
         }
 
-
-        private static double A = 0;
-        private static double B = 0;
-        private static double H = 0;
-        private static double V = 0;
-        private static double M = 0;
-
-        private static double AR = 0;
-        private static double BR = 0;
-
-
-        public static double kOstanove = 0.5;
-
-        public static double densityGrunt = 0;
-
-        private static double loadPile = 0;
-        private static double numPile = 0;
-        private static double depthPile = 0;
-        private static double sizePile = 0;
-        public static double MpaE = 0;
-        private static double DNO = 0;
-        private static double Earth = 0;
-
-        private void SaveSettingsToStaticClass()
+        internal SoilLayer SingleLayer(double earth)
         {
-            try
+            return new SoilLayer(1,GroundInput.Number(DensityGrunt.Text,"Плотность",true),
+                GroundInput.Number(eMPa.Text,"Модуль E",true),earth)
             {
-                // Сохраняем значения в статический класс
-                
-                var _sizeA = sizeA.Text.Replace(".",",");
-                var _sizeB = sizeB.Text.Replace(".", ",");
-                var _sizeH = sizeH.Text.Replace(".", ",");
-                var _MassHouse = MassHouse.Text.Replace(".", ",");
-                var _DensityGrunt = DensityGrunt.Text.Replace(".", ",");
-                var _LoadPile = LoadPile.Text.Replace(".", ",");
-                var _DepthPile = DepthPile.Text.Replace(".", ",");
-                var _aPile = aPile.Text.Replace(".", ",");
-                var _eMPa= eMPa.Text.Replace(".", ",");
-                var _otmDno = OtmDno.Text.Replace(".", ",");
-                var _earth = OtmEarth.Text.Replace(".", ",");
-                if (!double.TryParse(_sizeA, out A) || A<=0)
-                {
-                    throw new ArgumentException("Некорректное значение стороны A");
-                }
-
-                if (!double.TryParse(_sizeB, out B) || B <= 0)
-                {
-                    throw new ArgumentException("Некорректное значение стороны B");
-                }
-
-                double.TryParse(_sizeH, out H);
-
-                double.TryParse(_MassHouse, out M);
-
-                if (M <= 0)
-                {
-                    if (H <= 0)
-                        throw new ArgumentException("Укажите высоту дома H или массу дома вручную.");
-                    V = A * B * H;
-                    M = V * 0.7199 - 504.73;
-                    if (M < 40) M = 40;
-                    MassHouse.Text = Math.Round(M, 2).ToString(CultureInfo.InvariantCulture);
-                }
-
-                // A и B — уже габарит ростверка; условный фундамент считаем по нему.
-                AR = A;
-                BR = B;
-
-                
-                if (!double.TryParse(_DensityGrunt, out densityGrunt) || densityGrunt <= 0)
-                {
-                    throw new ArgumentException("Некорректное значение плотности грунта");
-                }
-
-                double.TryParse(_LoadPile, out loadPile);
-                double.TryParse(NumPile.Text.Replace(".", ","), out numPile);
-
-                if (numPile <= 0 && loadPile>0)
-                {
-                    numPile = Math.Ceiling(M / loadPile);
-                    NumPile.Text = numPile.ToString(CultureInfo.InvariantCulture);
-                }
-
-                double.TryParse(_DepthPile, out depthPile);
-                double.TryParse(_aPile, out sizePile);
-                double.TryParse(_eMPa, out MpaE);
-                double.TryParse(_otmDno, out DNO);
-                double.TryParse(_earth, out Earth);
-
-
-                double.TryParse(KOstanove.Text.Replace(".", ","), out kOstanove);
-
-                txtStatus.Text = "Настройки сохранены";
-                txtStatus.Foreground = System.Windows.Media.Brushes.Green;
-            }
-            catch (Exception ex)
-            {
-                txtStatus.Text = $"Ошибка: {ex.Message}";
-                txtStatus.Foreground = System.Windows.Media.Brushes.Red;
-                throw;
-            }
+                Saturated = GroundInput.Optional(SatDensity.Text,"ρнас",true),
+                Reload = GroundInput.Optional(Ee.Text,"Eₑ",true)
+            };
         }
 
-        private void ExecuteProgram()
+        private InitialDataFundament ReadData()
         {
-            try
+            var f = new InitialDataFundament
             {
-                txtStatus.Text = "Выполнение программы...";
-                txtStatus.Foreground = System.Windows.Media.Brushes.Blue;
-
-                // Здесь вызываем основную логику вашего приложения
-                ProcessSpecification();
-
-                txtStatus.Text = "Программа выполнена успешно!";
-                txtStatus.Foreground = System.Windows.Media.Brushes.Green;
-
-                MessageBox.Show("Обработка завершена успешно!",
-                    "Готово", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex)
+                A = GroundInput.Number(sizeA.Text,"Сторона A",true),
+                B = GroundInput.Number(sizeB.Text,"Сторона B",true),
+                MassHouse = GroundInput.Optional(MassHouse.Text,"Масса дома") ?? 0,
+                Length = GroundInput.Number(DepthPile.Text,"Длина сваи",true),
+                Side = GroundInput.Number(aPile.Text,"Сторона сваи",true),
+                Earth = GroundInput.Number(OtmEarth.Text,"Отметка земли"),
+                Pit = GroundInput.Number(OtmDno.Text,"Дно котлована"),
+                AddPileMass = AddPileMass.IsChecked == true,
+                Regular = Regular.IsChecked == true,
+                AllowEstimate = AllowEstimate.IsChecked == true,
+                WaterLevel = GroundInput.Optional(WaterLevel.Text,"УГВ"),
+                PressureReadings = PoreReadings.Text,
+                BoreholeBottom = GroundInput.Optional(Borehole.Text,"Забой"),
+                Step = GroundInput.Number(Step.Text,"Шаг по глубине",true),
+                K = GroundInput.Number(KOstanove.Text,"Коэффициент k",true)
+            };
+            if (f.AddPileMass) f.PileDensity = GroundInput.Number(PileDensity.Text,"Плотность сваи",true);
+            f.PitA = GroundInput.Optional(PitA.Text,"Котлован A",true) ?? f.A;
+            f.PitB = GroundInput.Optional(PitB.Text,"Котлован B",true) ?? f.B;
+            if (f.MassHouse == 0)
             {
-                txtStatus.Text = $"Ошибка выполнения: {ex.Message}";
-                txtStatus.Foreground = System.Windows.Media.Brushes.Red;
-
-                MessageBox.Show($"Ошибка при выполнении программы:\n{ex.Message}",
-                    "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+                double height = GroundInput.Number(sizeH.Text,"Для оценки массы укажите высоту H",true);
+                var weight = GruntBuildingWeight.Calculate(f.A,f.B,height);
+                f.MassHouse = weight.Total;
+                f.EstimatedMass = true;
+                f.OutsideCalibration = weight.OutOfCalibrationRange;
             }
-        }
-        public static InitialDataFundament initialDataFundament = null;
-
-        bool firstCalc = false;
-        private void ProcessSpecification()
-        {
-            // Здесь размещаем основную логику обработки
-            // В зависимости от ваших реальных потребностей
-            firstCalc = true;
-            bool existSoil = GruntSoilWindow.SoilLayers.Count > 1; // один грунт не считаем
-
-            initialDataFundament = new InitialDataFundament(kOstanove,M, AR, BR, densityGrunt, numPile, depthPile, sizePile, MpaE,  Earth, DNO, existSoil ? GruntSoilWindow.SoilLayers.ToList():null);
-
-
-
-            var an = initialDataFundament;
-            CalculateDepth.Depth(an);
-
-
-            if(GruntSoilWindow.SoilLayers.Count>0)
+            if (f.MassHouse < 0) throw new ArgumentException("Масса не может быть отрицательной.");
+            if (f.Regular)
             {
-                DensityGrunt.Text = Math.Round(an.DensityGrunt,3).ToString();
+                f.RowsA = GroundInput.Count(RowsA.Text,"Свай вдоль A");
+                f.RowsB = GroundInput.Count(RowsB.Text,"Свай вдоль B");
+                f.Piles = checked(f.RowsA*f.RowsB);
+                f.Spacing = GroundInput.Number(Spacing.Text,"Шаг свай",true);
+                f.PileGPa = GroundInput.Number(PileE.Text,"Модуль сваи",true);
+                f.Poisson = GroundInput.Number(Poisson.Text,"Коэффициент Пуассона",true);
+                f.ActiveModulus = GroundInput.Optional(ActiveE.Text,"E₂",true);
             }
-            Compress.Text=Math.Round(an.AnswerDepthConpress,2).ToString();
-            CompressMin.Text=Math.Round(an.MinDepthCompressive, 2).ToString();
-
-            Osadka.Text = Math.Round(an.AnswerOsadka*1000, 0).ToString();
-
-            if (an.DataLayers.Count>0)
+            else if ((GroundInput.Optional(NumPile.Text,"Количество свай") ?? 0) == 0)
             {
-                // Меняем цвет на "активный"
-                btnAnswerSoil.Background = new SolidColorBrush(Color.FromRgb(16, 124, 16)); // Темный зеленый
-                btnAnswerSoil.Foreground = Brushes.White;
+                f.Piles = checked((int)Math.Ceiling(f.MassHouse/GroundInput.Number(LoadPile.Text,"Нагрузка на сваю",true)));
+                f.EstimatedCount = true;
             }
-
-            if(numPile>0 && sizePile>0)
-            {
-                AreaPerimeter.Text= Math.Round((an.A+an.B)*2/(numPile* sizePile*4),1).ToString();
-            }
-
-
-
-            // Выводим информацию о параметрах в консоль (для отладки)
-            //Console.WriteLine("=== ПАРАМЕТРЫ ОБРАБОТКИ ===");
-            //Console.WriteLine($"Файл: {Parameters.NAME_FILE}");
-            //Console.WriteLine($"НДС: {Parameters.NDS}");
-            //Console.WriteLine($"Сортировка по цене: {Parameters.SORT_COST}");
-            //Console.WriteLine($"Сортировка по названию: {Parameters.SORT_SIMILAR_NAME}");
-            //Console.WriteLine($"Колонка обоснования: {Parameters.NAME_MAIN_COLON}");
-            //Console.WriteLine("==========================");
-
-            // TODO: Добавьте здесь вашу реальную логику обработки Excel файла
-            // Например:
-            // 1. Чтение Excel файла
-            // 2. Обработка данных согласно параметрам
-            // 3. Сортировка (если включено)
-            // 4. Расчет с учетом НДС
-            // 5. Сохранение результатов
-
-            // Имитация работы
-            //System.Threading.Thread.Sleep(1000);
-
-            // Вы можете вызвать ваш существующий код обработки:
-            // SpecProcessor.Process();
+            else f.Piles = GroundInput.Count(NumPile.Text,"Количество свай");
+            if (_profile.Count == 0) f.Layers.Add(SingleLayer(f.Earth));
+            else f.Layers.AddRange(_profile);
+            return f;
         }
 
         private void ApplyAndExecute_Click(object sender, RoutedEventArgs e)
         {
+            InvalidateAnswer();
             try
             {
-                // Сохраняем настройки
-                SaveSettingsToStaticClass();
-
-                // Выполняем программу
-                ExecuteProgram();
+                var input = ReadData();
+                var r = CalculateDepth.Depth(input);
+                Headline.Text = r.Total.HasValue
+                    ? $"Осадка {r.Total:F2} мм     •     Hс {r.Depth:F2} м"
+                    : $"Осадка условного фундамента {r.Soil:F2} мм     •     Hс {r.Depth:F2} м";
+                Results.Text = (r.Total.HasValue
+                    ? $"Грунт {r.Soil:F2} мм     +     продавливание {r.Punching:F2} мм     +     сжатие свай {r.Shortening:F2} мм\n"
+                    : "") + r.Summary;
+                txtStatus.Foreground = Brushes.SaddleBrown;
+                txtStatus.Text = string.Join("  ",r.Notes);
+                _result = r;
+                btnAnswerSoil.IsEnabled = true;
             }
-            catch
+            catch (Exception error)
             {
-                // Ошибка уже обработана в методах выше
+                Headline.Text = "Проверьте исходные данные";
+                txtStatus.Text = error.Message;
+                txtStatus.Foreground = Brushes.Firebrick;
             }
         }
 
-        private void BrowseFile_Click(object sender, RoutedEventArgs e)
+        private void BtnSoilProperties_Click(object sender, RoutedEventArgs e)
         {
-            var openFileDialog = new OpenFileDialog
+            try
             {
-                Filter = "Excel files (*.xlsx;*.xls)|*.xlsx;*.xls|All files (*.*)|*.*",
-                Title = "Выберите файл спецификации",
-                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
-            };
-
-            
+                double earth = GroundInput.Number(OtmEarth.Text,"Отметка земли");
+                var editor = new GruntSoilWindow(this,earth,_profile);
+                if (editor.ShowDialog() != true) return;
+                _profile = editor.Accepted;
+                Single.Visibility = _profile.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+                ProfileLabel.Text = _profile.Count > 0
+                    ? $"Слоёв в разрезе {_profile.Count}   •   верх {_profile[0].OtmTop:0.###} м   •   кровля последнего {_profile.Last().OtmTop:0.###} м"
+                    : "Однородный грунт";
+                InvalidateAnswer();
+            }
+            catch (Exception error) { MessageBox.Show(this,error.Message,"Разрез грунта"); }
         }
+
+        private void BtnAnswerSoil_Click(object sender, RoutedEventArgs e)
+        {
+            if (_result != null) new GruntAnswerWindow(this,_result).ShowDialog();
+        }
+
+        private void BtnKolProperties_Click(object sender, RoutedEventArgs e)
+        {
+            new GruntColumnWindow(this) { Owner = this }.ShowDialog();
+        }
+
+        private void Exit_Click(object sender, RoutedEventArgs e) => Close();
 
         private void BtnTakeFromProject_Click(object sender, RoutedEventArgs e)
         {
@@ -336,7 +222,7 @@ namespace Reinforcement
             if (string.IsNullOrWhiteSpace(text)) return false;
             string normalized = text.Trim().Replace(',', '.');
             return double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
-                   value > 0.0;
+                   GroundInput.Finite(value) && value > 0.0;
         }
 
         private void CalculateBuildingWeight()
@@ -414,12 +300,8 @@ namespace Reinforcement
 
         private void BtnWeightUseMass_Click(object sender, RoutedEventArgs e)
         {
-            double mass;
-            if (!TryParsePositive(WeightTotal.Text, out mass))
-            {
-                CalculateBuildingWeight();
-                if (!TryParsePositive(WeightTotal.Text, out mass)) return;
-            }
+            CalculateBuildingWeight();
+            if (!TryParsePositive(WeightTotal.Text, out double mass)) return;
 
             MassHouse.Text = Math.Round(mass, 2).ToString(CultureInfo.InvariantCulture);
             NumPile.Text = "0";
@@ -427,182 +309,6 @@ namespace Reinforcement
             txtWeightStatus.Foreground = Brushes.Green;
             if (MainTabs != null) MainTabs.SelectedIndex = 0;
         }
-
-        private void Exit_Click(object sender, RoutedEventArgs e)
-        {
-            Close();
-        }
-        GruntSoilWindow soilWindow = null;
-        private void BtnSoilProperties_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                bool newWind = true;
-                soilWindow = new GruntSoilWindow(this);
-                //if (soilWindow == null)
-                //{
-                //    newWind = true;
-                //    soilWindow = new GruntSoilWindow(this);
-                //}
-
-                // Показываем окно как диалоговое
-                if (soilWindow.ShowDialog() == true)
-                {
-                    // Обновляем поля в главном окне средними значениями
-                    if (newWind)
-                    {
-                        DensityGrunt.Text = soilWindow.AverageDensity.ToString("F2");
-                        eMPa.Text = soilWindow.AverageElasticity.ToString("F2");
-                    }
-                    // Здесь можно сохранить все слои для дальнейших расчетов
-                    MessageBox.Show($"Загружено {GruntSoilWindow.SoilLayers.Count} слоев грунта\n" +
-                                  $"Средняя плотность: {soilWindow.AverageDensity:F2} т/м³\n" +
-                                  $"Средний модуль упругости: {soilWindow.AverageElasticity:F2} МПа",
-                                  "Характеристики грунта обновлены");
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Ошибка при открытии окна характеристик грунта: {ex.Message}",
-                                "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
-        public GruntAnswerWindow answerWindow;
-        private void BtnAnswerSoil_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                if (initialDataFundament == null) { return; }
-
-                answerWindow = new GruntAnswerWindow(this, initialDataFundament.DataLayers);
-               
-
-
-                var DataLayers = initialDataFundament.DataLayers;
-                // Проверяем, есть ли данные
-                if (DataLayers == null || DataLayers.Count == 0)
-                {
-                    MessageBox.Show("Нет данных для отображения. Сначала выполните расчет.",
-                        "Информация", MessageBoxButton.OK, MessageBoxImage.Information);
-                    return;
-                }
-
-                // Создаем окно и передаем данные
-                //GruntAnswerWindow answerWindow = new GruntAnswerWindow
-                //{
-                //    Owner = this,
-                //    LayersData = DataLayers
-                //};
-
-                answerWindow.ShowDialog();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Ошибка при открытии окна: {ex.Message}", "Ошибка",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
-
-        private void BtnKolProperties_Click(Object sender, RoutedEventArgs e)
-        {
-            try
-            {
-
-                var colWindow = new GruntColumnWindow(this);
-
-                // Показываем окно как диалоговое
-                if (colWindow.ShowDialog() == true)
-                {
-                    // Обновляем поля в главном окне средними значениями
-                   
-                    // Здесь можно сохранить все слои для дальнейших расчетов
-                    
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Ошибка при открытии окна характеристик грунта: {ex.Message}",
-                                "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
-        private Dictionary<string, string> pastValues = new Dictionary<string, string>();
-        
-        private void Size_TextChanged(object sender, TextChangedEventArgs e)
-        {
-            Check(sender, e);
-            if (!initializ || chkAutoResetDependent.IsChecked != true) { return; }
-            
-            MassHouse.Text = "0";
-            NumPile.Text = "0";
-            pastValues[MassHouse.Name] = "0";
-            pastValues[NumPile.Name] = "0";
-            SizeAnswer_TextChanged(sender, e);
-            
-
-        }
-
-        private void Size_PileChanged(object sender, TextChangedEventArgs e)
-        {
-            Check(sender, e);
-            if (!initializ || chkAutoResetDependent.IsChecked != true) { return; }
-            
-            NumPile.Text = "0";
-            pastValues[NumPile.Name] = "0";
-            SizeAnswer_TextChanged(sender, e);
-        }
-
-        private void Check(object sender, TextChangedEventArgs e)
-        {
-            if (!initializ) {  return; }
-            var tb = sender as TextBox;
-            if (tb == null) { return; }
-            if (!string.IsNullOrEmpty(tb.Text) && !double.TryParse(tb.Text, out var val))
-            {
-                //txtStatus.Text = $"Ошибка ввода данных!!! {tb.ToolTip?.ToString()}";
-                //
-                //throw new ArgumentException($"Ошибка ввода данных!!! {tb.Name}");
-                txtStatus.Text = $"Ошибка ввода данных!!! {tb.Name}";
-                txtStatus.Foreground = System.Windows.Media.Brushes.Red;
-            }
-        }
-        private void SizeAnswer_TextChanged(object sender, TextChangedEventArgs e)
-        {
-            Check(sender, e);
-            if (!firstCalc || chkAutoResetDependent.IsChecked != true)
-            {
-                return;
-            }
-            firstCalc=false;
-
-            
-
-
-            //var tb = sender as TextBox;
-            //if (tb == null) { return; }
-            //if (pastValues.TryGetValue(tb.Name, out var pastVal))
-            //{
-            //    if (tb.Text == pastVal)
-            //    {
-            //        return;
-            //    }
-            //}
-            //pastValues[tb.Name] = tb.Text;
-
-            Compress.Text = "0";
-            CompressMin.Text = "0";
-            Osadka.Text = "0";
-            AreaPerimeter.Text = "0";
-            // Меняем цвет на "активный"
-            btnAnswerSoil.Background = new SolidColorBrush(Color.FromArgb(255, 204, 204, 204));
-            //btnAnswerSoil.Background = new SolidColorBrush(Color.FromRgb(16, 124, 16)); // Темный зеленый
-            btnAnswerSoil.Foreground = Brushes.White;
-
-        }
-
-
 
     }
 }

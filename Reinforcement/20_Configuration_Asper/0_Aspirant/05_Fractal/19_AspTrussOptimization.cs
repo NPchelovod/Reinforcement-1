@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -38,11 +38,62 @@ namespace Reinforcement.Aspirant
         }
     }
 
+    // Один счётчик для всех потоков, включая подготовку старта и численный градиент.
+    internal sealed class AspTrussCalls
+    {
+        internal AspFractalSettings Settings;
+        private readonly int _limit;
+        private readonly CancellationTokenSource _stop;
+        private long _count;
+        internal long Count => Interlocked.Read(ref _count);
+        internal bool LimitReached { get; private set; }
+
+        internal AspTrussCalls(int limit = 0, CancellationTokenSource stop = null)
+        {
+            _limit = limit;
+            _stop = stop;
+        }
+
+        internal FSolverResult Solve(FModel model, int excluded, FSolverResult reference, bool allowLoss,
+            CancellationToken token, int maxLostNodes = AspTrussSolver.LocalLossLimit, bool pullDown = false,
+            AspLoadCase kind = AspLoadCase.Strength)
+        {
+            if (excluded >= 0)
+            {
+                kind = AspLoadCase.Accident;
+                if (pullDown && Settings?.Separate == true && reference != null)
+                {
+                    // Усилия выключаемого стержня нужны при том же сочетании до отказа.
+                    if (reference.BeforeFailure == null)
+                        reference.BeforeFailure = Solve(model, -1, null, false, token, kind: kind);
+                    reference = reference.BeforeFailure;
+                    if (!reference.Converged) return reference;
+                }
+            }
+            token.ThrowIfCancellationRequested();
+            while (true)
+            {
+                long current = Count;
+                if (_limit > 0 && current >= _limit)
+                {
+                    LimitReached = true;
+                    _stop.Cancel();
+                    token.ThrowIfCancellationRequested();
+                    throw new OperationCanceledException(_stop.Token);
+                }
+                if (Interlocked.CompareExchange(ref _count, current + 1, current) == current) break;
+            }
+            return AspTrussSolver.Solve(model, excluded, reference, allowLoss, token, maxLostNodes, pullDown, Settings, kind);
+        }
+    }
+
     internal sealed class AspTrussRun
     {
         internal FSolverResult Baseline;
         internal IList<FBarFailureResult> Scenarios = Array.Empty<FBarFailureResult>();
         internal string Summary;
+        internal long SolverCalls;
+        internal long? FirstFeasibleCall;
         internal AspTrussRun Initial;
         internal bool SearchCompleted;
         internal bool Interrupted;
@@ -51,14 +102,113 @@ namespace Reinforcement.Aspirant
         internal FModel Model;
     }
 
+    // Отражения в локальных осях плоской прямоугольной сетки. Проверяем исходную
+    // задачу до подбора, чтобы не усреднять реальные несимметричные воздействия.
+    internal sealed class AspTrussSymmetry
+    {
+        internal readonly int[][] Maps;
+        private readonly int[][] _groups;
+        internal int[] this[int bar] => _groups[bar];
+        internal int Key(int bar) => _groups[bar][0];
+        internal double Max(int bar, double[] values) => _groups[bar].Max(i => values[i]);
+
+        internal AspTrussSymmetry(FModel model, bool strict = false)
+        {
+            var edge = model.Bars.FirstOrDefault(b => b.Role == FBarRole.LowerChord && b.PlanCrossing == 0);
+            if (edge == null || !model.Bars.Any(b => b.PlanCrossing != 0))
+                throw new InvalidOperationException("Для зеркального подбора нужна прямоугольная двухпоясная сетка.");
+            var origin = model.Nodes[edge.NodeA].Position;
+            var u = (model.Nodes[edge.NodeB].Position - origin).Normalized();
+            var v = new FVec3(-u.Y, u.X, 0);
+            var x = model.Nodes.Select(n => (n.Position - origin).Dot(u)).ToArray();
+            var y = model.Nodes.Select(n => (n.Position - origin).Dot(v)).ToArray();
+            double sx = x.Max() + x.Min(), sy = y.Max() + y.Min();
+            long Q(double value) => (long)Math.Round(value * 1000);
+            var points = model.Nodes.ToDictionary(n => (Q(x[n.Index]), Q(y[n.Index]), Q(n.Z)), n => n.Index);
+            var bars = model.Bars.ToDictionary(b => Pair(b.NodeA, b.NodeB));
+            var reflections = new List<int[]>();
+            for (int mask = 1; mask <= 3; mask++)
+            {
+                var reflected = new int[x.Length];
+                bool mx = (mask & 1) != 0, my = (mask & 2) != 0;
+                foreach (var node in model.Nodes)
+                {
+                    int i = node.Index;
+                    if (!points.TryGetValue((Q(mx ? sx - x[i] : x[i]), Q(my ? sy - y[i] : y[i]), Q(node.Z)), out int j))
+                        throw new InvalidOperationException("Узлы сетки несимметричны относительно осей прямоугольника.");
+                    var other = model.Nodes[j];
+                    if (Math.Abs(node.ShortZ - other.ShortZ) > 1e-8 ||
+                        Math.Abs(node.LongZ - other.LongZ) > 1e-8 || Math.Abs(node.WeightZ - other.WeightZ) > 1e-8 ||
+                        (strict && (Math.Abs(node.Fz - other.Fz) > 1e-8 || Math.Abs(node.Z - other.Z) > 1e-9 ||
+                            Math.Abs((mx ? sx - x[i] : x[i]) - x[j]) > 1e-9 ||
+                            Math.Abs((my ? sy - y[i] : y[i]) - y[j]) > 1e-9)))
+                        throw new InvalidOperationException("Геометрия или компоненты загружений не совпадают при отражении.");
+                    var f = new FVec3(node.Fx, node.Fy, 0);
+                    var g = new FVec3(other.Fx, other.Fy, 0);
+                    if (node.Fixed != other.Fixed || Math.Abs(node.Fz - other.Fz) > 1e-5 ||
+                        Math.Abs(f.Dot(u) - (mx ? -1 : 1) * g.Dot(u)) > (strict ? 1e-8 : 1e-5) ||
+                        Math.Abs(f.Dot(v) - (my ? -1 : 1) * g.Dot(v)) > (strict ? 1e-8 : 1e-5))
+                        throw new InvalidOperationException("Для зеркального подбора нужны симметричные опоры и нагрузки.");
+                    reflected[i] = j;
+                }
+                reflections.Add(reflected);
+            }
+            if (strict)
+            {
+                Maps = new int[3][];
+                for (int r = 0; r < 3; r++)
+                {
+                    var map = reflections[r];
+                    var perm = Maps[r] = new int[model.Bars.Count];
+                    foreach (var b in model.Bars)
+                    {
+                        if (!bars.TryGetValue(Pair(map[b.NodeA], map[b.NodeB]), out var twin) ||
+                            b.Level != twin.Level || b.Role != twin.Role || b.Disabled != twin.Disabled ||
+                            b.MemberFactor != twin.MemberFactor || b.E != twin.E || b.A != twin.A ||
+                            b.Iy != twin.Iy || b.Iz != twin.Iz || b.MassPerMm != twin.MassPerMm)
+                            throw new InvalidOperationException("Свойства зеркальных стержней различаются.");
+                        perm[b.Index] = twin.Index;
+                    }
+                    for (int i = 0; i < perm.Length; i++)
+                        if (perm[perm[i]] != i || (r == 2 && Maps[0][Maps[1][i]] != perm[i]))
+                            throw new InvalidOperationException("Не подтверждены перестановки отражений.");
+                }
+            }
+            _groups = new int[model.Bars.Count][];
+            foreach (var b in model.Bars)
+            {
+                if (_groups[b.Index] != null) continue;
+                var indices = new SortedSet<int> { b.Index };
+                foreach (var map in reflections)
+                {
+                    if (!bars.TryGetValue(Pair(map[b.NodeA], map[b.NodeB]), out var twin) ||
+                        twin.Level != b.Level || twin.Role != b.Role || twin.Disabled != b.Disabled ||
+                        Math.Abs(twin.A - b.A) > 1e-6 || Math.Abs(twin.E - b.E) > 1e-6)
+                        throw new InvalidOperationException("Проверьте симметрию связей, уровней и жёсткостей.");
+                    indices.Add(twin.Index);
+                }
+                int[] group = indices.ToArray();
+                foreach (int i in group) _groups[i] = group;
+            }
+        }
+
+        private static (int, int) Pair(int a, int b) => (Math.Min(a, b), Math.Max(a, b));
+    }
+
     internal static class AspTrussOptimization
     {
         internal static AspTrussRun Run(FModel model, AspFractalSettings settings, int selected, bool onlySelected,
-            Action<string> status, CancellationToken token, bool pruneOtherBars = true)
+            Action<string> status, CancellationToken token, bool pruneOtherBars = true,
+            AspTrussCalls calls = null)
         {
+            calls = calls ?? new AspTrussCalls();
+            calls.Settings = settings;
+            long? firstFeasible = null;
             var watch = Stopwatch.StartNew();
             var massHistory = new List<AspMassPoint>();
             settings.ValidateTruss();
+            var symmetry = settings.MirrorFractal && settings.Solver == AspSolverKind.Fractal && !onlySelected
+                ? new AspTrussSymmetry(model) : null;
             var prototype = model.Bars.Select(b => b.Copy()).ToArray();
             double initialMass = model.GetMassKg();
             // Rebuild candidate self weights from the unloaded external vector, retaining imported nodal loads.
@@ -69,21 +219,23 @@ namespace Reinforcement.Aspirant
                 bar.StiffnessFactor = onlySelected && settings.TrussCheckSp16 ? 1 : Math.Pow(settings.TrussLevelRatio, bar.Level);
                 bar.E = settings.E_MPa * bar.StiffnessFactor;
             }
-            var seed = AspTrussSolver.Solve(model, -1, null, true, token);
+            var seed = calls.Solve(model, -1, null, true, token);
             if (!seed.Converged || seed.RemovedNodes.Length > 0)
                 return new AspTrussRun { Baseline = seed, Summary = "Исходная ферма геометрически изменяема или равновесие не подтверждено. Подбор сечений остановлен." };
 
             if (onlySelected)
                 return new AspTrussRun
                 {
-                    Baseline = AspTrussSolver.Solve(model, selected, seed, settings.AllowLocalLoss, token, settings.MaxLostNodes, settings.FailurePullDown),
+                    Baseline = calls.Solve(model, selected, seed, settings.AllowLocalLoss, token, settings.MaxLostNodes, settings.FailurePullDown),
                     Summary = settings.TrussCheckSp16
                         ? "Ручной отказ при исходных трубах. " + settings.TrussChecks + "\n" + settings.FailureLoading
                         : "Ручной отказ при исходной условной жёсткости. Запустите полный расчёт для подбора труб.\n" + settings.FailureLoading
                 };
 
+            if (settings.Separate)
+                seed.Service = calls.Solve(model, -1, null, false, token, kind: AspLoadCase.Service);
             var paths = SelectScenarios(model, seed, settings, selected, token).ToArray();
-            var seedCases = EvaluateFailures(model, seed, paths, settings, token);
+            var seedCases = EvaluateFailures(model, seed, paths, settings, token, calls);
             var hierarchy = new AspTrussEnvelope(model, seed, seedCases, settings);
             var original = new FModel();
             original.Nodes.AddRange(model.Nodes.Select(n => n.Copy()));
@@ -95,14 +247,14 @@ namespace Reinforcement.Aspirant
             var protectedDiagonals = new HashSet<int>(pairs.SelectMany(pair => new[] { pair.First, pair.Second }));
             protectedDiagonals.UnionWith(planGroups.SelectMany(group => group.Select(b => b.Index)));
             var layout = hasCrossings ? ChooseSingleDiagonals(model, settings, pairs, planGroups, hierarchy,
-                external, selected, status, token) : seed;
+                external, selected, status, token, calls, symmetry) : seed;
             var layoutCases = layout.Converged
-                ? EvaluateFailures(model, layout, SelectScenarios(model, layout, settings, selected, token), settings, token)
+                ? EvaluateFailures(model, layout, SelectScenarios(model, layout, settings, selected, token), settings, token, calls)
                 : Array.Empty<FBarFailureResult>();
             if (layout.Converged && hasCrossings)
                 hierarchy = new AspTrussEnvelope(model, layout, layoutCases, settings);
 
-            var groups = MakePipeGroups(model, hierarchy, 1);
+            var groups = MakePipeGroups(model, hierarchy, 1, symmetry);
             var catalog = settings.GetTrussPipes();
             var indices = new int[groups.Length];
             for (int i = 0; i < indices.Length; i++)
@@ -179,19 +331,21 @@ namespace Reinforcement.Aspirant
                     if (prune)
                     {
                         foreach (int bar in Enumerable.Range(0, model.Bars.Count)
+                            .Where(i => symmetry == null || (symmetry.Key(i) == i && !symmetry[i].Any(required.Contains)))
                             .Where(i => active[i] && !required.Contains(i) && !protectedDiagonals.Contains(i)
-                                && !IsPerimeterFrameBar(model, model.Bars[i]))
+                                && (!settings.PerimeterFrameProtection || !IsPerimeterFrameBar(model, model.Bars[i])))
                             .OrderBy(i => candidateResult.Envelope.Importance[i]).ThenBy(i => i).Take(8).ToArray())
                         {
                             if (evaluations >= budget) break;
-                            active[bar] = false;
+                            var members = symmetry?[bar] ?? new[] { bar };
+                            foreach (int i in members) active[i] = false;
                             var trial = Evaluate(indices, active, required);
                             if (trial.Feasible && trial.Mass < candidateResult.Mass - 1e-6)
                             {
                                 candidateResult = trial;
                                 Record(trial);
                             }
-                            else active[bar] = true;
+                            else foreach (int i in members) active[i] = true;
                         }
                     }
                     if (previous == evaluations || candidateResult.Mass >= previousMass - 1e-6) break;
@@ -207,18 +361,18 @@ namespace Reinforcement.Aspirant
                 final = Evaluate(indices, active, required);
                 // A newly selected failure can expose a force path lost during pruning.
                 // A section change alone cannot restore that path.
-                foreach (int bar in Enumerable.Range(0, active.Length).Where(i => layoutActive[i] && !active[i])
+                foreach (int bar in Enumerable.Range(0, active.Length).Where(i => layoutActive[i] && !active[i] && (symmetry == null || symmetry.Key(i) == i))
                     .OrderByDescending(i => hierarchy.Importance[i]).ToArray())
                 {
                     if (final.Baseline.Converged && final.Scenarios.All(s => settings.AcceptsLoss(model, s.Solution)))
                         break;
-                    active[bar] = true;
+                    foreach (int i in symmetry?[bar] ?? new[] { bar }) active[i] = true;
                     final = Evaluate(indices, active, required);
                 }
                 // Re-check updated force paths. Search for a strengthening that retains previously tested scenarios.
                 for (int step = 0; !final.Feasible && step < groups.Length; step++)
                 {
-                    if (final.Scenarios.Any(s => !settings.AcceptsLoss(model, s.Solution))) break;
+                    if (final.Envelope == null || final.Scenarios.Any(s => !settings.AcceptsLoss(model, s.Solution))) break;
                     int group = Enumerable.Range(0, groups.Length).Where(i => indices[i] < catalog.Length - 1)
                         .OrderByDescending(i => groups[i].Max(b => final.Envelope.Importance[b.Index])).DefaultIfEmpty(-1).First();
                     if (group < 0) break;
@@ -228,7 +382,7 @@ namespace Reinforcement.Aspirant
             }
             if (final.Feasible && settings.TrussPipeTypesPerLevel > 1)
             {
-                var refinedGroups = MakePipeGroups(model, final.Envelope, settings.TrussPipeTypesPerLevel);
+                var refinedGroups = MakePipeGroups(model, final.Envelope, settings.TrussPipeTypesPerLevel, symmetry);
                 if (refinedGroups.Length > groups.Length)
                 {
                     var uniformGroups = groups;
@@ -267,9 +421,16 @@ namespace Reinforcement.Aspirant
                     pairs.Count(pair => active[pair.First] != active[pair.Second]), settings.TrussPipeTypesPerLevel, settings.TrussUseCatalog ?
                         "Подбор по рабочему сортаменту." : "Подбор по параметрическому ряду диаметров и толщин.")
                 .AppendLine(settings.TrussChecks);
+            if (symmetry != null) summary.AppendLine("Раскосы, удаление и типоразмеры связаны отражением по двум осям.");
             if (!settings.IntactOnly) summary.AppendLine(settings.FailureLoading);
             summary.AppendFormat("Проверено сценариев отказа: {0}. Макс. потеря узлов за сценарий: {1}.\n",
                 final.Scenarios.Count, final.Scenarios.Select(item => item.Solution.RemovedNodes.Length).DefaultIfEmpty().Max());
+            if (!settings.IntactOnly)
+            {
+                int working = model.Bars.Count(b => !b.Disabled);
+                summary.AppendLine($"Охват одиночных отказов {final.Scenarios.Count} из {working}. " +
+                    (final.Scenarios.Count < working ? "Вывод относится только к проверенной выборке." : "Проверены все работающие стержни."));
+            }
             if (final.Envelope != null)
             {
                 foreach (var level in model.Bars.Where(b => !b.Disabled).GroupBy(b => b.Level).OrderBy(g => g.Key))
@@ -284,10 +445,14 @@ namespace Reinforcement.Aspirant
                 }
             }
 
+            summary.AppendLine($"Вызовов МКЭ за подбор {calls.Count}. " + (firstFeasible.HasValue
+                ? $"До первого допустимого варианта по сценариям своего этапа {firstFeasible}."
+                : "Допустимых вариантов на этапах подбора нет."));
             Record(final);
             return new AspTrussRun
             {
                 Baseline = final.Baseline, Scenarios = final.Scenarios, Summary = summary.ToString(),
+                SolverCalls = calls.Count, FirstFeasibleCall = firstFeasible,
                 OptimizationSeconds = watch.Elapsed.TotalSeconds, MassHistory = massHistory.ToArray(),
                 Initial = new AspTrussRun
                 {
@@ -317,15 +482,18 @@ namespace Reinforcement.Aspirant
                     }
                 }
                 RestoreLoads(model, settings, external);
-                var baseline = AspTrussSolver.Solve(model, -1, null, false, token);
+                var baseline = calls.Solve(model, -1, null, false, token);
                 var result = new Candidate { Baseline = baseline, Mass = model.GetMassKg() };
                 if (!baseline.Converged) return result;
-                result.Scenarios = EvaluateFailures(model, baseline, failures, settings, token);
+                result.Scenarios = EvaluateFailures(model, baseline, failures, settings, token, calls);
                 result.Envelope = new AspTrussEnvelope(model, baseline, result.Scenarios, settings);
-                result.Feasible = baseline.MaxTranslation <= settings.TrussDisplacementMm &&
+                if (settings.Separate)
+                    baseline.Service = calls.Solve(model, -1, null, false, token, kind: AspLoadCase.Service);
+                result.Feasible = settings.PassMovement(baseline, false) &&
                     result.Scenarios.All(s => settings.AcceptsLoss(model, s.Solution) &&
-                        s.Solution.MaxTranslation <= settings.TrussDisplacementMm) &&
+                        settings.PassMovement(s.Solution, true)) &&
                     result.Envelope.Importance.All(value => value <= 1);
+                if (result.Feasible && firstFeasible == null) firstFeasible = calls.Count;
                 return result;
             }
         }
@@ -333,6 +501,17 @@ namespace Reinforcement.Aspirant
         internal static IGrouping<int, FBar>[] FindPlanCrossings(FModel model) =>
             model.Bars.Where(b => !b.Disabled && b.PlanCrossing != 0)
                 .GroupBy(b => Math.Abs(b.PlanCrossing)).OrderBy(group => group.Key).ToArray();
+
+        internal static void RestoreThinMembers(FModel seed, FModel original, AspFractalSettings settings,
+            (double Area, double Inertia) smallest)
+        {
+            foreach (var bar in seed.Bars)
+            {
+                if (!bar.Disabled || original.Bars[bar.Index].Disabled) continue;
+                bar.Disabled = false;
+                SetPipe(bar, settings, smallest);
+            }
+        }
 
         internal static void ApplyHierarchySections(FModel model, AspFractalSettings settings)
         {
@@ -383,7 +562,7 @@ namespace Reinforcement.Aspirant
 
         private static FSolverResult ChooseSingleDiagonals(FModel model, AspFractalSettings settings,
             (int First, int Second)[] pairs, IGrouping<int, FBar>[] planGroups, AspTrussEnvelope hierarchy,
-            double[] external, int selected, Action<string> status, CancellationToken token)
+            double[] external, int selected, Action<string> status, CancellationToken token, AspTrussCalls calls, AspTrussSymmetry symmetry)
         {
             var initialDisabled = model.Bars.Select(b => b.Disabled).ToArray();
             var planChoices = planGroups.Select(group =>
@@ -403,12 +582,31 @@ namespace Reinforcement.Aspirant
             {
                 token.ThrowIfCancellationRequested();
                 status?.Invoke($"Выбор раскосов в плане и в вертикальных панелях. Вариант {variant + 1}.");
+                var decisions = new Dictionary<int, bool>();
+                bool Choose(int a, int b, bool preferred, int index)
+                {
+                    if (symmetry == null) return ChooseOrientation(preferred, index, variant);
+                    int left = symmetry.Key(a), right = symmetry.Key(b);
+                    if (left == right)
+                        throw new InvalidOperationException("Один раскос в центральной ячейке несовместим с отражением. Нужна сетка с чётным числом ячеек по обеим осям.");
+                    if (decisions.TryGetValue(left, out bool keep)) return keep;
+                    keep = ChooseOrientation(preferred, index, variant);
+                    decisions[left] = keep;
+                    decisions[right] = !keep;
+                    return keep;
+                }
                 foreach (var bar in model.Bars) bar.Disabled = initialDisabled[bar.Index];
                 for (int i = 0; i < planChoices.Length; i++)
                 {
                     var cell = planChoices[i];
                     if (cell.Positive.Length == 0 || cell.Negative.Length == 0) continue;
-                    bool positive = ChooseOrientation(cell.PreferPositive, i, variant);
+                    bool positive = Choose(cell.Positive.First(b => b.Role == FBarRole.LowerChord).Index,
+                        cell.Negative.First(b => b.Role == FBarRole.LowerChord).Index, cell.PreferPositive, i);
+                    if (symmetry != null && selected >= 0)
+                    {
+                        if (cell.Positive.Any(b => symmetry.Key(b.Index) == symmetry.Key(selected))) positive = true;
+                        if (cell.Negative.Any(b => symmetry.Key(b.Index) == symmetry.Key(selected))) positive = false;
+                    }
                     foreach (var bar in positive ? cell.Negative : cell.Positive) bar.Disabled = true;
                 }
                 for (int i = 0; i < pairs.Length; i++)
@@ -418,16 +616,22 @@ namespace Reinforcement.Aspirant
                     if (first.Disabled || second.Disabled) continue;
                     bool preferFirst = first.Index == selected || (second.Index != selected &&
                         hierarchy.Importance[first.Index] >= hierarchy.Importance[second.Index]);
-                    if (ChooseOrientation(preferFirst, i + planChoices.Length, variant)) second.Disabled = true;
+                    bool keepFirst = Choose(first.Index, second.Index, preferFirst, i + planChoices.Length);
+                    if (symmetry != null && selected >= 0)
+                    {
+                        if (symmetry.Key(first.Index) == symmetry.Key(selected)) keepFirst = true;
+                        if (symmetry.Key(second.Index) == symmetry.Key(selected)) keepFirst = false;
+                    }
+                    if (keepFirst) second.Disabled = true;
                     else first.Disabled = true;
                 }
                 RestoreLoads(model, settings, external);
-                var baseline = AspTrussSolver.Solve(model, -1, null, false, token);
+                var baseline = calls.Solve(model, -1, null, false, token);
                 int failures = int.MaxValue;
                 if (baseline.Converged)
                 {
                     var check = SelectScenarios(model, baseline, settings, selected, token);
-                    failures = EvaluateFailures(model, baseline, check, settings, token)
+                    failures = EvaluateFailures(model, baseline, check, settings, token, calls)
                         .Count(s => !settings.AcceptsLoss(model, s.Solution));
                 }
                 if (best == null || failures < fewestFailures)
@@ -451,18 +655,19 @@ namespace Reinforcement.Aspirant
             return (((uint)index * 2654435761u) >> (27 + variant - 2) & 1u) == 0;
         }
 
-        private static FBar[][] MakePipeGroups(FModel model, AspTrussEnvelope envelope, int limit)
+        private static FBar[][] MakePipeGroups(FModel model, AspTrussEnvelope envelope, int limit, AspTrussSymmetry symmetry)
         {
+            double Rank(FBar bar) => symmetry?.Max(bar.Index, envelope.Importance) ?? envelope.Importance[bar.Index];
             var groups = new List<FBar[]>();
             foreach (var level in model.Bars.Where(b => !b.Disabled).GroupBy(b => b.Level).OrderBy(g => g.Key))
             {
-                var ranked = level.OrderBy(b => envelope.Importance[b.Index]).ThenBy(b => b.Index).ToArray();
+                var ranked = level.OrderBy(Rank).ThenBy(b => b.Index).ToArray();
                 int count = Math.Min(limit, ranked.Length);
                 int first = 0;
                 for (int i = 1; i < ranked.Length; i++)
                 {
                     if (i * count / ranked.Length == first * count / ranked.Length ||
-                        Math.Abs(envelope.Importance[ranked[i].Index] - envelope.Importance[ranked[i - 1].Index]) < 1e-8)
+                        Math.Abs(Rank(ranked[i]) - Rank(ranked[i - 1])) < 1e-8)
                         continue;
                     groups.Add(ranked.Skip(first).Take(i - first).ToArray());
                     first = i;
@@ -480,6 +685,7 @@ namespace Reinforcement.Aspirant
                 node.Fx = external[i];
                 node.Fy = external[i + 1];
                 node.Fz = external[i + 2];
+                node.WeightZ = 0;
             }
             ApplyWeight(model, settings, null, 1);
         }
@@ -497,9 +703,9 @@ namespace Reinforcement.Aspirant
         }
 
         private static IList<FBarFailureResult> EvaluateFailures(FModel model, FSolverResult baseline,
-            IEnumerable<int> indices, AspFractalSettings settings, CancellationToken token) =>
+            IEnumerable<int> indices, AspFractalSettings settings, CancellationToken token, AspTrussCalls calls) =>
             indices.Distinct().OrderBy(i => i).Select(i => new FBarFailureResult(i,
-                AspTrussSolver.Solve(model, i, baseline, settings.AllowLocalLoss, token, settings.MaxLostNodes, settings.FailurePullDown))).ToArray();
+                calls.Solve(model, i, baseline, settings.AllowLocalLoss, token, settings.MaxLostNodes, settings.FailurePullDown))).ToArray();
 
         internal static void ApplyWeight(FModel model, AspFractalSettings settings, double[] vector, int sign)
         {
@@ -517,6 +723,8 @@ namespace Reinforcement.Aspirant
                 {
                     model.Nodes[bar.NodeA].Fz -= force;
                     model.Nodes[bar.NodeB].Fz -= force;
+                    model.Nodes[bar.NodeA].WeightZ -= force;
+                    model.Nodes[bar.NodeB].WeightZ -= force;
                 }
             }
         }
@@ -530,6 +738,7 @@ namespace Reinforcement.Aspirant
         internal static bool IsPerimeterFrameBar(FModel model, FBar bar)
         {
             if (model == null || bar == null) return false;
+            if (model.PerimeterBars != null) return model.PerimeterBars.Contains(bar.Index);
             if (bar.Role == FBarRole.Diagonal || bar.Role == FBarRole.Surface) return false;
             if (bar.NodeA < 0 || bar.NodeB < 0 || bar.NodeA >= model.Nodes.Count || bar.NodeB >= model.Nodes.Count)
                 return false;

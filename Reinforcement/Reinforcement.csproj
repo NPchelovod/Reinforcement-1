@@ -199,6 +199,7 @@
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\22_AspNeighborhoodTruss.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\23_AspContinuousTruss.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\24_AspLimitedMemoryBfgs.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\26_AspAlternatePaths.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\25_AspMassPlot.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\00_BaseWallClasses.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\00_BaseParameters.cs" />
@@ -298,6 +299,8 @@
     <Compile Include="01_Helper\ParameterHelper.cs" />
     <Compile Include="01_Helper\ParameterCache.cs" />
     <Compile Include="01_Helper\RibbonImageHelper.cs" />
+    <Compile Include="01_Helper\KrDrawingIcons.cs" />
+    <Compile Include="01_Helper\KrMenuIcons.cs" />
     <Compile Include="01_Helper\StringSimilarity.cs" />
     <Compile Include="01_Helper\BatchReport.cs" />
     <Compile Include="01_Helper\InvalidDimensionReferencesPreprocessor.cs" />
@@ -416,8 +419,11 @@
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabNumberDisplay.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabFeSolver.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabRevitGeometry.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabAssembly.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\PlateRebarLayout.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\PlateLiraExport.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabLegend.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\LiraExportDialog.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\WallArmCalculation\WallArmCalculationCommand.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\WallArmCalculation\WallArmCalculationWindow.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\WallArmCalculation\WallRevitGeometry.cs" />
@@ -428,6 +434,11 @@
     <Compile Include="11_Configuration_KR\KR_SAPR\RebarAnchorage\RebarAnchorageCommand.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\RebarAnchorage\RebarAnchorageWindow.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\ReinforcementCalculation\ReinforcementCalculationCommand.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\ReinforcementCalculation\PlateSection.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\ReinforcementCalculation\PlateGrid.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\ReinforcementCalculation\OpeningFit.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\ReinforcementCalculation\CubicOpenings.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\ReinforcementCalculation\PlateReport.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\ReinforcementCalculation\ReinforcementCalculationWindow.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntBuildingWeight.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\GruntCalculation\GruntCalculateDepth.cs" />
@@ -512,6 +523,7 @@
     <Compile Include="App_Panel_11_3_KR_Drawing.cs" />
     <Compile Include="App_Panel_11_4_KR_Selection.cs" />
     <Compile Include="App_Panel_11_5_KR_SAPR.cs" />
+    <Compile Include="App_Panel_11_6_KR_Calculation.cs" />
     <Compile Include="App_Panel_11_7_KR_TaskCopyCubic.cs" />
     <Compile Include="App_Panel_19_0_KR_to_OV.cs" />
     <Compile Include="App_Panel_13_0_AR_utilit.cs" />

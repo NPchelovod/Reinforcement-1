@@ -25,14 +25,14 @@ namespace Reinforcement.Aspirant
                     AspLiraExport.Write(writer, nodes, bars, excludedBar, truss, lost, pullDownLoads);
             });
 
-        private static void SaveAtomic(string path, Action<Stream> write)
+        private static void SaveAtomic(string path, Action<Stream> write, bool overwrite = true)
         {
-            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            string temporary = Path.Combine(Path.GetDirectoryName(path), Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
                 using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     write(file);
-                if (File.Exists(path)) File.Replace(temporary, path, null);
+                if (overwrite && File.Exists(path)) File.Replace(temporary, path, null);
                 else File.Move(temporary, path);
             }
             finally
@@ -52,13 +52,43 @@ namespace Reinforcement.Aspirant
             }
         }
 
-        internal static IList<string> Pack(AspArchive archive)
+        internal static string AutoSaveDirectory
+        {
+            get
+            {
+                string documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                if (string.IsNullOrWhiteSpace(documents))
+                    throw new DirectoryNotFoundException("Не найдена папка «Документы».");
+                return Path.Combine(documents, "Reinforcement", "AspFractal");
+            }
+        }
+
+        // Распаковываем тот же JSON, который подготовлен для DataStorage.
+        // Полный граф сценариев сериализуется только один раз за запуск.
+        internal static string AutoSave(string directory, Guid schemeId, int number, byte[] packed)
+        {
+            Directory.CreateDirectory(directory);
+            string name = $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss-fff}_{schemeId.ToString("N").Substring(0, 8)}_Расчёт-{number:D4}";
+            string path = Path.Combine(directory, name + "_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".json");
+            SaveAtomic(path, file =>
+            {
+                using (var buffer = new MemoryStream(packed, false))
+                using (var compressed = new GZipStream(buffer, CompressionMode.Decompress))
+                    compressed.CopyTo(file);
+            }, overwrite: false);
+            return path;
+        }
+
+        internal static IList<string> Pack(AspArchive archive) => Pack(archive, out _);
+
+        internal static IList<string> Pack(AspArchive archive, out byte[] packed)
         {
             using (var buffer = new MemoryStream())
             {
                 using (var compressed = new GZipStream(buffer, CompressionLevel.Fastest, true))
                     WriteJson(compressed, archive, Formatting.None);
-                string encoded = Convert.ToBase64String(buffer.ToArray());
+                packed = buffer.ToArray();
+                string encoded = Convert.ToBase64String(packed);
                 const int chunkSize = 48000;
                 var chunks = new List<string>((encoded.Length + chunkSize - 1) / chunkSize);
                 for (int i = 0; i < encoded.Length; i += chunkSize)

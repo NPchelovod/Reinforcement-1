@@ -1,89 +1,49 @@
 <Window x:Class="Reinforcement.GruntSoilWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:Reinforcement"
-        mc:Ignorable="d"
-        Title="Точные характеристики грунта" 
-        Height="500" 
-        Width="800"
-        WindowStartupLocation="CenterOwner">
-
-    <Grid Margin="10">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-
-        <!-- Заголовок -->
-        <StackPanel Grid.Row="0" Margin="0,0,0,10">
-            <TextBlock Text="Точные характеристики грунта по слоям" 
-                       FontSize="16" 
-                       FontWeight="Bold"/>
-            <TextBlock Text=" !!!Добавьте в конце копию последнего слоя!!! для расчета высоты (или бесконечна толщина последнего слоя)" 
-                       FontSize="12"
-                       Foreground="Gray"/>
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Геологический разрез" Width="860" Height="570" MinWidth="740" MinHeight="430"
+    WindowStartupLocation="CenterOwner" Background="#F6F9FB">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="0,0,7,4"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="Слои по абсолютным или относительным отметкам" FontSize="19" Foreground="#143E60" FontWeight="SemiBold"/>
+            <TextBlock x:Name="Guide" TextWrapping="Wrap" Margin="0,5,0,10" Foreground="#40596D"/>
+            <WrapPanel>
+                <TextBlock Text="Мощность, м " VerticalAlignment="Center"/>
+                <TextBox x:Name="ThicknessBox" Text="2" Width="65" Padding="4" Margin="0,0,10,4"/>
+                <Button Content="+ Ниже последнего" Click="Add_Click"/>
+                <Button Content="Разделить выбранный" Click="Split_Click"/>
+                <Button Content="Удалить" Click="Delete_Click"/>
+                <Button Content="Проверить" Click="Check_Click"/>
+                <Button Content="Вставить из Excel" Click="Paste_Click"/>
+            </WrapPanel>
         </StackPanel>
-
-        <!-- Таблица слоев -->
-        <DataGrid x:Name="SoilLayersGrid" 
-                  Grid.Row="1" 
-                  AutoGenerateColumns="False" 
-                  CanUserAddRows="True"
-                  CanUserDeleteRows="True"
-                  Margin="0,0,0,10">
+        <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock x:Name="Info" Foreground="#9E431E" TextWrapping="Wrap" Margin="0,8"/>
+            <TextBlock Text="Вставка заменяет таблицу после проверки. Скопируйте без заголовков столбцы «Кровля», «ρ», «E», при наличии «ρнас» и «Eₑ». Разделитель — табуляция или точка с запятой." TextWrapping="Wrap" Foreground="#40596D" Margin="0,0,0,10"/>
+            <WrapPanel>
+                <Button Content="Применить разрез" Background="#155679" Foreground="White" Click="Apply_Click"/>
+                <Button Content="Вернуть однородный грунт" Click="Reset_Click"/>
+                <Button Content="Отмена" IsCancel="True"/>
+            </WrapPanel>
+        </StackPanel>
+        <DataGrid x:Name="SoilLayersGrid" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+            CanUserReorderColumns="False" CanUserSortColumns="False" SelectionMode="Single" RowHeight="32" ColumnHeaderHeight="32"
+            GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#DBE5EF" AlternatingRowBackground="#F0F6FA" HeadersVisibility="Column" MinColumnWidth="106">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="Номер слоя" 
-                                    Binding="{Binding LayerNumber}" 
-                                    Width="80"
-                                    />
-                <DataGridTextColumn Header="Плотность, т/м³" 
-                                    Binding="{Binding Density, StringFormat=N2}" 
-                                    Width="120"/>
-                <DataGridTextColumn Header="Модуль упругости, МПа"
-                    Binding="{Binding Elasticity, StringFormat=N2}"
-                    Width="150">
-                    <DataGridTextColumn.HeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="ToolTip" Value="Модуль упругости нужен для расчета осадки"/>
-                        </Style>
-                    </DataGridTextColumn.HeaderStyle>
-                </DataGridTextColumn>
-
-
-                <DataGridTextColumn Header="Абс.Отм.верх, м" 
-                                    Binding="{Binding OtmTop, StringFormat=N2}" 
-                                    Width="100"/>
-                <DataGridCheckBoxColumn Header="Вода"
-                              Binding="{Binding Water}"
-                              Width="60"/>
+                <DataGridTextColumn Header="№" Binding="{Binding Index}" IsReadOnly="True" Width="45" MinWidth="44"/>
+                <DataGridTextColumn Header="Кровля, м" Binding="{Binding Top, UpdateSourceTrigger=PropertyChanged}" Width="*" MinWidth="106"/>
+                <DataGridTextColumn Header="ρ, т/м³" Binding="{Binding Density, UpdateSourceTrigger=PropertyChanged}" Width="*" MinWidth="106"/>
+                <DataGridTextColumn Header="E, МПа" Binding="{Binding Primary, UpdateSourceTrigger=PropertyChanged}" Width="*" MinWidth="106"/>
+                <DataGridTextColumn Header="ρнас, т/м³" Binding="{Binding Sat, UpdateSourceTrigger=PropertyChanged}" Width="*" MinWidth="106"/>
+                <DataGridTextColumn Header="Eₑ, МПа" Binding="{Binding Reload, UpdateSourceTrigger=PropertyChanged}" Width="*" MinWidth="106"/>
+                <DataGridTextColumn Header="Мощность, м" Binding="{Binding Height}" IsReadOnly="True" Width="*" MinWidth="106"/>
             </DataGrid.Columns>
         </DataGrid>
-
-        <!-- Кнопки управления -->
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="btnAddLayer" 
-                    Content="Добавить слой" 
-                    Padding="10,5" 
-                    Margin="5" 
-                    Click="BtnAddLayer_Click"/>
-            <Button x:Name="btnCalculateAverage" 
-                    Content="Рассчитать средние" 
-                    Padding="10,5" 
-                    Margin="5" 
-                    Click="BtnCalculateAverage_Click"/>
-            <Button x:Name="btnApply" 
-                    Content="Применить" 
-                    Padding="10,5" 
-                    Margin="5" 
-                    Click="BtnApply_Click"/>
-            <Button x:Name="btnCancel" 
-                    Content="Отмена" 
-                    Padding="10,5" 
-                    Margin="5" 
-                    Click="BtnCancel_Click"/>
-        </StackPanel>
-    </Grid>
+    </DockPanel>
 </Window>

@@ -1,7 +1,4 @@
-// AUDIT 2026-12-19. Runner выполняет один линейный расчёт и сценарии, сохраняет полные U.
-// Здесь нет проверок, K_s, оптимизации и динамики. Для P0.3/P0.4 нужен отдельный runner.
-// См. 05_Fractal/AUDIT.md.
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -178,6 +175,29 @@ namespace Reinforcement.Aspirant
                 }
                 cases.AddRange(scenarios.Select(item => MakeCase(model, settings, item.Solution, item.BarIndex, null)));
 
+                void AddService(FModel target, FSolverResult strength, List<AspResultCase> list)
+                {
+                    if (!settings.Separate || list[0].ExcludedBar >= 0) return;
+                    list[0].Name = "Целая · прочность";
+                    if (strength.Service == null) return;
+                    var serviceCase = MakeCase(target, settings, strength.Service, -1, null);
+                    serviceCase.Name = "Целая · эксплуатационный прогиб";
+                    serviceCase.Service = true;
+                    list.Insert(1, serviceCase);
+                }
+                AddService(model, baseline, cases);
+                if (settings.Separate && truss != null)
+                {
+                    if (exclude && baseline.Converged)
+                        truss.Summary += settings.PassMovement(baseline, true)
+                            ? "\nВертикальное перемещение в пределах L/30." : "\nПревышен предел L/30.";
+                    if (scenarios.Any(c => c.Solution.Converged))
+                    {
+                        var critical = scenarios.Where(c => c.Solution.Converged)
+                            .OrderByDescending(c => c.Solution.MaxVerticalDisplacement).First();
+                        truss.Summary += $"\nОтказ №{critical.BarIndex + 1}. Наибольшее |Uz| {critical.Solution.MaxVerticalDisplacement:F3} мм при пределе {settings.FailureSpanMm/30:F3} мм.";
+                    }
+                }
                 int numberOfRun = archive.Calculations.Select(item => item.Number).DefaultIfEmpty().Max() + 1;
                 var savedRuns = new List<AspCalculation>(archive.Calculations);
                 if (truss?.Initial != null)
@@ -190,6 +210,7 @@ namespace Reinforcement.Aspirant
                     };
                     initialCases.AddRange(initial.Scenarios.Select(item =>
                         MakeCase(initial.Model, settings, item.Solution, item.BarIndex, null)));
+                    AddService(initial.Model, initial.Baseline, initialCases);
                     savedRuns.Add(new AspCalculation
                     {
                         Number = numberOfRun++, Settings = settings.ToText(), Nodes = initial.Model.Nodes.ToArray(),
@@ -214,7 +235,19 @@ namespace Reinforcement.Aspirant
                 updated.Calculations = savedRuns.ToArray();
                 updated.Validate();
                 var saveWatch = Stopwatch.StartNew();
-                var payload = AspArchiveFiles.Pack(updated);
+                resultsToken.ThrowIfCancellationRequested();
+                window.SetStatus("Сохранение расчёта в JSON и проект Revit…");
+                var payload = AspArchiveFiles.Pack(updated, out var packed);
+                // Файл должен остаться доступным и при отказе Revit принять результат.
+                try
+                {
+                    string path = AspArchiveFiles.AutoSave(AspArchiveFiles.AutoSaveDirectory, updated.SchemeId, run.Number, packed);
+                    window.SetAutoSave(path, false);
+                }
+                catch (Exception error)
+                {
+                    window.SetAutoSave(error.Message, true);
+                }
                 await AspFractalSession.StoreCalculationAsync(document, scheme, updated, payload, resultsToken).ConfigureAwait(false);
                 saved = true;
                 window.PublishCalculation(scheme, run);
@@ -258,7 +291,7 @@ namespace Reinforcement.Aspirant
             }
             catch (OperationCanceledException)
             {
-                window.SetStatus(saved ? "Показ остановлен. Расчёт сохранён." : "Расчёт остановлен.");
+                window.SetStatus(saved ? "Показ остановлен. Расчёт сохранён." : "Расчёт остановлен до записи в проект.");
             }
             catch (Exception ex)
             {
@@ -296,10 +329,12 @@ namespace Reinforcement.Aspirant
                 return baseline.Message + "\n" +
                     "Ни один проверенный вариант не прошёл выбранные проверки (равновесие/устойчивость, перемещение, прочность, сценарии отказа).";
             var output = new StringBuilder(main.Name).AppendLine();
+            if (baseline.Service?.Converged == true)
+                output.AppendLine($"Целая схема, эксплуатация. |Uz| {baseline.Service.MaxVerticalDisplacement:F3} мм, нагрузка Z {baseline.Service.TotalAppliedLoadZ / 1000:F3} кН.");
             AppendPullDown(main.ExcludedBar, baseline);
             if (!baseline.Converged) return output.AppendLine("Равновесие не подтверждено.").Append(baseline.Message).ToString();
             output.AppendFormat("Масса сетки {0:F2} т, итераций {1}, невязка {2:E2}. Стержней в силовых путях {3}.",
-                model.GetMassKg() / 1000, baseline.Iterations, baseline.Residual, main.Paths.Count);
+                model.GetMassKg() / 1000, baseline.Iterations, baseline.Residual, main.Paths == null ? "не вычислено" : main.Paths.Count.ToString());
             output.AppendLine();
             output.AppendFormat("Макс. |Uz| {0:F2} мм, |U| {1:F2} мм (показ ×{2:F2}), |N| {3:F1} кН, |M| {4:F1} кН·м.",
                 baseline.MaxVerticalDisplacement, baseline.MaxTranslation, main.Scale, baseline.MaxAxialForce / 1000,
@@ -310,6 +345,13 @@ namespace Reinforcement.Aspirant
             if (baseline.RemovedNodes?.Length > 0) output.AppendLine().AppendLine(baseline.Message);
             if (scenarios.Count == 0) return output.ToString();
 
+            var worst = scenarios.Where(item => item.Solution.Converged)
+                .OrderByDescending(item => item.Solution.MaxTranslation).FirstOrDefault();
+            int failed = scenarios.Count(item => !item.Solution.Converged);
+            if (failed > 0) output.AppendLine().Append($"Нет подтверждённого равновесия в {failed} из {scenarios.Count} сценариев.");
+            if (worst != null)
+                output.AppendLine().Append($"Наибольшее |U| среди сошедшихся отказов {worst.Solution.MaxTranslation:F3} мм " +
+                    $"при исключении стержня №{worst.BarIndex + 1}.");
             output.AppendLine().AppendLine("Сценарии одиночных отказов.");
             foreach (var scenario in scenarios)
             {

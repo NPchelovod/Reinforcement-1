@@ -1,7 +1,4 @@
-// AUDIT 2026-12-19. Здесь нет марок стали, Ry/Run, коэффициентов γc/γn, сочетаний
-// нагрузок, групп сечений и целевой массы. PipeCatalog — рабочая выборка, не полный ГОСТ.
-// UsePipeCatalog — не оптимизация. См. 05_Fractal/AUDIT.md, P0.1–P0.3.
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -9,10 +6,11 @@ using System.Text;
 
 namespace Reinforcement.Aspirant
 {
+    internal enum AspLoadCase { Strength, Service, Accident }
     public enum FractalGeometry { Flat, Dome }
-    public enum AspSolverKind { Fractal, Exhaustive, Neighborhood, Continuous }
+    public enum AspSolverKind { Fractal, Exhaustive, Neighborhood, Continuous, Annealing, AlternatePaths }
     public enum AspNodeLossMode { PreserveAll, AllowLocalLoss }
-    public enum AspFractalStartKind { Optimized, Hierarchy }
+    public enum AspFractalStartKind { Optimized, Hierarchy, Thin }
 
     /// <summary>
     /// Параметры фрактальной схемы. Файл: %APPDATA%\Reinforcement\AspFractalSettings.txt
@@ -48,6 +46,60 @@ namespace Reinforcement.Aspirant
         public double Sp16LengthFactor = 1;
         public double TrussDisplacementMm = 50;
 
+        public bool SeparateCombinations;
+        public bool SnowLoad;
+        public bool ReduceMirrors;
+        public double FailureSpanMm = 0;
+        public double ServiceQ = 1;
+        public double LongLoadKPa = 0;
+        public double PermanentGamma = 1.1;
+        public double LongDesignFactor = 1.2;
+        public double SteelWeightGamma = 1.05;
+
+        internal bool Separate => TrussMode && SeparateCombinations;
+        internal double LongLoad => Separate ? LongLoadKPa : 0;
+        internal double AccidentQ => SnowLoad ? 0.5 : 0.35;
+        internal double DesignQ => SnowLoad ? 1.4 : AreaLoadKPa < 2 ? 1.3 : 1.2;
+
+        // Векторы узлов содержат нормативную сумму. Добавки, в том числе
+        // импортированные, относятся к постоянным, вес труб выделен отдельно.
+        internal double LoadZ(FNode n, AspLoadCase kind)
+        {
+            if (!Separate) return n.Fz;
+            if (kind == AspLoadCase.Accident) return n.Fz + (AccidentQ - 1) * n.ShortZ;
+            if (kind == AspLoadCase.Service) return n.Fz + (ServiceQ - 1) * n.ShortZ;
+            return PermanentGamma * (n.Fz - n.WeightZ - n.LongZ - n.ShortZ) +
+                SteelWeightGamma * n.WeightZ + LongDesignFactor * n.LongZ + DesignQ * n.ShortZ;
+        }
+
+        internal void Combine(FModel model, double[] vector, AspLoadCase kind)
+        {
+            if (!Separate) return;
+            foreach (var node in model.Nodes)
+            {
+                int i = 6 * node.Index;
+                if (kind == AspLoadCase.Strength)
+                {
+                    vector[i] *= PermanentGamma;
+                    vector[i + 1] *= PermanentGamma;
+                }
+                vector[i + 2] = LoadZ(node, kind);
+            }
+        }
+
+        internal bool PassMovement(FSolverResult solution, bool failure)
+        {
+            if (solution?.Converged != true) return false;
+            if (!Separate) return solution.MaxTranslation <= TrussDisplacementMm;
+            return failure ? solution.MaxVerticalDisplacement <= FailureSpanMm / 30 :
+                solution.Service?.Converged == true && solution.Service.MaxVerticalDisplacement <= TrussDisplacementMm;
+        }
+
+        internal string CombinationText => $"Целая, прочность: {PermanentGamma:G}G + {SteelWeightGamma:G}W + {LongDesignFactor:G}D + {DesignQ:G}Q. " +
+            $"Эксплуатация: G + W + D + {ServiceQ:G}Q, |Uz| ≤ {TrussDisplacementMm:G} мм." +
+            (IntactOnly ? "" : $" Отказ: G + W + D + {AccidentQ:G}Q, |Uz| ≤ {FailureSpanMm:G}/30 = {FailureSpanMm/30:G5} мм.") +
+            " Q — " + (SnowLoad ? "снег." : "нагрузка от людей.") + " Статическая модель, применимость пролёта проверяет проектировщик.";
+
         public bool IncludeSelfWeight = true;
         public double PermanentLoadKPa = 1.0;
         public double AreaLoadKPa = 1.5;
@@ -71,28 +123,38 @@ namespace Reinforcement.Aspirant
             if (removed.Length == 0) return true;
             if (!AllowLocalLoss || removed.Length > MaxLostNodes) return false;
             double lost = 0, total = 0;
-            foreach (var node in model.Nodes) total += Math.Abs(node.Fz);
-            foreach (int index in removed) lost += Math.Abs(model.Nodes[index].Fz);
+            foreach (var node in model.Nodes) total += Math.Abs(LoadZ(node, AspLoadCase.Accident));
+            foreach (int index in removed) lost += Math.Abs(LoadZ(model.Nodes[index], AspLoadCase.Accident));
             return lost <= total * MaxLostVerticalLoadPercent / 100;
         }
 
         internal string FailureCriterion => IntactOnly ? "Только целая схема. Одиночные отказы отключены." :
             AllowLocalLoss ? $"Допустимая локальная потеря: до {MaxLostNodes} узл., до {MaxLostVerticalLoadPercent:G}% вертикальной нагрузки за сценарий."
                 : "Сохранение всех узлов при проверяемых отказах.";
-        internal string TrussChecks => TrussCheckSp16
-            ? $"СП 16 для круглых труб: Ry {TrussResistanceMPa:G} МПа, γc {Sp16GammaC:G}, μ {Sp16LengthFactor:G}, предел перемещения {TrussDisplacementMm:G} мм. Проверены осевое усилие, устойчивость стержня и гибкость."
-            : $"Ферма: сопротивление {TrussResistanceMPa:G} МПа, запас к силе Эйлера {TrussBucklingReserve:G}, предел перемещения {TrussDisplacementMm:G} мм.";
+        internal string TrussChecks => (TrussCheckSp16
+            ? $"СП 16 для круглых труб: Ry {TrussResistanceMPa:G} МПа, γc {Sp16GammaC:G}, μ {Sp16LengthFactor:G}. Проверены осевое усилие, устойчивость стержня и гибкость."
+            : $"Ферма: сопротивление {TrussResistanceMPa:G} МПа, запас к силе Эйлера {TrussBucklingReserve:G}.") +
+            (Separate ? " " + CombinationText : $" Предел |U| {TrussDisplacementMm:G} мм.");
 
-        internal string FailureLoading => FailurePullDown
+        internal string FailureLoading => Separate
+            ? (FailurePullDown ? "PullDown по усилиям целой схемы на особое сочетание." : "Статический отказ при особом сочетании.")
+            : FailurePullDown
             ? "PullDown: исходные нагрузки и однократная догрузка противоположным действием удалённого стержня."
             : "Статический отказ: удаление стержня при исходных нагрузках.";
 
         public AspSolverKind Solver = AspSolverKind.Fractal;
         public int ExhaustiveSeconds = 30;
         public int ExhaustiveWorkers;
+        public int SolveLimit; // 0 — число вызовов МКЭ не ограничено.
         public bool ExhaustiveUseFractalSeed = true;
+        public bool DirectedExhaustive;
+        public bool MirrorFirstExhaustive;
+        public bool CoarseExhaustive;
+        public string AllowedTrussPipes = "";
         public AspFractalStartKind FractalStartKind;
         public bool ExhaustiveRemoveOtherBars = true;
+        public bool PerimeterFrameProtection = true;
+        public bool MirrorFractal;
 
         public double IntervalSeconds = 10;
         public int Frames = 10;
@@ -128,6 +190,15 @@ namespace Reinforcement.Aspirant
             ValidateFactor(TrussResistanceMPa);
             if (!TrussCheckSp16) ValidateFactor(TrussBucklingReserve);
             ValidateFactor(TrussDisplacementMm);
+            if (Separate)
+            {
+                if (!IntactOnly && (!IsFinite(FailureSpanMm) || FailureSpanMm <= 0))
+                    throw new InvalidOperationException("Укажите обоснованный расчётный пролёт для проверки L/30 при отказе, мм.");
+                if (!IsFinite(ServiceQ) || ServiceQ < 0 || ServiceQ > 1 || !IsFinite(LongLoadKPa) || LongLoadKPa < 0 ||
+                    !IsFinite(PermanentGamma) || PermanentGamma < 1 || !IsFinite(LongDesignFactor) || LongDesignFactor <= 0 ||
+                    !IsFinite(SteelWeightGamma) || SteelWeightGamma < 1)
+                    throw new InvalidOperationException("Проверьте коэффициенты сочетаний и длительную нагрузку.");
+            }
             if (TrussCheckSp16 && (!(Sp16GammaC > 0 && Sp16GammaC <= 1.1) ||
                 !IsFinite(Sp16LengthFactor) || Sp16LengthFactor <= 0 || !(TrussResistanceMPa < E_MPa)))
                 throw new InvalidOperationException("СП 16: проверьте Ry, γc и коэффициент расчётной длины μ.");
@@ -200,7 +271,8 @@ namespace Reinforcement.Aspirant
 
         internal bool SameLoads(AspFractalSettings other) => IncludeSelfWeight == other.IncludeSelfWeight &&
             PermanentLoadKPa == other.PermanentLoadKPa && AreaLoadKPa == other.AreaLoadKPa &&
-            VariableLoadSector == other.VariableLoadSector && NodeLoadN == other.NodeLoadN;
+            VariableLoadSector == other.VariableLoadSector && NodeLoadN == other.NodeLoadN &&
+            Separate == other.Separate && LongLoad == other.LongLoad;
 
         public static string SettingsPath
         {
@@ -306,8 +378,23 @@ namespace Reinforcement.Aspirant
                 case "exhaustiveseconds":
                     if (int.TryParse(value, out i) && i >= 0 && i <= 86400) ExhaustiveSeconds = i;
                     break;
+                case "solvelimit":
+                    if (int.TryParse(value, out i) && i >= 0) SolveLimit = i;
+                    break;
                 case "exhaustiveworkers":
                     if (int.TryParse(value, out i) && i >= 0 && i <= 256) ExhaustiveWorkers = i;
+                    break;
+                case "allowedtrusspipes":
+                    AllowedTrussPipes = value.Trim();
+                    break;
+                case "mirrorfirstexhaustive":
+                    if (bool.TryParse(value, out b)) MirrorFirstExhaustive = b;
+                    break;
+                case "coarseexhaustive":
+                    if (bool.TryParse(value, out b)) CoarseExhaustive = b;
+                    break;
+                case "directedexhaustive":
+                    if (bool.TryParse(value, out b)) DirectedExhaustive = b;
                     break;
                 case "exhaustiveusefractalseed":
                     if (bool.TryParse(value, out b)) ExhaustiveUseFractalSeed = b;
@@ -318,6 +405,12 @@ namespace Reinforcement.Aspirant
                     break;
                 case "exhaustiveremoveotherbars":
                     if (bool.TryParse(value, out b)) ExhaustiveRemoveOtherBars = b;
+                    break;
+                case "mirrorfractal":
+                    if (bool.TryParse(value, out b)) MirrorFractal = b;
+                    break;
+                case "perimeterframeprotection":
+                    if (bool.TryParse(value, out b)) PerimeterFrameProtection = b;
                     break;
                 case "depth":
                     if (int.TryParse(value, out i) && i >= 0 && i <= 5) Depth = i;
@@ -377,6 +470,33 @@ namespace Reinforcement.Aspirant
                 case "trussbucklingreserve":
                     if (TryReadDouble(value, out d)) TrussBucklingReserve = d;
                     break;
+                case "separatecombinations":
+                    if (bool.TryParse(value, out b)) SeparateCombinations = b;
+                    break;
+                case "snowload":
+                    if (bool.TryParse(value, out b)) SnowLoad = b;
+                    break;
+                case "reducemirrors":
+                    if (bool.TryParse(value, out b)) ReduceMirrors = b;
+                    break;
+                case "failurespanmm":
+                    if (TryReadDouble(value, out d)) FailureSpanMm = d;
+                    break;
+                case "serviceq":
+                    if (TryReadDouble(value, out d)) ServiceQ = d;
+                    break;
+                case "longloadkpa":
+                    if (TryReadDouble(value, out d)) LongLoadKPa = d;
+                    break;
+                case "permanentgamma":
+                    if (TryReadDouble(value, out d)) PermanentGamma = d;
+                    break;
+                case "longdesignfactor":
+                    if (TryReadDouble(value, out d)) LongDesignFactor = d;
+                    break;
+                case "steelweightgamma":
+                    if (TryReadDouble(value, out d)) SteelWeightGamma = d;
+                    break;
                 case "trussdisplacementmm":
                     if (TryReadDouble(value, out d)) TrussDisplacementMm = d;
                     break;
@@ -396,7 +516,7 @@ namespace Reinforcement.Aspirant
                     if (TryReadDouble(value, out d) && d >= 0) NodeLoadN = d;
                     break;
                 case "failurescenariocount":
-                    if (int.TryParse(value, out i) && i >= 0 && i <= 12) FailureScenarioCount = i;
+                    if (int.TryParse(value, out i) && i >= 0 && i <= 500) FailureScenarioCount = i;
                     break;
                 case "intervalseconds":
                     if (TryReadDouble(value, out d) && d >= 0.2) IntervalSeconds = d;
@@ -439,6 +559,15 @@ namespace Reinforcement.Aspirant
             sb.AppendLine("TrussLevelRatio=" + TrussLevelRatio.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("TrussResistanceMPa=" + TrussResistanceMPa.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("TrussBucklingReserve=" + TrussBucklingReserve.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("SeparateCombinations=" + SeparateCombinations);
+            sb.AppendLine("SnowLoad=" + SnowLoad);
+            sb.AppendLine("ReduceMirrors=" + ReduceMirrors);
+            sb.AppendLine("FailureSpanMm=" + FailureSpanMm.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("ServiceQ=" + ServiceQ.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("LongLoadKPa=" + LongLoadKPa.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("PermanentGamma=" + PermanentGamma.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("LongDesignFactor=" + LongDesignFactor.ToString("G17", CultureInfo.InvariantCulture));
+            sb.AppendLine("SteelWeightGamma=" + SteelWeightGamma.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("TrussDisplacementMm=" + TrussDisplacementMm.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("StructuralDepthMm=" + StructuralDepthMm.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("BuildDownward=" + (BuildDownward ? "true" : "false"));
@@ -467,9 +596,16 @@ namespace Reinforcement.Aspirant
             sb.AppendLine("Solver=" + Solver);
             sb.AppendLine("ExhaustiveSeconds=" + ExhaustiveSeconds);
             sb.AppendLine("ExhaustiveWorkers=" + ExhaustiveWorkers);
+            sb.AppendLine("SolveLimit=" + SolveLimit);
+            sb.AppendLine("AllowedTrussPipes=" + AllowedTrussPipes);
+            sb.AppendLine("DirectedExhaustive=" + DirectedExhaustive);
+            sb.AppendLine("MirrorFirstExhaustive=" + MirrorFirstExhaustive);
+            sb.AppendLine("CoarseExhaustive=" + CoarseExhaustive);
             sb.AppendLine("ExhaustiveUseFractalSeed=" + ExhaustiveUseFractalSeed);
             sb.AppendLine("FractalStartKind=" + FractalStartKind);
             sb.AppendLine("ExhaustiveRemoveOtherBars=" + ExhaustiveRemoveOtherBars);
+            sb.AppendLine("PerimeterFrameProtection=" + PerimeterFrameProtection);
+            sb.AppendLine("MirrorFractal=" + MirrorFractal);
             sb.AppendLine("IntervalSeconds=" + IntervalSeconds.ToString("G17", CultureInfo.InvariantCulture));
             sb.AppendLine("Frames=" + Frames);
             sb.AppendLine("AnimateDeformation=" + (AnimateDeformation ? "true" : "false"));
@@ -552,6 +688,23 @@ namespace Reinforcement.Aspirant
                 pipes.RemoveAll(pipe => !AspTrussResistance.WallExempt(pipe.Area, pipe.Inertia, this));
                 if (pipes.Count == 0)
                     throw new InvalidOperationException("В ряду нет труб, удовлетворяющих условию освобождения от проверки стенки по СП 16, п. 11.2.2.");
+            }
+            if (!string.IsNullOrWhiteSpace(AllowedTrussPipes))
+            {
+                var allowed = new HashSet<(double Area, double Inertia)>();
+                foreach (var token in AllowedTrussPipes.Split(new[] { ' ', ';', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var dims = token.Replace(',', '.').Split('x', 'X', 'х', 'Х', '×');
+                    if (dims.Length != 2 || !TryReadDouble(dims[0], out double d) ||
+                        !TryReadDouble(dims[1], out double t) || !(t > 0 && d > 2 * t))
+                        throw new InvalidOperationException($"Проверьте запись трубы «{token}». Пример списка: 89×3 114×4 159×5.");
+                    var item = PipeProperties(d, t);
+                    if (!pipes.Contains(item))
+                        throw new InvalidOperationException($"Труба «{token}» отсутствует в выбранном ряду или не проходит проверку стенки.");
+                    allowed.Add(item);
+                }
+                if (allowed.Count == 0) throw new InvalidOperationException("Укажите трубы или очистите поле ограничения ряда.");
+                pipes = new List<(double Area, double Inertia)>(allowed);
             }
             var result = pipes.ToArray();
             Array.Sort(result, (a, b) =>

@@ -14,7 +14,7 @@ namespace Reinforcement
             {
                 UIApplication application = commandData == null ? null : commandData.Application;
                 UIDocument uiDocument = application == null ? null : application.ActiveUIDocument;
-                if (uiDocument == null || uiDocument.Document == null)
+                if (uiDocument == null || uiDocument.Document == null || uiDocument.Document.IsFamilyDocument)
                 {
                     message = "Откройте проект Revit перед запуском расчёта.";
                     return Result.Failed;
@@ -45,7 +45,8 @@ namespace Reinforcement
                 else if (selectedFloor != null)
                 {
                     string typeName = (SlabRevitGeometry.GetTypeName(selectedFloor) ?? "").ToLowerInvariant();
-                    if (typeName.Contains("фундамент") || typeName.Contains("ростверк") ||
+                    if (selectedFloor.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralFoundation ||
+                        typeName.Contains("ростверк") ||
                         typeName.Contains("фунд") || typeName.Contains("фпм"))
                         initialTab = 2;
                 }

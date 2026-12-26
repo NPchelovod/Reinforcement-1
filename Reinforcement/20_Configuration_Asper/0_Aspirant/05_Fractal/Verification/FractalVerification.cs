@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -464,6 +464,39 @@ internal static class FractalVerification
             result.Summary.Split('\n')[0]);
     }
 
+    private static void AlternatePaths()
+    {
+        foreach (bool intact in new[] { false, true })
+        foreach (bool seed in new[] { false, true })
+        {
+            var s = new AspFractalSettings { TrussMode = true, Solver = AspSolverKind.AlternatePaths,
+                PerimeterFrameProtection = false, IncludeSelfWeight = false, IntactOnly = intact, ExhaustiveUseFractalSeed = seed,
+                TrussUseCatalog = true, AllowedTrussPipes = "89x2.5 114x3", TrussPipeTypesPerLevel = 1,
+                ExhaustiveSeconds = 0, SolveLimit = 2000, SeparateCombinations = true, FailureSpanMm = 2000 };
+            var m = new FModel();
+            m.AddNode(-500, -Math.Sqrt(750000), 0).Fixed = true;
+            m.AddNode(1000, 0, 0).Fixed = true;
+            m.AddNode(-500, Math.Sqrt(750000), 0).Fixed = true;
+            m.AddNode(1000, 200, 500).Fixed = true;
+            m.AddNode(0, 0, 500).Fz = -100;
+            s.GetSection(out double area, out double inertia, out _, out _);
+            for (int i = 0; i < 4; i++) s.SetBarSectionAndStiffness(m.AddBar(i, 4, 0), area, inertia);
+            var stored = AspFractalSettings.FromText(s.ToText());
+            var run = AspTrussMethods.Get(stored.Solver).Solve(m, stored, -1, false, null, CancellationToken.None);
+            Check(run.Baseline.Converged && run.Baseline.Service.Converged && !run.SearchCompleted &&
+                run.Scenarios.Count == (intact ? 0 : 4) && run.Scenarios.All(x => x.Solution.Converged) &&
+                run.Summary.Contains(seed ? "FD+AP+DS" : "AP+DS") &&
+                run.Summary.Contains(intact ? "отказы отключены" : "Диагностических отказов 4"),
+                "Alternate paths, separate loads, seed=" + seed + ", intact=" + intact);
+            // Fourth link has zero extension in the intact symmetric vertical load case.
+            if (!intact && !seed) Check(run.Summary.Contains("добавлено связей 1") &&
+                Math.Abs(run.Baseline.AxialForces[3]) < 1e-7 &&
+                run.Scenarios.Any(c => Math.Abs(c.Solution.AxialForces[3]) > 1),
+                "Reinstate a dormant link carrying load after damage");
+            if (!intact) Check(m.Bars.All(b => !b.Disabled), "All four ties needed for single failures");
+        }
+    }
+
     private static void ExhaustiveTruss()
     {
         var settings = new AspFractalSettings
@@ -487,7 +520,27 @@ internal static class FractalVerification
             settings.SetBarSectionAndStiffness(model.AddBar(i, 4, 0), area, inertia);
         // This bar only connects supports. Its removal cannot change any free displacement or bar force.
         settings.SetBarSectionAndStiffness(model.AddBar(0, 1, 0), area, inertia);
+        Check(stored.SolveLimit == 0 && AspFractalSettings.FromText("TrussMode=true").SolveLimit == 0,
+            "Legacy and default settings have no call limit");
+        settings.SolveLimit = 2;
+        Check(AspFractalSettings.FromText(settings.ToText()).SolveLimit == 2, "Solver budget round trip");
+        foreach (var method in AspTrussMethods.All.Where(m => m.SupportsBudget))
+        foreach (int workers in new[] { 1, 4 })
+        {
+            settings.ExhaustiveWorkers = workers;
+            settings.ExhaustiveUseFractalSeed = true;
+            settings.FractalStartKind = workers == 1 ? AspFractalStartKind.Optimized : AspFractalStartKind.Hierarchy;
+            var stopped = method.Solve(model, settings, -1, false, null, CancellationToken.None);
+            Check(stopped.Interrupted && !stopped.SearchCompleted && stopped.SolverCalls == 2 &&
+                stopped.FirstFeasibleCall == null && !stopped.Baseline.Converged && stopped.Scenarios.Count == 0 &&
+                stopped.Summary.Contains("лимит вызовов"), method.Name + " shared call budget, no partial solution");
+        }
+        settings.SolveLimit = 0;
+        settings.ExhaustiveWorkers = 1;
+        settings.ExhaustiveUseFractalSeed = false;
+        settings.FractalStartKind = AspFractalStartKind.Optimized;
         var exact = AspExhaustiveTruss.Run(model, settings, null, CancellationToken.None);
+        Check(exact.FirstFeasibleCall == 5 && exact.SolverCalls >= 5, "First admissible pyramid includes all four failures");
         Check(exact.SearchCompleted && exact.Baseline.Converged && exact.Scenarios.Count == 4 &&
             exact.Scenarios.All(c => c.Solution.Converged), "complete optimum covers all four individual failures");
         Check(model.Bars[4].Disabled && model.Bars.Take(4).All(b => !b.Disabled),
@@ -636,7 +689,7 @@ internal static class FractalVerification
             IncludeSelfWeight = false, ExhaustiveWorkers = 1, ExhaustiveSeconds = 1, TrussPipeTypesPerLevel = 1
         };
         var method = AspTrussMethods.Get(settings.Solver);
-        Check(method.SupportsBudget && !method.SupportsManualFailure && AspTrussMethods.All.Count == 4 &&
+        Check(method.SupportsBudget && !method.SupportsManualFailure && AspTrussMethods.All.Count == 6 &&
             AspFractalSettings.FromText(settings.ToText()).Solver == AspSolverKind.Neighborhood,
             "the neighborhood method is registered and persists in settings");
 
@@ -880,6 +933,206 @@ internal static class FractalVerification
         }
     }
 
+    private static void DirectedEnumeration()
+    {
+        var s = new AspFractalSettings { Solver = AspSolverKind.Exhaustive, TrussMode = true, Depth = 0,
+            TrussCheckSp16 = true, TrussUseCatalog = true, TrussPipeTypesPerLevel = 1, IntactOnly = true,
+            ExhaustiveSeconds = 0, ExhaustiveRemoveOtherBars = false, ExhaustiveWorkers = 1,
+            AllowedTrussPipes = "89x3 114×4; 159х5 193,7x4 89x3", FailureScenarioCount = 89 };
+        Check(s.GetTrussPipes().Length == 4, "catalog accepts common separators and removes duplicates");
+        var p = new[] { new FVec3(0,0,0), new FVec3(3000,0,0), new FVec3(3000,3500,0), new FVec3(0,3500,0) };
+        var original = FractalGridBuilder.Build(p,p,s).Model;
+        var baseline = AspExhaustiveTruss.Run(original,s,null,CancellationToken.None);
+        Check(baseline.SearchCompleted && baseline.Baseline.Converged, "plain catalog minimum");
+        s.DirectedExhaustive = true;
+        var copy = AspFractalSettings.FromText(s.ToText());
+        Check(copy.DirectedExhaustive && copy.FailureScenarioCount == 89 && copy.GetTrussPipes().Length == 4,
+            "directed enumeration, failures and restricted catalog round trip");
+        foreach (bool seed in new[] { false, true })
+        {
+            copy.ExhaustiveUseFractalSeed = seed;
+            var model = FractalGridBuilder.Build(p,p,copy).Model;
+            var result = AspExhaustiveTruss.Run(model,copy,null,CancellationToken.None);
+            Check(result.SearchCompleted && result.Baseline.Converged, "directed search completes");
+            Near(model.GetMassKg(),original.GetMassKg(),1e-6,"priority preserves exact minimum");
+        }
+        Check(!copy.MirrorFirstExhaustive && !copy.CoarseExhaustive, "old search priorities unchanged");
+        copy.MirrorFirstExhaustive = copy.CoarseExhaustive = true;
+        copy = AspFractalSettings.FromText(copy.ToText());
+        Check(copy.MirrorFirstExhaustive && copy.CoarseExhaustive, "search priorities persist");
+        foreach (bool seed in new[] { false, true })
+        {
+            copy.ExhaustiveUseFractalSeed = seed;
+            copy.ExhaustiveWorkers = seed ? 2 : 1;
+            var model = FractalGridBuilder.Build(p,p,copy).Model;
+            var result = AspExhaustiveTruss.Run(model,copy,null,CancellationToken.None);
+            Check(result.SearchCompleted && result.Baseline.Converged, "coarse and mirror search completes");
+            Near(model.GetMassKg(),original.GetMassKg(),1e-6,"mirror priority retains asymmetric optimum");
+        }
+        var test = AspFractalSettings.FromText(copy.ToText());
+        test.ExhaustiveWorkers = 1;
+        test.ExhaustiveUseFractalSeed = false;
+        test.Depth = 1;
+        test.TrussPipeTypesPerLevel = 2;
+        test.SolveLimit = 1;
+        var symmetric = FractalGridBuilder.Build(p,p,test).Model;
+        var mirror = new AspTrussSymmetry(symmetric);
+        var prefix = AspExhaustiveTruss.Run(symmetric,test,null,CancellationToken.None);
+        Check(prefix.Interrupted && prefix.SolverCalls == 1 && prefix.Baseline.Converged &&
+            symmetric.Bars.Any(b => b.Disabled) && symmetric.Bars.All(b => mirror[b.Index].All(i =>
+            b.Disabled == symmetric.Bars[i].Disabled && (b.Disabled || b.A == symmetric.Bars[i].A))),
+            "paired members share presence and sections during symmetric pass");
+        var skew = FractalGridBuilder.Build(p,p,test).Model;
+        skew.Nodes.First(n => !n.Fixed && n.X == 0).Fz -= 10;
+        var fallback = AspExhaustiveTruss.Run(skew,test,null,CancellationToken.None);
+        Check(fallback.Summary.Contains("Зеркальный проход пропущен"), "asymmetric load bypasses paired pass");
+        copy.ExhaustiveWorkers = 1;
+
+        copy.SolveLimit = 3;
+        var limited = AspExhaustiveTruss.Run(FractalGridBuilder.Build(p,p,copy).Model,copy,null,CancellationToken.None);
+        Check(!limited.SearchCompleted && limited.Interrupted && limited.SolverCalls == 3, "no premature proof after budget");
+        copy.AllowedTrussPipes = "114x4 999x3";
+        Reject(() => copy.GetTrussPipes(), "unknown pipe is not silently dropped");
+        copy.AllowedTrussPipes = "159x";
+        Reject(() => copy.GetTrussPipes(), "invalid token is rejected");
+    }
+
+    private static void RectangularMirrors()
+    {
+        var settings = new AspFractalSettings { TrussMode = true, TrussCheckSp16 = true,
+            TrussUseCatalog = true, MirrorFractal = true, IncludeSelfWeight = false };
+        var points = new[] { new FVec3(0,0,0), new FVec3(10000,0,0),
+            new FVec3(10000,15000,0), new FVec3(0,15000,0) };
+        var rotated = points.Reverse().Select(q => new FVec3(12100 + q.X*Math.Cos(.37) - q.Y*Math.Sin(.37),
+            -3100 + q.X*Math.Sin(.37) + q.Y*Math.Cos(.37), 3000)).ToArray();
+        foreach (var p in new[] { points, rotated })
+        for (int d = 0; d <= 5; d++)
+        {
+            settings.Depth = d;
+            int n = 1 << d;
+            var grid = FractalGridBuilder.Build(p, p, settings);
+            var m = grid.Model;
+            Check(grid.Supports == 4 && m.Nodes.Count == 2*(n+1)*(n+1) && grid.RectangularCells == n*n,
+                "10 x 15 m, four corner supports, recursive depth " + d);
+            Check(m.Bars.Count == (n+1)*(n+1) + 8*n*(n+1) + 8*n*n &&
+                m.Bars.Select(b => (Math.Min(b.NodeA,b.NodeB),Math.Max(b.NodeA,b.NodeB))).Distinct().Count() == m.Bars.Count,
+                "unique edges, posts and complete panel alternatives");
+            Check(m.PerimeterBars.Count == 12*n, "perimeter follows rotated edges and includes posts");
+            Near(-m.Nodes.Sum(q => q.Fz), 375000, 1e-5, "tributary loading is conserved");
+            if (d == 2) Check(grid.BarsByLevel.SequenceEqual(new[] { 80, 37, 196 }), "bar hierarchy");
+            new AspTrussSymmetry(m);
+            m.Nodes[0].Fz += 10;
+            Reject(() => new AspTrussSymmetry(m), "unbalanced loads must not be mirrored");
+        }
+
+        settings.Depth = 2;
+        settings.IncludeSelfWeight = true;
+        var original = FractalGridBuilder.Build(points, points, settings).Model;
+        var model = FractalGridBuilder.Build(points, points, settings).Model;
+        var symmetry = new AspTrussSymmetry(model);
+        var run = AspTrussOptimization.Run(model, settings, -1, false, null, CancellationToken.None);
+        Check(run.Baseline.Converged && model.Bars.Any(b => b.Disabled), "mirror design converges and removes members");
+        foreach (var bar in model.Bars)
+            Check(symmetry[bar.Index].All(i => model.Bars[i].Disabled == bar.Disabled &&
+                (bar.Disabled || (model.Bars[i].A == bar.A && model.Bars[i].Iy == bar.Iy &&
+                Math.Abs(run.Baseline.AxialForces[i] - run.Baseline.AxialForces[bar.Index]) < .001))),
+                "mirror topology, sections and axial forces");
+        foreach (var q in model.Nodes)
+            foreach (var t in model.Nodes.Where(t => t.Z == q.Z && (t.X == q.X || t.X + q.X == 10000)
+                && (t.Y == q.Y || t.Y + q.Y == 15000)))
+                Near(run.Baseline.U[6*q.Index+2], run.Baseline.U[6*t.Index+2], 1e-7, "mirror deflection");
+        var thin = settings.GetTrussPipes().OrderBy(p => p.Area).First();
+        var expected = model.Bars.Select(b => b.Disabled ? thin : (b.A,b.Iy)).ToArray();
+        AspTrussOptimization.RestoreThinMembers(model, original, settings, thin);
+        Check(model.Bars.All(b => !b.Disabled && b.A == expected[b.Index].Item1 && b.Iy == expected[b.Index].Item2),
+            "only pruned members are restored at the minimum size");
+        settings.Solver = AspSolverKind.Annealing;
+        settings.FractalStartKind = AspFractalStartKind.Thin;
+        settings.SolveLimit = 4500;
+        var restored = AspFractalSettings.FromText(settings.ToText());
+        Check(restored.MirrorFractal && restored.SolveLimit == 4500 && restored.Solver == settings.Solver &&
+            restored.FractalStartKind == settings.FractalStartKind, "mirror, budget, method and thin start survive round trip");
+    }
+
+    private static void SeparateLoadsAndMirrors()
+    {
+        var s = new AspFractalSettings { TrussMode = true, Solver = AspSolverKind.Exhaustive,
+            TrussCheckSp16 = true, TrussUseCatalog = true, Depth = 0, ExhaustiveWorkers = 1, ExhaustiveSeconds = 0,
+            ExhaustiveRemoveOtherBars = false, ExhaustiveUseFractalSeed = false, TrussPipeTypesPerLevel = 1,
+            SeparateCombinations = true, LongLoadKPa = 0.3, LongDesignFactor = 1.15, ServiceQ = 0.6,
+            PermanentLoadKPa = 1, AreaLoadKPa = 1.5, NodeLoadN = 10, AllowedTrussPipes = "159x4 219x5 325x6 426x9" };
+        Reject(s.ValidateTruss, "failure span must be explicit");
+        s.FailureSpanMm = 6000;
+        s.ReduceMirrors = true;
+        s = AspFractalSettings.FromText(s.ToText());
+        Check(s.Separate && s.ReduceMirrors && s.ServiceQ == 0.6 && s.FailureSpanMm == 6000 &&
+            s.LongLoadKPa == 0.3 && s.LongDesignFactor == 1.15, "split settings persist");
+        var old = AspFractalSettings.FromText("TrussMode=True");
+        Check(!old.Separate && !old.ReduceMirrors, "legacy defaults");
+        var pass = new FSolverResult { Converged = true, MaxTranslation = 450, MaxVerticalDisplacement = 200,
+            Service = new FSolverResult { Converged = true, MaxVerticalDisplacement = 50 } };
+        Check(s.PassMovement(pass,true) && s.PassMovement(pass,false) && !old.PassMovement(pass,false), "vertical thresholds inclusive");
+        pass.MaxVerticalDisplacement += 0.001;
+        pass.Service.MaxVerticalDisplacement += 0.001;
+        Check(!s.PassMovement(pass,true) && !s.PassMovement(pass,false), "distinct limits enforced");
+        var p = Square();
+        var m = FractalGridBuilder.Build(p,p,s).Model;
+        var calls = new AspTrussCalls { Settings = s };
+        var token = CancellationToken.None;
+        var strength = calls.Solve(m,-1,null,false,token);
+        var service = calls.Solve(m,-1,null,false,token,kind:AspLoadCase.Service);
+        double w = 9.80665*m.GetMassKg();
+        double g = 36000 + 10*m.Nodes.Count(n => !n.Fixed);
+        Near(-strength.TotalAppliedLoadZ,1.1*g+1.05*w+1.15*10800+1.3*54000,1e-6,"factored load");
+        Near(-service.TotalAppliedLoadZ,g+w+10800+.6*54000,1e-6,"service load");
+        var failure = calls.Solve(m,0,strength,false,token,pullDown:true);
+        Near(-strength.BeforeFailure.TotalAppliedLoadZ,g+w+10800+.35*54000,1e-6,"pull down reference load");
+        Check(failure.PullDownLoads != null && calls.Count == 4, "special combination before release counted");
+        calls.Solve(m,1,strength,false,token,pullDown:true);
+        Check(calls.Count==5, "special reference reused for same model");
+        s.SnowLoad = true;
+        Near(-calls.Solve(m,-1,null,false,token,kind:AspLoadCase.Accident).TotalAppliedLoadZ,g+w+10800+.5*54000,1e-6,"snow reduction");
+        Near(s.DesignQ,1.4,0,"snow factor");
+        s.SnowLoad=false;
+        s.AreaLoadKPa=2;
+        Near(s.DesignQ,1.2,0,"two kPa boundary");
+        s.AreaLoadKPa=1.5;
+        var map = new AspTrussSymmetry(m,true).Maps;
+        int index = Enumerable.Range(0,m.Bars.Count).First(i=>map[0][i]!=i);
+        int twin = map[0][index];
+        int mask = AspDiscreteTrussSearch.ReflectionMask(m,map);
+        Check(mask==7,"all reflections available");
+        m.Bars[Math.Min(index,twin)].A *= 2;
+        Check(!AspDiscreteTrussSearch.FirstSections(m,map,mask),"equal layout, mirrored unequal sections");
+        m.Bars[Math.Min(index,twin)].Disabled = true;
+        Check(AspDiscreteTrussSearch.ReflectionMask(m,map)<0,"mirror duplicate rejected");
+        s.IntactOnly=true;
+        var asym = FractalGridBuilder.Build(p,p,s).Model;
+        asym.Nodes[0].ShortZ += 1;
+        Check(AspExhaustiveTruss.Run(asym,s,null,token).Summary.Contains("Обход без исключения"), "load components break symmetry");
+        s.IntactOnly=false;
+        s.NodeLossMode=AspNodeLossMode.AllowLocalLoss;
+        Check(AspExhaustiveTruss.Run(FractalGridBuilder.Build(p,p,s).Model,s,null,token).Summary.Contains("Обход без исключения"),
+            "local loss disables reduction");
+        s.IntactOnly=true;
+        s.NodeLossMode=AspNodeLossMode.PreserveAll;
+        s.ReduceMirrors=false;
+        var a=FractalGridBuilder.Build(p,p,s).Model;
+        var full=AspExhaustiveTruss.Run(a,s,null,token);
+        s.ReduceMirrors=true;
+        s.ExhaustiveWorkers=2;
+        s.MirrorFirstExhaustive=true;
+        s.CoarseExhaustive=true;
+        var b=FractalGridBuilder.Build(p,p,s).Model;
+        var reduced=AspExhaustiveTruss.Run(b,s,null,token);
+        Check(full.SearchCompleted && reduced.SearchCompleted && full.Baseline.Service?.Converged==true &&
+            reduced.Baseline.Service?.Converged==true && reduced.Summary.Contains("Пропущено зеркальных"), "parallel mirror search");
+        Near(a.GetMassKg(),b.GetMassKg(),1e-6,"same minimum with combined priorities");
+        s.TrussDisplacementMm=1e-10;
+        var none=AspExhaustiveTruss.Run(FractalGridBuilder.Build(p,p,s).Model,s,null,token);
+        Check(none.SearchCompleted && !none.Baseline.Converged,"service check actually rejects");
+    }
+
     public static void Main(string[] args)
     {
         LiraExport(args.Length > 0 ? args[0] : null);
@@ -891,11 +1144,15 @@ internal static class FractalVerification
         HingedTruss();
         RectangularTruss();
         ExhaustiveTruss();
+        AlternatePaths();
         FailurePolicies();
         NeighborhoodSearch();
         ContinuousSearch();
         SharedFractalStart();
         MixedPipeSizes();
+        RectangularMirrors();
+        DirectedEnumeration();
+        SeparateLoadsAndMirrors();
         PullDownAndSp16();
         Console.WriteLine($"Passed {_passed} checks.");
     }

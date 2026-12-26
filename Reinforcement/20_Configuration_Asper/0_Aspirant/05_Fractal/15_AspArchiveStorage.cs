@@ -73,6 +73,19 @@ namespace Reinforcement.Aspirant
             beam.SetEntity(entity);
         }
 
+        // Только экземпляры с меткой этого модуля. Имя семейства и ID из внешнего
+        // файла сами по себе не дают права изменять элемент.
+        internal static IEnumerable<FamilyInstance> TaggedBeams(Document doc)
+        {
+            if (Schema.Lookup(BeamSchemaId) == null) yield break;
+            using (var filter = new ExtensibleStorageFilter(BeamSchemaId))
+            using (var collector = new FilteredElementCollector(doc))
+            {
+                foreach (FamilyInstance beam in collector.OfClass(typeof(FamilyInstance)).WherePasses(filter))
+                    yield return beam;
+            }
+        }
+
         internal static bool Matches(FamilyInstance beam, Guid schemeId, int index) =>
             TryGetBarIndex(beam, schemeId, out int taggedIndex) && taggedIndex == index;
 
@@ -80,7 +93,7 @@ namespace Reinforcement.Aspirant
         {
             index = -1;
             var schema = Schema.Lookup(BeamSchemaId);
-            if (beam == null || schema == null || beam.Symbol?.FamilyName != AspBeam.FamilyName) return false;
+            if (beam == null || schema == null) return false;
             var entity = beam.GetEntity(schema);
             if (!entity.IsValid() || entity.Get<string>("Scheme") != schemeId.ToString("D")) return false;
             index = entity.Get<int>("BarIndex");

@@ -22,6 +22,8 @@ namespace Reinforcement
     {
         public double ThicknessMm { get; set; } = 200.0;
         public double CoverMm { get; set; } = 30.0;
+        public bool OuterY { get; set; }
+        public double BackgroundSpacingMm { get; set; } = 200.0;
         public double BarDiameterMm { get; set; } = 12.0;
         public double LoadKnPerM2 { get; set; } = 10.0;
         public bool IncludeSelfWeight { get; set; } = true;
@@ -52,6 +54,9 @@ namespace Reinforcement
 
     internal sealed class SlabFeNode
     {
+        public int I = -1;
+        public int J = -1;
+        public bool Moved;
         public int Index;
         public double X;
         public double Y;
@@ -72,8 +77,20 @@ namespace Reinforcement
         public double MaxX;
         public double MinY;
         public double MaxY;
+        public string OpeningInfo = "";
+        public int SmallOpenings;
         public double DxMm;
         public double DyMm;
+
+        public double Area(int e)
+        {
+            int[] v = Elements[e].Nodes;
+            var a = Nodes[v[0]];
+            var b = Nodes[v[1]];
+            var c = Nodes[v[2]];
+            var d = Nodes[v[3]];
+            return 0.5 * ((c.X-a.X)*(d.Y-b.Y) - (c.Y-a.Y)*(d.X-b.X));
+        }
 
         public double CharacteristicSizeMm
         {
@@ -85,6 +102,8 @@ namespace Reinforcement
     {
         public int Index;
         public string Name;
+        public HashSet<int> RegionNodes;
+        public long? WallId;
         public double WidthMm;
         public bool IsRigid;
         public List<SlabPoint> Polyline = new List<SlabPoint>();
@@ -94,6 +113,8 @@ namespace Reinforcement
     {
         public bool[] Hinged;
         public bool[] Rigid;
+        public readonly HashSet<long> ColumnIds = new HashSet<long>();
+        public readonly HashSet<long> SnappedColumns = new HashSet<long>();
         public int RigidWallCount;
         public int HingedWallCount;
         public int RigidNodeCount;
@@ -117,7 +138,7 @@ namespace Reinforcement
             new SlabConcreteClass { Name = "B15", Rb = 8.5, Rbt = 0.75, Eb = 24000.0 },
             new SlabConcreteClass { Name = "B20", Rb = 11.5, Rbt = 0.90, Eb = 27500.0 },
             new SlabConcreteClass { Name = "B25", Rb = 14.5, Rbt = 1.05, Eb = 30000.0 },
-            new SlabConcreteClass { Name = "B30", Rb = 17.0, Rbt = 1.10, Eb = 32500.0 },
+            new SlabConcreteClass { Name = "B30", Rb = 17.0, Rbt = 1.15, Eb = 32500.0 },
             new SlabConcreteClass { Name = "B35", Rb = 19.5, Rbt = 1.30, Eb = 34500.0 },
             new SlabConcreteClass { Name = "B40", Rb = 22.0, Rbt = 1.40, Eb = 36000.0 }
         };
@@ -164,7 +185,7 @@ namespace Reinforcement
         private static readonly SlabRebarClass[] Classes =
         {
             new SlabRebarClass { Name = "A240", Rs = 210.0 },
-            new SlabRebarClass { Name = "A400", Rs = 350.0 },
+            new SlabRebarClass { Name = "A400", Rs = 340.0 },
             new SlabRebarClass { Name = "A500C", Rs = 435.0 }
         };
 
@@ -215,7 +236,24 @@ namespace Reinforcement
         public double TopZmm;
         public double ThicknessMm;
         public double CoverMm;
-        public double H0Mm;
+        public double H0X;
+        public double H0Y;
+        public double BackgroundArea;
+        public double BackgroundSpacing;
+        public double Diameter;
+        public double[] ElementW;
+        public double[] LimitRatio;
+        public double[] Areas(int layer)
+        {
+            switch (layer)
+            {
+                case 0: return AsXBottom;
+                case 1: return AsYBottom;
+                case 2: return AsXTop;
+                case 3: return AsYTop;
+                default: throw new ArgumentOutOfRangeException(nameof(layer));
+            }
+        }
         public double AsMinMm2PerM;
         public double QTotalKnPerM2;
         public double SelfWeightKnPerM2;
@@ -280,7 +318,21 @@ namespace Reinforcement
             SlabField field = new SlabField { Key = key };
             int count = result.ElementCount;
             double t = Math.Max(1.0, result.ThicknessMm);
-            if (key == "Mx") field = MakeMoment(result.Mx, count, "Mx, кН·м/м", "кН·м/м");
+            if (key == "W")
+                field = new SlabField { Values = result.ElementW, Title = "w в центрах КЭ, мм", Unit = "мм", Diverging = true };
+            else if (key == "Limit")
+                field = new SlabField { Values = result.LimitRatio, Title = "Максимум Mрасч / Mlim по 4 слоям, %", Unit = "%" };
+            else if (key.StartsWith("Delta", StringComparison.Ordinal))
+            {
+                int layer = Array.IndexOf(PlateSection.Keys, key.Substring(5));
+                double[] required = result.Areas(layer);
+                double[] delta = new double[count];
+                for (int i = 0; i < count; i++)
+                    delta[i] = Math.Max(0, required[i] - result.BackgroundArea) / 100;
+                field = new SlabField { Values = delta, Title = "ΔAs · " + PlateSection.LayerName(layer, !string.IsNullOrEmpty(result.WallName))
+                    + " сверх фона, см²/м", Unit = "см²/м" };
+            }
+            else if (key == "Mx") field = MakeMoment(result.Mx, count, "Mx, кН·м/м", "кН·м/м");
             else if (key == "My") field = MakeMoment(result.My, count, "My, кН·м/м", "кН·м/м");
             else if (key == "Mxy") field = MakeMoment(result.Mxy, count, "Mxy, кН·м/м", "кН·м/м");
             else if (key == "Sx") field = MakeStress(result.Mx, count, t, "σx (изгиб), МПа");
