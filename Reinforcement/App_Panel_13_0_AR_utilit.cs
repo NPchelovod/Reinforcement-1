@@ -24,6 +24,12 @@ namespace Reinforcement
                 "Заполните исходные данные в окне расчёта.",
                panel);
 
+            var heatIcon = HeatCommand.Icon();
+            panel.AddItem(App_Helper_Button.CreateButtonDataWithIcons("EC_BIM_Heat", "Тепло",
+                typeof(HeatCommand).FullName, heatIcon, heatIcon,
+                "Теплопередача, точка росы, звукоизоляция и отопление комнаты.",
+                "Задайте слои вручную или выберите стены и перекрытия в Revit. Модель не изменяется."));
+
             App_Helper_Button.CreateButton("Расчет ЭнергоЭф", "Расчёт\nЭЭФ", "Reinforcement.CalcInsulationCommand", Properties.Resources.ArEnergyEfficiency,
                 "Формирует отчёт по энергоэффективности ограждающих конструкций.",
                 "Откройте вид с нужными стенами. Энергоэффективность. Отчёт по охлаждаемой длине стен и теплоизоляции можно выгрузить в Excel.",

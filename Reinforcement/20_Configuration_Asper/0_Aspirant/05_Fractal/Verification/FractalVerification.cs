@@ -1225,6 +1225,7 @@ internal static class FractalVerification
         FailurePolicies();
         AspDiscreteTrussSearch.CheckAdjoint(Check);
         AspDiscreteTrussSearch.CheckHybrid(Check);
+        AspDiscreteTrussSearch.CheckMultiscale(Check);
         AdaptiveGraph();
         NeighborhoodSearch();
         ContinuousSearch();

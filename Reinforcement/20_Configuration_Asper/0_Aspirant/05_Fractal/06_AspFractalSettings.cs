@@ -8,7 +8,7 @@ namespace Reinforcement.Aspirant
 {
     internal enum AspLoadCase { Strength, Service, Accident }
     public enum FractalGeometry { Flat, Dome }
-    public enum AspSolverKind { Fractal, Exhaustive, Neighborhood, Continuous, Annealing, AlternatePaths, AdaptiveGraph, Adjoint, HybridGraph }
+    public enum AspSolverKind { Fractal, Exhaustive, Neighborhood, Continuous, Annealing, AlternatePaths, AdaptiveGraph, Adjoint, HybridGraph, Multiscale, MultiStart }
     public enum AspNodeLossMode { PreserveAll, AllowLocalLoss }
     public enum AspFractalStartKind { Optimized, Hierarchy, Thin }
 
@@ -145,6 +145,11 @@ namespace Reinforcement.Aspirant
         public AspSolverKind Solver = AspSolverKind.Fractal;
         public int ExhaustiveSeconds = 30;
         public int ExhaustiveWorkers;
+        public int GeneratorCalls; // 0 — распределить по общему лимиту
+        public int RefinementBudget = 64;
+        public int RefinementSeed = 4253;
+        public bool RotateRoofGroups;
+        internal AspFractalSettings BranchCopy() => (AspFractalSettings)MemberwiseClone();
         public int SolveLimit; // 0 — число вызовов МКЭ не ограничено.
         public bool ExhaustiveUseFractalSeed = true;
         public bool DirectedExhaustive;
@@ -378,6 +383,18 @@ namespace Reinforcement.Aspirant
                 case "exhaustiveseconds":
                     if (int.TryParse(value, out i) && i >= 0 && i <= 86400) ExhaustiveSeconds = i;
                     break;
+                case "generatorcalls":
+                    if (int.TryParse(value, out i) && i >= 0) GeneratorCalls = i;
+                    break;
+                case "refinementbudget":
+                    if (int.TryParse(value, out i) && i >= 48 && i <= 4096) RefinementBudget = i;
+                    break;
+                case "refinementseed":
+                    if (int.TryParse(value, out i) && i >= 0) RefinementSeed = i;
+                    break;
+                case "rotateroofgroups":
+                    if (bool.TryParse(value, out b)) RotateRoofGroups = b;
+                    break;
                 case "solvelimit":
                     if (int.TryParse(value, out i) && i >= 0) SolveLimit = i;
                     break;
@@ -596,6 +613,10 @@ namespace Reinforcement.Aspirant
             sb.AppendLine("Solver=" + Solver);
             sb.AppendLine("ExhaustiveSeconds=" + ExhaustiveSeconds);
             sb.AppendLine("ExhaustiveWorkers=" + ExhaustiveWorkers);
+            sb.AppendLine("GeneratorCalls=" + GeneratorCalls);
+            sb.AppendLine("RefinementBudget=" + RefinementBudget);
+            sb.AppendLine("RefinementSeed=" + RefinementSeed);
+            sb.AppendLine("RotateRoofGroups=" + RotateRoofGroups);
             sb.AppendLine("SolveLimit=" + SolveLimit);
             sb.AppendLine("AllowedTrussPipes=" + AllowedTrussPipes);
             sb.AppendLine("DirectedExhaustive=" + DirectedExhaustive);

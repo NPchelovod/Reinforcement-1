@@ -54,6 +54,14 @@ namespace Reinforcement.Aspirant
             _stop = stop;
         }
 
+        // Последовательная ветвь останавливается собственным счётчиком в пределах остатка.
+        internal void IncludeBranch(long used)
+        {
+            if (used < 0 || (_limit > 0 && used > _limit - Count))
+                throw new InvalidOperationException("Превышен общий бюджет МКЭ.");
+            Interlocked.Add(ref _count, used);
+        }
+
         internal FSolverResult Solve(FModel model, int excluded, FSolverResult reference, bool allowLoss,
             CancellationToken token, int maxLostNodes = AspTrussSolver.LocalLossLimit, bool pullDown = false,
             AspLoadCase kind = AspLoadCase.Strength)

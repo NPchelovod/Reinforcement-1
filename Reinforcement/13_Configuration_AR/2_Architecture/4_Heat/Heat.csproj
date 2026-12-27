@@ -1,0 +1,34 @@
+﻿<Project ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Reinforcement.Heat</RootNamespace>
+    <AssemblyName>Heat</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <LangVersion>7.3</LangVersion>
+    <OutputPath>bin\Release\</OutputPath>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(VerifyHeat)' == 'true'">
+    <OutputType>Exe</OutputType>
+    <AssemblyName>HeatChecks</AssemblyName>
+    <OutputPath>bin\Checks\</OutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System"/>
+    <Reference Include="System.Core"/>
+    <Reference Include="System.Xml"/>
+    <Reference Include="System.Xaml"/>
+    <Reference Include="WindowsBase"/>
+    <Reference Include="PresentationCore"/>
+    <Reference Include="PresentationFramework"/>
+    <Compile Include="Standalone.cs" Condition="'$(VerifyHeat)' != 'true'"/>
+    <Compile Include="Verification.cs" Condition="'$(VerifyHeat)' == 'true'"/>
+    <Compile Include="HeatModel.cs"/>
+    <Compile Include="RoomEnvelope.cs"/>
+    <Compile Include="HeatRoomView.cs"/>
+    <Compile Include="ProfileChart.cs"/>
+    <Compile Include="HeatWindow.xaml.cs"/>
+    <Page Include="HeatWindow.xaml"/>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
+</Project>

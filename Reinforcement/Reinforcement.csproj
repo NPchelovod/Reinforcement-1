@@ -203,7 +203,21 @@
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\27_AspAdaptiveGraph.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\28_AspAdjointTruss.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\29_AspHybridGraph.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\30_AspMultiscale.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\25_AspMassPlot.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\RoomEnvelope.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatRoomView.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatRoomReader.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatCommand.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatModel.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\ProfileChart.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatWindow.xaml.cs">
+      <DependentUpon>HeatWindow.xaml</DependentUpon>
+    </Compile>
+    <Page Include="13_Configuration_AR\2_Architecture\4_Heat\HeatWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\00_BaseWallClasses.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\00_BaseParameters.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\01_CalcWalls.cs" />

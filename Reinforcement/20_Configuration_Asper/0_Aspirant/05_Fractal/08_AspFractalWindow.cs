@@ -167,6 +167,17 @@ namespace Reinforcement.Aspirant
             var calls = AddInteger(SearchFields, "Вызовы МКЭ (0 — без лимита)", settings.SolveLimit, 0, int.MaxValue,
                 (s, v) => s.SolveLimit = v, 96);
             calls.ToolTip = "Общий лимит для всех потоков, включая старт и сценарии. Для сравнения стартов задайте 1 поток и время 0.";
+            var perStart = AddInteger(SearchFields, "МКЭ на генератор (0 — авто)", settings.GeneratorCalls,
+                0, int.MaxValue, (s, v) => s.GeneratorCalls = v, 96);
+            perStart.ToolTip = "Авто делит ⅔ общего лимита МКЭ между генераторами. При двух нулях действуют время и внутренние критерии. Общий лимит всегда приоритетен.";
+            var refinement = AddInteger(SearchFields, "Уточнение, вариантов (48–4096)", settings.RefinementBudget,
+                48, 4096, (s, v) => s.RefinementBudget = v, 78);
+            refinement.ToolTip = "Общее число оценок всех ветвей. На одну оценку может потребоваться много вызовов МКЭ.";
+            var sequence = AddInteger(SearchFields, "Начальное число уточнения", settings.RefinementSeed,
+                0, int.MaxValue, (s, v) => s.RefinementSeed = v, 96);
+            var rotation = AddCheck(SearchFields, "МАрхИ · группы по 90°, верхний пояс сохраняется",
+                settings.RotateRoofGroups, (s, v) => s.RotateRoofGroups = v);
+            rotation.ToolTip = "Только для сетки без альтернативных раскосов с поворотной симметрией геометрии, опор и нагрузок. Включите удаление прочих стержней. Генераторы сохраняют все связи.";
             var workers = AddInteger(SearchFields, "Потоки поиска (0 — авто)", settings.ExhaustiveWorkers, 0, 256,
                 (s, v) => s.ExhaustiveWorkers = v, 78);
             workers.ToolTip = "1 — последовательный поиск. Авто использует до четырёх логических процессоров.";
@@ -269,6 +280,9 @@ namespace Reinforcement.Aspirant
                 mirror.Visibility = truss && !budgeted && flat ? Visibility.Visible : Visibility.Collapsed;
                 SearchFields.Visibility = budgeted ? Visibility.Visible : Visibility.Collapsed;
                 skipMirrors.Visibility = symmetricFirst.Visibility = coarse.Visibility = directed.Visibility = method?.Kind == AspSolverKind.Exhaustive ? Visibility.Visible : Visibility.Collapsed;
+                bool scaled = method?.Kind == AspSolverKind.Multiscale || method?.Kind == AspSolverKind.MultiStart;
+                ((FrameworkElement)perStart.Parent).Visibility = ((FrameworkElement)refinement.Parent).Visibility =
+                    ((FrameworkElement)sequence.Parent).Visibility = rotation.Visibility = scaled ? Visibility.Visible : Visibility.Collapsed;
                 workers.IsEnabled = method?.Kind != AspSolverKind.AlternatePaths;
                 seed.IsEnabled = method?.SupportsFractalStart == true;
                 seedKind.IsEnabled = seed.IsEnabled && seed.IsChecked == true;
@@ -286,6 +300,8 @@ namespace Reinforcement.Aspirant
                     method?.Kind == AspSolverKind.AlternatePaths ?
                         (intact.IsChecked == true ? "Поиск по усилиям целой схемы. Для оценки резервных путей включите отказы." :
                         "AP+DS. Оценка перераспределения усилий, возврат связей и поиск труб и раскосов. Один поток. Фрактальный старт добавляет FD.") :
+                    method?.Kind == AspSolverKind.Multiscale ? "АГО-С/М. Один старт от АГО-С, затем уточнение труб и разрешённых связей от групп к отдельным стержням." :
+                    method?.Kind == AspSolverKind.MultiStart ? "АГО-С/М-МС. АГО-С, АГО и сопряжённый L-BFGS дают старты. После пробных шагов продолжается лучший вариант. Время и лимит МКЭ общие." :
                     method?.Kind == AspSolverKind.HybridGraph ? "АГО-С. Сопряжённый L-BFGS уточняет сечения, графовый поиск учитывает жёсткость узлов и перераспределение усилий после отказов." :
                     method?.Kind == AspSolverKind.AdaptiveGraph ? "Жёсткость узлов и результаты МКЭ направляют подбор труб и связей. Отжиг допускает временный рост массы." :
                     method?.Kind == AspSolverKind.Neighborhood ? "Локальные изменения раскосов и сечений. Поиск сохраняет лучший проверенный вариант." :

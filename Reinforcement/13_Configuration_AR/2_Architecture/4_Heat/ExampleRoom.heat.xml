@@ -1,0 +1,186 @@
+<?xml version="1.0"?>
+<HeatProject xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Wall>
+    <Layer>
+      <Name>Цементно-песчаный раствор</Name>
+      <Source>СП 50, Б, поз. 218</Source>
+      <Mm>15</Mm>
+      <Lambda>0.93</Lambda>
+      <Permeability>0.09</Permeability>
+      <Density>1800</Density>
+    </Layer>
+    <Layer>
+      <Name>Железобетон</Name>
+      <Source>СП 50, Б, поз. 216</Source>
+      <Mm>180</Mm>
+      <Lambda>2.04</Lambda>
+      <Permeability>0.03</Permeability>
+      <Density>2500</Density>
+    </Layer>
+    <Layer>
+      <Name>Минеральная вата</Name>
+      <Source>Ориентировочно</Source>
+      <Mm>150</Mm>
+      <Lambda>0.042</Lambda>
+      <Permeability>0.3</Permeability>
+      <Density>100</Density>
+    </Layer>
+    <Layer>
+      <Name>Цементно-песчаный раствор</Name>
+      <Source>СП 50, Б, поз. 218</Source>
+      <Mm>15</Mm>
+      <Lambda>0.93</Lambda>
+      <Permeability>0.09</Permeability>
+      <Density>1800</Density>
+    </Layer>
+  </Wall>
+  <Slab>
+    <Layer>
+      <Name>Стяжка ЦПС</Name>
+      <Source>СП 50, Б, поз. 218</Source>
+      <Mm>60</Mm>
+      <Lambda>0.93</Lambda>
+      <Permeability>0.09</Permeability>
+      <Density>1800</Density>
+    </Layer>
+    <Layer>
+      <Name>Железобетон</Name>
+      <Source>СП 50, Б, поз. 216</Source>
+      <Mm>180</Mm>
+      <Lambda>2.04</Lambda>
+      <Permeability>0.03</Permeability>
+      <Density>2500</Density>
+    </Layer>
+    <Layer>
+      <Name>XPS</Name>
+      <Source>Ориентировочно</Source>
+      <Mm>100</Mm>
+      <Lambda>0.034</Lambda>
+      <Permeability>0.005</Permeability>
+      <Density>35</Density>
+    </Layer>
+  </Slab>
+  <ImportedRoom>
+    <Name>Пример · угловая кухня-столовая</Name>
+    <Notes>Учебные значения, без связи с моделью. Проверьте, как меняется мощность при смене наружной температуры.</Notes>
+    <Length>5</Length>
+    <Width>4</Width>
+    <Area>18</Area>
+    <Volume>50.4</Volume>
+    <Perimeter>18</Perimeter>
+    <Faces>
+      <RoomFace>
+        <Label>Стена #257 · Железобетон с утеплением</Label>
+        <Source>Наружный тип · U по слоям Revit</Source>
+        <Kind>Wall</Kind>
+        <Area>14</Area>
+        <U>0.25</U>
+        <Exposure>Outside</Exposure>
+        <Temperature>5</Temperature>
+        <Openings>
+          <RoomPiece>
+            <Label>Окно #910 · 1,5 × 2</Label>
+            <Source>U типа Revit</Source>
+            <Kind>Glazing</Kind>
+            <Area>3</Area>
+            <U>1.1</U>
+          </RoomPiece>
+          <RoomPiece>
+            <Label>Дверь #911 · 1 × 2</Label>
+            <Source>Принято U = 2</Source>
+            <Kind>Door</Kind>
+            <Area>2</Area>
+            <U>0</U>
+          </RoomPiece>
+        </Openings>
+      </RoomFace>
+      <RoomFace>
+        <Label>Стена #259 · Кирпич</Label>
+        <Source>Наружный тип · U по слоям Revit</Source>
+        <Kind>Wall</Kind>
+        <Area>10</Area>
+        <U>0.4</U>
+        <Exposure>Outside</Exposure>
+        <Temperature>5</Temperature>
+        <Openings>
+          <RoomPiece>
+            <Label>Окно #912 · 1 × 2</Label>
+            <Source>Uw из вкладки</Source>
+            <Kind>Glazing</Kind>
+            <Area>2</Area>
+            <U>0</U>
+          </RoomPiece>
+        </Openings>
+      </RoomFace>
+      <RoomFace>
+        <Label>Стена #265</Label>
+        <Source>Рядом спальня</Source>
+        <Kind>Wall</Kind>
+        <Area>11</Area>
+        <U>2</U>
+        <Exposure>Heated</Exposure>
+        <Temperature>5</Temperature>
+        <Openings />
+      </RoomFace>
+      <RoomFace>
+        <Label>Пол #315</Label>
+        <Source>Рядом подвал</Source>
+        <Kind>Floor</Kind>
+        <Area>18</Area>
+        <U>0.3</U>
+        <Exposure>Custom</Exposure>
+        <Temperature>5</Temperature>
+        <Openings />
+      </RoomFace>
+      <RoomFace>
+        <Label>Потолок #422</Label>
+        <Source>Покрытие</Source>
+        <Kind>Ceiling</Kind>
+        <Area>18</Area>
+        <U>0.2</U>
+        <Exposure>Outside</Exposure>
+        <Temperature>5</Temperature>
+        <Openings />
+      </RoomFace>
+    </Faces>
+  </ImportedRoom>
+  <UseImportedRoom>true</UseImportedRoom>
+  <Inside>22</Inside>
+  <Outside>-20</Outside>
+  <Humidity>55</Humidity>
+  <OutdoorHumidity>80</OutdoorHumidity>
+  <DegreeDays>5000</DegreeDays>
+  <AddedLambda>0.042</AddedLambda>
+  <Adjacent>5</Adjacent>
+  <AdjacentHumidity>70</AdjacentHumidity>
+  <Boundary>Basement</Boundary>
+  <Chambers>2</Chambers>
+  <Gas>1</Gas>
+  <GlassMm>4</GlassMm>
+  <GapMm>14</GapMm>
+  <FramePercent>25</FramePercent>
+  <FrameU>1.5</FrameU>
+  <WindowOverride>0</WindowOverride>
+  <LowE>true</LowE>
+  <UseSlab>false</UseSlab>
+  <SoundSlab>true</SoundSlab>
+  <Length>5</Length>
+  <Width>4</Width>
+  <Height>2.8</Height>
+  <WindowArea>3</WindowArea>
+  <AirChanges>0.5</AirChanges>
+  <Recovery>0</Recovery>
+  <Bridges>0</Bridges>
+  <HeaterWatts>1000</HeaterWatts>
+  <ExtraWatts>0</ExtraWatts>
+  <Tariff>6</Tariff>
+  <Reserve>15</Reserve>
+  <LongWalls>1</LongWalls>
+  <ShortWalls>0</ShortWalls>
+  <HeaterCount>1</HeaterCount>
+  <SoundK>1</SoundK>
+  <ImpactReduction>0</ImpactReduction>
+  <TestedRw>0</TestedRw>
+  <TestedLn>0</TestedLn>
+  <SoundIndex>1</SoundIndex>
+</HeatProject>

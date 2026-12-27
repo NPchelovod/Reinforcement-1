@@ -22,7 +22,7 @@ namespace Reinforcement.Aspirant
         private readonly int _workers;
         private readonly AspSolverKind _searchKind;
         private bool IsExhaustive => _searchKind == AspSolverKind.Exhaustive;
-        private bool UsesFractalStart => _settings.ExhaustiveUseFractalSeed;
+        private bool UsesFractalStart => !IsMultiscale && _settings.ExhaustiveUseFractalSeed;
         private string SearchName => AspTrussMethods.Get(_searchKind).Name;
         private readonly object _incumbentLock = new object();
         private readonly (double Area, double Inertia)[] _pipes;
@@ -207,7 +207,8 @@ namespace Reinforcement.Aspirant
                     if (IsExhaustive && _settings.ReduceMirrors) PrepareReflections();
                     _status?.Invoke(Dimension());
                     var start = UsesFractalStart ? PrepareFractalStart() : null;
-                    if (_searchKind == AspSolverKind.AlternatePaths) SearchAlternatePaths(DiscreteGuide(start));
+                    if (IsMultiscale) SearchMultiscale();
+                    else if (_searchKind == AspSolverKind.AlternatePaths) SearchAlternatePaths(DiscreteGuide(start));
                     else if (_searchKind == AspSolverKind.AdaptiveGraph) SearchAdaptiveGraph(DiscreteGuide(start));
                     else if (_searchKind == AspSolverKind.HybridGraph) SearchHybrid(DiscreteGuide(start));
                     else if (_searchKind == AspSolverKind.Adjoint) SearchAdjoint(start);
@@ -283,6 +284,7 @@ namespace Reinforcement.Aspirant
                 summary.AppendLine("Старт с тонкими стержнями. Исключённым элементам назначена минимальная труба для поиска.");
             if (_disabledAtStart != null && _bestModel != null)
                 summary.AppendLine($"Возвращено стержней относительно фрактального старта {_bestModel.Bars.Count(b => !b.Disabled && _disabledAtStart[b.Index])}.");
+            if (IsMultiscale) summary.AppendLine(ScaleSummary());
             if (_searchKind == AspSolverKind.HybridGraph) summary.AppendLine(HybridSummary());
             if (_searchKind == AspSolverKind.Adjoint) summary.AppendLine(AdjointSummary());
             if (_searchKind == AspSolverKind.Continuous || _searchKind == AspSolverKind.Adjoint)
@@ -1075,16 +1077,24 @@ namespace Reinforcement.Aspirant
             return true;
         }
 
-        private AspTrussRun VerifyCandidate(FModel model, IReadOnlyList<FBar> active)
+        private AspTrussRun VerifyCandidate(FModel model, IReadOnlyList<FBar> active,
+            Action<AspTrussEnvelope> repair = null)
         {
             Interlocked.Increment(ref _candidates);
             AspTrussOptimization.RestoreLoads(model, _settings, _external);
             var baseline = CheckCase(-1, null);
-            if (!Acceptable(baseline, -1)) return null;
+            // У АГО-С/М даже перегруженная, но рассчитанная схема может дать
+            // огибающую для новой пробы. Записывать её как решение запрещено.
+            bool valid = Acceptable(baseline, -1);
+            if (!valid && (repair == null || !baseline.Converged)) return null;
             if (_settings.Separate)
             {
                 baseline.Service = _calls.Solve(model, -1, null, false, _token, kind: AspLoadCase.Service);
-                if (!_settings.PassMovement(baseline, false)) return null;
+                if (!_settings.PassMovement(baseline, false))
+                {
+                    if (repair == null || !baseline.Service.Converged) return null;
+                    valid = false;
+                }
             }
 
             var cases = new List<FBarFailureResult>(active.Count);
@@ -1093,8 +1103,17 @@ namespace Reinforcement.Aspirant
             foreach (var bar in scenarios)
             {
                 var failed = CheckCase(bar.Index, baseline);
-                if (!Acceptable(failed, bar.Index)) return null;
+                if (!Acceptable(failed, bar.Index))
+                {
+                    if (repair == null || !failed.Converged) return null;
+                    valid = false;
+                }
                 cases.Add(new FBarFailureResult(bar.Index, failed));
+            }
+            if (!valid)
+            {
+                repair(new AspTrussEnvelope(model, baseline, cases, _settings));
+                return null;
             }
             return new AspTrussRun { Baseline = baseline, Scenarios = cases.OrderBy(item => item.BarIndex).ToArray() };
 
