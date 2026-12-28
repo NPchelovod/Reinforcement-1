@@ -127,15 +127,17 @@ namespace Reinforcement
                 new XYZ(points.Max(p => p.X), points.Max(p => p.Y), points.Max(p => p.Z)));
         }
 
-        public double[] Build(Document host, IReadOnlyList<SlabSlabInfo> parts, SlabFeMesh mesh, out string summary,
-            List<SlabWallTrace> traces = null)
+        public SlabGridLoads Build(Document host, IReadOnlyList<SlabSlabInfo> parts, SlabFeMesh mesh)
         {
+            var result = new SlabGridLoads();
+            var traces = result.Traces;
             var doc = Source.Resolve(host, out Transform transform);
             var forces = new double[mesh.Nodes.Count];
             var weights = new double[forces.Length];
             var missing = new HashSet<string>();
             var clipped = new List<long>();
-            double totalLength = 0;
+            double totalLength = 0, expectedKn = 0, transferredKn = 0, outsideM = 0;
+            var gaps = new HashSet<long>();
             int count = 0;
             using (var box = SearchBox(parts, transform.Inverse))
             using (var walls = new FilteredElementCollector(doc))
@@ -162,10 +164,11 @@ namespace Reinforcement
                     }
                     Array.Clear(weights, 0, weights.Length);
                     var trace = new SlabWallTrace { WallId = wall.Id.Value };
-                    double used = SlabLineLoad.Apply(mesh, axis, 1, weights,
-                        nodes => regions.Any(region => nodes.All(region.NodeIndices.Contains)), trace);
-                    if (used < length - 0.001) clipped.Add(wall.Id.Value);
-                    if (used <= 0) continue;
+                    double used = SlabLineLoad.ApplyToSlab(mesh, axis, 1, weights, regions, trace);
+                    if (trace.OnSlabM <= 1e-9) continue;
+                    outsideM += Math.Max(0, length - trace.OnSlabM);
+                    if (trace.OnSlabM < length - 0.001) clipped.Add(wall.Id.Value);
+                    if (used < trace.OnSlabM - 1e-6) gaps.Add(wall.Id.Value);
                     if (!(density > 0))
                     {
                         missing.Add(wall.Name);
@@ -178,6 +181,9 @@ namespace Reinforcement
                     if (!(volume > 0))
                         throw new InvalidOperationException("Проверьте объём стены ID " + wall.Id.Value + " в " + Source.Name);
                     double knPerM = volume * density / 1000 * PlatePressure.KnPerTonneForce * Factor / length;
+                    expectedKn += trace.OnSlabM * knPerM;
+                    transferredKn += trace.TransferredM * knPerM;
+                    if (used <= 0) continue;
                     for (int n = 0; n < forces.Length; n++) forces[n] += weights[n] * knPerM;
                     trace.KnPerM = knPerM;
                     traces?.Add(trace);
@@ -187,13 +193,21 @@ namespace Reinforcement
             }
             if (missing.Count > 0)
                 throw new InvalidOperationException("Укажите плотность в разделе «Типы стен АР» для " + string.Join(", ", missing));
-            if (count == 0)
+            if (count == 0 && gaps.Count == 0)
                 throw new InvalidOperationException("На плите нет подходящих осей стен. Проверьте источник, типы стен и отметку низа (±150 мм от верха плиты).");
-            summary = string.Format("Стены АР · {0} · стен {1} · длина {2:0.##} м · γf = {3:0.###} · добавлено {4:0.##} кН",
+            string summary = string.Format("Стены АР · {0} · стен {1} · длина {2:0.##} м · γf = {3:0.###} · добавлено {4:0.##} кН",
                 Source.Name, count, totalLength, Factor, forces.Sum());
-            if (clipped.Count > 0) summary += "\nПроверьте оси вне сетки или над вырезами. Учтены только пересечения с КЭ. Стен: " +
+            summary += $"\nПо геометрии плиты {expectedKn:0.##} кН · на узлах {forces.Sum():0.##} кН" +
+                $" · из них у границ вне ячеек {transferredKn:0.##} кН.";
+            if (gaps.Count > 0)
+                summary += $"\nВНИМАНИЕ! Сетка не приняла {expectedKn-forces.Sum():0.###} кН. Уточните шаг. Стены ID " +
+                    string.Join(", ",gaps.Take(10)) + (gaps.Count > 10 ? "…" : "");
+            if (clipped.Count > 0) summary += $"\nЗа границей плит или над проёмами исключено {outsideM:0.###} м осей. Стен: " +
                 clipped.Count + " (ID " + string.Join(", ", clipped.Take(10)) + (clipped.Count > 10 ? "…" : "") + ").";
-            return forces;
+            result.Summary = summary;
+            result.MissingKn = Math.Max(0,expectedKn-forces.Sum());
+            result.Forces = forces;
+            return result;
         }
     }
 }

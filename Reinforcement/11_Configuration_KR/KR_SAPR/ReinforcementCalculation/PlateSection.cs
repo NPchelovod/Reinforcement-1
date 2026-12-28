@@ -73,7 +73,17 @@ namespace Reinforcement
                 for (int j = 0; j < 4; j++)
                 {
                     string layer = LayerName(j, wall);
-                    file.Write(";Mрасч " + layer + " кН·м/м;As " + layer + " см²/м;ΔAs " + layer + " см²/м");
+                    file.Write((r.IsSpatial && r.Wind!=null ? ";Mрасч без ветра " : ";Mрасч ") + layer + " кН·м/м;As " + layer + " см²/м;ΔAs " + layer + " см²/м");
+                }
+                if (r.Wind != null)
+                {
+                    foreach (var c in r.Wind.Cases)
+                        file.Write(r.IsSpatial ? $";Mx {c.Name} кН·м/м;My {c.Name} кН·м/м;Mxy {c.Name} кН·м/м;F {c.Name} кН" : $";Nx {c.Name} кН/м;Ny {c.Name} кН/м;Nxy {c.Name} кН/м;F {c.Name} кН");
+                    for (int j=0;j<4;j++)
+                    {
+                        string name=LayerName(j,false);
+                        file.Write($";As изгиб {name} см²/м;Прирост от ветра {name} см²/м;Ветер {name}");
+                    }
                 }
                 file.WriteLine();
                 var culture = CultureInfo.GetCultureInfo("ru-RU");
@@ -91,6 +101,14 @@ namespace Reinforcement
                         file.Write(string.Format(culture, ";{0:F5};{1:F5};{2:F5}",
                             DesignMoment(r.Mx[i], r.My[i], r.Mxy[i], j) / 1e6,
                             area / 100, Math.Max(0, area - r.BackgroundArea) / 100));
+                    }
+                    if (r.Wind != null)
+                    {
+                        foreach (var c in r.Wind.Cases)
+                            file.Write(string.Format(culture,";{0:F6};{1:F6};{2:F6};{3:F6}",r.IsSpatial?c.Moments[0][i]/1000:c.Nx[i],r.IsSpatial?c.Moments[1][i]/1000:c.Ny[i],r.IsSpatial?c.Moments[2][i]/1000:c.Nxy[i],c.Force));
+                        for(int j=0;j<4;j++)
+                            file.Write(string.Format(culture,";{0:F6};{1:F6};{2}",r.Wind.Before[j][i]/100,
+                                r.Wind.Increment(r,i,j)/100,"ветер " + r.Wind.Label(i,j)));
                     }
                     file.WriteLine();
                 }

@@ -82,9 +82,12 @@ namespace Reinforcement
             return info;
         }
 
-        public static SlabSlabInfo ReadSlab(Floor floor, Document document)
+        public static SlabSlabInfo ReadSlab(Floor floor, Document document) =>
+            ReadSlab(floor, document, out _);
+
+        internal static SlabSlabInfo ReadSlab(Floor floor, Document document, out PlanarFace face)
         {
-            var info = ReadFace(floor, document, out var face);
+            var info = ReadFace(floor, document, out face);
             CubicOpenings.Read(floor, face, info.Openings, Project);
             return info;
         }

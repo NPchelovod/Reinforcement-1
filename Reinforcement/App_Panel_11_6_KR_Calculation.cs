@@ -14,7 +14,7 @@ namespace Reinforcement
 
             menu.Image = Icon(Glyph.Calculator, 16);
             menu.LargeImage = Icon(Glyph.Calculator, 32);
-            menu.ToolTip = "Расчёт армирования, осадки, расхода стали, объёмов и длин.";
+            menu.ToolTip = "Подбор пилонов Дж, расчёт армирования, осадки, расхода стали, объёмов и длин.";
 
             AddButton<ReinforcementCalculationCommand>(menu, "АрмированиеРасчет", "Расчёт армирования", Glyph.Mesh,
                 "Предварительный подбор арматуры плиты, стены или свайного ростверка.",
@@ -22,6 +22,11 @@ namespace Reinforcement
                 "Соседние плиты можно рассчитать совместно с опиранием на стены и колонны. " +
                 "Учитываются проёмы и пересекающие конструкцию кубики. " +
                 "Доступны карты требуемой арматуры и дефицита, перемещения и экспорт результатов по элементам сетки в CSV.");
+
+            AddButton<VariatorCommand>(menu, "EC_BIM_Variator", "Вариатор", Glyph.Pylons,
+                "Подбор пилонов Дж и сравнение вариантов опирания плиты.",
+                "Выберите плиту и источник стен АР. Вариатор ищет положения Дж вдоль кирпичных стен 250 мм. " +
+                "Сравните варианты на плане или в HTML, проверьте дом в 3D и передайте выбранную схему в расчёт армирования.");
 
             AddButton<RebarAnchorageCommand>(menu, "Анкеровка арматуры", "Анкеровка и нахлёстка", Glyph.Lap,
                 "Определяет длину анкеровки и нахлёстки стержней по СП 63.13330.2018.",
@@ -64,7 +69,7 @@ namespace Reinforcement
                 Icon(glyph, 16), Icon(glyph, 32), tooltip, description));
         }
 
-        private enum Glyph { Calculator, Mesh, Lap, Soil, Steel, Schedule, Volume, Wiring }
+        private enum Glyph { Calculator, Mesh, Pylons, Lap, Soil, Steel, Schedule, Volume, Wiring }
 
         // Та же белая подложка, что у кнопок КР. Для 16 px убираем мелкие детали.
         private static BitmapSource Icon(Glyph glyph, int size)
@@ -108,6 +113,15 @@ namespace Reinforcement
                         Stroke(blue, 2.5, "M9,5 V27 M16,5 V27 M23,5 V27");
                         Stroke(ink, 2.5, "M5,9 H27 M5,16 H27 M5,23 H27");
                         Box(gold, 13, 13, 6, 6, 1.5);
+                        break;
+
+                    case Glyph.Pylons:
+                        Box(pale, 4, 5, 24, 22, 2);
+                        Box(ink, 6, 7, 4, 9, 0.8);
+                        Box(ink, 18, 7, 8, 4, 0.8);
+                        Box(ink, 6, 21, 8, 4, 0.8);
+                        Box(teal, 22, 16, 4, 9, 0.8);
+                        Stroke(blue, small ? 2.5 : 2, "M12,16 H20 M17,13 L20,16 L17,19");
                         break;
 
                     case Glyph.Lap:

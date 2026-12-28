@@ -87,77 +87,57 @@ namespace Reinforcement
             double zFeet = (topZmm + 1.0) * MmToFeet;
             ElementId invisibleLineStyleId = GetInvisibleLineStyle(view.Document);
 
-            // Соседние КЭ одной полосы объединяем в строке в один прямоугольник.
-            // На больших сетках это уменьшает число FilledRegion.
-            int elementCount = Math.Min(mesh.Elements.Count, field.Values.Length);
-            int[] bands = new int[elementCount];
-            var regular = new bool[elementCount];
-            var cells = new Dictionary<long, int>(elementCount);
-            int maxI = -1, maxJ = -1;
-            for (int e = 0; e < elementCount; e++)
+            // По одной редактируемой области на связное пятно. Проёмы и другие
+            // диапазоны внутри пятна оформляются внутренними контурами эскиза.
+            double tolerance = view.Document.Application.ShortCurveTolerance;
+            var drawn = new List<PlateRegion>();
+            void Place(PlateRegion patch)
             {
-                if (field.SplitCells != null && field.SplitCells.TryGetValue(e, out var pieces))
+                var loops = new List<CurveLoop>();
+                bool valid = true;
+                foreach (var outline in patch.Loops)
                 {
-                    foreach (PlatePatch piece in pieces)
+                    var vertices = outline.Select(p=>new XYZ(p.X*MmToFeet,p.Y*MmToFeet,zFeet)).ToArray();
+                    var loop = new CurveLoop();
+                    for (int i=0;i<vertices.Length;i++)
                     {
-                        XYZ Point(int index) => new XYZ(piece.Corners[index].X * MmToFeet,
-                            piece.Corners[index].Y * MmToFeet, zFeet);
-                        AddRegion(view, regionIds, typeIds[piece.Band], invisibleLineStyleId,
-                            Point(0), Point(1), Point(2), Point(3));
+                        var a=vertices[i]; var b=vertices[(i+1)%vertices.Length];
+                        if (a.DistanceTo(b)<=tolerance) {valid=false;break;}
+                        loop.Append(Line.CreateBound(a,b));
                     }
-                    continue;
+                    if (!valid) break;
+                    loops.Add(loop);
                 }
-                bands[e] = field.Band(e);
-
-                int[] nodes = mesh.Elements[e].Nodes;
-                if (nodes == null || nodes.Length < 4) continue;
-                regular[e] = !Array.Exists(nodes, index => mesh.Nodes[index].Moved);
-                SlabFeNode node = mesh.Nodes[nodes[0]];
-                int i = node.I >= 0 ? node.I : (int)Math.Round((node.X - mesh.MinX) / mesh.DxMm);
-                int j = node.J >= 0 ? node.J : (int)Math.Round((node.Y - mesh.MinY) / mesh.DyMm);
-                if (i < 0) i = 0;
-                if (j < 0) j = 0;
-                cells[CellKey(i, j)] = e;
-                if (i > maxI) maxI = i;
-                if (j > maxJ) maxJ = j;
-            }
-
-            for (int j = 0; j <= maxJ; j++)
-            {
-                int i = 0;
-                while (i <= maxI)
+                FilledRegion region = null;
+                if (valid)
                 {
-                    if (!cells.TryGetValue(CellKey(i, j), out int e))
+                    try { region=FilledRegion.Create(view.Document,typeIds[patch.Band],view.Id,loops); }
+                    catch (Autodesk.Revit.Exceptions.ArgumentException) when (patch.Parts.Count>1)
                     {
-                        i++;
-                        continue;
+                        // Касание в пределах допуска ядра Revit. Локально разделяем эскиз.
                     }
-
-                    int band = bands[e];
-                    int runEnd = i + 1;
-                    while (regular[e] && runEnd <= maxI &&
-                           cells.TryGetValue(CellKey(runEnd, j), out int next) &&
-                           regular[next] && bands[next] == band)
-                    {
-                        runEnd++;
-                    }
-
-                    int first = cells[CellKey(i, j)];
-                    int last = cells[CellKey(runEnd - 1, j)];
-                    int[] firstNodes = mesh.Elements[first].Nodes;
-                    int[] lastNodes = mesh.Elements[last].Nodes;
-                    XYZ p0 = ToPoint(mesh.Nodes[firstNodes[0]], zFeet);
-                    XYZ p1 = ToPoint(mesh.Nodes[lastNodes[1]], zFeet);
-                    XYZ p2 = ToPoint(mesh.Nodes[lastNodes[2]], zFeet);
-                    XYZ p3 = ToPoint(mesh.Nodes[firstNodes[3]], zFeet);
-                    AddRegion(view, regionIds, typeIds[band], invisibleLineStyleId, p0, p1, p2, p3);
-                    i = runEnd;
                 }
+                if (region==null)
+                {
+                    if (patch.Parts.Count==1)
+                        throw new InvalidOperationException("Слишком короткая граница изополя. Измените шаг КЭ или проверьте длину нахлёстки.");
+                    foreach (var part in PlateRegions.Divide(patch.Parts, mesh.CharacteristicSizeMm)) Place(part);
+                    return;
+                }
+                if (invisibleLineStyleId != ElementId.InvalidElementId)
+                {
+                    try { region.SetLineStyleId(invisibleLineStyleId); }
+                    catch (Autodesk.Revit.Exceptions.ArgumentException) { }
+                }
+                drawn.Add(patch);
+                regionIds.Add(region.Id);
             }
+            foreach (var patch in PlateRegions.ForDrawing(mesh,field,tolerance/MmToFeet*1.001)) Place(patch);
 
             if (regionIds.Count == 0)
                 throw new InvalidOperationException("Не удалось создать заливку на плане «" + view.Name + "».");
             BringVisibleDetailsToFront(view.Document, view, regionIds);
+            field.DrawnRegions = drawn;
             return regionIds[0];
         }
 
@@ -201,13 +181,6 @@ namespace Reinforcement
                 try { region.SetLineStyleId(invisibleLineStyleId); } catch { }
             }
             ids.Add(region.Id);
-        }
-
-        private static long CellKey(int i, int j) => ((long)i << 32) | (uint)j;
-
-        private static XYZ ToPoint(SlabFeNode node, double zFeet)
-        {
-            return new XYZ(node.X * MmToFeet, node.Y * MmToFeet, zFeet);
         }
 
         internal static ElementId GetInvisibleLineStyle(Document document)

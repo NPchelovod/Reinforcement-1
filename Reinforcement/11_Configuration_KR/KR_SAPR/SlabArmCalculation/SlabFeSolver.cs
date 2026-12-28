@@ -244,8 +244,19 @@ namespace Reinforcement
         public static SlabArmResult Solve(SlabFeMesh mesh, SlabSupportSet supports,
             SlabArmOptions options, SlabConcreteClass concrete, SlabRebarClass rebar,
             double[] elementLoadKnPerM2 = null, IList<SlabPointLoad> pointLoads = null,
-            double[] wallNodeLoadsKn = null)
+            double[] wallNodeLoadsKn = null, double[] uniformReactionsKn = null,
+            System.Threading.CancellationToken cancellation = default(System.Threading.CancellationToken),
+            Func<double[][],double[],double[]> spatialSolve = null)
         {
+            // Для вариатора возвращаем F - K*u в закреплённых вертикальных степенях свободы.
+            // Здесь F собирается только для равномерной нагрузки на плиту.
+            if (uniformReactionsKn != null)
+            {
+                if (mesh == null || uniformReactionsKn.Length != mesh.Nodes.Count ||
+                    elementLoadKnPerM2 != null || pointLoads != null || wallNodeLoadsKn != null)
+                    throw new ArgumentException("Для реакций задайте только равномерную нагрузку и массив по числу узлов.");
+                Array.Clear(uniformReactionsKn, 0, uniformReactionsKn.Length);
+            }
             var result = new SlabArmResult { Message = "", Supports = supports };
             if (mesh == null || mesh.Nodes.Count == 0 || mesh.Elements.Count == 0)
             {
@@ -320,6 +331,19 @@ namespace Reinforcement
 
             int nodeCount = mesh.Nodes.Count;
             int elementCount = mesh.Elements.Count;
+            var spring = supports.SpringNmm;
+            // Сборка всех степеней Q4 для конденсации. Возвращаются перемещения одного этажа.
+            if (spatialSolve!=null && (spring!=null || uniformReactionsKn!=null || pointLoads!=null || elementLoadKnPerM2!=null))
+                throw new ArgumentException("Для пространственной схемы нужны типовое загружение плиты и опоры без пружин.");
+            result.IsSpatial = spatialSolve!=null;
+            if (spring != null)
+            {
+                if (spring.Length!=nodeCount) throw new ArgumentException("Неверный размер массива жёсткостей.");
+                for (int n=0;n<nodeCount;n++)
+                    if (!PlateSection.Finite(spring[n]) || spring[n]<0 || supports.Rigid[n] ||
+                        (spring[n]>0) != supports.Hinged[n])
+                        throw new ArgumentException("Для каждой упругой опоры требуется положительная жёсткость и свободный поворот.");
+            }
             int dofCount = nodeCount * 3;
             int[] freeIndex = new int[dofCount];
             for (int i = 0; i < dofCount; i++) freeIndex[i] = -1;
@@ -328,7 +352,7 @@ namespace Reinforcement
             {
                 bool rigid = supports.Rigid[n];
                 bool hinged = supports.Hinged[n];
-                if (!rigid && !hinged)
+                if (spatialSolve!=null || !rigid && (!hinged || spring != null))
                 {
                     freeIndex[3 * n] = freeCount++;
                     freeIndex[3 * n + 1] = freeCount++;
@@ -346,7 +370,7 @@ namespace Reinforcement
                 }
             }
             result.FreeDofCount = freeCount;
-            if (supports.RigidNodeCount + supports.HingedNodeCount >= nodeCount)
+            if (spring == null && supports.RigidNodeCount + supports.HingedNodeCount >= nodeCount)
             {
                 result.Message = "Все перемещения w закреплены. Уменьшите шаг сетки и проверьте опоры.";
                 return result;
@@ -379,6 +403,7 @@ namespace Reinforcement
                     localFree[local + 2] = freeIndex[baseDof + 2];
                     int wFree = freeIndex[baseDof];
                     if (wFree >= 0) F[wFree] += nodal[k];
+                    else if (uniformReactionsKn != null) uniformReactionsKn[nodes[k]] += nodal[k] / 1000;
                 }
                 for (int i = 0; i < 12; i++)
                 {
@@ -387,6 +412,10 @@ namespace Reinforcement
                 }
                 elemFree[e] = localFree;
             }
+
+            // K опоры входит в тот же оператор и диагональный предобуславливатель, что и плита.
+            if (spring != null)
+                for (int n=0;n<nodeCount;n++) diag[freeIndex[3*n]] += spring[n];
 
             if (wallNodeLoadsKn != null)
             {
@@ -414,7 +443,13 @@ namespace Reinforcement
             double[] u = new double[freeCount];
             int iterations = 0;
             bool converged = true;
-            if (freeCount > 0)
+            if (spatialSolve!=null)
+            {
+                u=spatialSolve(matrices,F);
+                if (u==null || u.Length!=dofCount || Array.Exists(u,x=>!PlateSection.Finite(x)))
+                    throw new InvalidOperationException("Некорректное решение пространственной схемы.");
+            }
+            else if (freeCount > 0)
             {
                 double[] r = new double[freeCount];
                 double[] z = new double[freeCount];
@@ -439,7 +474,14 @@ namespace Reinforcement
                 {
                     for (iterations = 1; iterations <= MaxIterations; iterations++)
                     {
+                        if ((iterations & 15) == 1) cancellation.ThrowIfCancellationRequested();
                         Multiply(matrices, elemFree, p, ap, freeCount);
+                        if (spring != null)
+                            for (int n=0;n<nodeCount;n++)
+                            {
+                                int fi=freeIndex[3*n];
+                                ap[fi]+=spring[n]*p[fi];
+                            }
                         double pap = Dot(p, ap);
                         if (!(pap > 0.0) || double.IsInfinity(pap) || double.IsNaN(pap))
                         {
@@ -490,6 +532,8 @@ namespace Reinforcement
             {
                 int fi = freeIndex[3 * n];
                 if (fi >= 0) W[n] = u[fi];
+                if (spring != null && uniformReactionsKn != null)
+                    uniformReactionsKn[n]=spring[n]*W[n]/1000;
             }
 
             double[] mx = new double[elementCount];
@@ -502,6 +546,16 @@ namespace Reinforcement
             {
                 int[] lf = elemFree[e];
                 for (int i = 0; i < 12; i++) zero[i] = lf[i] >= 0 ? u[lf[i]] : 0.0;
+                if (uniformReactionsKn != null)
+                {
+                    for (int k = 0; k < 4; k++)
+                    {
+                        if (lf[3 * k] >= 0) continue;
+                        double internalN = 0;
+                        for (int j = 0; j < 12; j++) internalN += matrices[e][36 * k + j] * zero[j];
+                        uniformReactionsKn[mesh.Elements[e].Nodes[k]] -= internalN / 1000;
+                    }
+                }
                 elementW[e] = zero[0] * 0.25 + zero[3] * 0.25 + zero[6] * 0.25 + zero[9] * 0.25;
                 curvature[0] = 0.0; curvature[1] = 0.0; curvature[2] = 0.0;
                 for (int c = 0; c < 3; c++)
@@ -787,7 +841,7 @@ namespace Reinforcement
 
         // Изопараметрический Q4. Сдвиг MITC4 интерполируется в ковариантных
         // компонентах с середин рёбер, затем переносится в X,Y через J^(-T).
-        private static double[] Bending(SlabFeNode[] nodes, double u, double v, double[] shear, out double det)
+        internal static double[] Bending(SlabFeNode[] nodes, double u, double v, double[] shear, out double det)
         {
             var b = new double[36];
             double xu = 0, yu = 0, xv = 0, yv = 0;

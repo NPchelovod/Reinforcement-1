@@ -439,6 +439,9 @@
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabArmCalculationCommand.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabArmCalculationWindow.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabArmModels.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabWindPanel.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabDiaphragm.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\PlateRegions.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabContourDisplay.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabNumberDisplay.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SlabArmCalculation\SlabFeSolver.cs" />
@@ -558,6 +561,19 @@
     <Compile Include="App_Panel_11_6_KR_Calculation.cs" />
     <Compile Include="App_Panel_11_7_KR_TaskCopyCubic.cs" />
     <Compile Include="App_Panel_19_0_KR_to_OV.cs" />
+    <None Include="11_Configuration_KR\KR_SAPR\Variator\README.md" />
+    <None Include="11_Configuration_KR\KR_SAPR\Variator\Verification\CheckSpace.ps1" />
+    <None Include="11_Configuration_KR\KR_SAPR\Variator\Verification\VariatorSpaceChecks.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorEngine.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorStages.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorRevit.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorWindow.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorHtml.cs" />
+    <EmbeddedResource Include="11_Configuration_KR\KR_SAPR\Variator\VariatorMap.html">
+      <LogicalName>Reinforcement.VariatorMap.html</LogicalName>
+    </EmbeddedResource>
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorWind.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorSpace.cs" />
     <Compile Include="App_Panel_13_0_AR_utilit.cs" />
     <Compile Include="App_Panel_16_0_EL_utilit.cs" />
     <Compile Include="App_Panel_20_0_Asp_Utilit.cs" />

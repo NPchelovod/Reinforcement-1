@@ -7,7 +7,7 @@ using Autodesk.Revit.DB;
 namespace Reinforcement
 {
     /// <summary>
-    /// Числовые подписи в центрах конечных элементов.
+    /// По одной подписи внутри каждой связной области.
     /// Для полей армирования выводится диаметр стержня при шаге 200 мм,
     /// а при включённой нахлёстке — диаметр / длина нахлёстки.
     /// </summary>
@@ -35,7 +35,7 @@ namespace Reinforcement
             }
         }
 
-        /// <summary>Размещает числа в центрах КЭ в шахматном порядке. Возвращает число созданных подписей.</summary>
+        /// <summary>Ставит одну подпись на один контур с учётом отверстий. Возвращает число созданных подписей.</summary>
         public int Show(SlabFeMesh mesh, SlabField field, double topZmm, SlabLapSettings lap = null)
         {
             if (_document == null || !_document.IsValidObject || mesh == null || field == null) return 0;
@@ -70,12 +70,12 @@ namespace Reinforcement
             };
             double zFeet = (topZmm + 2.0) * MmToFeet;
             var noteIds = new List<ElementId>();
-            foreach (int e in LabelCells(mesh, field))
+            var direction = view.RightDirection;
+            foreach (var region in field.DrawnRegions ?? PlateRegions.Build(mesh, field).ToList())
             {
-                SlabPoint center = PlateSection.Center(mesh, e);
-                string text = FormatFieldValue(field, e, lap);
+                string text = FormatValue(field, region.LabelValue, lap);
                 if (string.IsNullOrEmpty(text)) continue;
-
+                SlabPoint center = region.LabelPoint(Math.Max(1, text.Length*.58),direction.X,direction.Y);
                 TextNote note = TextNote.Create(_document, view.Id,
                     new XYZ(center.X * MmToFeet, center.Y * MmToFeet, zFeet), text, options);
                 if (note != null) noteIds.Add(note.Id);
@@ -85,41 +85,17 @@ namespace Reinforcement
             return noteIds.Count;
         }
 
-        /// <summary>Для армирования выбираем половину шахматной сетки, содержащую пик.</summary>
-        internal static IEnumerable<int> LabelCells(SlabFeMesh mesh, SlabField field)
-        {
-            int count = Math.Min(mesh.Elements.Count, field.Values.Length);
-            if (count == 0) yield break;
-
-            bool reinforcement = field.Reinforcement || field.Key?.StartsWith("Delta", StringComparison.Ordinal) == true;
-            int anchor = reinforcement ? PlateSection.Peak(field.Values) : 0;
-            bool even = !reinforcement || anchor >= count || IsCheckerboardCell(mesh, anchor);
-            for (int e = 0; e < count; e++)
-            {
-                int[] nodes = mesh.Elements[e].Nodes;
-                if (nodes != null && nodes.Length >= 4 && IsCheckerboardCell(mesh, e) == even)
-                    yield return e;
-            }
-        }
-
-        private static bool IsCheckerboardCell(SlabFeMesh mesh, int elementIndex)
-        {
-            if (mesh.DxMm <= 0.0 || mesh.DyMm <= 0.0) return true;
-            int[] nodes = mesh.Elements[elementIndex].Nodes;
-            if (nodes == null || nodes.Length < 4) return false;
-            SlabFeNode node = mesh.Nodes[nodes[0]];
-            int i = node.I >= 0 ? node.I : (int)Math.Round((node.X - mesh.MinX) / mesh.DxMm);
-            int j = node.J >= 0 ? node.J : (int)Math.Round((node.Y - mesh.MinY) / mesh.DyMm);
-            return ((i + j) & 1) == 0;
-        }
-
         internal static string FormatFieldValue(SlabField field, int elementIndex, SlabLapSettings lap = null)
         {
             if (field == null || field.Values == null ||
                 elementIndex < 0 || elementIndex >= field.Values.Length)
                 return "";
 
-            double value = field.Values[elementIndex];
+            return FormatValue(field,field.Values[elementIndex],lap);
+        }
+
+        internal static string FormatValue(SlabField field, double value, SlabLapSettings lap)
+        {
             if (field.Discrete)
             {
                 int band = (int)Math.Round(value);

@@ -145,6 +145,83 @@ namespace Reinforcement
             return r;
         }
 
+        private static void SpringChecks()
+        {
+            var m=Square(6);
+            var sp=SlabSupportBuilder.Build(m,SlabSupportMode.HingedContour,null,0);
+            var options=new SlabArmOptions{IncludeSelfWeight=false,LoadKnPerM2=10};
+            var zero=SlabPlateSolver.Solve(m,sp,options,null,null);
+            var loads=new double[m.Nodes.Count];
+            sp.SpringNmm=sp.Hinged.Select(v=>v ? 50000.0 : 0).ToArray();
+            var soft=SlabPlateSolver.Solve(m,sp,options,null,null,uniformReactionsKn:loads);
+            Check(soft.Success && Math.Abs(loads.Sum()-360)<1e-5 &&
+                soft.MaxDeflectionMm>zero.MaxDeflectionMm,"spring force equilibrium");
+            Check(Math.Abs(m.Nodes.Sum(p=>p.X*loads[p.Index])-1080000)<0.01 &&
+                soft.W.All(PlateSection.Finite),"spring reaction symmetry");
+            sp.SpringNmm=sp.Hinged.Select(v=>v ? 5e11 : 0).ToArray();
+            var stiff=SlabPlateSolver.Solve(m,sp,options,null,null);
+            Check(stiff.Success && Math.Abs(stiff.MaxDeflectionMm-zero.MaxDeflectionMm)<1e-5,"spring rigid limit");
+            sp.SpringNmm[0]=-1;
+            bool invalid=false;
+            try { SlabPlateSolver.Solve(m,sp,options,null,null); } catch(ArgumentException) {invalid=true;}
+            Check(invalid,"no negative spring stiffness");
+        }
+
+        private static void BoundaryLoads()
+        {
+            Check(new SlabArmOptions().BackgroundSpacingMm==0, "background disabled by default");
+            var floor=Rect(0,0,5000,4730);
+            var step=Rect(4000,4730,1000,270);
+            var parts=new[]{floor,step};
+            var wall=new SlabSupportWall { RegionNodes=floor.NodeIndices, WidthMm=200,
+                Polyline=new List<SlabPoint>{new SlabPoint(2110,1200),new SlabPoint(2110,3200)} };
+            var col=new SlabColumn { Region=floor, Section=Rect(3010,2020,200,200).FaceTriangles };
+            var m=SlabAssembly.BuildMesh(parts,500,3000,new[]{wall},new[]{col});
+            Check(m.Nodes.Any(n=>Math.Abs(n.X-2110)<1e-6 && n.Y==2000) &&
+                m.Nodes.Any(n=>Math.Abs(n.X-3110)+Math.Abs(n.Y-2120)<1e-6), "wall axis and column centre");
+            Check(m.Nodes.Any(n=>Math.Abs(n.Y-4730)<0.01 && n.X==2000) &&
+                m.Elements.All(e=>m.Area(e.Index)>0),"exterior fit and positive cells");
+            var trace=new SlabWallTrace();
+            var f=new double[m.Nodes.Count];
+            double length=SlabLineLoad.ApplyToSlab(m,new[]{new SlabPoint(500,4605),new SlabPoint(3500,4605)},2,f,parts,trace);
+            Check(Math.Abs(length-3)<1e-7 && Math.Abs(f.Sum()-6)<1e-7 &&
+                Math.Abs(m.Nodes.Sum(p=>f[p.Index]*p.X)-12000)<1e-3 &&
+                Math.Abs(m.Nodes.Sum(p=>f[p.Index]*p.Y)-27630)<1e-3,"ledge at 125 mm, force and moments");
+            var ring=Rect(0,0,5000,5000);
+            ring.Openings.Loops.Add(new List<SlabPoint>{new SlabPoint(2000,2000),new SlabPoint(3000,2000),
+                new SlabPoint(3000,3000),new SlabPoint(2000,3000)});
+            var r=SlabAssembly.BuildMesh(new[]{ring},500,3000);
+            var g=new double[r.Nodes.Count];
+            var gap=new SlabWallTrace();
+            length=SlabLineLoad.ApplyToSlab(r,new[]{new SlabPoint(-500,2500),new SlabPoint(5500,2500)},4,g,new[]{ring,ring},gap);
+            Check(Math.Abs(length-4)<1e-7 && Math.Abs(g.Sum()-16)<1e-7 && gap.Paths.Count==2 &&
+                Math.Abs(gap.OnSlabM-4)<1e-7,"physical opening, outside and duplicate faces");
+            // Граница фактического отверстия лежит внутри вырезанной ячейки.
+            var reduced=Square(6,true);
+            var slab=Rect(0,0,6000,6000);
+            slab.NodeIndices.UnionWith(reduced.Nodes.Select(n=>n.Index));
+            slab.Openings.Loops.Add(new List<SlabPoint>{new SlabPoint(3400,3400),new SlabPoint(3600,3400),
+                new SlabPoint(3600,3600),new SlabPoint(3400,3600)});
+            var v=new double[reduced.Nodes.Count];
+            var path=new SlabWallTrace();
+            length=SlabLineLoad.ApplyToSlab(reduced,new[]{new SlabPoint(3200,3100),new SlabPoint(3800,3100)},
+                5,v,new[]{slab},path);
+            Check(Math.Abs(length-0.6)<1e-9 && Math.Abs(path.TransferredM-0.6)<1e-9 &&
+                v.All(value=>value>=0) && Math.Abs(v.Sum()-3)<1e-8 &&
+                Math.Abs(reduced.Nodes.Sum(p=>v[p.Index]*p.X)-10500)<1e-5 &&
+                Math.Abs(reduced.Nodes.Sum(p=>v[p.Index]*p.Y)-9300)<1e-5, "local load transfer preserves resultant and moments");
+            var outside=new SlabWallTrace();
+            length=SlabLineLoad.ApplyToSlab(reduced,new[]{new SlabPoint(3420,3500),new SlabPoint(3580,3500)},
+                5,v,new[]{slab},outside);
+            Check(length==0 && outside.OnSlabM==0 && outside.Paths.Count==0, "no transfer across physical void");
+            int passes=0;
+            var best=SlabAssembly.BuildBalanced(parts,500,3000,null,null,mesh=>
+                new SlabGridLoads{Forces=new double[mesh.Nodes.Count],MissingKn=++passes==2?1:2},out var loads);
+            Check(passes==4 && loads.MissingKn==1 && best.Nodes.Count==loads.Forces.Length &&
+                parts.SelectMany(p=>p.NodeIndices).Distinct().Count()==best.Nodes.Count &&
+                parts.SelectMany(p=>p.NodeIndices).All(i=>i<best.Nodes.Count),"restore best mesh and regions");
+        }
+
         private static void Assemblies()
         {
             var a = Rect(0,0,2000,6000);
@@ -376,12 +453,127 @@ namespace Reinforcement
             finally { File.Delete(file); }
         }
 
+        private static void ContourRegions()
+        {
+            var m=Square(6);
+            var f=new SlabField{Discrete=true,Values=new double[36]};
+            var full=PlateRegions.Build(m,f).Single();
+            Check(full.Loops.Single().Length==4 && full.Parts.Count==36,"36 cells into a single rectangle");
+            f.Values[10]=1;
+            var ring=PlateRegions.Build(m,f).ToList();
+            Check(ring.Count==2 && ring.Single(p=>p.Band==0).Loops.Count==2,"inner loop for another colour");
+            var hole=Square(6,true);
+            var f2=new SlabField{Discrete=true,Values=new double[35]};
+            var area=PlateRegions.Build(hole,f2).Single();
+            Check(area.Loops.Count==2 && Math.Abs(area.Loops.Sum(PlateRegions.SignedArea)-35e6)<.01,"opening retained");
+            var label=area.LabelPoint(3.5);
+            Check(label.X<3000 || label.Y<3000 || label.X>4000 || label.Y>4000,"label outside opening");
+            var numeric=new SlabField{ScaleMin=-100,ScaleMax=100,Values=Enumerable.Repeat(-1.0,36).ToArray()};
+            numeric.Values[25]=-9;
+            Check(PlateRegions.Build(m,numeric).Single().LabelValue==-9,"signed peak per region");
+            m=Square(2);
+            f=new SlabField{Discrete=true,Values=new double[]{0,1,1,0}};
+            Check(PlateRegions.Build(m,f).Count()==4,"corner contact stays separate");
+            f.Values[1]=0;
+            m.Nodes[4].Moved=true;m.Nodes[4].X=3220;
+            var shape=PlateRegions.Build(m,f).Single(p=>p.Band==0);
+            Check(shape.Loops[0].Length==6 && Math.Abs(shape.Loops.Sum(PlateRegions.SignedArea)-shape.Parts.Sum(p=>p.AreaMm2))<.01,"concave outline with moved node");
+            m=Square(2);
+            PlatePatch Strip(double lo,double hi,int band) => new PlatePatch{Band=band,Corners=new[]{
+                new SlabPoint(0,lo),new SlabPoint(3000,lo),new SlabPoint(3000,hi),new SlabPoint(0,hi)}};
+            f=new SlabField{Discrete=true,Values=new double[4],
+                SplitCells=new Dictionary<int,List<PlatePatch>>{[0]=new List<PlatePatch>{Strip(0,900,1),Strip(900,3000,0)}}};
+            var t=PlateRegions.Build(m,f).ToList();
+            Check(t.Count==2 && Math.Abs(t.Single(p=>p.Band==0).Loops.Sum(PlateRegions.SignedArea)-33300000)<.01,"lap T junction");
+            var narrow=t.Single(p=>p.Band==1);
+            var where=narrow.LabelPoint(5,0,1);
+            Check(narrow.LabelValue==1 && where.X<3000 && where.Y<900,"lap label takes actual part band");
+            f.SplitCells[0]=new List<PlatePatch>{Strip(0,2999.7,1),Strip(2999.7,3000,0)};
+            var drawn=PlateRegions.ForDrawing(m,f,.8);
+            Check(drawn.Count==2 && drawn.SelectMany(g=>g.Loops).All(loop=>loop.Length>=3) &&
+                Math.Abs(f.SplitCells[0][1].AreaMm2-900)<.01,"short drawing edge does not change calculated patch");
+            m=Square(10);
+            f=new SlabField{Discrete=true,Values=new double[100]};
+            var rng=new Random(424);
+            for(int j=0;j<120;j++)
+            {
+                for(int i=0;i<100;i++) f.Values[i]=rng.Next(5)<3?0:1;
+                var regions=PlateRegions.Build(m,f).ToList();
+                foreach(var reg in regions)
+                {
+                    var pt=reg.LabelPoint(2);
+                    if(!reg.Parts.Any(p=>pt.X>=p.Corners[0].X && pt.X<=p.Corners[2].X && pt.Y>=p.Corners[0].Y && pt.Y<=p.Corners[2].Y))
+                        throw new Exception("label outside region");
+                }
+                for(int band=0;band<2;band++)
+                {
+                    double expected=360000*f.Values.Count(x=>x==band);
+                    double actual=regions.Where(r=>r.Band==band).SelectMany(r=>r.Loops).Sum(PlateRegions.SignedArea);
+                    if(Math.Abs(actual-expected)>.001)throw new Exception("contour area mismatch");
+                }
+            }
+            Check(true,"120 contour maps including point contacts");
+        }
+
+        private static void Diaphragm()
+        {
+            Check(SlabWindInput.EquivalentHeight(5,10,12)==10 &&
+                SlabWindInput.EquivalentHeight(8,20,12)==20 &&
+                SlabWindInput.EquivalentHeight(5,20,12)==12 &&
+                SlabWindInput.EquivalentHeight(35,60,12)==35 &&
+                SlabWindInput.EquivalentHeight(55,60,12)==60,"equivalent wind height");
+            Check(Math.Abs(SlabWindInput.K(15,1)-.75)<1e-12 && SlabWindInput.K(5,2)==.4 &&
+                SlabWindInput.K(300,0)==2.75,"wind profile k");
+            bool refused=false;
+            try {SlabWindInput.EquivalentHeight(-1,70,20);} catch(ArgumentException){refused=true;}
+            Check(refused,"below grade");
+            var m=Square(16);
+            // Прикладываем растяжение к правой кромке. Левая кромка заделана в плоскости.
+            // Интеграл Nx по любому вертикальному сечению должен дать 60 кН.
+            var support=new SlabSupportSet { Hinged=m.Nodes.Select(p=>p.X==0).ToArray(),Rigid=new bool[m.Nodes.Count] };
+            var f=SlabDiaphragm.Facade(m,0,false,0,1,60);
+            var field=new SlabDiaphragm(m,support,30000*200).Solve(f,"X");
+            Check(Enumerable.Range(0,16).All(x=>Math.Abs(Enumerable.Range(0,16)
+                .Sum(y=>field.Nx[16*y+x]*.375)-60)<.001),"Q4 membrane equilibrium on all sections");
+            var hole=Square(12,true);
+            var other=SlabDiaphragm.Facade(hole,1,true,.8,.5,60);
+            Check(Math.Abs(other.Sum()+60000)<1e-5 && hole.Nodes.All(p=>p.Y==0 || p.Y==6000 || other[p.Index*2+1]==0),"facade projection excludes opening");
+            var walls=new[]{new SlabSupportWall{WidthMm=200,Polyline=new List<SlabPoint>{new SlabPoint(3000,0),new SlabPoint(3000,6000)}},
+                new SlabSupportWall{WidthMm=200,Polyline=new List<SlabPoint>{new SlabPoint(0,3000),new SlabPoint(6000,3000)}}};
+            var sp=SlabSupportBuilder.Build(m,SlabSupportMode.Walls,walls,0);
+            var o=new SlabArmOptions{LoadKnPerM2=5,ThicknessMm=200,BarDiameterMm=6,BackgroundSpacingMm=200,IncludeSelfWeight=true};
+            var r=SlabPlateSolver.Solve(m,sp,o,SlabMaterialTable.Get("B25"),SlabRebarTable.Get("A500C"));
+            Check(r.Success && Math.Abs(r.BackgroundArea-45*Math.PI)<1e-6 && r.H0X==167 && r.H0Y==161 && r.QTotalKnPerM2==10,"background, depth and gravity");
+            var mx=(double[])r.Mx.Clone();var w=(double[])r.W.Clone();
+            var wind=new SlabWindInput{Manual=true,Fx=600,Fy=800,Front=.8,Back=.5};
+            SlabDiaphragm.Apply(r,wind);
+            Check(r.Wind.Cases.Count==4 && r.Wind.Cases.All(c=>c.Error<1e-5) &&
+                r.W.SequenceEqual(w) && r.Mx.SequenceEqual(mx) && r.QTotalKnPerM2==10,"four wind directions independent of gravity");
+            var increments=Enumerable.Range(0,4).SelectMany(j=>Enumerable.Range(0,r.ElementCount).Select(e=>r.Wind.Increment(r,e,j)));
+            Check(increments.Min()>=0 && increments.Max()>0 && r.AsXTop.Max()==r.MaxAsXTop,"wind steel envelope");
+            var csv=Path.GetTempFileName();
+            try
+            {
+                PlateSection.Export(r,false,csv);
+                Check(File.ReadAllLines(csv).All(s=>s.Split(';').Length==56),"wind export");
+            }
+            finally { File.Delete(csv); }
+            var r2=SlabPlateSolver.Solve(m,sp,o,SlabMaterialTable.Get("B25"),SlabRebarTable.Get("A500C"));
+            r2.TopZmm=30000;
+            SlabDiaphragm.Apply(r2,new SlabWindInput{Height=60,Strip=3,W0=.3,Front=.8,Back=.5,Factor=1,Terrain=1,Direction=1});
+            Check(r2.Wind.Cases.Count==2 && Math.Abs(r2.Wind.Cases[0].Force-.3*.975*1.3*3*6)<1e-7,"floor force from pressure");
+        }
+
         public static void Main()
         {
+            ContourRegions();
+            Diaphragm();
             LineLoads();
             ReferenceLoads();
             PressureUnits();
             Assemblies();
+            BoundaryLoads();
+            SpringChecks();
             Openings();
             Lengths();
             LapZones();
@@ -393,7 +585,7 @@ namespace Reinforcement
                 PlateSection.DesignMoment(-6000,0,8000,2) == 14e6, "twisting and signs");
             var supports = SlabSupportBuilder.Build(Square(7,true),SlabSupportMode.HingedContour,null,0);
             Check(supports.HingedNodeCount == 28 && !supports.Hinged[27], "free opening");
-            var opt = new SlabArmOptions { IncludeSelfWeight = false, SupportMode = SlabSupportMode.HingedContour };
+            var opt = new SlabArmOptions { BackgroundSpacingMm = 200, IncludeSelfWeight = false, SupportMode = SlabSupportMode.HingedContour };
             var m = Square(24);
             var r = Solve(m,opt);
             Check(r.Success, "hinged square " + r.Message);
@@ -405,8 +597,21 @@ namespace Reinforcement
             Check(Math.Abs(r.Mx[center]/(0.0442*0.01*6000*6000) - 1) < 0.03, "Navier moment");
             Check(Math.Abs(r.Mx[center]-r.My[center]) < 0.01 && r.AsXBottom[center] > 200 &&
                 r.AsYBottom[center] > r.AsXBottom[center] && r.AsXTop[center] == 200, "faces and depths");
-            opt.OuterY = true;
             opt.BackgroundSpacingMm = 0;
+            var noBackground = Solve(m,opt);
+            Check(noBackground.Success && noBackground.BackgroundArea == 0 &&
+                noBackground.H0X == r.H0X && noBackground.H0Y == r.H0Y, "zero spacing preserves depths");
+            for (int k = 0; k < 4; k++)
+            {
+                var key = PlateSection.Keys[k];
+                var full = SlabFieldFactory.Create(r,key).Values;
+                var extra = SlabFieldFactory.Create(r,"Delta"+key).Values;
+                var zero = SlabFieldFactory.Create(noBackground,"Delta"+key).Values;
+                Check(Enumerable.Range(0, r.ElementCount).All(i =>
+                    Math.Abs(full[i]-zero[i]) < 1e-8 &&
+                    Math.Abs(extra[i]-Math.Max(0,full[i]-r.BackgroundArea/100)) < 1e-8), "full and extra " + key);
+            }
+            opt.OuterY = true;
             var rotated = Solve(m,opt);
             Check(rotated.H0Y == 164 && rotated.H0X == 152 &&
                 Math.Abs(rotated.AsYBottom[center]-r.AsXBottom[center]) < 1e-4, "layer order");

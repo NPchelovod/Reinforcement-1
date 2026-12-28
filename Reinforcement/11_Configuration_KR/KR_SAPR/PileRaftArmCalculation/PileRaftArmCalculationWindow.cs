@@ -194,7 +194,7 @@ namespace Reinforcement
             root.Children.Add(displayPanel);
             root.Children.Add(new TextBlock
             {
-                Text = "Числа — в центрах КЭ в шахматном порядке (через один КЭ). Для армирования выводится диаметр стержня при шаге 200 мм.",
+                Text = "Одна подпись на цветовую область. Для сортамента — марка сетки и, при включении, длина нахлёстки. Для числовых полей — экстремум по модулю со знаком.",
                 FontSize = 11,
                 Foreground = Brushes.DimGray,
                 TextWrapping = TextWrapping.Wrap,
@@ -644,7 +644,7 @@ namespace Reinforcement
             }, placed =>
             {
                 if (_numbersCheck.IsChecked == true && placed == 0)
-                    _statusText.Text = "Числа по КЭ не размещены: в сетке не нашлось ячеек для шахматного вывода.";
+                    _statusText.Text = "Области для подписей не найдены.";
             }, SetBusy, ShowError);
         }
 

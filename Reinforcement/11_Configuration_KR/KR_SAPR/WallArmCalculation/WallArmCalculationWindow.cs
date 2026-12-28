@@ -206,7 +206,7 @@ namespace Reinforcement
             root.Children.Add(displayPanel);
             root.Children.Add(new TextBlock
             {
-                Text = "Числа — в центрах КЭ предпросмотра в шахматном порядке (через один КЭ). Для армирования выводится диаметр стержня при шаге 200 мм; при включённой нахлёстке — диаметр / длина нахлёстки, мм.",
+                Text = "Одна подпись на цветовую область. Для сортамента — марка сетки и, при включении, длина нахлёстки. Для числовых полей — экстремум по модулю со знаком.",
                 FontSize = 11,
                 Foreground = Brushes.DimGray,
                 TextWrapping = TextWrapping.Wrap,
@@ -671,10 +671,10 @@ namespace Reinforcement
             if (_numbersCheck.IsChecked == true)
             {
                 SlabLapSettings lap = field.WithLap ? _report.LapSettings() : null;
-                foreach (int e in SlabNumberDisplay.LabelCells(mesh, field))
+                foreach (var region in PlateRegions.Build(mesh,field))
                 {
-                    SlabPoint center = PlateSection.Center(mesh, e);
-                    string text = SlabNumberDisplay.FormatFieldValue(field, e, lap);
+                    string text = SlabNumberDisplay.FormatValue(field,region.LabelValue,lap);
+                    SlabPoint center = region.LabelPoint(Math.Max(1,text.Length*.58));
                     if (string.IsNullOrEmpty(text)) continue;
                     AddPreviewNumber(text, cx(center.X), cy(center.Y));
                 }

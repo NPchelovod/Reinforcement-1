@@ -263,6 +263,7 @@ namespace Reinforcement
     {
         public int Band;
         public SlabPoint[] Corners;
+        public double DisplayValue;
 
         public double AreaMm2 => 0.5 * Math.Abs(
             (Corners[2].X - Corners[0].X) * (Corners[3].Y - Corners[1].Y) -

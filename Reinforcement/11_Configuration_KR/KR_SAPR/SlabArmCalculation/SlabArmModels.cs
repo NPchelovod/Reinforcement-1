@@ -15,6 +15,7 @@ namespace Reinforcement
     {
         public long WallId;
         public double KnPerM;
+        public double OnSlabM, TransferredM;
         public double TonnesPerM => KnPerM / PlatePressure.KnPerTonneForce;
         public readonly List<List<SlabPoint>> Paths = new List<List<SlabPoint>>();
 
@@ -54,7 +55,7 @@ namespace Reinforcement
         public double ThicknessMm { get; set; } = 200.0;
         public double CoverMm { get; set; } = 30.0;
         public bool OuterY { get; set; }
-        public double BackgroundSpacingMm { get; set; } = 200.0;
+        public double BackgroundSpacingMm { get; set; } = 0.0;
         public double BarDiameterMm { get; set; } = 12.0;
         public double LoadKnPerM2 { get; set; } = 10.0;
         public bool IncludeSelfWeight { get; set; } = true;
@@ -146,6 +147,8 @@ namespace Reinforcement
         public bool[] Rigid;
         public readonly HashSet<long> ColumnIds = new HashSet<long>();
         public readonly HashSet<long> SnappedColumns = new HashSet<long>();
+        // Вертикальные пружины Вариатора, Н/мм. Без них w опор остаётся заданным нулём.
+        public double[] SpringNmm;
         public int RigidWallCount;
         public int HingedWallCount;
         public int RigidNodeCount;
@@ -241,6 +244,7 @@ namespace Reinforcement
 
     internal sealed class SlabArmResult
     {
+        public bool IsSpatial { get; set; }
         public bool Success;
         public string Message = "";
         public SlabFeMesh Mesh;
@@ -269,6 +273,7 @@ namespace Reinforcement
         public double CoverMm;
         public double H0X;
         public double H0Y;
+        public SlabWindResult Wind;
         public double BackgroundArea;
         public double BackgroundSpacing;
         public double Diameter;
@@ -329,6 +334,7 @@ namespace Reinforcement
         public List<string> DiscreteShortLabels;
         public IList<PlateRebarOption> RebarOptions;
         public Dictionary<int, List<PlatePatch>> SplitCells;
+        public List<PlateRegion> DrawnRegions;
         public bool WithLap;
         public double[] BandAreasMm2;
 
@@ -369,6 +375,13 @@ namespace Reinforcement
                 field = new SlabField { Values = result.ElementW, Title = "w в центрах КЭ, мм", Unit = "мм", Diverging = true };
             else if (key == "Limit")
                 field = new SlabField { Values = result.LimitRatio, Title = "Максимум Mрасч / Mlim по 4 слоям, %", Unit = "%" };
+            else if (key.StartsWith("WindAs", StringComparison.Ordinal) && result.Wind != null)
+            {
+                int j = Array.IndexOf(PlateSection.Keys, key.Substring(4));
+                var growth = new double[count];
+                for (int e=0;e<count;e++) growth[e]=result.Wind.Increment(result,e,j)/100;
+                field=new SlabField { Values=growth, Title="Ветер · прирост As · "+PlateSection.LayerName(j,false)+", см²/м",Unit="см²/м" };
+            }
             else if (key.StartsWith("Delta", StringComparison.Ordinal))
             {
                 int layer = Array.IndexOf(PlateSection.Keys, key.Substring(5));

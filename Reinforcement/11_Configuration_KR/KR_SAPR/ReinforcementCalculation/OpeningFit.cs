@@ -78,7 +78,6 @@ namespace Reinforcement
                 return;
             }
             var nodes = _mesh.Nodes;
-            double hx = _mesh.DxMm, hy = _mesh.DyMm;
             var moves = new SlabPoint[nodes.Count];
             var exterior = SlabSupportBuilder.Build(_mesh,SlabSupportMode.FixedContour,null,0);
             for (int n = 0; n < nodes.Count; n++)
@@ -113,11 +112,22 @@ namespace Reinforcement
                 }
             }
 
+            int adjusted = MoveChecked(_mesh, moves, out int moved);
+            if (moved > 0) _mesh.OpeningInfo += "  ·  Смещено узлов " + moved;
+            if (_skipped > 0 || adjusted > 0 || _conflicts.Count > 0)
+                _mesh.OpeningInfo += "\nПроверьте сетку. У части проёмов привязка к границе ограничена геометрией или качеством КЭ.";
+
+        }
+
+        internal static int MoveChecked(SlabFeMesh mesh, SlabPoint[] moves, out int moved)
+        {
+            var nodes = mesh.Nodes;
+            double hx = mesh.DxMm, hy = mesh.DyMm;
             int adjusted = 0;
             for (int pass = 0; pass < 16; pass++)
             {
                 bool valid = true;
-                foreach (var element in _mesh.Elements)
+                foreach (var element in mesh.Elements)
                 {
                     int[] v = element.Nodes;
                     for (int k = 0; k < 4; k++)
@@ -143,7 +153,7 @@ namespace Reinforcement
                 if (pass == 15)
                     throw new InvalidOperationException("Не удалось получить качественную сетку. Уточните шаг.");
             }
-            int moved = 0;
+            moved = 0;
             for (int i = 0; i < nodes.Count; i++)
             {
                 if (Math.Abs(moves[i].X)+Math.Abs(moves[i].Y) < 1e-7) continue;
@@ -153,10 +163,7 @@ namespace Reinforcement
                 nodes[i].Moved = true;
                 moved++;
             }
-            if (moved > 0) _mesh.OpeningInfo += "  ·  Смещено узлов " + moved;
-            if (_skipped > 0 || adjusted > 0 || _conflicts.Count > 0)
-                _mesh.OpeningInfo += "\nПроверьте сетку. У части проёмов привязка к границе ограничена геометрией или качеством КЭ.";
-
+            return adjusted;
             SlabPoint Position(int i) => new SlabPoint(nodes[i].X+moves[i].X,nodes[i].Y+moves[i].Y);
         }
     }

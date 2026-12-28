@@ -18,8 +18,18 @@ namespace Reinforcement
             {
                 return;
             }
+
+            //Пашу вырубаем
+            if(NotZapusk.Contains(App_Folders.UserName))
+            {
+                return;
+            }
+
             TimeStat();
         }
+
+        public static HashSet<string> NotZapusk = new HashSet<string>() { "KBocharov" };
+
 
         public static void TimeStat()
         {

@@ -92,7 +92,7 @@ namespace Reinforcement
 
     internal sealed class PlateReport : StackPanel
     {
-        private readonly TextBox _spacing = new TextBox { Text = "200", Width = 72, Height = 25 };
+        private readonly TextBox _spacing = new TextBox { Text = "0", Width = 72, Height = 25 };
         private readonly CheckBox _outerY = new CheckBox { Content = "Y ближе к обеим граням (по умолчанию X)",
             Margin = new Thickness(18, 3, 6, 0) };
         private readonly StackPanel _results = new StackPanel();
@@ -154,17 +154,44 @@ namespace Reinforcement
             catch (ArgumentException) { _lap.Text = "Уточните диаметр для нахлёстки."; }
         }
 
+        internal void ShowBackgroundArea(TextBlock label, TextBox diameter)
+        {
+            void Refresh()
+            {
+                const string title = "Ø фона / для h₀, мм";
+                bool Parse(TextBox box, out double v) => double.TryParse(box.Text.Trim().Replace(',', '.'),
+                    NumberStyles.Float,CultureInfo.InvariantCulture,out v) && PlateSection.Finite(v);
+                if (!Parse(_spacing,out double step) || step < 0)
+                    label.Text = title + "\nПроверьте шаг";
+                else if (step == 0)
+                    label.Text = title + "\nФон 0 см²/м";
+                else if (Parse(diameter,out double d) && d>=6 && d<=40 && step>d)
+                    label.Text = title + $"\nФон {Math.PI*d*d*2.5/step:0.##} см²/м";
+                else label.Text = title + "\nПроверьте Ø и шаг";
+            }
+            diameter.TextChanged += (s,e) => Refresh();
+            _spacing.TextChanged += (s,e) => Refresh();
+            Refresh();
+        }
+
         public PlateReport(bool wall)
         {
             _wall = wall;
             var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-            row.Children.Add(new TextBlock { Text = "Шаг фона, мм (0 без фона)   ", VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = "Шаг фона, мм (0 — без вычитания)   ", VerticalAlignment = VerticalAlignment.Center });
+            _spacing.ToolTip = "При шаге 0 изополя ΔAs совпадают с As. Диаметр по-прежнему используется для расчёта h₀.";
             row.Children.Add(_spacing);
             row.Children.Add(_outerY);
             Children.Add(row);
             Children.Add(new TextBlock
             {
-                Text = "Предварительный изгиб по четырём слоям. Фон задан введённым Ø и шагом. " +
+                Text = "As — полное армирование. В ΔAs вычитается фон, минимум 0. При шаге фона 0 обе карты показывают полную As.",
+                TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0,0,0,5)
+            });
+            Children.Add(new TextBlock
+            {
+                Text = (wall ? "Предварительный изгиб по четырём слоям. Фон задан введённым Ø и шагом. " :
+                    "Ø фона задаёт также h₀. Сортамент задаёт полную As для мозаики. Он не добавляется к фону. ") +
                     "Трещины, продавливание, анкеровка и сочетания не проверяются." +
                     (wall ? " Сжатие оценивается отдельно, без взаимодействия N–M." : ""),
                 TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SaddleBrown, Margin = new Thickness(0,0,0,8)
@@ -225,13 +252,16 @@ namespace Reinforcement
             _results.Children.Add(new TextBlock
             {
                 Text = mesh.OpeningInfo, TextWrapping = TextWrapping.Wrap,
-                Foreground = mesh.SmallOpenings > 0 || mesh.OpeningInfo.Contains("Проверьте") ? Brushes.Firebrick : Brushes.SlateGray
+                Foreground = mesh.SmallOpenings > 0 || mesh.OpeningInfo.Contains("Проверьте") || mesh.OpeningInfo.Contains("ВНИМАНИЕ") ? Brushes.Firebrick : Brushes.SlateGray
             });
+            if(result.Wind!=null)
+                _results.Children.Add(new TextBlock { Text=result.Wind.Summary, TextWrapping=TextWrapping.Wrap,
+                    Foreground=Brushes.DarkSlateBlue,Margin=new Thickness(0,4,0,4) });
             var header = new WrapPanel { Margin = new Thickness(0,6,0,4) };
             header.Children.Add(new TextBlock
             {
-                Text = string.Format("Арматура, см²/м     Фон {0:F2}     h₀ X / Y   {1:0.#} / {2:0.#} мм      ",
-                    result.BackgroundArea/100, result.H0X, result.H0Y),
+                Text = string.Format("Арматура, см²/м     Фон {3} = {0:F2}     h₀ X / Y   {1:0.#} / {2:0.#} мм      ",
+                    result.BackgroundArea/100, result.H0X, result.H0Y, result.BackgroundSpacing==0?"отключён":$"Ø{result.Diameter:0.##}/{result.BackgroundSpacing:0.##}"),
                 VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold
             });
             header.Children.Add(ActionButton("w, мм", () => showField("W")));
@@ -241,6 +271,12 @@ namespace Reinforcement
 
             var table = new Grid { Margin = new Thickness(0,0,0,6) };
             string[] headings = { "Слой", "Пик As", "КЭ №", "Пик ΔAs", "Усилить, м²", "Поле As", "Сверх фона" };
+            if (result.BackgroundSpacing==0)
+            {
+                headings[4]="Площадь, м²";
+                headings[6]="Без фона";
+            }
+            if(result.Wind!=null) headings=headings.Concat(new[]{"Без ветра","От ветра"}).ToArray();
             for (int i = 0; i < headings.Length; i++) table.ColumnDefinitions.Add(new ColumnDefinition());
             for (int i = 0; i <= 4; i++) table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             for (int j = 0; j < headings.Length; j++) Cell(0,j,headings[j]);
@@ -257,10 +293,15 @@ namespace Reinforcement
                 Cell(row,0,PlateSection.LayerName(k,_wall));
                 Cell(row,1,(values[peak]/100).ToString("F2"));
                 Cell(row,2,(peak+1).ToString());
-                Cell(row,3,(extra/100).ToString("F2"),deficient > 0);
+                Cell(row,3,(extra/100).ToString("F2"),result.BackgroundSpacing>0 && deficient > 0);
                 Cell(row,4,(deficient/1e6).ToString("F2"));
                 Put(row,5,ActionButton("As", () => showField(key)));
                 Put(row,6,ActionButton("ΔAs", () => showField("Delta"+key)));
+                if(result.Wind!=null)
+                {
+                    Cell(row,7,(result.Wind.Before[k].Max()/100).ToString("F2"));
+                    Put(row,8,ActionButton("+As",()=>showField("Wind"+key)));
+                }
             }
             _results.Children.Add(table);
             _active = result;
@@ -334,6 +375,8 @@ namespace Reinforcement
                 selector.Items.Add((k < 4 ? "As   " : "ΔAs   ") + PlateSection.LayerName(k%4,_wall) + ", см²/м");
             selector.Items.Add("M / Mlim по четырём слоям, %");
             selector.Items.Add("w в центре КЭ, мм");
+            if(r.Wind!=null)
+                for(int j=0;j<4;j++)selector.Items.Add("Ветер · прирост As "+PlateSection.LayerName(j,false)+", см²/м");
             details.Children.Add(selector);
             var image = new Image { Height = 300, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = new Thickness(0,6,0,0) };
@@ -381,7 +424,7 @@ namespace Reinforcement
             {
                 int k = selector.SelectedIndex;
                 if (k < 0) return;
-                string key = k == 8 ? "Limit" : k == 9 ? "W" : (k < 4 ? "" : "Delta") + PlateSection.Keys[k%4];
+                string key = k>=10 ? "Wind"+PlateSection.Keys[k-10] : k == 8 ? "Limit" : k == 9 ? "W" : (k < 4 ? "" : "Delta") + PlateSection.Keys[k%4];
                 var next = DisplayField(key);
                 if (next == null) return;
                 field = next;
@@ -471,9 +514,16 @@ namespace Reinforcement
                     double area = r.Areas(j)[i];
                     data.Text += string.Format("\n{0,-10}{1,6:F2}   {2,6:F2}",PlateSection.LayerName(j,_wall),
                         area/100,Math.Max(0,area-r.BackgroundArea)/100);
+                    if(r.Wind!=null)data.Text+=$"   +{r.Wind.Increment(r,i,j)/100:0.###} · {r.Wind.Label(i,j)}";
                 }
                 info.Text = string.Format("Mx {0:F2}     My {1:F2}     Mxy {2:F2} кН·м/м",
                     r.Mx[i]/1000,r.My[i]/1000,r.Mxy[i]/1000);
+                if(r.IsSpatial && r.Wind!=null)
+                    info.Text+="\nMx / My / Mxy с ветром, кН·м/м\n"+string.Join("\n",r.Wind.Cases.Select(c=>
+                        $"{c.Name}   {c.Moments[0][i]/1000:0.##} / {c.Moments[1][i]/1000:0.##} / {c.Moments[2][i]/1000:0.##}"));
+                else if(r.Wind!=null)
+                    info.Text+="\nNx / Ny / Nxy, кН/м · растяжение +\n"+string.Join("\n",r.Wind.Cases.Select(c=>
+                        $"{c.Name}   {c.Nx[i]:0.##} / {c.Ny[i]:0.##} / {c.Nxy[i]:0.##}"));
             }
         }
 

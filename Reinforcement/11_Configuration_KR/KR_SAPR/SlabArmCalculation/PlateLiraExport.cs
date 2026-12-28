@@ -23,6 +23,10 @@ namespace Reinforcement
             if (result.Supports == null)
                 throw new InvalidOperationException("Для экспорта плиты не найдены данные об опорах.");
 
+            if (result.IsSpatial)
+                throw new InvalidOperationException("Для плиты в составе дома экспорт отдельной схемы с неподвижными опорами некорректен.");
+            if (result.Supports.SpringNmm != null)
+                throw new InvalidOperationException("Экспорт не передаёт жёсткости вертикальных пружин. Отключите укорочение в Вариаторе и пересчитайте вариант для экспорта с неподвижными опорами.");
             var nodes = new List<Node3>();
             for (int i = 0; i < result.Mesh.Nodes.Count; i++)
             {
