@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using ComboBox = System.Windows.Controls.ComboBox;
 using TextBox = System.Windows.Controls.TextBox;
 
 namespace Reinforcement
@@ -418,6 +419,12 @@ namespace Reinforcement
     {
         private readonly RevitModelessWindow _session;
         private readonly Button _run;
+        private readonly ComboBox _format = new ComboBox
+        {
+            ItemsSource = new[] { "Excel", "HTML · 3D", "Excel + HTML · 3D" },
+            SelectedIndex = 0, MinWidth = 150, Margin = new Thickness(0, 0, 10, 0),
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
         private readonly TextBlock _status;
         private readonly TextBox _diagnostics;
 
@@ -426,7 +433,7 @@ namespace Reinforcement
             _session = session;
             Title = "Расчёт охлаждаемой длины";
             Width = 500;
-            MinWidth = 390;
+            MinWidth = 465;
             SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.CanResize;
@@ -435,7 +442,7 @@ namespace Reinforcement
             body.Children.Add(new TextBlock
             {
                 Text = "Откройте в Revit подготовленный вид и оставьте видимыми стены для расчёта. " +
-                       "Нажмите «Выполнить». Команда выделит учтённые стены и предложит сохранить ведомость Excel.",
+                       "Нажмите «Выполнить». Команда выделит учтённые стены и сформирует ведомость в выбранном формате.",
                 TextWrapping = TextWrapping.Wrap,
             });
             _status = new TextBlock { Margin = new Thickness(0, 14, 0, 0), TextWrapping = TextWrapping.Wrap };
@@ -457,6 +464,7 @@ namespace Reinforcement
             _run.Click += Run_Click;
             var close = new Button { Content = "Закрыть", MinWidth = 90, Height = 30, Margin = new Thickness(8, 0, 0, 0) };
             close.Click += (sender, args) => Close();
+            buttons.Children.Add(_format);
             buttons.Children.Add(_run);
             buttons.Children.Add(close);
             body.Children.Add(buttons);
@@ -465,22 +473,26 @@ namespace Reinforcement
 
         private void Run_Click(object sender, RoutedEventArgs e)
         {
-            _session.Run(Calculate, ShowResult, busy =>
+            bool excel = _format.SelectedIndex != 1;
+            string path = _format.SelectedIndex == 0 ? null : WallScene.ChoosePath(this, true);
+            if (_format.SelectedIndex != 0 && path == null) return;
+            _session.Run(doc => Calculate(doc, path != null), result => ShowResult(result, path, excel), busy =>
             {
-                _run.IsEnabled = !busy;
+                _run.IsEnabled = _format.IsEnabled = !busy;
                 if (!busy) return;
                 _status.Text = "Ожидание Revit…";
                 _diagnostics.Visibility = System.Windows.Visibility.Collapsed;
             }, error => _status.Text = error);
         }
 
-        private static (int WallCount, List<ExportElementOnSheetExcell> Sheets, string Diagnostics) Calculate(UIDocument doc)
+        private static (int WallCount, List<ExportElementOnSheetExcell> Sheets, string Diagnostics, WallScene Scene) Calculate(UIDocument doc, bool html)
         {
             var notes = new List<string>();
             var report = CalcInsulationCommand.BuildReport(doc.Document, notes);
             foreach (var row in report.Sheets.SelectMany(sheet => sheet.exportStringDoubleDatas).SelectMany(group => group))
                 row.GetCalcData();
 
+            var scene = html ? WallScene.Capture(doc.Document, report.Walls, true) : null;
             var ids = report.Walls.Where(wall => wall.ElementId != null).Select(wall => wall.ElementId).ToList();
             if (ids.Count > 0)
             {
@@ -488,15 +500,17 @@ namespace Reinforcement
                 try { doc.ShowElements(ids); }
                 catch (Exception ex) { notes.Add("Не удалось показать стены на виде. " + ex.Message); }
             }
-            return (report.Walls.Count, report.Sheets, string.Join(Environment.NewLine, notes.Distinct()));
+            return (report.Walls.Count, report.Sheets, string.Join(Environment.NewLine, notes.Distinct()), scene);
         }
 
-        private void ShowResult((int WallCount, List<ExportElementOnSheetExcell> Sheets, string Diagnostics) result)
+        private void ShowResult((int WallCount, List<ExportElementOnSheetExcell> Sheets, string Diagnostics, WallScene Scene) result, string path, bool excel)
         {
             _status.Text = $"Учтено стен: {result.WallCount}.";
             _diagnostics.Text = result.Diagnostics;
             _diagnostics.Visibility = string.IsNullOrEmpty(result.Diagnostics) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
 
+            if (result.Scene != null) _status.Text += " " + result.Scene.Save(path);
+            if (!excel) return;
             var file = new Microsoft.Win32.SaveFileDialog
             {
                 Title = "Сохранить ведомость теплоизоляции",

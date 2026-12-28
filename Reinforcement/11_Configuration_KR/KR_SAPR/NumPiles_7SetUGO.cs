@@ -9,8 +9,8 @@ namespace Reinforcement
     {
         private void PlanPileSymbols()
         {
-            bool byComment = SortRules.Contains(SortCodeEnum.SortNumComment);
-            bool byAdsk = !byComment && SortRules.Contains(SortCodeEnum.SortADSKGroup);
+            bool byComment = Settings.SymbolGrouping == 1;
+            bool byAdsk = Settings.SymbolGrouping == 2;
             var piles = AllPiles.Where(pile => !Settings.KeepManualSymbols
                 || !pile.UgoName.EndsWith("УГО_Нет", StringComparison.OrdinalIgnoreCase)).ToList();
             if (!string.IsNullOrWhiteSpace(Settings.CutoffParameter))

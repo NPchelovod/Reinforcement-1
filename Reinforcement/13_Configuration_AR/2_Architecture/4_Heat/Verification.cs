@@ -29,6 +29,7 @@ namespace Reinforcement.Heat
             {
                 TestPhysics();
                 TestEnvelope();
+                TestFlows();
                 TestWindow();
                 Console.WriteLine($"OK · {_checks} checks");
                 return 0;
@@ -172,6 +173,62 @@ namespace Reinforcement.Heat
             Near(balance().WindowArea, 3, "manual window retained");
         }
 
+        private static void TestFlows()
+        {
+            var p = HeatProject.Example();
+            var token = System.Threading.CancellationToken.None;
+            void Hive(double watts, double closed, double permeable)
+            {
+                p.OpenFloor = false;
+                var a = HiveModel.Solve(p, token);
+                p.OpenFloor = true;
+                var b = HiveModel.Solve(p, token);
+                Near(a.Power, watts, "winter power", 1e-6);
+                Near(a.Condensate, closed, "winter closed floor", 1e-5);
+                Near(b.Condensate, permeable, "winter open floor", 1e-5);
+                Check(a.Converged && b.Converged, "winter balances");
+            }
+            // Контрольные строки из исходной модели зимовки, основной режим.
+            Hive(4.146852604, 9.128150653, 7.550621026);
+            p.UpperEntrance = 0;
+            Hive(3.976826622, 10.41961836, 8.497795171);
+            p.BeeMass = 4;
+            p.HiveOutside = 5;
+            p.FrontInsulation = 70;
+            p.BackInsulation = 130;
+            p.LowerEntrance = 20;
+            p.UpperEntrance = 5;
+            Hive(2.296748014, 2.823914759, 1.430338448);
+            FlowField Room() => RoomConvection.Solve(p,
+                Physics.Room(p, Physics.Calculate(p, false), Physics.Calculate(p, true), Physics.Window(p)), token);
+            var flow = Room();
+            Check(flow.Converged && flow.V.Any(v => v > 0) && flow.V.Any(v => v < 0), "circulation");
+            Check(flow.HasWindow && flow.Sill == .85, "opening above radiator");
+            p.ExtraWindowLoss = 50;
+            var cold = Room();
+            Near(cold.WindowLoad, flow.WindowLoad * 1.5, "cooling scenario");
+            Check(cold.T.Average() < flow.T.Average(), "window cools room");
+            p.WindowOffSection = true;
+            var off = Room();
+            Near(off.WindowLoad, flow.WindowLoad, "no double counting");
+            Check(!off.HasWindow, "off section");
+            p.WindowOffSection = false;
+            p.SillHeight = 2;
+            bool rejected = false;
+            try { Room(); } catch (ArgumentException) { rejected = true; }
+            Check(rejected, "head above ceiling");
+            p.SillHeight = .85;
+            p.WindowArea = 0;
+            Check(!Room().HasWindow, "no glazing");
+            p.WindowArea = 3;
+            p.Outside = p.Inside;
+            var still = Room();
+            Check(still.T.All(v => Math.Abs(v - p.Inside) < 1e-6) && still.V.All(v => Math.Abs(v) < 1e-6), "equilibrium");
+            p.UseImportedRoom = true;
+            p.ImportedRoom = ExampleRoom();
+            Check(Room().T.All(v => !double.IsNaN(v)), "imported room section");
+        }
+
         private static void TestWindow()
         {
             var app = new Application();
@@ -185,9 +242,20 @@ namespace Reinforcement.Heat
             Check(summary.Children.Count == 0, "invalid clears results");
             temperature.Text = "21,5";
             Check(summary.Children.Count == 4, "decimal comma");
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < tabs.Children.Count; i++)
             {
                 ((RadioButton)tabs.Children[i]).IsChecked = true;
+                if (i >= 5)
+                {
+                    var frame = new System.Windows.Threading.DispatcherFrame();
+                    var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+                    int ticks = 0;
+                    timer.Tick += (s, e) => { if (summary.Children.Count == 4 || ++ticks >= 200) frame.Continue = false; };
+                    timer.Start();
+                    System.Windows.Threading.Dispatcher.PushFrame(frame);
+                    timer.Stop();
+                    Check(((Panel)window.FindName("Results")).Children.OfType<FlowView>().Any(), "flow chart " + i);
+                }
                 var size = new Size(930, 620);
                 content.Measure(size);
                 content.Arrange(new Rect(size));

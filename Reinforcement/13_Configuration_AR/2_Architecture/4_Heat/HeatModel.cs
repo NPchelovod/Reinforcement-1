@@ -85,6 +85,15 @@ namespace Reinforcement.Heat
         public int LongWalls = 1, ShortWalls, HeaterCount = 1;
         public double SoundK = 1, ImpactReduction, TestedRw, TestedLn;
         public int SoundIndex = 1;
+        public int BeeMass = 2, HiveSlice = 5, LowerEntrance = 60, UpperEntrance = 5;
+        public double HiveOutside = -10, HiveHumidity = 80, FrontInsulation = 100, BackInsulation = 100;
+        public double HivePressure, HiveExchange = .01, HiveWater = 1;
+        public bool OpenFloor;
+        public int HeaterPosition, FlowMinutes = 5;
+        public bool WindowOffSection;
+        public double SillHeight = .85, GlassHeight = 1.45, ExtraWindowLoss;
+
+        internal HeatProject FlowSnapshot() => (HeatProject)MemberwiseClone();
 
         public static HeatProject Example() => new HeatProject { Wall = Materials.Example(false), Slab = Materials.Example(true) };
         public bool SlabOutside => Boundary == Boundary.Passage || Boundary == Boundary.Roof;

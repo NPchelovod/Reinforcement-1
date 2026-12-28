@@ -38,6 +38,7 @@ namespace Reinforcement.Heat
         public HeatWindow()
         {
             InitializeComponent();
+            Closed += (s, e) => _flowCancel?.Cancel();
             MaxHeight = Math.Max(MinHeight, SystemParameters.WorkArea.Height - 12);
             Height = Math.Min(Height, MaxHeight);
             Width = Math.Min(Width, Math.Max(MinWidth, SystemParameters.WorkArea.Width - 12));
@@ -152,6 +153,7 @@ namespace Reinforcement.Heat
             BoundaryInputs.Children.Clear();
             Rows.Children.Clear();
             var p = _p;
+            Climate.Visibility = _tab == 5 ? Visibility.Collapsed : Visibility.Visible;
             Num(Climate, "Внутри, °C", p.Inside, v => p.Inside = v, -40, 60, 106);
             Num(Climate, "Влажность, %", p.Humidity, v => p.Humidity = v, 1, 100, 113);
             Num(Climate, "Снаружи, °C", p.Outside, v => p.Outside = v, -80, 65, 110);
@@ -164,7 +166,8 @@ namespace Reinforcement.Heat
             if (_tab < 2) SectionInputs();
             else if (_tab == 2) WindowInputs();
             else if (_tab == 3) RoomInputs();
-            else AcousticInputs();
+            else if (_tab == 4) AcousticInputs();
+            else FlowInputs();
             _building = false;
             Refresh();
         }
@@ -417,6 +420,8 @@ namespace Reinforcement.Heat
         private void Refresh()
         {
             if (_building) return;
+            _flowCancel?.Cancel();
+            _flowText = null;
             Status.Text = Hint;
             Status.Foreground = Muted;
             Summary.Children.Clear();
@@ -434,7 +439,8 @@ namespace Reinforcement.Heat
                 try { ShowRoom(Physics.Room(_p, Physics.Calculate(_p, false), Physics.Calculate(_p, true), Physics.Window(_p))); }
                 catch (ArgumentException ex) { Line(ex.Message, true); }
             }
-            else ShowSound();
+            else if (_tab == 4) ShowSound();
+            else CalculateFlow();
         }
 
         private void ShowSection(Section s)
@@ -594,6 +600,8 @@ namespace Reinforcement.Heat
                     data.Wall.Concat(data.Slab).Any(l => l == null || l.Source == null || l.Name == null) ||
                     data.SoundIndex < 0 || data.SoundIndex >= (data.SoundSlab ? data.Slab : data.Wall).Count ||
                     data.Chambers < 0 || data.Chambers > 3 || data.Gas < 0 || data.Gas > 1 ||
+                    data.BeeMass < 0 || data.BeeMass > 4 || data.HiveSlice < 0 || data.HiveSlice > 5 ||
+                    data.HeaterPosition < 0 || data.HeaterPosition > 2 ||
                     !Enum.IsDefined(typeof(Boundary), data.Boundary))
                     throw new InvalidDataException("Неверная структура расчёта.");
                 if (data.UseImportedRoom && data.ImportedRoom == null) throw new InvalidDataException("Нет снимка помещения.");
@@ -603,7 +611,7 @@ namespace Reinforcement.Heat
                 try
                 {
                     probe._p = data;
-                    for (int i = 0; i < 5; i++)
+                    for (int i = 0; i < Tabs.Children.Count; i++)
                     {
                         probe._tab = i;
                         probe.Build();
@@ -630,6 +638,13 @@ namespace Reinforcement.Heat
         {
             if (!Valid()) return;
             var p = _p;
+            if (_tab >= 5)
+            {
+                if (_flowText == null) { Status.Text = "Дождитесь завершения расчёта среза."; return; }
+                try { Clipboard.SetText(_flowText); Status.Text = "Расчёт среза скопирован."; }
+                catch (System.Runtime.InteropServices.ExternalException) { Status.Text = "Буфер обмена занят."; }
+                return;
+            }
             var g = Physics.Window(p);
             var report = new StringBuilder("Тепло · предварительная оценка\r\n");
             report.AppendLine($"Внутри {p.Inside} °C / {p.Humidity} %, снаружи {p.Outside} °C / {p.OutdoorHumidity} %, ГСОП {p.DegreeDays} °С·сут/год");

@@ -210,6 +210,10 @@
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatRoomReader.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatCommand.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatModel.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HiveModel.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\FlowView.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\Convection.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatFlowTabs.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\ProfileChart.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatWindow.xaml.cs">
       <DependentUpon>HeatWindow.xaml</DependentUpon>
@@ -223,6 +227,10 @@
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\01_CalcWalls.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\02_IntersectWalls.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\03_ArmWallsCommand.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\WallScene.cs" />
+    <EmbeddedResource Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\WallScene.html">
+      <LogicalName>Reinforcement.WallScene.html</LogicalName>
+    </EmbeddedResource>
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\05_ArmWallElement.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\06_ArmElementConstants.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\31_ExportToExcellBetter.cs" />
@@ -432,6 +440,12 @@
     <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_6SetCommentNum.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_7SetUGO.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_8SeachErrors.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_9Layout.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_10Boundary.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\NumPiles_11Export.cs" />
+    <EmbeddedResource Include="11_Configuration_KR\KR_SAPR\NumPilesPlan.html">
+      <LogicalName>Reinforcement.NumPilesPlan.html</LogicalName>
+    </EmbeddedResource>
     <Compile Include="11_Configuration_KR\KR_SAPR\SeachWayCut.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SeachWayCut2.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\SetPilesByWPF.cs" />

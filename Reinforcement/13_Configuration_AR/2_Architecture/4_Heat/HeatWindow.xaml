@@ -86,6 +86,8 @@
      <RadioButton Content="Стеклопакет"/>
      <RadioButton Content="Комната и отопление"/>
      <RadioButton Content="Звукоизоляция"/>
+     <RadioButton Content="Пчёлы"/>
+     <RadioButton Content="Конвекция"/>
     </StackPanel>
    </StackPanel>
   </Border>

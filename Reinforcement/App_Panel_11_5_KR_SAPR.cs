@@ -29,7 +29,7 @@ namespace Reinforcement
             var item = ribbonPanel.AddItem(data) as PulldownButton;
 
             KrMenuIcons.AddMenuButton(item, "Свай номера", "Reinforcement.NumPiles",
-                "Нумерует сваи и расставляет условные обозначения. Откройте вид, на котором видны сваи.", KrMenuGlyph.NumberPiles, text: "Нумерация\nсвай");
+                "Нумерация, УГО, округление координат и размещение свай с шагом от 3D. Выберите одну или несколько операций.", KrMenuGlyph.NumberPiles, text: "Нумерация\nсвай");
 
             KrMenuIcons.AddMenuButton(item, "Сваи по DWG", "Reinforcement.SetPilesByDWG",
                 "Расставляет сваи по точкам расчётной DWG-подложки на активном виде.", KrMenuGlyph.PilesFromDwg);
