@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Diagnostics;
-using System.IO;
 
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
@@ -36,7 +34,7 @@ namespace Reinforcement
             item.AddPushButton(App_Helper_Button.CreateButtonDataWithIcons(
                 "Инструкция", "Инструкция", "Reinforcement.OpenInstructionCommand",
                 CreateBookIcon(16), CreateBookIcon(32),
-                @"Интерактивная инструкция по возможностям плагина из общей папки Y:\Revit\_ЕС BIM_Плагин.", null));
+                "Встроенный справочник ENS BIM. Открывается в браузере и работает без сети.", null));
 
             var surprise = item.AddPushButton(App_Helper_Button.CreateButtonDataWithIcons(
                 "Сюрприз", "Сюрприз", "Reinforcement.Toska_1",
@@ -110,76 +108,15 @@ namespace Reinforcement
             });
     }
 
-    /// <summary>
-    /// Кнопка «Инструкция»: открывает интерактивный справочник по возможностям
-    /// плагина — файл «Возможности ENS BIM.html» в общей папке Y:.
-    /// </summary>
+    /// <summary>Справочник из DLL для кнопок ленты и окна настроек.</summary>
     [Transaction(TransactionMode.Manual)]
     public class OpenInstructionCommand : IExternalCommand
     {
-        private const string InstructionPath =
-            @"Y:\Revit\_ЕС BIM_Плагин\Возможности ENS BIM.html";
-
-        private const string InstructionUrl =
-            "file:///Y:/Revit/_ЕС%20BIM_Плагин/Возможности%20ENS%20BIM.html";
-
-        private const string UpdateInstructionPath =
-            @"Y:\Revit\_ЕС BIM_Плагин\Прочти меня перед установкой.html";
-
-        private const string UpdateInstructionUrl =
-            "file:///Y:/Revit/_ЕС%20BIM_Плагин/Прочти%20меня%20перед%20установкой.html";
-
-        /// <summary>
-        /// Открывает инструкцию по возможностям. Возвращает false и текст ошибки,
-        /// если файл недоступен или оболочка не смогла его открыть.
-        /// Используется кнопкой на ленте и кнопкой в окне настроек.
-        /// </summary>
         public static bool TryOpenInstruction(out string error)
-            => TryOpenFile(InstructionPath, InstructionUrl, out error);
+            => PluginGuides.TryOpen(false, out error);
 
-        /// <summary>Открывает инструкцию по обновлению и установке.</summary>
         public static bool TryOpenUpdateInstruction(out string error)
-            => TryOpenFile(UpdateInstructionPath, UpdateInstructionUrl, out error);
-
-        private static bool TryOpenFile(string path, string url, out string error)
-        {
-            error = null;
-
-            if (!File.Exists(path))
-            {
-                error = "Файл не найден:\r\n" + path +
-                        "\r\n\r\nПроверьте, что диск Y: доступен.";
-                return false;
-            }
-
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = url,
-                    UseShellExecute = true
-                });
-                return true;
-            }
-            catch
-            {
-                // Если оболочка не приняла file:/// — открываем по обычному пути.
-                try
-                {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = path,
-                        UseShellExecute = true
-                    });
-                    return true;
-                }
-                catch (Exception ex)
-                {
-                    error = "Не удалось открыть файл: " + ex.Message;
-                    return false;
-                }
-            }
-        }
+            => PluginGuides.TryOpen(true, out error);
 
         public Result Execute(
             ExternalCommandData commandData,

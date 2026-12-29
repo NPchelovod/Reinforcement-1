@@ -97,6 +97,7 @@ namespace Reinforcement
 
     public partial class App : IExternalApplication
     {
+        private readonly RibbonHelp ribbonHelp = new RibbonHelp();
         public static readonly string TabName = "ЕС BIM"; // имя всей панели которая видна в ревите
 
         public static readonly Dictionary<EPanelSelf, (string Name, string Comand, string SurName, System.Drawing.Image image)> DConfigNames =
@@ -389,6 +390,8 @@ namespace Reinforcement
                 }
 
             }
+            ribbonHelp.Attach(app, PanelVisibility.Panels);
+
             //определяем пользователя: сохранённый в настройках рабочий набор главнее логина
             EUserOtdel = ResolveUserOtdel();
 
@@ -582,6 +585,7 @@ namespace Reinforcement
         public Result OnShutdown(UIControlledApplication application)
         {
             IsShuttingDown = true;
+            ribbonHelp.Detach(application);
             UpdaterPlagina.EnsureWatcherAtShutdown();
             try { WorkNabor_Control.Shutdown(); }
             catch (Exception ex) { AppErrors.LogError(ex); }

@@ -373,9 +373,14 @@
     <Compile Include="18_Configuration_Admin\Administrator\2_DocStats.cs" />
     <Compile Include="App_Panel_11_8_KR_Export.cs" />
     <Compile Include="App_Panel_99_2_Toska.cs" />
+    <Compile Include="Guides\PluginGuides.cs" />
+    <Compile Include="Guides\RibbonHelp.cs" />
     <Compile Include="App_Panel_14_0_OV_utilit.cs" />
     <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\ReinforcementDrawingCommand.cs" />
     <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\WallPointLayout.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\WallStraightPlacement.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\PointDimensionLayout.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\PointDimensionPlacement.cs" />
     <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\SlabBarLayout.cs" />
     <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\SlabBarPlacement.cs" />
     <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\ReinforcementDrawingWindow.xaml.cs">
@@ -417,6 +422,13 @@
     <Compile Include="21_Configuration_Shared\KR_ExportImport\HideZeroScheduleColumnsCommand.cs" />
     <Compile Include="21_Configuration_Shared\KR_ExportImport\46_GenerateArmSpecificationCommand.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\5_SeachDublicateOnView.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\DuplicateGeometryWindow.xaml.cs">
+      <DependentUpon>DuplicateGeometryWindow.xaml</DependentUpon>
+    </Compile>
+    <Page Include="11_Configuration_KR\KR_SAPR\DuplicateGeometryWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
     <Compile Include="11_Configuration_KR\KR_SAPR\6_DeleteDublicateFamily.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\7_DeleteDublicateFamilyAllViews.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\81_SeachViewsFamily.cs" />
@@ -1073,6 +1085,24 @@
     <Folder Include="20_Configuration_Asper\0_Aspirant\01_Test\" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <ItemGroup>
+    <None Include="Guides\README.md" />
+    <None Include="Guides\Pages\Возможности ENS BIM.html" />
+    <None Include="Guides\Pages\Прочти меня перед установкой.html" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)EnsGuides.zip">
+      <LogicalName>Reinforcement.Guides.zip</LogicalName>
+      <WithCulture>false</WithCulture>
+    </EmbeddedResource>
+  </ItemGroup>
+  <Target Name="PackEnsGuides" BeforeTargets="PrepareResourceNames"
+          Inputs="$(MSBuildProjectDirectory)\Guides\Pages\Возможности ENS BIM.html;$(MSBuildProjectDirectory)\Guides\Pages\Прочти меня перед установкой.html"
+          Outputs="$(IntermediateOutputPath)EnsGuides.zip">
+    <ZipDirectory SourceDirectory="$(MSBuildProjectDirectory)\Guides\Pages"
+                  DestinationFile="$(IntermediateOutputPath)EnsGuides.zip" Overwrite="true" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)EnsGuides.zip" />
+    </ItemGroup>
+  </Target>
   <PropertyGroup>
     <PostBuildEvent Condition="'$(SignPlugin)' != 'false'">powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(ProjectDir)Sign-Plugin.ps1" -TargetPath "$(TargetPath)"</PostBuildEvent>
   </PropertyGroup>

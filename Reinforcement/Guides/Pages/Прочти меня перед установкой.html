@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Обновление плагина ENS BIM</title>
+<style>
+  :root {
+    --bg: #f5f7fb;
+    --card: #ffffff;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --accent: #2f6fed;
+    --accent-dark: #1e4fc0;
+    --warn-bg: #fff7ed;
+    --warn-border: #fdba74;
+    --ok-bg: #ecfdf5;
+    --ok-border: #6ee7b7;
+    --info-bg: #eff6ff;
+    --info-border: #93c5fd;
+    --line: #e5e7eb;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.55 "Segoe UI", Arial, sans-serif;
+  }
+  .page { max-width: 960px; margin: 0 auto; padding: 24px 18px 60px; }
+  header h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.2; }
+  header p.lead { margin: 0 0 16px; color: var(--muted); font-size: 17px; }
+  .banner {
+    display: flex; gap: 12px; align-items: flex-start;
+    background: var(--warn-bg); border: 1px solid var(--warn-border);
+    border-radius: 12px; padding: 14px 16px; margin: 0 0 22px;
+    font-weight: 600;
+  }
+  .banner .icon { font-size: 22px; line-height: 1; }
+  nav.tabs {
+    display: flex; flex-wrap: wrap; gap: 8px;
+    position: sticky; top: 0; z-index: 5;
+    background: var(--bg); padding: 8px 0 12px;
+  }
+  nav.tabs button {
+    border: 1px solid var(--line); background: #fff; color: var(--text);
+    padding: 9px 14px; border-radius: 999px; cursor: pointer;
+    font: inherit; font-size: 15px;
+  }
+  nav.tabs button.active {
+    background: var(--accent); border-color: var(--accent); color: #fff;
+  }
+  section.tab { display: none; }
+  section.tab.active { display: block; animation: fade .15s ease-out; }
+  @keyframes fade { from { opacity: .4; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 20px 22px; margin: 0 0 16px;
+  }
+  .card h2 { margin: 0 0 10px; font-size: 22px; }
+  .card h3 { margin: 18px 0 8px; font-size: 18px; }
+  ol.steps { margin: 8px 0 0; padding-left: 22px; }
+  ol.steps li { margin: 0 0 10px; }
+  .note {
+    background: var(--info-bg); border: 1px solid var(--info-border);
+    border-radius: 10px; padding: 12px 14px; margin: 14px 0 0; font-size: 15px;
+  }
+  .note.ok { background: var(--ok-bg); border-color: var(--ok-border); }
+  .note.warn { background: var(--warn-bg); border-color: var(--warn-border); }
+  .path {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: #f3f4f6; border: 1px solid var(--line); border-radius: 8px;
+    padding: 3px 6px 3px 10px; margin: 3px 0; font-family: Consolas, monospace;
+    font-size: 14px; word-break: break-all;
+  }
+  .path button {
+    border: 1px solid var(--line); background: #fff; border-radius: 6px;
+    padding: 2px 8px; cursor: pointer; font: inherit; font-size: 12px; color: var(--muted);
+  }
+  .path button:hover { color: var(--accent); border-color: var(--accent); }
+  .choice-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 700px) { .choice-grid { grid-template-columns: 1fr; } }
+  .choice {
+    border: 1px solid var(--line); border-radius: 12px; padding: 16px;
+    background: #fff;
+  }
+  .choice h3 { margin: 0 0 6px; font-size: 18px; }
+  .choice p { margin: 0 0 12px; color: var(--muted); font-size: 15px; }
+  button.go {
+    border: 0; background: var(--accent); color: #fff; border-radius: 8px;
+    padding: 9px 14px; cursor: pointer; font: inherit;
+  }
+  button.go:hover { background: var(--accent-dark); }
+  .wizard fieldset {
+    border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0 0 12px;
+  }
+  .wizard legend { padding: 0 6px; font-weight: 600; }
+  .wizard label { display: block; margin: 6px 0; cursor: pointer; }
+  .wizard input[type=radio] { margin-right: 8px; }
+  .result {
+    border-radius: 12px; padding: 16px; margin-top: 14px;
+    background: var(--ok-bg); border: 1px solid var(--ok-border);
+    display: none;
+  }
+  .result.show { display: block; }
+  .result h3 { margin: 0 0 6px; }
+  .checklist { list-style: none; margin: 0; padding: 0; }
+  .checklist li {
+    display: flex; gap: 10px; align-items: flex-start;
+    padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+    margin: 0 0 8px; background: #fff;
+  }
+  .checklist input { margin-top: 4px; width: 18px; height: 18px; }
+  .progress {
+    height: 8px; background: #e5e7eb; border-radius: 999px; overflow: hidden; margin: 12px 0 0;
+  }
+  .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  details.faq {
+    border: 1px solid var(--line); border-radius: 10px; background: #fff;
+    padding: 12px 14px; margin: 0 0 10px;
+  }
+  details.faq summary { cursor: pointer; font-weight: 600; }
+  details.faq p { margin: 10px 0 0; color: var(--text); }
+  .muted { color: var(--muted); }
+  .small { font-size: 14px; }
+  .tag {
+    display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px;
+    background: #eef2ff; color: #3730a3; margin-left: 8px; vertical-align: middle;
+  }
+  footer { margin-top: 26px; color: var(--muted); font-size: 13px; }
+  @media print {
+    nav.tabs, .wizard, .choice button.go, .path button { display: none !important; }
+    section.tab { display: block !important; }
+    body { background: #fff; }
+    .card { break-inside: avoid; }
+  }
+
+:root{--bg:#f3f6f7;--text:#142e40;--muted:#4a6273;--line:#d7e2e8;--accent:#006b6a;--accent-dark:#075254;--accent-soft:#dff3ef}
+html{scroll-padding-top:8px}
+body{overflow-wrap:anywhere}
+.page{max-width:1196px;padding:22px 26px 70px}
+.mast{border-radius:19px;overflow:hidden;background:linear-gradient(115deg,#102939 29%,#13475b 100%);color:white;margin:0 0 14px}
+.mast-nav,.mast-body,.brand{display:flex;align-items:center}
+.mast-nav{padding:14px 32px;gap:18px;border-bottom:1px solid #ffffff29;font-size:14px}
+.mast a,.mast button{color:white;text-decoration:none}
+.mast a:hover{text-decoration:underline;text-underline-offset:4px}
+.brand{gap:10px;font-size:20px;letter-spacing:.04em;font-weight:700}
+.version{color:#b8ced6;border-left:1px solid #ffffff38;padding-left:16px}
+.other{margin-left:auto}
+.mast button{font:inherit;cursor:pointer;background:none;border:1px solid #ffffff50;border-radius:7px;padding:5px 12px}
+.mast-body{position:relative;isolation:isolate;padding:30px 32px 33px}
+.mast-body>div{max-width:58%}
+.mast-body small{font-size:12px;letter-spacing:.18em;font-weight:700;color:#8fe1d4}
+.mast h1{color:#fff;font-size:clamp(29px,3.7vw,46px);line-height:1.12;margin:8px 0 12px;letter-spacing:-.028em}
+.mast p{max-width:505px;font-size:17px;line-height:1.45;color:#dce9ef;margin:0}
+.mast .find,.mast .learn{display:inline-block;font-weight:600;margin-top:20px;font-size:15px}
+.mast .find{padding:10px 16px;background:#a6ebd9;color:#073c41;border-radius:8px;margin-right:22px}
+.mast kbd{font:14px Consolas;padding:1px 7px;border-radius:4px;border:1px solid #508581;margin-left:12px}
+.blueprint{position:absolute;right:0;top:0;width:44%;height:100%;z-index:-1;mask-image:linear-gradient(to right,transparent,#000 16%,#000 95%,transparent)}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #ef9a40;outline-offset:3px}
+.offline{padding:13px 18px;background:#e2f2f0;border-left:4px solid #05746b;border-radius:5px;margin-bottom:18px}
+a{color:var(--accent)}
+@media(max-width:760px){
+.page{padding:10px 12px 60px}.mast-nav{padding:13px 17px;gap:10px}
+.brand{font-size:16px}.mast .other{font-size:13px;max-width:140px;text-align:right}.mast .print,.version,.blueprint{display:none}
+.mast-body{padding:20px 18px 26px}.mast-body>div{max-width:100%}.mast p{font-size:15px}.mast .find{margin-right:10px}.mast kbd{display:none}
+}
+@media print{.mast{background:white;color:#222;border-bottom:2px solid #375269;border-radius:0}.mast h1,.mast p{color:#222}.mast-body{padding:6px}.mast-body>div{max-width:100%}.mast-nav,.mast small,.mast .find,.mast .learn,.blueprint{display:none}.mast h1{font-size:26px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{animation:none!important}}
+
+.page{max-width:1110px}.mast-body>div{max-width:65%}
+nav.tabs{z-index:5;background:var(--bg);gap:6px}
+nav.tabs button{font-size:14.5px;padding:8px 13px}
+.wizard{gap:12px}.wizard fieldset{min-width:0}
+.wizard label{cursor:pointer}.wizard label:has(input:checked){color:var(--accent-dark);font-weight:600}
+.wizard input,.checklist input{accent-color:var(--accent)}
+.path{max-width:100%;overflow-wrap:anywhere;white-space:normal;flex-wrap:wrap}
+.result{scroll-margin-top:100px}button.go:focus-visible{outline:3px solid #e39339}
+@media(max-width:800px){.mast-body>div{max-width:100%}nav.tabs{position:static}.card{padding:16px}.choice-grid,.wizard{grid-template-columns:1fr}.path{font-size:13px;word-break:break-word}}
+@media print{nav.tabs,button.go,[data-copy-button]{display:none}section.tab{display:block}.wizard{display:none}.card{box-shadow:none}}
+</style>
+</head>
+<body>
+<div class="page">
+
+<header class="mast" id="top">
+<div class="mast-nav"><a class="brand" href="Возможности ENS BIM.html"><svg viewBox="0 0 32 32" width="29" height="29" aria-hidden="true"><path fill="#ffe0ac" d="M16 0 31 8 16 16 1 8Z"/><path fill="#8de4d7" d="M1 11 14.5 18V32L1 25Z"/><path fill="#fff" d="M17 18 31 11V25L17 32Z"/></svg> ENS BIM</a><span class="version">Revit 2024</span>
+<a class="other" href="Возможности ENS BIM.html">Справочник команд ↗</a>
+<button type="button" onclick="window.print()" class="print">Печать</button></div>
+<div class="mast-body"><div><small>ПАМЯТКА ПОЛЬЗОВАТЕЛЯ</small>
+<h1>Установка и обновление</h1>
+<p>Выберите способ установки, закройте все окна Revit и сверьте версию после запуска.</p>
+
+</div><svg class="blueprint" viewBox="0 -17 445 266" fill="none" aria-hidden="true"><g stroke="#539299" stroke-width=".6"><path d="M143,-17 L763,203 M267,-17 L-353,203" opacity=".44"/><path d="M112,-6 L732,214 M298,-6 L-322,214" opacity=".44"/><path d="M81,5 L701,225 M329,5 L-291,225" opacity=".44"/><path d="M50,16 L670,236 M360,16 L-260,236" opacity=".44"/><path d="M19,27 L639,247 M391,27 L-229,247" opacity=".44"/><path d="M-12,38 L608,258 M422,38 L-198,258" opacity=".44"/><path d="M-43,49 L577,269 M453,49 L-167,269" opacity=".44"/><path d="M-74,60 L546,280 M484,60 L-136,280" opacity=".44"/><path d="M-105,71 L515,291 M515,71 L-105,291" opacity=".44"/><path d="M-136,82 L484,302 M546,82 L-74,302" opacity=".44"/><path d="M-167,93 L453,313 M577,93 L-43,313" opacity=".44"/><path d="M-198,104 L422,324 M608,104 L-12,324" opacity=".44"/><path d="M-229,115 L391,335 M639,115 L19,335" opacity=".44"/><path d="M-260,126 L360,346 M670,126 L50,346" opacity=".44"/><path d="M-291,137 L329,357 M701,137 L81,357" opacity=".44"/><path d="M-322,148 L298,368 M732,148 L112,368" opacity=".44"/></g><polygon points="81,137 267,203 267,199 81,133" fill="#528da2" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="391,159 267,203 267,199 391,155" fill="#31748b" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="205,89 391,155 267,199 81,133" fill="#a4d9dd" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="199,95 204,97 204,71 199,69" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="210,95 204,97 204,71 210,69" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="204,67 210,69 204,71 199,69" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="146,114 152,116 152,89 146,87" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="157,114 152,116 152,89 157,87" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="152,86 157,87 152,89 146,87" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="93,133 99,135 99,108 93,106" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="105,133 99,135 99,108 105,106" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="99,104 105,106 99,108 93,106" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="255,115 260,117 260,91 255,89" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="266,115 260,117 260,91 266,89" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="260,87 266,89 260,91 255,89" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="202,134 207,136 207,109 202,107" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="213,134 207,136 207,109 213,107" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="207,105 213,107 207,109 202,107" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="149,152 155,154 155,128 149,126" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="160,152 155,154 155,128 160,126" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="155,124 160,126 155,128 149,126" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="310,135 316,137 316,110 310,108" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="322,135 316,137 316,110 322,108" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="316,106 322,108 316,110 310,108" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="258,153 263,155 263,129 258,127" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="269,153 263,155 263,129 269,127" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="263,125 269,127 263,129 258,127" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="205,172 211,174 211,148 205,146" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="216,172 211,174 211,148 216,146" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="211,144 216,146 211,148 205,146" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="366,155 372,157 372,130 366,128" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="377,155 372,157 372,130 377,128" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="372,126 377,128 372,130 366,128" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="314,173 319,175 319,149 314,147" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="325,173 319,175 319,149 325,147" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="319,145 325,147 319,149 314,147" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="261,192 266,194 266,168 261,166" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="272,192 266,194 266,168 272,166" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="266,164 272,166 266,168 261,166" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="166,105 214,122 214,95 166,78" fill="#367891" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="253,108 214,122 214,95 253,82" fill="#24536b" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="205,65 253,82 214,95 166,78" fill="#b0dfe6" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="81,107 267,173 267,169 81,103" fill="#528da2" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="391,129 267,173 267,169 391,125" fill="#31748b" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="205,59 391,125 267,169 81,103" fill="#a4d9dd" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="199,65 204,67 204,41 199,39" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="210,65 204,67 204,41 210,39" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="204,37 210,39 204,41 199,39" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="146,84 152,86 152,59 146,57" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="157,84 152,86 152,59 157,57" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="152,55 157,57 152,59 146,57" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="93,102 99,104 99,78 93,76" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="105,102 99,104 99,78 105,76" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="99,74 105,76 99,78 93,76" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="255,85 260,87 260,60 255,59" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="266,85 260,87 260,60 266,59" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="260,57 266,59 260,60 255,59" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="202,104 207,106 207,79 202,77" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="213,104 207,106 207,79 213,77" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="207,75 213,77 207,79 202,77" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="149,122 155,124 155,98 149,96" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="160,122 155,124 155,98 160,96" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="155,94 160,96 155,98 149,96" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="310,105 316,107 316,80 310,78" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="322,105 316,107 316,80 322,78" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="316,76 322,78 316,80 310,78" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="258,123 263,125 263,99 258,97" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="269,123 263,125 263,99 269,97" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="263,95 269,97 263,99 258,97" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="205,142 211,144 211,118 205,116" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="216,142 211,144 211,118 216,116" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="211,114 216,116 211,118 205,116" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="366,124 372,126 372,100 366,98" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="377,124 372,126 372,100 377,98" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="372,96 377,98 372,100 366,98" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="314,143 319,145 319,119 314,117" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="325,143 319,145 319,119 325,117" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="319,115 325,117 319,119 314,117" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="261,162 266,164 266,137 261,136" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="272,162 266,164 266,137 272,136" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="266,134 272,136 266,137 261,136" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="166,75 214,92 214,65 166,48" fill="#367891" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="253,78 214,92 214,65 253,51" fill="#24536b" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="205,34 253,51 214,65 166,48" fill="#b0dfe6" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="150,122 206,142 206,117 150,97" fill="#f2a454" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="211,140 206,142 206,117 211,115" fill="#cd7549" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="155,95 211,115 206,117 150,97" fill="#ffcc86" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="81,77 202,120 202,116 81,73" fill="#528da2" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="326,76 202,120 202,116 326,72" fill="#31748b" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="205,29 326,72 202,116 81,73" fill="#a4d9dd" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="199,35 204,37 204,11 199,9" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="210,35 204,37 204,11 210,9" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="204,7 210,9 204,11 199,9" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="146,54 152,56 152,29 146,27" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="157,54 152,56 152,29 157,27" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="152,25 157,27 152,29 146,27" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="93,72 99,74 99,48 93,46" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="105,72 99,74 99,48 105,46" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="99,44 105,46 99,48 93,46" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="255,55 260,57 260,30 255,28" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="266,55 260,57 260,30 266,28" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="260,26 266,28 260,30 255,28" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="202,73 207,75 207,49 202,47" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="213,73 207,75 207,49 213,47" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="207,45 213,47 207,49 202,47" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="149,92 155,94 155,68 149,66" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="160,92 155,94 155,68 160,66" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="155,64 160,66 155,68 149,66" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="310,75 316,77 316,50 310,48" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="322,75 316,77 316,50 322,48" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="316,46 322,48 316,50 310,48" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="258,93 263,95 263,69 258,67" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="269,93 263,95 263,69 269,67" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="263,65 269,67 263,69 258,67" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="205,112 211,114 211,88 205,86" fill="#70afbc" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="216,112 211,114 211,88 216,86" fill="#286078" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="211,84 216,86 211,88 205,86" fill="#c0f4f5" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="166,45 214,62 214,35 166,18" fill="#367891" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="253,48 214,62 214,35 253,21" fill="#24536b" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="205,4 253,21 214,35 166,18" fill="#b0dfe6" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="81,46 202,89 202,86 81,43" fill="#619ca6" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="326,45 202,89 202,86 326,42" fill="#31677c" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><polygon points="205,-1 326,42 202,86 81,43" fill="#c8efeb" stroke="#bdebe9" stroke-width=".85" stroke-linejoin="round"/><g stroke="#f7bf7e" stroke-width="1.2" stroke-dasharray="5 4"><path d="M326,71 L391,95 L267,139 L202,115"/></g></svg></div></header>
+<div class="offline"><b>Справка доступна без сети.</b> Для обновления может потребоваться доступ к общей папке. Встроенная справка не содержит установочных файлов.</div>
+<nav class="tabs" id="tabs">
+  <button data-tab="choose" class="active">Что выбрать?</button>
+  <button data-tab="auto">Автообновление</button>
+  <button data-tab="manual">Обновлятор ENS</button>
+  <button data-tab="msi">Установщик MSI</button>
+  <button data-tab="trouble">Если не получилось</button>
+</nav>
+
+<!-- ================= ВЫБОР ================= -->
+<section class="tab active" id="choose">
+  <div class="card">
+    <h2>Что выбрать?</h2>
+    <p class="muted">Выберите, установлен ли плагин. Если установлен, уточните, что уже пробовали.</p>
+
+    <div class="wizard">
+      <fieldset>
+        <legend>Плагин уже установлен в Revit?</legend>
+        <label><input type="radio" name="installed" value="yes"> Да, вижу вкладку «ЕС BIM»</label>
+        <label><input type="radio" name="installed" value="no"> Нет, устанавливаю впервые</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Нужно обновить версию?</legend>
+        <label><input type="radio" name="need" value="yes"> Да, в Revit старая версия</label>
+        <label><input type="radio" name="need" value="auto"> Не знаю, пусть обновится само</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Автообновление уже пробовали?</legend>
+        <label><input type="radio" name="failed" value="yes"> Да, не сработало</label>
+        <label><input type="radio" name="failed" value="no"> Нет</label>
+      </fieldset>
+
+      <button class="go" id="guess">Подобрать способ</button>
+    </div>
+
+    <div class="result" id="result" role="status">
+      <h3 id="resultTitle">Рекомендация</h3>
+      <p id="resultText"></p>
+      <button class="go" id="resultGo">Показать шаги</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Коротко</h2>
+    <div class="choice-grid">
+      <div class="choice">
+        <h3>Автообновление</h3>
+        <p>Закройте все окна Revit и дождитесь завершения обновления. При следующем запуске проверьте дату сборки.</p>
+        <button class="go" data-goto="auto">Подробнее</button>
+      </div>
+      <div class="choice">
+        <h3>Обновлятор ENS.exe</h3>
+        <p>Если автообновление не сработало, а Revit с плагином уже стоит. Есть резервная копия и откат.</p>
+        <button class="go" data-goto="manual">Подробнее</button>
+      </div>
+      <div class="choice">
+        <h3>Установщик MSI</h3>
+        <p>Для нового компьютера или если плагин «сломался» и его нужно переустановить с нуля.</p>
+        <button class="go" data-goto="msi">Подробнее</button>
+      </div>
+      <div class="choice">
+        <h3>Проверка версии</h3>
+        <p>Revit → «Настройки» → «Общие»: строка «Плагин от: дата». Это и есть версия.</p>
+        <button class="go" data-goto="trouble">Подробнее</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Перед началом</h2>
+    <p>Сначала сохраните работу. Для установки с локального MSI доступ к общей папке не требуется.</p>
+    <ul class="checklist" id="checklist">
+      <li><input type="checkbox" data-check="revit"><span>Все окна Revit закрыты (включая фоновые)</span></li>
+      <li><input type="checkbox" data-check="share"><span>Для сетевого обновления открывается общая папка <span class="path">Y:\Revit\_ЕС BIM_Плагин</span></span></li>
+      <li><input type="checkbox" data-check="admin"><span>Есть права на запись в <span class="path">%AppData%\Autodesk\Revit\Addins\2024\ENSPlugin</span></span></li>
+    </ul>
+    <div class="progress"><div id="progress"></div></div>
+  </div>
+</section>
+
+<!-- ================= АВТО ================= -->
+<section class="tab" id="auto">
+  <div class="card">
+    <h2>Автоматическое обновление <span class="tag">по умолчанию</span></h2>
+    <p>Плагин проверяет обновления при каждом запуске Revit и обновляется <b>после</b> его закрытия.</p>
+    <ol class="steps">
+      <li>Закройте Revit.</li>
+      <li>Подождите несколько секунд: если есть новая версия, появится окно <b>«ENS BIM Updater»</b> и само закроется после установки.</li>
+      <li>Запустите Revit и проверьте версию: <b>Настройки → Общие</b>, строка «Плагин от: …».</li>
+    </ol>
+    <div class="note">Если окно не появилось, проверьте дату сборки и доступ к папке обновления. Если версия устарела, откройте раздел «Обновлятор ENS».</div>
+    <div class="note warn">Если Revit не закрывать, обновление не установится: файлы плагина в этот момент заняты.</div>
+  </div>
+</section>
+
+<!-- ================= ОБНОВЛЯТОР ================= -->
+<section class="tab" id="manual">
+  <div class="card">
+    <h2>Обновлятор ENS.exe <span class="tag">ремонт и обновление</span></h2>
+    <p>Ручная установка версии из общей папки. Нужна, когда автообновление не сработало.</p>
+    <ol class="steps">
+      <li>Закройте Revit (все окна).</li>
+      <li>Откройте в Проводнике общую папку и запустите <b>«Обновлятор ENS.exe»</b>.
+        <div class="path" data-copy="Y:\Revit\_ЕС BIM_Плагин">Y:\Revit\_ЕС BIM_Плагин <button data-copy-button>Копировать</button></div></li>
+      <li>Проверьте папку с версией — она уже указана:
+        <div class="path" data-copy="Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\ES_BIM_Плагин">Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\ES_BIM_Плагин <button data-copy-button>Копировать</button></div>
+      </li>
+      <li>Нажмите <b>«Установить версию»</b>.</li>
+      <li>Дождитесь сообщения «Версия установлена» и запустите Revit.</li>
+    </ol>
+
+    <h3>Что делает программа</h3>
+    <ul>
+      <li>не даёт ставить при запущенном Revit;</li>
+      <li>показывает дату и версию установленного плагина и версии в источнике;</li>
+      <li>предупреждает, если в источнике версия <b>старше</b> установленной;</li>
+      <li>делает резервную копию текущей установки;</li>
+      <li>копирует файлы версии в папку плагина Revit;</li>
+      <li>при ошибке возвращает резервную копию на место;</li>
+      <li>если пропал манифест <b>Reinforcement.addin</b> — восстанавливает его.</li>
+    </ul>
+
+    <div class="note">
+      Резервные копии:
+      <div class="path" data-copy="%LOCALAPPDATA%\EnsManualUpdater\Backup">%LOCALAPPDATA%\EnsManualUpdater\Backup</div><br>
+      Журнал:
+      <div class="path" data-copy="%LOCALAPPDATA%\EnsManualUpdater\install.log">%LOCALAPPDATA%\EnsManualUpdater\install.log</div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= MSI ================= -->
+<section class="tab" id="msi">
+  <div class="card">
+    <h2>Установщик MSI <span class="tag">чистая установка</span></h2>
+    <p>Файл вида <b>ENS plugin v.26.12.09.16.msi</b> (в имени — версия: год.месяц.день.час). Ставит плагин «с нуля»: и манифест Revit, и файлы плагина.</p>
+    <ol class="steps">
+      <li>Закройте Revit (все окна).</li>
+      <li>В общей папке <span class="path">Y:\Revit\_ЕС BIM_Плагин</span> выберите актуальный файл <b>ENS plugin v.…msi</b> или используйте установщик, полученный от BIM-отдела. Запустите его двойным щелчком.</li>
+      <li>Если Windows предупредит о неизвестном издателе — «Подробнее» → «Выполнить всё равно».</li>
+      <li>Дождитесь окончания установки и нажмите «Готово».</li>
+      <li>Запустите Revit и проверьте версию: <b>Настройки → Общие</b>.</li>
+    </ol>
+
+    <div class="note warn">
+      Если MSI сообщает, что такая версия уже установлена (или ставится неправильно): удалите старый плагин через
+      <b>«Установка и удаление программ»</b> (в поиске наберите <b>ENS</b>) и запустите MSI заново.
+    </div>
+
+    <h3>Когда MSI, а когда обновлятор</h3>
+    <ul>
+      <li><b>MSI</b> — новый компьютер, плагин не установлен, или нужно переустановить полностью.</li>
+      <li><b>Обновлятор ENS.exe</b> — плагин уже стоит, но версия старая / автообновление не сработало. Он делает резервную копию и откат.</li>
+    </ul>
+
+    <div class="note">MSI не делает резервную копию и не проверяет, закрыт ли Revit — поэтому порядок «закрыть Revit → установить» важен.</div>
+  </div>
+</section>
+
+<!-- ================= ПРОБЛЕМЫ ================= -->
+<section class="tab" id="trouble">
+  <div class="card">
+    <h2>Если не получилось</h2>
+
+    <h3>Как узнать версию плагина</h3>
+    <p>Откройте <b>Настройки → Общие</b> и найдите строку <b>«Плагин от …»</b>. Запишите дату сборки и сравните её с ожидаемой версией.</p>
+
+    <h3>Где искать причину</h3>
+    <ul>
+      <li>журнал автообновления: <span class="path" data-copy="Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\RezervCopy">Y:\Revit\_ЕС BIM_Плагин\0_Разработчику\RezervCopy <button data-copy-button>Копировать</button></span> — файл <b>&lt;Пользователь&gt;_&lt;ПК&gt;_log.txt</b>;</li>
+      <li>журнал «Обновлятора ENS»: <span class="path" data-copy="%LOCALAPPDATA%\EnsManualUpdater\install.log">%LOCALAPPDATA%\EnsManualUpdater\install.log <button data-copy-button>Копировать</button></span>;</li>
+      <li>резервные копии: <span class="path" data-copy="%LOCALAPPDATA%\EnsManualUpdater\Backup">%LOCALAPPDATA%\EnsManualUpdater\Backup <button data-copy-button>Копировать</button></span>.</li>
+    </ul>
+
+    <details class="faq"><summary>Пишет «Файл занят» / «Отказано в доступе»</summary>
+      <p>Остался запущенный Revit (иногда фоновый процесс). Закройте все окна Revit, при необходимости завершите процесс <b>Revit.exe</b> в диспетчере задач и повторите.</p>
+    </details>
+    <details class="faq"><summary>Окно «Ожидание закрытия процесса Revit»</summary>
+      <p>Апдейтер ждёт закрытия Revit, чтобы заменить DLL. Закройте Revit — окно закроется само и обновление завершится. Если окно мешает, его можно завершить через диспетчер задач, обновление тогда пройдёт при следующем запуске.</p>
+    </details>
+    <details class="faq"><summary>Версия не меняется после установки</summary>
+      <p>Проверьте, что Revit был закрыт во время установки, и что ставили в папку нужной версии Revit (2024). После установки Revit нужно запустить заново.</p>
+    </details>
+    <details class="faq"><summary>Нет доступа к Y:</summary>
+      <p>Проверьте папки в разделе «Настройки → Пути». Если ни один источник не доступен, запросите актуальный установщик или путь у BIM-отдела. Обе памятки по-прежнему открываются без сети.</p>
+    </details>
+    <details class="faq"><summary>Плагин не появился в Revit</summary>
+      <p>Проверьте, что в <b>%AppData%\Autodesk\Revit\Addins\2024\</b> есть файл <b>Reinforcement.addin</b> и папка <b>ENSPlugin</b>. Если манифеста нет — переустановите MSI или запустите «Обновлятор ENS» (он восстановит манифест).</p>
+    </details>
+
+    <div class="note ok">Сообщите в BIM-отдел версию из «Настройки → Общие», способ установки и текст ошибки. Приложите относящийся к этому запуску журнал своего пользователя.</div>
+  </div>
+
+  <div class="card">
+    <h2>Проверить себя</h2>
+    <ul class="checklist">
+      <li><input type="checkbox" data-check="closed"><span>Revit закрыт перед установкой</span></li>
+      <li><input type="checkbox" data-check="restarted"><span>После установки Revit запущен заново</span></li>
+      <li><input type="checkbox" data-check="version"><span>Версия в «Настройки → Общие» изменилась</span></li>
+    </ul>
+    <div class="progress"><div id="progress2"></div></div>
+  </div>
+</section>
+
+<footer>
+  ENS BIM · памятка обновления · 29.12.2026<br>
+  Если что-то не сходится — BIM-отдел.
+</footer>
+
+</div>
+
+<script>
+(function () {
+  // ---- вкладки ----
+  var tabs = document.getElementById('tabs');
+  var sections = document.querySelectorAll('section.tab');
+
+  function showTab(id) {
+    for (var i = 0; i < sections.length; i++) {
+      sections[i].classList.toggle('active', sections[i].id === id);
+    }
+    var buttons = tabs.querySelectorAll('button[data-tab]');
+    for (var j = 0; j < buttons.length; j++) {
+      buttons[j].classList.toggle('active', buttons[j].getAttribute('data-tab') === id);
+    }
+    tabs.querySelectorAll('button[data-tab]').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.tab===id));});
+    if (location.hash !== '#'+id) history.replaceState(null,'','#'+id);
+    tabs.scrollIntoView({block:'start'});
+  }
+
+  tabs.addEventListener('click', function (e) {
+    var btn = e.target.closest('button[data-tab]');
+    if (btn) showTab(btn.getAttribute('data-tab'));
+  });
+
+  // прямые ссылки вида «Прочти меня.html#manual»
+  var initial = (location.hash || '').replace('#', '');
+  function knownTab(key){return Array.from(sections).some(function(s){return s.id===key;});}
+  if (knownTab(initial)) showTab(initial);
+  window.addEventListener('hashchange',function(){var key=location.hash.slice(1); if(knownTab(key))showTab(key);});
+
+  document.addEventListener('click', function (e) {
+    var go = e.target.closest('[data-goto]');
+    if (go) showTab(go.getAttribute('data-goto'));
+  });
+
+  // ---- копирование путей ----
+  function copyText(text, done) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function(){done(true);},function(){done(false);});
+      return;
+    }
+
+    try {
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      var copied = document.execCommand('copy');
+      document.body.removeChild(area);
+      done(copied);
+    } catch (err) {
+      done(false);
+    }
+  }
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-copy-button]');
+    if (!btn) return;
+    var holder = btn.closest('[data-copy]');
+    if (!holder) return;
+    var value = holder.getAttribute('data-copy');
+    copyText(value, function (ok) {
+      var old = btn.textContent;
+      btn.textContent = ok ? 'Скопировано' : 'Не вышло';
+      setTimeout(function () { btn.textContent = old; }, 1200);
+    });
+  });
+
+  // ---- подбор способа ----
+  var guess = document.getElementById('guess');
+  if (guess) {
+    var questions = document.querySelectorAll('.wizard fieldset');
+    function adapt(){
+      var installed = document.querySelector('input[name=installed]:checked');
+      questions[1].hidden=questions[2].hidden=!(installed && installed.value==='yes');
+      document.getElementById('result').classList.remove('show');
+    }
+    document.querySelector('.wizard').addEventListener('change',adapt);
+    adapt();
+    guess.addEventListener('click', function () {
+      var installed = document.querySelector('input[name=installed]:checked');
+      var need = document.querySelector('input[name=need]:checked');
+      var failed = document.querySelector('input[name=failed]:checked');
+
+      if (!installed) { alert('Ответьте, установлен ли плагин.'); return; }
+
+      var title, text, target;
+
+      if (installed.value === 'no') {
+        title = 'Ставьте MSI';
+        text = 'Установщик MSI добавит манифест и файлы плагина. После установки запустите Revit.';
+        target = 'msi';
+      } else if (failed && failed.value === 'yes') {
+        title = 'Запустите «Обновлятор ENS.exe»';
+        text = 'Плагин стоит, автообновление не сработало. Закройте Revit, запустите обновлятор, нажмите «Установить версию».';
+        target = 'manual';
+      } else if (need && need.value === 'yes') {
+        title = 'Сначала попробуйте автообновление';
+        text = 'Закройте Revit и подождите: если есть новая версия, плагин обновится сам. Если не выйдет — запустите «Обновлятор ENS.exe».';
+        target = 'auto';
+      } else {
+        title = 'Проверьте автообновление';
+        text = 'Закройте все окна Revit. Если в доступном источнике есть новая сборка, дождитесь обновления. После запуска проверьте дату сборки.';
+        target = 'auto';
+      }
+
+      document.getElementById('resultTitle').textContent = title;
+      document.getElementById('resultText').textContent = text;
+      var box = document.getElementById('result');
+      box.classList.add('show');
+      box.scrollIntoView({block:'nearest'});
+      document.getElementById('resultGo').setAttribute('data-goto', target);
+    });
+  }
+
+  // ---- чек-листы ----
+  function bindChecklist(list, progressId, key) {
+    if (!list) return;
+    var boxes = list.querySelectorAll('input[type=checkbox]');
+    var saved = {};
+    try { saved = JSON.parse(localStorage.getItem(key) || '{}'); } catch (e) { saved = {}; }
+
+    function update() {
+      var done = 0;
+      for (var i = 0; i < boxes.length; i++) {
+        if (boxes[i].checked) done++;
+      }
+      var bar = document.getElementById(progressId);
+      if (bar) bar.style.width = (boxes.length ? Math.round(done * 100 / boxes.length) : 0) + '%';
+      try {
+        var state = {};
+        for (var j = 0; j < boxes.length; j++) state[boxes[j].getAttribute('data-check')] = boxes[j].checked;
+        localStorage.setItem(key, JSON.stringify(state));
+      } catch (e) {}
+    }
+
+    for (var i = 0; i < boxes.length; i++) {
+      var id = boxes[i].getAttribute('data-check');
+      if (saved[id]) boxes[i].checked = true;
+      boxes[i].addEventListener('change', update);
+    }
+    update();
+  }
+
+  bindChecklist(document.getElementById('checklist'), 'progress', 'ens_checklist');
+  var second = document.querySelectorAll('ul.checklist');
+  if (second.length > 1) bindChecklist(second[1], 'progress2', 'ens_checklist2');
+})();
+</script>
+</body>
+</html>

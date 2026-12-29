@@ -12,7 +12,6 @@ namespace Reinforcement
     {
         private readonly FamilyInstance _sample;
         private readonly XYZ _origin, _right, _up;
-        internal readonly List<Point2> Outline;
         internal readonly List<Bar> Existing;
         internal readonly double MinLength;
 
@@ -48,15 +47,28 @@ namespace Reinforcement
             }
         }
 
-        internal SlabBarPlacement(Floor floor, FamilyInstance sample, ViewPlan plan)
+        internal SlabBarPlacement(FamilyInstance sample, ViewPlan plan)
         {
             _sample = sample;
             _origin = ((LocationCurve)sample.Location).Curve.GetEndPoint(0);
             _right = plan.RightDirection;
             _up = plan.UpDirection;
-            Document doc = floor.Document;
+            Document doc = sample.Document;
             MinLength = Mm(doc.Application.ShortCurveTolerance);
 
+            using (var collector = new FilteredElementCollector(doc, plan.Id))
+            {
+                var instances = collector.OfCategory(BuiltInCategory.OST_DetailComponents)
+                    .WherePasses(new FamilyInstanceFilter(doc, sample.GetTypeId())).ToElements();
+                if (!instances.Any(e => e.Id == sample.Id))
+                    throw new InvalidOperationException("Выберите образец на текущем плане.");
+                Existing = instances.Select(e => (e.Location as LocationCurve)?.Curve)
+                    .OfType<Line>().Select(ReadBar).ToList();
+            }
+        }
+
+        internal List<Point2> ReadOutline(Floor floor)
+        {
             // Если верх разбит уклонами, ищем цельную грань снизу.
             var faces = HostObjectUtils.GetTopFaces(floor);
             if (faces.Count != 1) faces = HostObjectUtils.GetBottomFaces(floor);
@@ -69,25 +81,18 @@ namespace Reinforcement
                 .FirstOrDefault();
             if (outer == null || outer.Any(c => !(c is Line)))
                 throw new InvalidOperationException("Для раскладки нужен внешний контур из прямых отрезков.");
-            Outline = SlabBarLayout.Corners(outer.Select(c => Project(c.GetEndPoint(0))));
-
-            using (var collector = new FilteredElementCollector(doc, plan.Id))
-                Existing = collector.OfCategory(BuiltInCategory.OST_DetailComponents)
-                    .WherePasses(new FamilyInstanceFilter(doc, sample.GetTypeId()))
-                    .Select(e => (e.Location as LocationCurve)?.Curve).OfType<Line>().Select(ReadBar).ToList();
+            return SlabBarLayout.Corners(outer.Select(c => Project(c.GetEndPoint(0))));
         }
 
-        internal Result Place(SlabBarLayout layout, bool staples = false)
+        internal Result Place(List<Bar> bars, bool staples)
         {
             Document doc = _sample.Document;
             using (var transaction = new Transaction(doc, RevitAPI.GetTranzactionName(staples ? "Армирование Скобы" : "Армирование Прямая")))
             {
                 if (transaction.Start() != TransactionStatus.Started) return Result.Failed;
                 var placed = new List<(FamilyInstance Instance, Bar Target)>();
-                for (int i = 0; i < layout.Bars.Count; i++)
+                foreach (Bar bar in bars)
                 {
-                    if (layout.Existing.Contains(i)) continue;
-                    Bar bar = layout.Bars[i];
                     Line target = Line.CreateBound(OnPlan(bar.A), OnPlan(bar.B));
                     XYZ shift = target.GetEndPoint(0) - _origin;
                     var copy = ElementTransformUtils.CopyElement(doc, _sample.Id, shift)
