@@ -39,16 +39,17 @@ namespace Reinforcement
                     ? MakeClusters(group.Piles, center, xFirst, down)
                     : group.Piles.Select(pile => new NumberingBlock(new[] { pile }, false, xFirst, down));
                 var ordered = OrderBlocks(blocks).ToList();
-                if (Settings.BoolNumPileIandex)
+                foreach (var cohort in ClusterCohorts(ordered))
                 {
-                    var visits = OrderClusterRows(ordered, xFirst, down).Select(block =>
-                        new PileVisit(OrderPilesInCluster(block, xFirst, down, null, true))).ToList();
-                    navigation.Add(visits);
-                }
-                else
-                {
-                    foreach (var cohort in ClusterCohorts(ordered))
-                    foreach (var block in OrderClusterRows(cohort, xFirst, down))
+                    var rowOrder = OrderClusterRows(cohort, xFirst, down);
+                    if (Settings.BoolNumPileIandex)
+                    {
+                        // Короткий маршрут сохраняет приоритет размера куста из кода сортировки.
+                        navigation.Add(rowOrder.Select(block =>
+                            new PileVisit(OrderPilesInCluster(block, xFirst, down, null, true))).ToList());
+                        continue;
+                    }
+                    foreach (var block in rowOrder)
                     {
                         var piles = OrderPilesInCluster(block, xFirst, down, previous, false);
                         foreach (var pile in piles) AssignNumber(pile, ref next);

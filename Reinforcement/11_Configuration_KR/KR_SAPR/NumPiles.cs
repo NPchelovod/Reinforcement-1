@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Windows.Interop;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -15,6 +14,7 @@ namespace Reinforcement
         internal const string nameYGO = "ADSK_Типоразмер элемента узла";
         internal const string nameYGO2 = "Обозначение сваи";
 
+        private RaftBoundary Boundary { get; set; }
         private Document Document { get; set; }
         private PileSettingsWindow2 Settings { get; set; }
         private List<PileData> AllPiles { get; set; }
@@ -29,28 +29,7 @@ namespace Reinforcement
                 UIDocument uiDocument = application.ActiveUIDocument;
                 if (uiDocument == null) return Result.Cancelled;
 
-                Document = uiDocument.Document;
-                Settings = new PileSettingsWindow2(uiDocument);
-                new WindowInteropHelper(Settings).Owner = application.MainWindowHandle;
-                if (Settings.ShowDialog() != true) return Result.Cancelled;
-
-                SortRules = Settings.SortCode.Select(digit => (SortCodeEnum)(digit - '0')).ToArray();
-                AllPiles = ReadPiles(Settings.FoundElements);
-                if (AllPiles.Count == 0) return Result.Cancelled;
-
-                if (Settings.ApplyChanges && Settings.HasChanges)
-                {
-                    using (var group = new TransactionGroup(Document, "Обработка свай"))
-                    {
-                        if (group.Start() != TransactionStatus.Started)
-                            throw new InvalidOperationException("Не удалось начать обработку свай.");
-                        ApplyPileChanges();
-                        if (group.Assimilate() != TransactionStatus.Committed)
-                            throw new InvalidOperationException("Изменения свай не сохранены.");
-                    }
-                }
-
-                ShowPileReport(uiDocument, application.MainWindowHandle);
+                RevitModelessWindow.Show(application, session => new PileSettingsWindow2(session, uiDocument));
                 return Result.Succeeded;
             }
             catch (Autodesk.Revit.Exceptions.OperationCanceledException)
@@ -63,6 +42,50 @@ namespace Reinforcement
                 message = error.Message;
                 return Result.Failed;
             }
+        }
+
+        internal PileAuditReport Run(UIDocument document, PileSettingsWindow2 settings, List<Element> elements)
+        {
+            Document = document.Document;
+            Settings = settings;
+            SortRules = Settings.UstanNumPile
+                ? Settings.SortCode.Select(digit => (SortCodeEnum)(digit - '0')).ToArray()
+                : Array.Empty<SortCodeEnum>();
+            if (Settings.UseRaft && (Settings.ApplyChanges && Settings.AdjustPilePositions || Settings.NeedReport))
+                Boundary = RaftSelection.Read(Document, Settings.RaftId, Settings.EdgeDistance);
+            AllPiles = ReadPiles(elements);
+            if (Settings.ApplyChanges)
+            {
+                using (var group = new TransactionGroup(Document, "Обработка свай"))
+                {
+                    if (group.Start() != TransactionStatus.Started)
+                        throw new InvalidOperationException("Не удалось начать обработку свай.");
+                    ApplyPileChanges();
+                    if (group.Assimilate() != TransactionStatus.Committed)
+                        throw new InvalidOperationException("Изменения свай не сохранены.");
+                }
+            }
+
+            if (!Settings.NeedReport) return null;
+            var checks = Settings.Checks;
+            var neighbors = Settings.SelectionOnly && checks.Spacing ? WithVisibleNeighbors() : null;
+            var report = new PileAuditReport(AllPiles, Settings.MinDistanceBetweenPiles, Settings.SectorStep,
+                Settings.CutoffParameter, checks, Boundary, neighbors, Document.Title);
+            report.Heading = Summary(elements.Count, report);
+            return report;
+        }
+
+        internal string Summary(int count, PileAuditReport report)
+        {
+            string result = Settings.ApplyChanges ? "Сохранено. " : "";
+            result += report == null ? $"Обработано · {count}" : $"Свай · {count}    Замечаний · {report.Issues.Count}";
+            if (Settings.ApplyChanges && (Settings.AdjustPositionsRound || Settings.AdjustPilePositions))
+                result += $"    Перемещено · {MovedCount}    Наибольший сдвиг · {MaxMove:0.##} мм";
+            if (FixedCount > 0)
+                result += $"    Неподвижных в наборе · {FixedCount}";
+            if (Settings.ApplyChanges && Settings.ReloadUGO)
+                result += $"    Обновлено УГО · {RefreshedSymbolCount}";
+            return result;
         }
 
         private List<PileData> ReadPiles(IEnumerable<Element> elements) => elements

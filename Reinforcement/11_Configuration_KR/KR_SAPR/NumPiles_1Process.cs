@@ -15,22 +15,7 @@ namespace Reinforcement
                 throw new InvalidOperationException("Не удалось повернуть сваи.");
 
             if (Settings.AdjustPilePositions || Settings.AdjustPositionsRound)
-            {
-                var points = AllPiles.Select(pile => (CoordCorrectData)new CoordElement(pile.Element)).ToList();
-                var coordinates = new HashSet<CoordCorrectData>();
-                double distance = Settings.MinDistanceBetweenPiles;
-                if (Settings.AdjustPositionsRound)
-                {
-                    NumPilesRotateAndMove.GetSosedCoordElement(points, distance * 2);
-                    coordinates.UnionWith(NumPilesRotateAndMove.RoundCoords(points, Settings.CoordinateRoundingStep,
-                        Settings.AdjustPositionsRoundZ, Settings.AdjustPilePositions && distance > 0, distance));
-                }
-                if (Settings.AdjustPilePositions && distance > 0)
-                    coordinates.UnionWith(NumPilesRotateAndMove.CorrectCoordMinDist(distance, coordElements: points));
-                if (coordinates.Count > 0)
-                    InTransaction("Корректировка координат свай", () => MovePiles(coordinates));
-                AllPiles = ReadPiles(elements);
-            }
+                AdjustCoordinates(elements);
 
             if (Settings.RecreateAllPiles)
             {
@@ -39,26 +24,100 @@ namespace Reinforcement
             }
 
             if (Settings.SetNumComment) PlanPileComments();
-            if (Settings.UstanNumPile) PlanPileNumbers();
             if (Settings.UstanUGO) PlanPileSymbols();
-
-            if (Settings.SetNumComment || Settings.UstanNumPile || Settings.UstanUGO)
+            if (Settings.SetNumComment || Settings.UstanUGO)
             {
-                InTransaction("Запись марок, комментариев и УГО", () =>
+                InTransaction("Запись комментариев и УГО", () =>
+                {
+                    if (Settings.SetNumComment)
+                        foreach (PileData pile in AllPiles)
+                            SetText(pile, BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS, "Комментарии", pile.Commentary);
+                    if (Settings.UstanUGO) ApplyPileSymbols();
+                });
+                if (Settings.UstanNumPile) AllPiles = ReadPiles(elements);
+            }
+
+            if (Settings.UstanNumPile)
+            {
+                PlanPileNumbers();
+                InTransaction("Нумерация свай", () =>
                 {
                     foreach (PileData pile in AllPiles)
-                    {
-                        if (Settings.SetNumComment)
-                            SetText(pile, BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS, "Комментарии", pile.Commentary);
-                        if (Settings.UstanNumPile)
-                            SetText(pile, BuiltInParameter.ALL_MODEL_MARK, "Марка", pile.MarkNewString);
-                    }
-                    if (Settings.UstanUGO) ApplyPileSymbols();
+                        SetText(pile, BuiltInParameter.ALL_MODEL_MARK, "Марка", pile.MarkNewString);
                 });
             }
 
             if (Settings.ReloadUGO) RefreshPileSymbols();
             AllPiles = ReadPiles(elements);
+            if (Settings.AdjustPilePositions && Boundary != null)
+            {
+                Boundary = RaftSelection.Read(Document, Settings.RaftId, Settings.EdgeDistance);
+                var invalid = AllPiles.FirstOrDefault(p => !Boundary.Accepts(p.X, p.Y));
+                if (invalid != null)
+                    throw new InvalidOperationException($"Нарушен отступ от края ростверка у сваи Id {invalid.IdValue}.");
+                PileLayout.CheckSpacing(WithVisibleNeighbors(), AllPiles.Count, Settings.MinDistanceBetweenPiles);
+            }
+        }
+
+        private int MovedCount { get; set; }
+        private double MaxMove { get; set; }
+
+        private int FixedCount { get; set; }
+
+        // При частичном выборе видимые соседи тех же семейств участвуют только в проверке расстояний.
+        private List<CoordElement> WithVisibleNeighbors()
+        {
+            var points = AllPiles.Select(pile => new CoordElement(pile.Element)).ToList();
+            if (!Settings.SelectionOnly) return points;
+
+            var ids = new HashSet<ElementId>(AllPiles.Select(p => p.Element.Id));
+            var families = new HashSet<ElementId>(AllPiles.Select(p => p.Element).OfType<FamilyInstance>()
+                .Select(e => e.Symbol.Family.Id));
+            var view = Document.ActiveView;
+            if (!FilteredElementCollector.IsViewValidForElementIteration(Document, view.Id))
+            {
+                if (Settings.AdjustPilePositions && Settings.ApplyChanges)
+                    throw new InvalidOperationException("Откройте вид модели, чтобы учесть соседние сваи.");
+                return points;
+            }
+            points.AddRange(new FilteredElementCollector(Document, view.Id).OfClass(typeof(FamilyInstance))
+                .Cast<FamilyInstance>().Where(e => !ids.Contains(e.Id) && families.Contains(e.Symbol.Family.Id)
+                    && e.Location is LocationPoint).OrderBy(e => e.Id.Value).Select(e => new CoordElement(e)));
+            return points;
+        }
+
+        private void AdjustCoordinates(HashSet<Element> elements)
+        {
+            var points = Settings.AdjustPilePositions ? WithVisibleNeighbors()
+                : AllPiles.Select(p => new CoordElement(p.Element)).ToList();
+            int count = AllPiles.Count;
+            var movable = points.Select((p, i) => i < count && !p.Element.Pinned
+                && p.Element.GroupId == ElementId.InvalidElementId
+                && (p.Element as FamilyInstance)?.SuperComponent == null).ToArray();
+            FixedCount = movable.Take(count).Count(canMove => !canMove);
+            double step = Settings.AdjustPositionsRound ? Settings.CoordinateRoundingStep : 0;
+            double minimum = Settings.AdjustPilePositions ? Settings.MinDistanceBetweenPiles : 0;
+            PileLayout.Plan(points, movable, count, step, Settings.AdjustPositionsRoundZ,
+                minimum, Settings.Staggered, Settings.MaxDisplacement, Settings.AdjustPilePositions ? Boundary : null);
+
+            var changes = points.Take(count).Where(p => PileLayout.Shift(p) > PileLayout.Tolerance).ToList();
+            MovedCount = changes.Count;
+            if (changes.Count == 0) return;
+            MaxMove = changes.Max(PileLayout.Shift);
+            InTransaction("Корректировка координат свай", () => MovePiles(changes));
+            AllPiles = ReadPiles(elements);
+            // Ограничения Revit могут сдвинуть соседей или вернуть элемент на исходное место.
+            foreach (var target in points)
+            {
+                if (!(target.Element.Location is LocationPoint))
+                    throw new InvalidOperationException($"Не найдено положение сваи Id {target.IdValue}.");
+                var actual = new CoordElement(target.Element);
+                if (actual.Dist(target) > PileLayout.Tolerance || Math.Abs(actual.Z - target.Z) > PileLayout.Tolerance)
+                    throw new InvalidOperationException($"Revit изменил расчётное положение сваи Id {target.IdValue}. Проверьте зависимости.");
+                target.X = actual.X;
+                target.Y = actual.Y;
+            }
+            PileLayout.CheckSpacing(points, count, minimum);
         }
 
         private static void MovePiles(IEnumerable<CoordCorrectData> coordinates)
@@ -68,7 +127,6 @@ namespace Reinforcement
                 var delta = new XYZ(UnitUtils.ConvertToInternalUnits(coordinate.X - coordinate.pX, units),
                     UnitUtils.ConvertToInternalUnits(coordinate.Y - coordinate.pY, units),
                     UnitUtils.ConvertToInternalUnits(coordinate.Z - coordinate.pZ, units));
-                if (delta.GetLength() < 1e-6) continue;
                 if (!(coordinate.Element.Location is LocationPoint location) || !location.Move(delta))
                     throw new InvalidOperationException($"Не удалось переместить сваю Id {coordinate.Element.Id.Value}.");
             }

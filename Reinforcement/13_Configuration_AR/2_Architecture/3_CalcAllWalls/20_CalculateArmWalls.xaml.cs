@@ -51,12 +51,16 @@ namespace Reinforcement
         // === кнопка "Выполнить" ===
         private void OnRunClick(object sender, RoutedEventArgs e)
         {
+            bool excel = OutputMode.SelectedIndex != 1;
+            string path = OutputMode.SelectedIndex == 0 ? null : WallScene.ChoosePath(this, false);
+            if (OutputMode.SelectedIndex != 0 && path == null) return;
             if (_session != null)
             {
-                _session.Run(doc => Calculate(), () => RunStatus.Text = "Расчёт завершён.",
+                _session.Run(doc => Calculate(excel, path != null),
+                    scene => RunStatus.Text = scene == null ? "Расчёт завершён." : scene.Save(path),
                     busy =>
                     {
-                        RunButton.IsEnabled = !busy;
+                        RunButton.IsEnabled = OutputMode.IsEnabled = !busy;
                         SettingsContent.IsEnabled = !busy;
                         if (busy) RunStatus.Text = "Ожидание Revit…";
                     }, error => RunStatus.Text = error);
@@ -67,7 +71,8 @@ namespace Reinforcement
                 // Calculate() только читает Revit и пишет в статические словари.
                 // Если FillParametersInProject == true и внутри идёт запись в стены —
                 // нужна транзакция.
-               Calculate();
+               var scene = Calculate(excel, path != null);
+               if (scene != null) RunStatus.Text = scene.Save(path);
 
             }
             catch (Exception ex)
@@ -409,11 +414,13 @@ namespace Reinforcement
 
 
         // ==================== Пример использования в Calculate ====================
-        public void Calculate()
+        public void Calculate() => Calculate(true, false);
+
+        private WallScene Calculate(bool excel, bool html)
         {
             SaveToConstants();
 
-            var walls = ArmWalls.ReadAndGet(Doc);
+            var walls = ArmWalls.ReadAndGet(Doc, excel);
 
             var answerBrick = new RezaltSumCalc(
                 walls.Where(x => x.EWallTypes == EWallTypes.AR_Brick && x.ECArmWallElement != null)
@@ -443,6 +450,7 @@ namespace Reinforcement
 
             NumberOfJointsInGasConcrete = (int)answerAer[EValuesExportData.Wall_Detailed_Roof_Count];
             TotalNumberOfSideJointsInGasConcrete = (int)answerAer[EValuesExportData.Wall_Detailed_Hor_Count];
+            return html ? WallScene.Capture(Doc, walls, false) : null;
         }
 
         /// <summary>

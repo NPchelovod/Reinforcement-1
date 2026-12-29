@@ -20,19 +20,19 @@ namespace Reinforcement
             //     "Для работы плагина нужно заполнить форму",
             //    panel);
             App_Helper_Button.CreateButton("Расчет кладки Никита", "Армирование\nкладки в Excel", "Reinforcement.AR_Arm_Wall_LoadWPF", Properties.Resources.ArMasonryExcel,
-                "Открывает расчёт армирования кладки с выгрузкой отчёта в Excel.",
+                "Открывает расчёт армирования кладки с выгрузкой в Excel и интерактивную 3D-ведомость HTML.",
                 "Заполните исходные данные в окне расчёта.",
                panel);
 
             var heatIcon = HeatCommand.Icon();
             panel.AddItem(App_Helper_Button.CreateButtonDataWithIcons("EC_BIM_Heat", "Тепло",
                 typeof(HeatCommand).FullName, heatIcon, heatIcon,
-                "Теплопередача, точка росы, звукоизоляция и отопление комнаты.",
+                "Теплопередача, точка росы, звукоизоляция, отопление, конвекция и зимовка пчёл.",
                 "Задайте слои вручную или выберите стены и перекрытия в Revit. Модель не изменяется."));
 
             App_Helper_Button.CreateButton("Расчет ЭнергоЭф", "Расчёт\nЭЭФ", "Reinforcement.CalcInsulationCommand", Properties.Resources.ArEnergyEfficiency,
                 "Формирует отчёт по энергоэффективности ограждающих конструкций.",
-                "Откройте вид с нужными стенами. Энергоэффективность. Отчёт по охлаждаемой длине стен и теплоизоляции можно выгрузить в Excel.",
+                "Откройте вид с нужными стенами. Энергоэффективность. Отчёт по охлаждаемой длине стен и теплоизоляции можно выгрузить в Excel и 3D-ведомость HTML.",
                panel);
 
         }

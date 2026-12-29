@@ -35,7 +35,9 @@ namespace Reinforcement
             return Result.Succeeded;
         }
 
-        public static List<ECWall> ReadAndGet(Document doc)
+        public static List<ECWall> ReadAndGet(Document doc) => ReadAndGet(doc, true);
+
+        internal static List<ECWall> ReadAndGet(Document doc, bool excel)
         {
             var eCWalls = CalcWalls.GetWalls(doc);
 
@@ -70,13 +72,8 @@ namespace Reinforcement
                 }
             }
 
-            eCWalls = GetArmExportWalls(eCWalls);
-
-
-
-            //ArmExport.Export(eCWalls);
-
-            GroopWallsAndExportArm(eCWalls);
+            eCWalls = GetArmExportWalls(eCWalls).Where(w => w.Curve != null && w.ECLevel != null).ToList();
+            if (excel) GroopWallsAndExportArm(eCWalls);
             //возврат стен не КР!
             return eCWalls;
         }
@@ -105,7 +102,7 @@ namespace Reinforcement
 
             foreach (var levelGroup in groupsLevel)
             {
-                var levelWalls = new List<IExportStringDoubleData>();
+
 
                 //группируем по типу стены
                 
@@ -114,7 +111,7 @@ namespace Reinforcement
                 {
 
                     //группируем по толщине стены
-                    foreach (var widthGroup in levelGroup.GroupBy(x => x.ECArmWallElement.WidthDo200).OrderBy(g => g.Key))
+                    foreach (var widthGroup in typeGroup.GroupBy(x => x.ECArmWallElement.WidthDo200).OrderBy(g => g.Key))
                     {
                         var walls = widthGroup
                         .OrderBy(x => x.WallType?.EWallTypes ?? 0)

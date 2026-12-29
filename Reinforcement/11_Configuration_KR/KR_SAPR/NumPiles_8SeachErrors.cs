@@ -1,42 +1,48 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Interop;
-using Autodesk.Revit.DB;
-using Autodesk.Revit.UI;
-using Microsoft.Win32;
 
 namespace Reinforcement
 {
-    public partial class NumPiles
+    internal sealed class PileChecks
     {
-        private void ShowPileReport(UIDocument uiDocument, IntPtr owner)
+        internal bool Numbers, Symbols, Spacing, Alignment, Edge, Groups;
+        internal string Names => string.Join(", ", new[] {
+            Numbers ? "марки" : null, Symbols ? "УГО и срубка" : null, Spacing ? "шаг 3 × D" : null,
+            Alignment ? "соосность" : null, Edge ? "край ростверка" : null, Groups ? "группы" : null
+        }.Where(s => s != null));
+    }
+
+    internal sealed class PileRecord
+    {
+        public string Id { get; }
+        public string Mark { get; }
+        public string Type { get; }
+        public string Ugo { get; }
+        public double X { get; }
+        public double Y { get; }
+        public double Z { get; }
+        public double? Edge { get; }
+        public int Rank { get; }
+        public string Severity => PileIssue.Level(Rank);
+        public string Notes { get; }
+        internal long ElementId { get; }
+
+        internal PileRecord(PileData pile, RaftBoundary boundary, IEnumerable<PileIssue> issues)
         {
-            try
-            {
-                var report = new PileAuditReport(AllPiles, Settings.MinDistanceBetweenPiles, Settings.SectorStep, Settings.CutoffParameter);
-                string heading = $"Проверено элементов · {AllPiles.Count}     Замечаний · {report.Issues.Count}";
-                if (Settings.ApplyChanges && Settings.HasChanges)
-                {
-                    heading = "Изменения сохранены. " + heading;
-                    if (Settings.ReloadUGO)
-                        heading += Environment.NewLine + $"УГО обновлено у {RefreshedSymbolCount} из {AllPiles.Count} элементов.";
-                }
-                var window = new PileReportWindow(uiDocument, heading, report);
-                new WindowInteropHelper(window).Owner = owner;
-                window.ShowDialog();
-            }
-            catch (Exception error)
-            {
-                AppErrors.LogError(error);
-                TaskDialog.Show("Отчёт по сваям", $"Не удалось открыть отчёт. {error.Message}");
-            }
+            ElementId = pile.IdValue;
+            Id = ElementId.ToString(CultureInfo.InvariantCulture);
+            Mark = pile.MarkPastString;
+            Type = pile.TypePile;
+            Ugo = PileAuditReport.UgoDisplay(pile.UgoName);
+            X = pile.X;
+            Y = pile.Y;
+            Z = pile.Z;
+            Edge = boundary?.Clearance(X, Y);
+            Rank = issues.Select(i => i.Rank).DefaultIfEmpty(0).Max();
+            Notes = string.Join(" • ", issues.Select(i => i.Check + " — " + i.Description).Distinct());
         }
     }
 
@@ -46,18 +52,52 @@ namespace Reinforcement
         internal List<PileIssue> Issues { get; } = new List<PileIssue>();
         internal List<PileSummaryRow> Groups { get; }
 
-        internal PileAuditReport(IEnumerable<PileData> piles, double minDistance, double neighborDistance, string cutoffParameter)
+        internal List<PileRecord> Piles { get; }
+        internal string Project { get; }
+        internal string Heading { get; set; }
+        internal string Scope { get; }
+        internal DateTime Created { get; } = DateTime.Now;
+        internal RaftBoundary Boundary { get; }
+        internal double Minimum { get; }
+
+        internal PileAuditReport(List<PileData> piles, double minDistance, double neighborDistance, string cutoffParameter,
+            PileChecks checks, RaftBoundary boundary, List<CoordElement> neighbors, string project)
         {
+            Project = project;
+            Boundary = boundary;
+            Minimum = minDistance;
+            Scope = checks.Names;
             marks = piles.Select(pile => new AuditMark(pile)).ToList();
-            if (!string.IsNullOrWhiteSpace(cutoffParameter))
+            if (checks.Symbols)
             {
-                var missing = marks.Where(mark => string.IsNullOrWhiteSpace(mark.Pile.Cutoff)).ToList();
-                if (missing.Count > 0) Issues.Add(new PileIssue("Срубка",
-                    $"Параметр «{cutoffParameter}» не заполнен у {missing.Count} элементов.", missing));
+                foreach (var mark in marks)
+                {
+                    if (string.IsNullOrWhiteSpace(mark.Pile.UgoName))
+                        Issues.Add(new PileIssue("Без УГО", "Обозначение сваи не заполнено.", new[] { mark }));
+                    if (!string.IsNullOrWhiteSpace(cutoffParameter) && string.IsNullOrWhiteSpace(mark.Pile.Cutoff))
+                        Issues.Add(new PileIssue("Срубка", $"Не заполнен параметр «{cutoffParameter}».", new[] { mark }));
+                }
             }
-            CheckNumbering();
-            CheckGeometry(minDistance, neighborDistance);
-            Groups = MakeGroups();
+            if (checks.Numbers) CheckNumbering();
+            if (checks.Spacing || checks.Alignment) CheckGeometry(minDistance, neighborDistance, checks);
+            if (checks.Spacing && neighbors != null) CheckOutsideSelection(neighbors, minDistance);
+            if (checks.Edge && boundary != null)
+            {
+                foreach (var mark in marks)
+                {
+                    double d = boundary.Clearance(mark.Pile.X, mark.Pile.Y);
+                    if (boundary.Accepts(d)) continue;
+                    string note = d < 0 ? $"Ось вне ростверка или в отверстии на {-d:0.##} мм."
+                        : $"До края {d:0.##} мм при минимуме {boundary.Setback:0.##} мм.";
+                    Issues.Add(new PileIssue("Край ростверка", note, new[] { mark }, rank: 3,
+                        deficit: boundary.Setback - d));
+                }
+            }
+            Issues = Issues.OrderByDescending(i => i.Rank).ThenByDescending(i => i.Deficit).ThenBy(i => i.Check).ToList();
+            Groups = checks.Groups ? MakeGroups() : new List<PileSummaryRow>();
+            var byId = Issues.SelectMany(i => i.ElementIds.Select(id => (Id: id, Issue: i))).ToLookup(p => p.Id, p => p.Issue);
+            Piles = piles.Select(p => new PileRecord(p, boundary, byId[p.IdValue])).OrderByDescending(p => p.Rank).ToList();
+            marks.Clear(); // За пределы ExternalEvent возвращаются только значения.
         }
 
         private void CheckNumbering()
@@ -93,10 +133,24 @@ namespace Reinforcement
                 Issues.Add(new PileIssue("Дубли марок", "Одна текстовая марка у нескольких элементов.", duplicates));
         }
 
-        private void CheckGeometry(double minDistance, double neighborDistance)
+        private void CheckOutsideSelection(List<CoordElement> points, double minimum)
+        {
+            if (points.Count == marks.Count) return;
+            foreach (var pair in PileNeighbors.Find(points, minimum))
+            {
+                if (pair.Left >= marks.Count || pair.Right < marks.Count) continue;
+                double distance = Math.Sqrt(pair.SquaredDistance);
+                if (distance >= minimum - PileLayout.Tolerance) continue;
+                Issues.Add(new PileIssue("Вне выделения",
+                    $"До соседней сваи {distance:0.##} мм при минимуме {minimum:0.##} мм.",
+                    new[] { marks[pair.Left] }, points[pair.Right].IdValue, 3, minimum - distance));
+            }
+        }
+
+        private void CheckGeometry(double minDistance, double neighborDistance, PileChecks checks)
         {
             if (minDistance <= 0) return;
-            double minimum = Math.Max(0, minDistance - 2);
+            double minimum = Math.Max(0, minDistance - PileLayout.Tolerance);
             double search = Math.Max(neighborDistance + 1, minDistance + 49);
             var points = marks.Select(mark => mark.Pile).ToList();
             var nearby = new List<int>[points.Count];
@@ -111,14 +165,14 @@ namespace Reinforcement
                 double dy = Math.Abs(left.Y - right.Y);
                 double distance = Math.Sqrt(pair.SquaredDistance);
                 var linked = new[] { marks[pair.Left], marks[pair.Right] };
-                if (distance < minimum)
-                    Issues.Add(new PileIssue("Малая дистанция", $"{distance:0.##} мм при заданном минимуме {minDistance:0.##} мм.", linked));
+                if (checks.Spacing && distance < minimum)
+                    Issues.Add(new PileIssue("Малая дистанция", $"{distance:0.##} мм при заданном минимуме {minDistance:0.##} мм.", linked, rank: 3, deficit: minDistance - distance));
 
-                if (distance < 1) continue;
+                if (!checks.Alignment || distance < 1) continue;
                 if (dx < 1) axisX[pair.Left] = axisX[pair.Right] = true;
                 if (dy < 1) axisY[pair.Left] = axisY[pair.Right] = true;
                 if ((dx < 1 || dy < 1) && distance > minDistance + 1 && distance < minDistance + 49)
-                    Issues.Add(new PileIssue("Шаг по оси", $"Между соосными сваями {distance:0.##} мм.", linked));
+                    Issues.Add(new PileIssue("Шаг по оси", $"Между соосными сваями {distance:0.##} мм.", linked, rank: 1));
                 if (distance >= Math.Max(minDistance + 1, neighborDistance + 1)) continue;
                 (nearby[pair.Left] ?? (nearby[pair.Left] = new List<int>())).Add(pair.Right);
                 (nearby[pair.Right] ?? (nearby[pair.Right] = new List<int>())).Add(pair.Left);
@@ -132,7 +186,7 @@ namespace Reinforcement
                     (!axisY[i] && axisY[j] && Offset(points[j].Y - points[i].Y)));
                 if (neighbor >= 0)
                     Issues.Add(new PileIssue("Возможная несоосность", "Сверьте положение относительно соседней сваи.",
-                        new[] { marks[i], marks[nearby[i][neighbor]] }));
+                        new[] { marks[i], marks[nearby[i][neighbor]] }, rank: 1));
             }
         }
 
@@ -178,7 +232,7 @@ namespace Reinforcement
             return start == end ? first : first + "–" + pattern.Prefix + end.ToString(format, CultureInfo.InvariantCulture) + pattern.Suffix;
         }
 
-        private static string UgoDisplay(string value) =>
+        internal static string UgoDisplay(string value) =>
             string.IsNullOrWhiteSpace(value) ? "пусто" : value.Substring(value.LastIndexOf(':') + 1).Trim();
 
         internal sealed class AuditMark
@@ -209,19 +263,29 @@ namespace Reinforcement
 
     internal sealed class PileIssue
     {
+        public int Rank { get; }
+        public double Deficit { get; }
+        public string Severity => Level(Rank);
+        internal static string Level(int rank) => rank == 3 ? "Критично" : rank == 2 ? "Ошибка" :
+            rank == 1 ? "Проверить" : "Без замечаний";
         public string Check { get; }
         public string Description { get; }
         public string Positions { get; }
         public string Ids => string.Join(", ", ElementIds);
         internal long[] ElementIds { get; }
 
-        internal PileIssue(string check, string description, IEnumerable<PileAuditReport.AuditMark> source)
+        internal PileIssue(string check, string description, IEnumerable<PileAuditReport.AuditMark> source, long? neighborId = null,
+            int rank = 2, double deficit = 0)
         {
             var marks = source.ToList();
+            Rank = rank;
+            Deficit = Math.Max(0, deficit);
             Check = check;
             Description = description;
             Positions = PileAuditReport.FormatPositions(marks);
-            ElementIds = marks.Select(mark => mark.Pile.IdValue).Distinct().ToArray();
+            var ids = marks.Select(mark => mark.Pile.IdValue);
+            if (neighborId.HasValue) ids = ids.Concat(new[] { neighborId.Value });
+            ElementIds = ids.Distinct().ToArray();
         }
     }
 
@@ -244,89 +308,6 @@ namespace Reinforcement
             Count = count;
             Positions = positions;
             ElementIds = elementIds;
-        }
-    }
-
-    internal sealed class PileReportWindow : Window
-    {
-        internal PileReportWindow(UIDocument document, string heading, PileAuditReport report)
-        {
-            Title = "Проверка свай";
-            Width = 1050;
-            Height = 610;
-            MinWidth = 650;
-            MinHeight = 350;
-            WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            var layout = new DockPanel { Margin = new Thickness(12) };
-            Content = layout;
-            var header = new TextBlock { Text = heading, Margin = new Thickness(0, 0, 0, 10), TextWrapping = TextWrapping.Wrap };
-            DockPanel.SetDock(header, Dock.Top);
-            layout.Children.Add(header);
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-            DockPanel.SetDock(buttons, Dock.Bottom);
-            layout.Children.Add(buttons);
-
-            var issues = GridFor(report.Issues, ("Проверка", "Check", 150), ("Описание", "Description", 300),
-                ("Позиции", "Positions", 225), ("Id", "Ids", 220));
-            var groups = GridFor(report.Groups, ("Тип", "Type", 215), ("УГО", "Ugo", 120),
-                ("Z, мм", "Z", 95), ("Срубка", "Cutoff", 95), ("Количество", "Count", 85), ("Позиции", "Positions", 365));
-            var tabs = new TabControl();
-            tabs.Items.Add(new TabItem { Header = "Замечания", Content = issues });
-            tabs.Items.Add(new TabItem { Header = "Позиции по группам", Content = groups });
-            layout.Children.Add(tabs);
-            AddButton(buttons, "Выделить в Revit", () =>
-            {
-                var ids = tabs.SelectedIndex == 0
-                    ? (issues.SelectedItem as PileIssue)?.ElementIds
-                    : (groups.SelectedItem as PileSummaryRow)?.ElementIds;
-                if (ids == null) return;
-                try
-                {
-                    document.Selection.SetElementIds(ids.Select(id => new ElementId(id)).ToList());
-                    Close();
-                }
-                catch (Exception error)
-                {
-                    MessageBox.Show(this, error.Message, "Выделение свай");
-                }
-            });
-            AddButton(buttons, "Сохранить TXT", () =>
-            {
-                var dialog = new SaveFileDialog { Filter = "Текстовый файл (*.txt)|*.txt", FileName = "Проверка свай.txt" };
-                if (dialog.ShowDialog(this) != true) return;
-                try
-                {
-                    var text = new List<string> { heading, "", "Замечания" };
-                    text.AddRange(report.Issues.Select(row => $"{row.Check} · {row.Description} · {row.Positions} · Id {row.Ids}"));
-                    text.Add("");
-                    text.Add("Позиции по группам");
-                    text.AddRange(report.Groups.Select(row => $"{row.Type} · {row.Ugo} · Z {row.Z:0.##} мм · {row.Cutoff} · {row.Count} шт. · {row.Positions}"));
-                    File.WriteAllLines(dialog.FileName, text, Encoding.UTF8);
-                }
-                catch (Exception error)
-                {
-                    MessageBox.Show(this, error.Message, "Сохранение отчёта");
-                }
-            });
-            AddButton(buttons, "Закрыть", Close);
-        }
-
-        private static void AddButton(System.Windows.Controls.Panel panel, string text, Action action)
-        {
-            var button = new Button { Content = text, Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 8, 0) };
-            button.Click += (sender, args) => action();
-            panel.Children.Add(button);
-        }
-
-        private static DataGrid GridFor(System.Collections.IEnumerable items,
-            params (string Title, string Property, double Width)[] columns)
-        {
-            var grid = new DataGrid { AutoGenerateColumns = false, IsReadOnly = true, ItemsSource = items,
-                SelectionMode = DataGridSelectionMode.Single, EnableRowVirtualization = true };
-            foreach (var column in columns)
-                grid.Columns.Add(new DataGridTextColumn { Header = column.Title,
-                    Binding = new System.Windows.Data.Binding(column.Property), Width = new DataGridLength(column.Width) });
-            return grid;
         }
     }
 }

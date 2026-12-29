@@ -24,6 +24,10 @@
     <Compile Include="Standalone.cs" Condition="'$(VerifyHeat)' != 'true'"/>
     <Compile Include="Verification.cs" Condition="'$(VerifyHeat)' == 'true'"/>
     <Compile Include="HeatModel.cs"/>
+    <Compile Include="HiveModel.cs"/>
+    <Compile Include="Convection.cs"/>
+    <Compile Include="FlowView.cs"/>
+    <Compile Include="HeatFlowTabs.cs"/>
     <Compile Include="RoomEnvelope.cs"/>
     <Compile Include="HeatRoomView.cs"/>
     <Compile Include="ProfileChart.cs"/>

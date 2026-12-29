@@ -395,6 +395,11 @@
                 <TextBlock x:Name="RunStatus" Margin="12,8,12,0" TextWrapping="Wrap"
                            HorizontalAlignment="Center" Foreground="#555"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,12">
+                    <ComboBox x:Name="OutputMode" Width="163" SelectedIndex="0" Margin="0,0,18,0" VerticalContentAlignment="Center">
+                        <ComboBoxItem Content="Excel"/>
+                        <ComboBoxItem Content="HTML · 3D"/>
+                        <ComboBoxItem Content="Excel + HTML · 3D"/>
+                    </ComboBox>
                     <Button x:Name="RunButton" Content="Выполнить" Width="100" Margin="0,0,50,0" Click="OnRunClick"/>
                     <Button Content="Закрыть"   Width="100"                 Click="OnCancelClick"/>
                 </StackPanel>
