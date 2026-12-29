@@ -201,7 +201,7 @@ namespace Reinforcement.Heat
             }
             Num(BoundaryInputs, "λ доп. утеплителя", p.AddedLambda, v => p.AddedLambda = v, .001, 5, 134);
             var header = LayerGrid();
-            string[] names = { "№", "Материал", "мм", "λ", "μ", "ρ", "R  /  t на выходе", "Источник", "Порядок" };
+            string[] names = { "№", "Материал", "мм", "λ", "μ", "ρ", "c", "R  /  t на выходе", "Источник", "Порядок" };
             for (int i = 0; i < names.Length; i++) Cell(header, Text(names[i], 12, Muted, true), i);
             for (int i = 0; i < Layers.Count; i++) EditLayer(i);
         }
@@ -209,7 +209,7 @@ namespace Reinforcement.Heat
         private Grid LayerGrid()
         {
             var row = new Grid();
-            foreach (int width in new[] { 32, -6, 74, 75, 88, 71, 127, -5, 108 })
+            foreach (int width in new[] { 28, -6, 68, 68, 79, 65, 65, 120, -5, 104 })
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = width > 0 ? new GridLength(width) :
                     new GridLength(-width, GridUnitType.Star) });
             Rows.Children.Add(row);
@@ -249,10 +249,11 @@ namespace Reinforcement.Heat
             numeric(3, Number("Теплопроводность λ", l.Lambda, v => l.Lambda = v, .0001, 1000));
             numeric(4, Number("Паропроницаемость μ", l.Permeability, v => l.Permeability = v, .00000001, 10));
             numeric(5, Number("Плотность ρ", l.Density, v => l.Density = v, .01, 30000));
+            numeric(6, Number("Теплоёмкость c, Дж/(кг·К)", l.SpecificHeat, v => l.SpecificHeat = v, 1, 20000));
             var result = Text("", 12);
             _values.Add(result);
-            Cell(row, result, 6);
-            Cell(row, source, 7);
+            Cell(row, result, 7);
+            Cell(row, source, 8);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal };
             Action<string, string, int, bool> move = (title, hint, offset, enabled) =>
             {
@@ -271,7 +272,7 @@ namespace Reinforcement.Heat
             move("↑", "Ближе к комнате", -1, index > 0);
             move("↓", "Дальше от комнаты", 1, index + 1 < Layers.Count);
             move("×", "Удалить слой", 0, Layers.Count > 1);
-            Cell(row, buttons, 8);
+            Cell(row, buttons, 9);
         }
 
         private void ResetSoundLayer()
@@ -361,13 +362,34 @@ namespace Reinforcement.Heat
             Num(row, "Воздухообмен, 1/ч", p.AirChanges, v => p.AirChanges = v, 0, 100);
             Num(row, "Рекуперация, %", p.Recovery, v => p.Recovery = v, 0, 100);
             Num(row, "Мостики ΣψL + Σχ, Вт/К", p.Bridges, v => p.Bridges = v, 0, 10000, 186);
-            SectionTitle(Inputs, "Электрообогреватели и запас мощности");
+            SectionTitle(Inputs, "Отопление и запас мощности");
+            HeatingInputs();
             row = Group(Inputs);
-            Num(row, "Приборов, шт.", p.HeaterCount, v => p.HeaterCount = (int)v, 0, 1000, 120, true);
-            Num(row, "На прибор, Вт", p.HeaterWatts, v => p.HeaterWatts = v, 0, 100000);
-            Num(row, "Другие приборы, Вт", p.ExtraWatts, v => p.ExtraWatts = v, 0, 1000000);
             Num(row, "Запас, %", p.Reserve, v => p.Reserve = v, 0, 200, 126);
             Num(row, "Тариф, ₽/кВт·ч", p.Tariff, v => p.Tariff = v, 0, 10000);
+        }
+
+        private void HeatingInputs()
+        {
+            var p = _p;
+            var row = Group(Inputs);
+            Select(row, "Радиаторы", new[] { "Слева", "По центру", "Справа", "С обеих сторон", "Выключены" },
+                p.HeaterPosition, v => p.HeaterPosition = v, 150);
+            bool both = p.Radiators == HeaterLayout.Both;
+            if (p.Radiators != HeaterLayout.None)
+            {
+                Num(row, both ? "Слева, шт." : "Приборов, шт.", p.HeaterCount, v => p.HeaterCount = (int)v, 0, 1000, 106, true);
+                Num(row, both ? "Слева, Вт/шт." : "На прибор, Вт", p.HeaterWatts, v => p.HeaterWatts = v, 0, 100000, 116);
+            }
+            if (both)
+            {
+                Num(row, "Справа, шт.", p.RightHeaterCount, v => p.RightHeaterCount = (int)v, 0, 1000, 100, true);
+                Num(row, "Справа, Вт/шт.", p.RightHeaterWatts, v => p.RightHeaterWatts = v, 0, 100000, 118);
+            }
+            Num(row, "Другие приборы, Вт", p.ExtraWatts, v => p.ExtraWatts = v, 0, 1000000, 149);
+            Select(row, "Тёплый пол", new[] { "Выкл.", "Вкл." }, p.FloorHeating ? 1 : 0, v => p.FloorHeating = v == 1, 99);
+            if (p.FloorHeating)
+                Num(row, "Пол, Вт/м²", p.FloorWattsPerM2, v => p.FloorWattsPerM2 = v, 0, 1000, 100);
         }
 
         private void AcousticInputs()
@@ -531,6 +553,7 @@ namespace Reinforcement.Heat
             else if (p.UseSlab) bar($"Перекрытие · {p.SlabTemperature:0.#} °C за ним", b.Slab);
             bar("Воздухообмен", b.Air);
             bar("Мостики холода", b.Bridges);
+            if (p.FloorHeating) Line($"Тёплый пол · {p.FloorWattsPerM2:0.##} Вт/м² × {b.Area:0.##} м² = {b.FloorHeat:0.#} Вт.");
             bool shortfall = b.Required > b.Available;
             Line(shortfall ? $"До заданной температуры не хватает {b.Required - b.Available:0.#} Вт." :
                 b.Required == 0 ? "При этих условиях дополнительное отопление не требуется." :
@@ -564,6 +587,34 @@ namespace Reinforcement.Heat
                 Note("Таблица 19 применена для сплошной тяжёлой плиты с линейной интерполяцией. ΔLnw вводите для испытанного рулонного покрытия. Для плавающего пола используйте протокол всей системы.");
             }
             Note("СП 275, п. 9.13 · ориентировочная оценка сплошного сечения. Отделка, упругие связи, щели и косвенная передача звука не моделируются. Утеплитель нельзя просто прибавлять к массе основы. Для фасада требуется отдельный расчёт транспортного шума.");
+        }
+
+        internal static string GuideHtml(int tab)
+        {
+            string[] sections = { "wall", "slab", "glass", "room", "sound", "hive", "flow" };
+            using (var stream = typeof(HeatWindow).Assembly.GetManifestResourceStream("Reinforcement.HeatGuide.html"))
+            {
+                if (stream == null) throw new InvalidDataException("Инструкция отсутствует в сборке.");
+                using (var reader = new StreamReader(stream, Encoding.UTF8))
+                    return reader.ReadToEnd().Replace("data-start=\"\"", $"data-start=\"{sections[tab]}\"");
+            }
+        }
+
+        private void OpenGuide(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Reinforcement", "Heat");
+                Directory.CreateDirectory(folder);
+                string path = Path.Combine(folder, $"HeatGuide-{_tab}.html");
+                File.WriteAllText(path, GuideHtml(_tab), new UTF8Encoding(false));
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(this, error.Message, "Не удалось открыть инструкцию");
+            }
         }
 
         private const string Filter = "Расчёт «Тепло» (*.heat.xml)|*.heat.xml|XML (*.xml)|*.xml";
@@ -601,7 +652,8 @@ namespace Reinforcement.Heat
                     data.SoundIndex < 0 || data.SoundIndex >= (data.SoundSlab ? data.Slab : data.Wall).Count ||
                     data.Chambers < 0 || data.Chambers > 3 || data.Gas < 0 || data.Gas > 1 ||
                     data.BeeMass < 0 || data.BeeMass > 4 || data.HiveSlice < 0 || data.HiveSlice > 5 ||
-                    data.HeaterPosition < 0 || data.HeaterPosition > 2 ||
+                    !Enum.IsDefined(typeof(HeaterLayout), data.Radiators) ||
+                    !Enum.IsDefined(typeof(WindowSide), data.FlowWindows) ||
                     !Enum.IsDefined(typeof(Boundary), data.Boundary))
                     throw new InvalidDataException("Неверная структура расчёта.");
                 if (data.UseImportedRoom && data.ImportedRoom == null) throw new InvalidDataException("Нет снимка помещения.");
@@ -655,12 +707,12 @@ namespace Reinforcement.Heat
                 var section = floor ? slab : wall;
                 var layers = floor ? p.Slab : p.Wall;
                 report.AppendLine(floor ? $"Перекрытие · {(p.Upward ? "вверх" : "вниз")}, за ним {p.SlabTemperature} °C / {(p.SlabOutside ? p.OutdoorHumidity : p.AdjacentHumidity)} %, αн = {slab.AlphaOut}" : "Стена");
-                report.AppendLine("Из комнаты\tмм\tλ, Вт/(м·К)\tμ, мг/(м·ч·Па)\tρ, кг/м³\tR, м²·К/Вт\tt, °C\tРоса, °C\tИсточник");
+                report.AppendLine("Из комнаты\tмм\tλ, Вт/(м·К)\tμ, мг/(м·ч·Па)\tρ, кг/м³\tc, Дж/(кг·К)\tR, м²·К/Вт\tt, °C\tРоса, °C\tИсточник");
                 for (int i = 0; i < layers.Count; i++)
                 {
                     var l = layers[i];
                     var pt = section.Ends[i];
-                    report.AppendLine($"{l.Name}\t{l.Mm}\t{l.Lambda}\t{l.Permeability}\t{l.Density}\t{l.R:0.000}\t{pt.Temperature:0.0}\t{pt.Dew:0.0}\t{l.Source}");
+                    report.AppendLine($"{l.Name}\t{l.Mm}\t{l.Lambda}\t{l.Permeability}\t{l.Density}\t{l.SpecificHeat}\t{l.R:0.000}\t{pt.Temperature:0.0}\t{pt.Dew:0.0}\t{l.Source}");
                 }
                 report.AppendLine($"R₀ {section.R:0.000} м²·К/Вт, U {section.U:0.000} Вт/(м²·К), q {section.Flux:0.0} Вт/м². Поверхность {section.Surface:0.0} °C, роса {section.Dew:0.0} °C.");
                 report.AppendLine("Риск конденсации в слоях · " + (section.RiskLayers.Any() ? string.Join(", ", section.RiskLayers) : "не обнаружен"));
@@ -670,6 +722,7 @@ namespace Reinforcement.Heat
             {
                 var b = Physics.Room(p, wall, slab, g);
                 AppendRoom(report, b);
+                report.AppendLine($"Радиаторы {b.LeftHeat + b.CenterHeat + b.RightHeat:0.#} Вт, другие приборы {p.ExtraWatts:0.#} Вт, тёплый пол {b.FloorHeat:0.#} Вт.");
                 report.AppendLine($"Нужно {b.Required:0} Вт, с запасом {b.Design:0} Вт, установлено {b.Available:0} Вт. Оценка за 30 суток {b.Energy:0} кВт·ч.");
             }
             catch (ArgumentException error) { report.AppendLine("Комната · " + error.Message); }

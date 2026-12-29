@@ -392,15 +392,21 @@
             <!-- ============ КНОПКИ, ВСЕГДА ВНИЗУ ============ -->
             <StackPanel Grid.Row="2" Orientation="Vertical">
                 <Border Height="1" Background="Gray"/>
-                <TextBlock x:Name="RunStatus" Margin="12,8,12,0" TextWrapping="Wrap"
+                <TextBlock x:Name="RunStatus" Margin="12,8,12,0" TextWrapping="Wrap" Text="Для подготовки отчёта нажмите «Выполнить»."
                            HorizontalAlignment="Center" Foreground="#555"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,12">
-                    <ComboBox x:Name="OutputMode" Width="163" SelectedIndex="0" Margin="0,0,18,0" VerticalContentAlignment="Center">
-                        <ComboBoxItem Content="Excel"/>
-                        <ComboBoxItem Content="HTML · 3D"/>
+                    <Button x:Name="RunButton" Content="Выполнить" Width="100" Margin="0,0,30,0" Click="OnRunClick"
+                            ToolTip="Рассчитать армирование и обновить данные отчёта"/>
+                    <ComboBox x:Name="OutputMode" Width="163" SelectedIndex="0" Margin="0,0,8,0" VerticalContentAlignment="Center">
+                        <ComboBoxItem x:Name="HtmlOnly" Content="HTML · 3D"/>
+                        <ComboBoxItem x:Name="ExcelOnly" Content="Excel"/>
                         <ComboBoxItem Content="Excel + HTML · 3D"/>
+                        <ComboBoxItem x:Name="JsonOnly" Content="JSON · анализ"/>
                     </ComboBox>
-                    <Button x:Name="RunButton" Content="Выполнить" Width="100" Margin="0,0,50,0" Click="OnRunClick"/>
+                    <Button x:Name="ReportButton" Content="Отчёт" Width="100" Margin="0,0,8,0" Click="OnReportClick"
+                            IsEnabled="False" ToolTip="Выгрузить результаты последнего расчёта в выбранном формате без пересчёта"/>
+                    <Button x:Name="JsonButton" Content="JSON" Width="75" Margin="0,0,30,0" Click="OnReportClick"
+                            IsEnabled="False" ToolTip="Сохранить элементы, геометрию, настройки, вычеты и результаты последнего расчёта для анализа"/>
                     <Button Content="Закрыть"   Width="100"                 Click="OnCancelClick"/>
                 </StackPanel>
             </StackPanel>

@@ -75,7 +75,8 @@ namespace Reinforcement.Heat
             double inside, AdjacentSpace exposure)
         {
             double loss = area * u * (inside - other);
-            b.Parts.Add(new PartLoss { Piece = part, NetArea = area, U = u, Temperature = other, Watts = loss });
+            b.Parts.Add(new PartLoss { Piece = part, NetArea = area, U = u, Temperature = other, Watts = loss,
+                Kind = part.Kind, Heated = exposure == AdjacentSpace.Heated });
             if (exposure == AdjacentSpace.Heated) return;
             switch (part.Kind)
             {
@@ -90,6 +91,8 @@ namespace Reinforcement.Heat
 
     internal sealed class PartLoss
     {
+        internal SurfaceKind Kind;
+        internal bool Heated;
         internal RoomPiece Piece;
         internal double NetArea, U, Temperature, Watts;
     }

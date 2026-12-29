@@ -26,6 +26,7 @@
     <Compile Include="HeatModel.cs"/>
     <Compile Include="HiveModel.cs"/>
     <Compile Include="Convection.cs"/>
+    <Compile Include="FlowSurfaces.cs"/>
     <Compile Include="FlowView.cs"/>
     <Compile Include="HeatFlowTabs.cs"/>
     <Compile Include="RoomEnvelope.cs"/>
@@ -33,6 +34,9 @@
     <Compile Include="ProfileChart.cs"/>
     <Compile Include="HeatWindow.xaml.cs"/>
     <Page Include="HeatWindow.xaml"/>
+    <EmbeddedResource Include="HeatGuide.html">
+      <LogicalName>Reinforcement.HeatGuide.html</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
 </Project>

@@ -1,23 +1,43 @@
 ﻿<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Вариатор · Расстановка Дж</title>
 <style>
-:root{--nav:#13344b;--paper:white;--bg:#eff4f7;--ink:#193749;--weak:#536e7e;--line:#dbe5ea;--teal:#00786e;--red:#c63545;--green:#008751;--gray:#516c85;--wall:#889aa6;--brick:#d2b595;--ghost:#d1dade;--select:#def3ed;--warn:#815213;--soft:#fff5dc;--lit:#2270ce;color-scheme:light}
+:root{--nav:#13344b;--paper:white;--bg:#eff4f7;--ink:#193749;--weak:#536e7e;--line:#dbe5ea;--teal:#00786e;--red:#c63545;--green:#008751;--room:#912abc;--gray:#516c85;--wall:#889aa6;--brick:#d2b595;--ghost:#d1dade;--select:#def3ed;--warn:#815213;--soft:#fff5dc;--lit:#2270ce;color-scheme:light}
 *{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--bg);font:14px/1.45 "Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}h1,h2,p{margin:0}h1{font-size:19px;letter-spacing:-.35px}h2{font-size:15px}header,.row,.tools,.legend,.title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{padding:13px 3%;background:var(--nav);color:white;gap:16px}header svg{height:35px}header small{color:#c0d9e5}main{max-width:1750px;margin:auto;padding:14px 2.4% 40px}button,select{background:var(--paper);border:1px solid var(--line);color:var(--ink);padding:7px 11px;border-radius:6px;font:inherit;font-weight:600;cursor:pointer;max-width:100%}button:hover,button:focus-visible,select:hover{color:var(--teal);background:var(--select)}header button{margin-left:auto;background:transparent;color:white;border-color:#638093}input{accent-color:var(--teal)}label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}.end{margin-left:auto}.card{background:var(--paper);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 3px 12px #13344b05}.tools{margin-bottom:10px}.tools select:first-child{font-size:16px}.title{padding:10px 14px;border-bottom:1px solid var(--line)}.legend{font-size:13px;gap:15px;padding:10px 14px}.legend i{display:inline-block;vertical-align:middle;width:17px;height:6px;margin-right:5px;border-radius:1px}.muted,small{color:var(--weak);font-size:13px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid .card{min-width:0}.view{height:clamp(315px,48vh,730px);width:100%;display:block;touch-action:none;cursor:grab;background:radial-gradient(var(--line) .7px,transparent .7px) 0 0/18px 18px}.view:active{cursor:grabbing}.view [data-dj]{cursor:pointer}.good{color:var(--green)}.bad{color:var(--red)}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));padding:12px 0;row-gap:12px}.metric{padding:0 13px;border-right:1px solid var(--line)}.metric:last-child{border:0}.metric b{font-size:16px}.metric small{display:block}.metric span{font-size:13px}.above{margin-bottom:12px}.below{margin-top:12px}.note{padding:10px 14px;color:var(--warn);background:var(--soft);font-size:13px}.info{padding:11px 14px}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:right;padding:8px 13px;border-bottom:1px solid var(--line)}th{font-size:12px;font-weight:600;color:var(--weak)}td:first-child,th:first-child,td:last-child,th:last-child{text-align:left}td button{color:var(--teal);padding:3px 8px}tr.active,tbody tr:hover{background:var(--select)}summary{cursor:pointer;padding:12px 14px;font-weight:600}details p{padding:0 14px 14px}.selected{background:var(--select);color:var(--teal);border-color:var(--teal)}[hidden]{display:none!important}#inspect{font-weight:500;min-height:42px}#name{font-size:17px}#desc{max-width:100%}#tools{gap:7px}.nowrap{white-space:nowrap}.nav{background:var(--teal);color:white}.pad{margin-bottom:8px}.pill{font-size:13px;font-weight:600;padding:4px 9px;background:var(--select);color:var(--teal);border-radius:4px}.pill.caution{background:var(--soft);color:var(--warn)}
 @media(max-width:830px){.grid{grid-template-columns:1fr}.view{height:365px}.end{margin-left:0}.metrics{grid-template-columns:repeat(3,1fr)}.metric{padding:0 8px}header button{margin-left:0}.legend{gap:10px}}
 @media(max-width:550px){.metrics{grid-template-columns:1fr 1fr}.view{height:300px}main{padding:12px 8px}button{min-height:40px}}
-@media(prefers-color-scheme:dark){:root{--paper:#162f3e;--ink:#e2eef2;--bg:#0c2230;--line:#354e5e;--weak:#b4c7d0;--green:#52d99d;--red:#ff8087;--gray:#abc0d6;--wall:#7993a2;--brick:#9f805e;--ghost:#405c69;--select:#164741;--teal:#71e2d5;--warn:#ffda9a;--soft:#3a332a;--lit:#65bfff}.nav{color:var(--bg)}}
+@media(prefers-color-scheme:dark){:root{--paper:#162f3e;--ink:#e2eef2;--bg:#0c2230;--line:#354e5e;--weak:#b4c7d0;--green:#52d99d;--room:#da92ff;--red:#ff8087;--gray:#abc0d6;--wall:#7993a2;--brick:#9f805e;--ghost:#405c69;--select:#164741;--teal:#71e2d5;--warn:#ffda9a;--soft:#3a332a;--lit:#65bfff}.nav{color:var(--bg)}}
 @media print{header,.tools,.nop{display:none}.grid{grid-template-columns:1fr 1fr}.view{height:360px}.card{break-inside:avoid}body{background:white}main{padding:0}*{print-color-adjust:exact}}
+#measureBar{background:var(--paper);border:1px solid var(--line);padding:8px 12px;border-radius:8px;gap:7px}
+#ruler{display:flex;align-items:center;gap:8px;color:var(--teal);border-color:var(--teal)}
+#ruler[aria-pressed=true]{color:var(--paper);background:var(--teal)}
+#reading{font-size:13px;font-weight:600;flex:1 1 295px;min-width:0}#ruler:focus-visible{outline:2px solid var(--ink)}
+.measuring .view,.measuring .view [data-dj]{cursor:crosshair}
+#measureBar button:disabled{opacity:.5;cursor:default}
+#example{color:var(--teal)}#measureBar [hidden]{display:none}
+#tools label:has(#moves){font-weight:600;color:var(--red)}
+#moves{accent-color:var(--red)}
+#risk{margin:-4px 0 10px;padding:8px 14px;border-left:4px solid var(--warn);background:var(--soft);color:var(--warn);font-size:13px}
+#risk strong{font-size:14px}
+@media print{#measureBar{display:none}}
 </style>
 <header><svg viewBox="0 0 40 40" aria-hidden="true"><path fill="none" stroke="#70ddcd" stroke-width="2" d="M3 4H28V13H37V36H3Z"/><path stroke="white" stroke-width="4" d="M9 12H19M12 21V29M24 29H32M26 16V23"/></svg><div><h1>Вариатор · Пилоны Дж</h1><small id="sub"></small></div><button id="print">Печать</button></header>
 <main>
 <div class="tools" id="choose"><select id="building" aria-label="Корпус"></select><select id="variant" aria-label="Предложение"></select><span id="flag" class="pill"></span><button class="end" id="goto">Все корпуса ↓</button></div>
 <div class="row pad"><h2 id="name"></h2><span class="muted" id="desc"></span></div>
 <div class="card above"><div id="metrics" class="metrics"></div><div class="note" id="warning"></div></div>
-<div class="tools" id="tools"><label><input id="arch" type="checkbox" checked>Фон АР</label><label><input type="checkbox" id="nums">Номера Дж</label><label><input type="checkbox" id="moves" checked>Переносы</label><label><input type="checkbox" id="over">Выше ориентира N/A</label><div class="row end"><button id="minus" aria-label="Уменьшить">−</button><button id="plus" aria-label="Увеличить">+</button><button id="fit">Весь этаж</button></div></div>
+<div id="risk" hidden></div>
+<div class="tools" id="tools"><label><input id="arch" type="checkbox" checked>Фон АР</label><label><input type="checkbox" id="nums">Номера Дж</label><label><input type="checkbox" id="moves" checked>Проектные Дж справа</label><label><input type="checkbox" id="over">Выше предела N/A</label><div class="row end"><button id="minus" aria-label="Уменьшить">−</button><button id="plus" aria-label="Увеличить">+</button><button id="fit">Весь этаж</button></div></div>
+<div id="measureBar" class="tools">
+<button id="ruler" aria-pressed="false"><svg width="20" height="16" viewBox="0 0 20 16" aria-hidden="true"><path d="M1 3H19V13H1Z M5 3V9 M8 3V7 M11 3V9 M14 3V7 M17 3V9" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Измерить</button>
+<select id="snap" aria-label="Режим линейки"><option value="center">Центры опор</option><option value="tips">Центры и торцы</option><option value="free">Без привязки</option></select>
+<button id="undoDim" disabled>Отменить замер</button><button id="clearDim" disabled>Очистить</button>
+<button id="example" hidden>Промежутки на плане</button>
+<output id="reading" aria-live="polite"></output>
+</div>
 <div class="grid"><section class="card"><div class="title"><h2>01 &nbsp; Было</h2><small id="left" class="end"></small></div><svg class="view" id="a" aria-label="Исходный план"></svg></section>
 <section class="card"><div class="title"><h2 id="proposal">02 &nbsp; Предложение</h2><small id="right" class="end"></small></div><svg class="view" id="b" aria-label="Сравниваемый план"></svg></section></div>
-<div class="card below"><div class="legend"><span><i style="background:var(--red)"></i>Убрать старое</span><span><i style="background:var(--green)"></i>Поставить</span><span><i style="background:var(--gray)"></i>Оставить Дж</span><span><i style="background:var(--wall)"></i>Стены и опоры</span><span><i style="background:var(--brick)"></i>Кирпич 250</span><span id="infill"><i style="background:var(--lit)"></i>Условная кладка</span><span id="part"><i style="background:var(--ghost)"></i>Перегородки</span><span id="pins" hidden></span><span id="hot" hidden>◇ &nbsp; N/A выше ориентира</span></div><div id="inspect" class="info" aria-live="polite"></div></div>
-<section class="card below"><div class="title"><h2>Положение пилонов</h2><label><input type="checkbox" id="only" checked>Только изменения</label><button id="csv" class="end nop">Координаты CSV</button></div><div class="scroll"><table><thead><tr><th>Дж</th><th>X / Y было, мм</th><th>X / Y стало, мм</th><th>ΔX / ΔY, мм</th><th>Длина, мм</th><th>N внизу, кН</th><th>N/A, МПа</th><th>Действие</th></tr></thead><tbody id="detail"></tbody></table></div><div id="coords" class="info muted"></div></section>
+<div class="card below"><div class="legend"><span><i style="background:var(--red)"></i>Убрать старое</span><span><i style="background:var(--green)"></i>Поставить</span><span><i style="background:var(--room)"></i>Дж вне стен</span><span><i style="background:var(--gray)"></i>Оставить Дж</span><span><i style="background:var(--wall)"></i>Стены и опоры</span><span><i style="background:var(--brick)"></i>Кирпич 200/250</span><span id="infill"><i style="background:var(--lit)"></i>Условная кладка</span><span id="part"><i style="background:var(--ghost)"></i>Перегородки</span><span id="pins" hidden></span><span id="hot" hidden>◇ &nbsp; N/A выше ориентира</span></div><div id="inspect" class="info" aria-live="polite"></div></div>
+<section class="card below"><div class="title"><h2>Положение пилонов</h2><label><input type="checkbox" id="only" checked>Только изменения</label><button id="csv" class="end nop">Координаты CSV</button></div><div class="scroll"><table><thead><tr><th>Дж</th><th>X / Y было, мм</th><th>X / Y стало, мм</th><th>ΔX / ΔY, мм</th><th>Длина, мм</th><th>N внизу, кН</th><th>N/A, МПа</th><th>Бетон внизу · предел</th><th>Действие</th></tr></thead><tbody id="detail"></tbody></table></div><div id="coords" class="info muted"></div></section>
 <section id="summary" class="card below"><div class="title"><h2>Все корпуса · выбранные варианты</h2><small>Изменения к исходной схеме · 350 мм</small></div><div class="scroll"><table><thead><tr><th>Корпус</th><th>Дж</th><th>Δw</th><th>ΔM</th><th>ΔAs</th><th>ΔAs контроль</th><th>ΔΣL</th><th>N/A, МПа</th><th>По двум сеткам</th></tr></thead><tbody id="list"></tbody></table></div></section>
 <details class="card below" open><summary>Как читать сравнение</summary><p id="method"></p><p>Красным отмечено прежнее положение меняемого Дж, зелёным — предлагаемое. Стрелка соединяет центры при переносе. Поперечная черта отмечает закреплённый торец. Увеличение длины внутрь сдвигает центр при неподвижном наружном конце. N/A — среднее сжатие нижнего сечения без изгиба. Шаг соседних опор оценён по смежным зонам. Оба ориентира служат для отбора. До переноса в проект проверьте архитектуру, контакты, продавливание, устойчивость и сочетания в полной расчётной схеме.</p></details>
 </main>
@@ -26,26 +46,39 @@
 const db=__PLANS__;
 const $=id=>document.getElementById(id),rv=!!db[0].revit,fmt=(x,n=1)=>x==null?'—':x.toLocaleString('ru-RU',{minimumFractionDigits:n,maximumFractionDigits:n}),idText=id=>id<0?'+'+(-id):String(id),diff=(x,y)=>x&&y!=null?(y/x-1)*100:null;
 function pct(x,y){let z=diff(x,y);if(z==null)return '';if(Math.abs(z)<.05)return '≈ 0 %';return '<span class="'+(z<0?'good':'bad')+'">'+(z>0?'+':'')+fmt(z)+' %</span>'}
-const status=['Снижение на двух сетках','Компромисс','Оставить исходную'],varName=v=>v.rank>=4?'Уточнение №'+(v.rank-3):'Вариант №'+v.rank;
+const status=['Снижение на двух сетках','Компромисс','Оставить исходную'],varName=v=>v.rejected?'Отклонён':v.geometry?'Геометрия':v.rank>=4?'Уточнение №'+(v.rank-3):'Вариант №'+v.rank;
 let k=0,m,initial,trial,pairs,chosen=null,box,home;
+const stressLimit=p=>p?.[12]??m.stress??7.3;
+const gradeLabel=p=>p?(p[11]||"—")+" · "+fmt(stressLimit(p),3)+" МПа"+(p[13]?" ("+p[13]+")":""):"—";
 const label=['w отн., мм','M, кН·м/м','As, см²/м','N/A, МПа','Σ длина Дж, м','Дж, шт.','Шаг опор, м'];
 function metrics(){
- let mat=label.map((name,i)=>[name,initial.d[i],trial.d[i],i===5?0:2]);if(trial.wind)mat.push(['As с ветром, см²/м',initial.wind,trial.wind,2]);
+ let mat=label.map((name,i)=>[name,initial.d[i],trial.d[i],i===5?0:2]);if(trial.free!=null)mat.push(['Консоль, м',initial.free,trial.free,2]);if(trial.wind)mat.push(['As с ветром, см²/м',initial.wind,trial.wind,2]);
  $('metrics').innerHTML=mat.map(([s,x,y,n])=>'<div class="metric"><small>'+s+'</small><b>'+fmt(x,n)+' → '+fmt(y,n)+'</b><div>'+pct(x,y)+'</div></div>').join('');
- let crit=m.stress||7.3,limit=m.t*(m.spanFactor||25)/1000;
- let warnings=['Ориентиры для проверки — '+fmt(crit,2)+' МПа и '+fmt(limit,2)+' м.'];
- if(trial.d[3]>crit)warnings.push('По N/A выше ориентира '+trial.p.filter(p=>p[7]&&p[9]>crit).length+' Дж.');
+ let crit=m.stress||7.3,limit=m.t*(m.spanFactor||30)/1000;
+ let warnings=[(m.limitInfo||('Ориентир '+fmt(crit,2)+' МПа'))+'. Шаг опор до '+fmt(limit,2)+' м.'];
+ const roomCount=trial.p.filter(p=>p[10]).length;
+ if(roomCount)warnings.push('Дж вне стен · '+roomCount+'. Согласуйте с АР проходы и размещение на всех этажах.');
+ if(trial.d[3]!=null){
+  const excess=v=>v.p.filter(p=>p[7]&&p[9]>stressLimit(p)).map(p=>p[9]-stressLimit(p));
+  const summary=v=>{let a=excess(v);return a.length+' Дж, сумма превышений '+fmt(a.reduce((x,y)=>x+y,0),3)+' МПа'};
+  warnings.push((initial.d[3]!=null?'Исходная схема — '+summary(initial)+'. ':'')+'Справа — '+summary(trial)+'.');
+ }
+ if(m.freeLimit!=null)warnings.push('Предел консоли '+fmt(m.freeLimit,2)+' м.'+(trial.free>m.freeLimit?' Вылет превышен.':''));
  if(trial.d[6]>limit)warnings.push('Шаг опор выше ориентира.');
  if(!rv){
   warnings.push('Без прямого контакта на сетке 350 мм '+initial.miss+' → '+trial.miss+' участков опор.');
   warnings.push('Контроль '+m.grid+' мм · w '+pct(initial.alt[0],trial.alt[0])+' · M '+pct(initial.alt[1],trial.alt[1])+' · As '+pct(initial.alt[2],trial.alt[2])+' · N/A '+pct(initial.alt[3],trial.alt[3])+'.');
   if(trial.am||initial.am)warnings.push('Участки без прямого контакта на контрольной сетке '+initial.am+' → '+trial.am+'.');if(m.grid===250)warnings.push('При 300 мм нарушена связность сетки.');
  }else if(initial.d[0]==null)warnings.push('Для исходной геометрии нет расчёта той же толщины.');
- $('warning').innerHTML=warnings.join(' ');
+ if(trial.geometry)warnings.unshift('Только геометрия. Реакции и армирование не рассчитывались.');
+ if(trial.rejected)warnings.unshift('ОТКЛОНЁН · только для разбора. '+trial.rejected);
+ $('warning').textContent=warnings.join(' ');
+ $('warning').style.fontWeight=trial.rejected?'600':'';
+ $('warning').style.color=trial.rejected?'var(--red)':'';
  $('flag').textContent=status[trial.status]||'';$('flag').className='pill'+(trial.status?' caution':'');
  $('desc').textContent='Плита '+m.t+' мм  ·  '+(m.floor?'ярус '+m.floor+' из '+m.n:m.n+' ярусов')+'  ·  q сверх веса плиты '+fmt(m.load,2)+' кПа  ·  '+(rv?'снимок подбора':trial.wind?'сила ветра из ЛИРЫ для проверки As':'типовые нагрузки');
  $('left').textContent=initial.d[5]+' Дж · '+fmt(initial.d[4])+' м';$('right').textContent=trial.d[5]+' Дж · '+fmt(trial.d[4])+' м';
- $('proposal').textContent=m.existing?'02  Расчётная схема':trial.status===2?'02  Проверенный вариант':'02  Предложение';
+ $('proposal').textContent=trial.rejected?'02  Отклонённая схема':m.existing?'02  Расчётная схема':trial.status===2?'02  Проверенный вариант':'02  Предложение';
 }
 function shape(points){let str='';for(let i=0;i<points.length;i+=2)str+=(i?'L':'M')+points[i]+' '+(-points[i+1]);return str+'Z'}
 function line(x,y,u,v,width,color,extra=''){return '<line x1="'+x+'" y1="'+(-y)+'" x2="'+u+'" y2="'+(-v)+'" stroke="var(--'+color+')" stroke-width="'+width+'" '+extra+'/>'}
@@ -60,16 +93,22 @@ function plan(side){
  if($('arch').checked&&side)for(let row of m.I||[])s+=line(...row.slice(0,4),row[4]||250,'lit','stroke-dasharray="160 75" opacity=".65"');
  for(let p of z.p)if(!p[7])s+=mark(p,'wall');
  if(side&&$('moves').checked)for(let [id,a,b] of pairs)if(trial.change.includes(id)&&a){
-   s+=mark(a,'red',null,'opacity=".33" stroke-dasharray="90 65"');
+   s+=oldPylon(a,unit);
+   if($('nums').checked||chosen===id){
+    const vertical=Math.abs(a[5])<.5;
+    text+='<text x="'+(a[1]-(vertical?a[4]/2+unit*4:0))+'" y="'+(-a[2]+(vertical?unit*4:a[4]/2+unit*13))+'" text-anchor="'+(vertical?'end':'middle')+'" fill="var(--red)" stroke="var(--paper)" stroke-width="'+unit*2.5+'" paint-order="stroke" font-weight="700" font-size="'+unit*11+'">'+idText(id)+'</text>';
+   }
+   if(chosen===id)s+=circle(a,Math.max(a[3]*.57,unit*12),'red');
+   hit+=mark(a,'ink',Math.max(a[4],unit*11),'opacity="0" data-old="'+id+'" pointer-events="stroke"');
    if(b&&!m.pins?.[id]&&Math.hypot(a[1]-b[1],a[2]-b[2])>100){
     let angle=Math.atan2(a[2]-b[2],b[1]-a[1])*180/Math.PI;
     text+=line(a[1],a[2],b[1],b[2],unit*1.6,'lit')+'<path d="M0 0L-8 -4L-8 4Z" fill="var(--lit)" transform="translate('+b[1]+' '+(-b[2])+') rotate('+angle+') scale('+unit+')"/>';
    }
  }
  for(let p of z.p)if(p[7]){
-  let [id,x,y,l,w,u,v]=p,col=trial.change.includes(id)?(side?'green':'red'):'gray';
+  let [id,x,y,l,w,u,v]=p,col=p[10]?'room':trial.change.includes(id)?(side?'green':'red'):'gray';
   s+=mark(p,col);
-  if($('over').checked&&p[9]>(m.stress||7.3))text+='<path transform="translate('+x+' '+(-y)+') scale('+unit+')" d="M0 -8L8 0L0 8L-8 0Z" fill="none" stroke="var(--warn)" stroke-width="2"/>';
+  if($('over').checked&&p[9]>stressLimit(p))text+='<path transform="translate('+x+' '+(-y)+') scale('+unit+')" d="M0 -8L8 0L0 8L-8 0Z" fill="none" stroke="var(--warn)" stroke-width="2"/>';
   if($('nums').checked||chosen===id){
    let val=idText(id),tx=x+(Math.abs(u)<.5?w*.5+unit*5:0),ty=-y-(Math.abs(u)<.5?0:w*.5+unit*5);
    text+='<text x="'+tx+'" y="'+ty+'" text-anchor="'+(Math.abs(u)<.5?'start':'middle')+'" fill="var(--ink)" font-weight="600" font-size="'+unit*12+'">'+val+'</text>';
@@ -82,8 +121,106 @@ function plan(side){
   if(id===chosen)text+=circle(p,Math.max(l*.57,unit*12),'lit');
   hit+=mark(p,'ink',Math.max(w,unit*15),'opacity="0" data-dj="'+id+'" pointer-events="stroke" stroke-linecap="round"');
  }
- svg.innerHTML=s+text+hit;
+ svg.innerHTML=s+text+hit+'<g pointer-events="none" class="measures">'+dimensionLayer(side,unit)+'</g>';
 }
+// Размеры в координатах плана, мм. Перемещение и зум меняют только экранную проекцию.
+let measuring=false,dims=[],anchor=null,hover=null;
+const leftStart=()=>!rv&&$('ref')?.value==='start';
+const lenMM=(a,b)=>Math.hypot(b.x-a.x,b.y-a.y);
+const metre=d=>fmt(d/1000,2)+' м';
+function point(p,side,end=0,old=false){
+ let name=(old?'проект ':'')+(p[7]?'Дж '+idText(p[0]):'опора '+p[0])+(end?' · торец':'');
+ return {x:p[1]+end*p[3]*p[5]/2,y:p[2]+end*p[3]*p[6]/2,name,side,p,end};
+}
+function locate(svg,e){
+ const side=svg.id==='b'?1:0, matrix=svg.getScreenCTM(),pos=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
+ const q={x:pos.x,y:-pos.y,side,name:'точка'};
+ if($('snap').value==='free'||e.altKey)return q;
+ const mode=$('snap').value,ends=mode==='tips'?[0,1,-1]:[0];
+ let best=null,limit=(e.pointerType==='touch'?24:15)/matrix.a;
+ function test(p,old){
+  for(let d of ends){
+   let candidate=point(p,side,d,old),dist=lenMM(candidate,q);
+   if(dist<limit){limit=dist;best=candidate}
+  }
+ }
+ for(let p of (side?trial:initial).p)if(side||!leftStart()||!p[7]||m.pins[p[0]])test(p,false);
+ // В режиме центров учитываем только реальные опоры показанной схемы.
+ if(mode==='tips'&&side&&$('moves').checked)for(let [id,a,b] of pairs)if(a&&trial.change.includes(id))test(a,true);
+ if(mode==='tips'&&!best)return q;
+ return best;
+}
+function distanceText(a,b){
+ return a.name+' → '+b.name+'  ·  '+fmt(lenMM(a,b),0)+' мм  ·  ΔX '+fmt(Math.abs(a.x-b.x),0)+'  ·  ΔY '+fmt(Math.abs(a.y-b.y),0)+' мм';
+}
+function describe(){
+ $('undoDim').disabled=!anchor&&!dims.length;$('clearDim').disabled=!anchor&&!dims.length;
+ let hint=measuring?'Выберите две точки на одном плане. Alt — без привязки. Esc — выход.':'Два щелчка на плане для измерения. Размеры в мм.';
+ if(anchor)hint=hover&&anchor.side===hover.side?distanceText(anchor,hover):anchor.name+' · укажите вторую точку на том же плане';
+ else if(measuring&&hover)hint=hover.name+' · X '+fmt(hover.x,0)+' · Y '+fmt(hover.y,0)+' мм';
+ else if(dims.length)hint=distanceText(...dims[dims.length-1]);
+ $('reading').textContent=hint;
+}
+function dimensionLayer(side,unit){
+ let out='';
+ function dot(a,r=4){return '<circle cx="'+a.x+'" cy="'+(-a.y)+'" r="'+r*unit+'" fill="var(--paper)" stroke="var(--teal)" stroke-width="'+2*unit+'"/>'}
+ function segment(a,b,preview){
+  if(a.side!==side)return;
+  let distance=lenMM(a,b);
+  if(distance<1)return;
+  let tx=(a.x+b.x)/2,ty=-(a.y+b.y)/2;
+  let t=metre(distance),w=unit*(t.length*7.8+14);
+  out+=line(a.x,a.y,b.x,b.y,unit*4,'paper','opacity=".9"')+line(a.x,a.y,b.x,b.y,unit*1.8,'teal',preview?'stroke-dasharray="'+4*unit+' '+4*unit+'"':'')+dot(a,3)+dot(b,3);
+  out+='<rect x="'+(tx-w/2)+'" y="'+(ty-11*unit)+'" width="'+w+'" height="'+22*unit+'" rx="'+4*unit+'" fill="var(--teal)"/><text x="'+tx+'" y="'+(ty+4.3*unit)+'" text-anchor="middle" font-weight="700" font-size="'+13*unit+'" fill="var(--paper)">'+t+'</text>';
+ }
+ for(let [a,b] of dims)segment(a,b,false);
+ if(hover&&hover.side===side){
+  if(anchor&&anchor.side===side)segment(anchor,hover,true);
+  out+=dot(hover,5);
+ }
+ if(anchor&&anchor.side===side)out+=dot(anchor,5);
+ return out;
+}
+function refreshDims(){
+ for(let side=0;side<2;side++){
+  let svg=$(side?'b':'a'),layer=svg.querySelector('.measures');
+  if(layer)layer.innerHTML=dimensionLayer(side,1/svg.getScreenCTM().a);
+ }
+ describe();
+}
+function resetDims(){dims=[];anchor=hover=null;refreshDims()}
+function setMeasure(on){
+ measuring=on;anchor=hover=null;
+ $('ruler').setAttribute('aria-pressed',String(on));document.body.classList.toggle('measuring',on);refreshDims();
+}
+function measureClick(svg,e){
+ let pick=locate(svg,e);
+ if(!pick){$('reading').textContent='Щёлкните ближе к центру опоры или выберите «Без привязки».';return}
+ if(!anchor)anchor=pick;
+ else if(anchor.side!==pick.side){$('reading').textContent='Завершите замер на том же плане.';return}
+ else if(lenMM(anchor,pick)>0.1){dims.push([anchor,pick]);anchor=null}
+ hover=null;refreshDims();
+}
+$('ruler').onclick=()=>setMeasure(!measuring);
+$('snap').onchange=()=>setMeasure(true);
+$('undoDim').onclick=()=>{if(anchor)anchor=null;else dims.pop();hover=null;refreshDims()};
+$('clearDim').onclick=resetDims;
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){if(anchor){anchor=hover=null;refreshDims()}else setMeasure(false)}
+});
+function oldPylon(p,unit){
+ let w=Math.max(p[4],unit*5);
+ return mark(p,'paper',w+unit*2)+mark(p,'red',w)+mark(p,'paper',w*.34,'stroke-dasharray="'+unit*3+' '+unit*3+'"');
+}
+function resetScene(){
+ setMeasure(false);resetDims();
+ let lim=m.t*(m.spanFactor||30)/1000,step=trial.d[6];
+ let warning=$('risk');
+ warning.hidden=step==null||step<=lim;
+ warning.textContent='Шаг соседних опор по сетке '+metre(step*1000)+' при ориентире '+metre(lim*1000)+'. Линейка показывает геометрическое расстояние, которое может отличаться от расчётного пролёта.';
+}
+
+
 function draw(){plan(0);plan(1)}
 function fit(){box=home.slice();draw()}
 function zoom(f,x=box[0]+box[2]/2,y=box[1]+box[3]/2){
@@ -94,25 +231,26 @@ for(let svg of [$('a'),$('b')]){
  let drag=null;
  function xy(e){return new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse())}
  svg.onwheel=e=>{e.preventDefault();let p=xy(e);zoom(e.deltaY>0?1.2:1/1.2,p.x,p.y)};
- svg.onpointerdown=e=>{let p=xy(e);drag=[p.x,p.y,e.clientX,e.clientY,e.target.dataset.dj];svg.setPointerCapture(e.pointerId)};
- svg.onpointermove=e=>{if(!drag||box[2]>=home[2])return;let p=xy(e);box[0]+=drag[0]-p.x;box[1]+=drag[1]-p.y;draw()};
- svg.onpointerup=e=>{if(drag&&Math.hypot(e.clientX-drag[2],e.clientY-drag[3])<5)select(drag[4]?Number(drag[4]):null);drag=null};svg.onpointercancel=()=>drag=null;
+ svg.onpointerdown=e=>{let p=xy(e);drag=[p.x,p.y,e.clientX,e.clientY,e.target.dataset.dj||e.target.dataset.old];svg.setPointerCapture(e.pointerId)};
+ svg.onpointerleave=()=>{if(measuring&&!drag){hover=null;refreshDims()}};
+ svg.onpointermove=e=>{if(measuring&&!drag){hover=locate(svg,e);refreshDims();return}if(!drag||box[2]>=home[2])return;let p=xy(e);box[0]+=drag[0]-p.x;box[1]+=drag[1]-p.y;draw()};
+ svg.onpointerup=e=>{if(drag&&Math.hypot(e.clientX-drag[2],e.clientY-drag[3])<5){if(measuring)measureClick(svg,e);else select(drag[4]?Number(drag[4]):null)}drag=null};svg.onpointercancel=()=>drag=null;
 }
 
-const fmtxy=p=>p?fmt(p[1],0)+' / '+fmt(p[2],0):'—',action=([id,a,b])=>!a?'Добавить':!b?'Убрать':!trial.change.includes(id)?'Оставить':m.pins?.[id]?'Удлинить внутрь':Math.hypot(a[1]-b[1],a[2]-b[2])>.1?(Math.abs(a[3]-b[3])>.1?'Перенос и длина':'Перенос'):'Изменить размер';
+const fmtxy=p=>p?fmt(p[1],0)+' / '+fmt(p[2],0):'—',action=([id,a,b])=>trial.rejected && !a?'Добавлен в пробе':trial.rejected && !b?'Снят в пробе':b?.[10]?'Поставить вне стен':!a?'Добавить':!b?'Убрать':!trial.change.includes(id)?'Оставить':m.pins?.[id]?'Удлинить внутрь':Math.hypot(a[1]-b[1],a[2]-b[2])>.1?(Math.abs(a[3]-b[3])>.1?'Перенос и длина':'Перенос'):'Изменить размер';
 function select(id){
  chosen=chosen===id?null:id;
  const row=pairs.find(q=>q[0]===chosen);
- $('inspect').textContent=row?'Дж '+idText(chosen)+' · '+action(row)+'  |  '+row.slice(1).map(p=>p?fmt(p[4],0)+' × '+fmt(p[3],0)+' мм   ·   X / Y '+fmtxy(p)+'   ·   N '+fmt(p[8],0)+' кН':'—').join('   →   '):'Выберите Дж на плане или в таблице. Масштаб и перемещение обоих планов синхронны.';
+ $('inspect').textContent=row?'Дж '+idText(chosen)+' · '+action(row)+'  |  '+row.slice(1).map(p=>p?fmt(p[4],0)+' × '+fmt(p[3],0)+' мм   ·   X / Y '+fmtxy(p)+'   ·   N '+fmt(p[8],0)+' кН · N/A '+fmt(p[9],3)+' МПа · '+gradeLabel(p):'—').join('   →   '):'Выберите Дж на плане или в таблице. Масштаб и перемещение обоих планов синхронны.';
  draw();table();
 }
 function table(){
  let rows=pairs.filter(p=>!$('only').checked||trial.change.includes(p[0]));
  $('detail').innerHTML=rows.map(row=>{
   let [id,a,b]=row;
-  let vals=[fmtxy(a),fmtxy(b),a&&b?fmt(b[1]-a[1],0)+' / '+fmt(b[2]-a[2],0):'—',...[3,8,9].map(i=>fmt(a?.[i],i===9?2:0)+' → '+fmt(b?.[i],i===9?2:0)),action(row)];
+  let vals=[fmtxy(a),fmtxy(b),a&&b?fmt(b[1]-a[1],0)+' / '+fmt(b[2]-a[2],0):'—',...[3,8,9].map(i=>fmt(a?.[i],i===9?3:0)+' → '+fmt(b?.[i],i===9?3:0)),a&&b&&gradeLabel(a)!==gradeLabel(b)?gradeLabel(a)+" → "+gradeLabel(b):gradeLabel(b||a),action(row)];
   return '<tr class="'+(id===chosen?'active':'')+'"><td><button data-id="'+id+'">Дж '+idText(id)+'</button></td>'+vals.map(v=>'<td>'+v+'</td>').join('')+'</tr>'
- }).join('')||'<tr><td colspan="8">Изменений нет</td></tr>';
+ }).join('')||'<tr><td colspan="9">Изменений нет</td></tr>';
 }
 function summary(){
  if(rv)return;
@@ -136,11 +274,12 @@ function show(i,j){
  home=[xmin-pad,ymin-pad,w+2*pad,h+2*pad];box=home.slice();
  bg='<path fill="var(--paper)" stroke="'+(rv?'var(--paper)':'var(--wall)')+'" stroke-width="'+(rv ? .65 : 1.2)+'" vector-effect="non-scaling-stroke" d="'+polys.map(shape).join('')+'"/>'+m.H.map(poly=>'<path fill="var(--bg)" stroke="var(--wall)" stroke-width=".75" vector-effect="non-scaling-stroke" d="'+shape(poly)+'"/>').join('');
  $('coords').textContent=rv?'Центры в системе внутренних координат Revit, мм. Положительные номера — ID стен. Знак + обозначает новый Дж.':'Центры в локальных координатах плана, мм. Для DWG прибавьте по X '+fmt(m.origin[0],3)+' и по Y '+fmt(m.origin[1],3)+' мм. Номера локальные. Знак + обозначает новый Дж.';
- $('method').textContent=rv?m.info+'  Показан этап подбора, шаг сетки '+fmt(m.step,0)+' мм. '+m.rig+' '+(m.elastic?'Опоры с вертикальными пружинами.':'Неподвижные опоры.')+' Усилия N получены умножением реакций плиты на число этажей. Исключённые из поиска вручную Дж при частичном исключении не показаны. Отдельные расчёты «Дом 3D» сюда не входят.':'Поиск по архивным DWG, затем проверка пространственной моделью под вертикальной нагрузкой. Перегородки показаны по осям SAPR walls. Проёмы вырезаны приближённо по проекциям дверей и окон. Пики w относительно среднего смещения опор, M по модулю Mx или My и As по четырём слоям. Снижение отмечено при выигрыше хотя бы 1 % по всем трём пикам на обеих сетках. Для «Солнечного 5.1» и «Шахтёров 3» проверена также огибающая As от пяти случаев на сетке 300 мм. Для других корпусов приняты плита 220 мм, q 4,5 кПа сверх собственного веса и жёсткое основание. Уточнения получены изменением одного решения из набора перестановок. Эти оценки не заменяют расчёт по РСУ.';
- metrics();summary();select(null);
+ $('method').textContent=rv?(trial.stage?trial.stage+' · ':'')+m.info+'  Показан этап подбора, шаг сетки '+fmt(m.step,0)+' мм. '+m.rig+' '+(m.elastic?'Опоры с вертикальными пружинами.':'Неподвижные опоры.')+' '+(m.limitInfo||('Предел N/A '+fmt(m.stress,3)+' МПа'))+'. '+(trial.geometry?'Справа только геометрия. ':trial.gravity==null?'Справа нет проверки 3D, N по повторению реакции.':'Справа N от вертикальных нагрузок и веса опор. N/A на основной сетке '+fmt(trial.gravity,3)+' МПа, через стык стен '+trial.indirect+'. '+(trial.check==null?'':'Контроль '+fmt(trial.check,3)+' МПа. Для каждого Дж дано большее N из двух сеток. '))+(initial.gravity==null?'Слева нет проверки 3D. ':'')+' Исключённые из поиска вручную Дж при частичном исключении не показаны. Отдельные расчёты «Дом 3D» сюда не входят.':'Поиск по архивным DWG, затем проверка пространственной моделью под вертикальной нагрузкой. Перегородки показаны по осям SAPR walls. Проёмы вырезаны приближённо по проекциям дверей и окон. Пики w относительно среднего смещения опор, M по модулю Mx или My и As по четырём слоям. Снижение отмечено при выигрыше хотя бы 1 % по всем трём пикам на обеих сетках. Для «Солнечного 5.1» и «Шахтёров 3» проверена также огибающая As от пяти случаев на сетке 300 мм. Для других корпусов приняты плита 220 мм, q 4,5 кПа сверх собственного веса и жёсткое основание. Уточнения получены изменением одного решения из набора перестановок. Эти оценки не заменяют расчёт по РСУ.';
+ metrics();summary();select(null);resetScene();
 }
-$('building').innerHTML=db.map((v,i)=>'<option value="'+i+'">'+(rv?'Этаж':v.name)+'</option>').join('');
-$('choose').hidden=rv;$('summary').hidden=rv;
+$('building').innerHTML=db.map((v,i)=>'<option value="'+i+'">'+(rv?v.t+' мм · '+(v.r[v.pick].rejected?'отклонён':'просмотр'):v.name)+'</option>').join('');
+$('choose').hidden=rv && db.length===1;
+if(rv){$('goto').hidden=true;$('variant').hidden=true;}$('summary').hidden=rv;
 $('sub').textContent=rv?'Revit  ·  Выбранная схема на момент подбора':'14 корпусов  /  15 плит  ·  Пространственная проверка';
 $('goto').onclick=()=>$('summary').scrollIntoView();
 $('detail').onclick=e=>{if(e.target.dataset.id)select(+e.target.dataset.id)};
@@ -150,10 +289,10 @@ $('only').onchange=table;for(let id of ['arch','nums','moves','over'])$(id).onch
 $('plus').onclick=()=>zoom(.75);$('minus').onclick=()=>zoom(1.33);$('fit').onclick=fit;
 $('print').onclick=()=>window.print();window.onresize=draw;
 $('csv').onclick=()=>{
- let lines=['Дж;Схема;Действие;X мм;Y мм;X исходный мм;Y исходный мм;Длина мм;Толщина мм;Угол град;N кН;N/A МПа'];
+ let lines=['Дж;Схема;Действие;X мм;Y мм;X исходный мм;Y исходный мм;Длина мм;Толщина мм;Угол град;N кН;N/A МПа;Класс низа;Предел МПа;Источник класса'];
  for(let row of pairs)for(let j=1;j<=2;j++){
   let p=row[j];if(!p)continue;
-  lines.push(['Дж '+idText(p[0]),j===1?'Было':'Предложение',action(row),p[1],p[2],p[1]+m.origin[0],p[2]+m.origin[1],p[3],p[4],Math.atan2(p[6],p[5])*180/Math.PI,p[8],p[9]].map(x=>typeof x==='number'?x.toFixed(3).replace('.',','):x).join(';'));
+  lines.push(['Дж '+idText(p[0]),j===1?'Было':'Предложение',action(row),p[1],p[2],p[1]+m.origin[0],p[2]+m.origin[1],p[3],p[4],Math.atan2(p[6],p[5])*180/Math.PI,p[8],p[9],p[11]||'',stressLimit(p),p[13]||''].map(x=>typeof x==='number'?x.toFixed(3).replace('.',','):x).join(';'));
  }
  let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));a.download='Дж '+m.name.replace(/[\\/:*?"<>|]/g,'_')+' '+trial.rank+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 };

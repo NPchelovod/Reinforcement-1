@@ -42,6 +42,21 @@ namespace Reinforcement
     }
 
 
+    // Для отложенной выгрузки кладки и ЭЭФ оставляем ячейки и формулы без объектов Revit.
+    internal sealed class WallReportRow : IExportStringDoubleData
+    {
+        public string NameThisClass { get; }
+        public List<ExportElement> _exportElements { get; set; }
+
+        internal WallReportRow(IExportStringDoubleData source)
+        {
+            NameThisClass = source.NameThisClass;
+            _exportElements = source.GetCalcData();
+        }
+
+        public List<ExportElement> GetCalcData(EExportConfig eExportConfig = EExportConfig.None) => _exportElements;
+    }
+
     public class ExcelGroupExporter
     {
         // ---------- многолистовой экспорт ----------

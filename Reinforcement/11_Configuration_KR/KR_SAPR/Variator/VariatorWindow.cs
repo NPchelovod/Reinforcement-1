@@ -22,22 +22,31 @@ namespace Reinforcement
         private readonly DjHandler handler;
         private readonly ExternalEvent external;
         private readonly StackPanel settings = new StackPanel();
+        private readonly CheckBox autoFloor=Check("Автопоиск плиты",true);
         private readonly TextBlock slab = Note("Выберите одно перекрытие КР");
         private readonly TextBlock status = Note("Предварительное сравнение. Стены и перекрытие в модели не меняются.");
         private readonly ComboBox ar = new ComboBox(), mode = new ComboBox(), variants = new ComboBox();
+        private readonly ComboBox lastStep = new ComboBox();
         private readonly ComboBox depth = new ComboBox();
         private readonly CheckBox ignore = Check("Исключить выделенные Дж", false);
         private readonly CheckBox continueBrick = Check("Продолжать кирпичные стены сквозь Дж", true);
+        private readonly CheckBox autoDj = Check("Автоопределение Дж",false);
+        private readonly TextBox autoLength = Box("800–2500"), autoWidth = Box("200–300");
+        private readonly TextBlock warning = Note("");
+        private readonly CheckBox room = Check("Принудительное введение пилонов в комнату",false);
         private readonly CheckBox lockEnds = Check("Пилоны торцом к контуру плиты не двигать", true);
-        private readonly CheckBox above = Check("Брать кирпич над плитой", false);
-        private readonly CheckBox thick = Check("Низ Дж 300 мм вместо 250", false);
+        private readonly Button jsonButton=Btn("Выгрузить JSON");
+        private readonly CheckBox above = Check("Брать кирпич над плитой", true);
+        private readonly ComboBox bottomClass=new ComboBox(),newClass=new ComboBox();
+        private readonly TextBox classIds=Box("");
+        private readonly CheckBox thick = Check("Низ Дж 300 мм вместо ширины по плану", false);
         private readonly CheckBox zones = Check("Грузовые зоны", true);
         private readonly CheckBox[] plates = {Check("200",true),Check("220",true),Check("250",true)};
         private readonly TextBox floors = Box("20"), load = Box("4,5"), stress = Box("7,3"), step = Box("400"),
-            factor = Box("25"), limit = Box("40"), sizes = Box("800 1000 1200 1400 1450 1500 1650 1800 1900 1950 2100 2200 2350 2500");
+            factor = Box("30"), consoleCap = Box("2000"), limit = Box("40"), sizes = Box("800 1000 1200 1400 1450 1500 1650 1800 1900 1950 2100 2200 2350 2500");
         private readonly TextBox details = Report(), log = Report();
-        private readonly CheckBox elastic = Check("Укорочение опор · опытный режим",true);
-        private readonly TextBox level = Box("1"), storey = Box("3000"), modulus = Box("30");
+        private readonly CheckBox elastic = Check("Укорочение опор при отборе по плите",true);
+        private readonly TextBox level = Box("1"), heightsSearch = Box(""), storey = Box("3000"), modulus = Box("30");
         private readonly TextBox kPlate=Box(""), kVertical=Box(""), foundation=Box("");
         private readonly TextBox spacePlate=Box(""), spaceVertical=Box(""), spaceBase=Box("");
         private readonly Button house = Btn("Оценить дом без подбора");
@@ -72,14 +81,48 @@ namespace Reinforcement
             run.Background = Brushes.MidnightBlue; run.Foreground = Brushes.White;
             DockPanel.SetDock(foot,Dock.Bottom); root.Children.Add(foot);
             DockPanel.SetDock(status,Dock.Bottom); root.Children.Add(status);
+            warning.Foreground=Brushes.SaddleBrown;
+            warning.Background=Brushes.Cornsilk;
+            warning.Padding=new Thickness(7);
+            warning.Visibility=System.Windows.Visibility.Collapsed;
+            DockPanel.SetDock(warning,Dock.Bottom);root.Children.Add(warning);
             var scroll = new ScrollViewer { Width = 304, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Margin = new Thickness(0,0,14,6), Content = settings };
             DockPanel.SetDock(scroll,Dock.Left); root.Children.Add(scroll);
             var panel = new DockPanel();
             root.Children.Add(panel);
             variants.Margin = new Thickness(0,0,0,8); variants.Height = 32;
-            DockPanel.SetDock(variants,Dock.Top); panel.Children.Add(variants);
-            var legend = Note("Зелёный — новый   ·   Синий — изменяемый   ·   Серый — фиксированный   ·   Оранжевый — проверить длину или реакцию");
+            var head=new DockPanel();
+            DockPanel.SetDock(head,Dock.Top);panel.Children.Add(head);
+            var export=jsonButton;
+            export.Margin=new Thickness(8,0,0,8);
+            export.ToolTip="Сохранить входные данные, геометрию этажа, параметры, журнал и варианты. До расчёта читает текущую плиту и стены без МКЭ. Файл остаётся на компьютере.";
+            export.Click+=(s,e)=>
+            {
+                if(busy)return;
+                if(input!=null){SaveSnapshot(input);return;}
+                Post(doc=>
+                {
+                    var snapshot=ReadInput(doc,false);
+                    Dispatcher.BeginInvoke(new Action(()=>
+                    {
+                        if(closed)return;
+                        SetBusy(false);
+                        SaveSnapshot(snapshot);
+                    }));
+                });
+            };
+            DockPanel.SetDock(export,Dock.Right);head.Children.Add(export);
+            var guide=Btn("Инструкция");
+            guide.Margin=new Thickness(8,0,0,8);
+            guide.ToolTip="Открыть пошаговую инструкцию с иллюстрациями в браузере. Интернет не требуется.";
+            guide.Click+=(s,e)=>
+            {
+                try { DjHtml.OpenGuide(); }
+                catch(Exception ex) { MessageBox.Show(this,ex.Message,"Вариатор · инструкция",MessageBoxButton.OK,MessageBoxImage.Warning); }
+            };
+            DockPanel.SetDock(guide,Dock.Right);head.Children.Add(guide);head.Children.Add(variants);
+            var legend = Note("Зелёный — поставить   ·   Фиолетовый — Дж вне стен   ·   Красный — убрать   ·   Серый — оставить   ·   Синий — постоянная опора");
             DockPanel.SetDock(legend,Dock.Bottom); panel.Children.Add(legend);
             DockPanel.SetDock(zones,Dock.Bottom); panel.Children.Add(zones);
             tabs.Items.Add(new TabItem { Header = "План", Content = plan });
@@ -92,30 +135,48 @@ namespace Reinforcement
 
             Heading("01    Плита и архитектура");
             settings.Children.Add(Note("«Оценить дом без подбора» использует толщину выбранной плиты и все опоры под ней. Связь АР и настройки поиска для этого не требуются."));
+            settings.Children.Add(autoFloor);
+            autoFloor.ToolTip="При каждом запуске берётся выделенная плита или самое большое по площади видимое перекрытие уровня активного плана. Ручной выбор закрепляет плиту.";
+            autoFloor.Click+=(s,e)=>
+            {
+                Invalidate();
+                if(autoFloor.IsChecked==true)
+                    Post(doc=>{ResolveFloor(doc);SetBusy(false);});
+            };
             settings.Children.Add(slab);
             var pick = Btn("Выбрать плиту в Revit");
             settings.Children.Add(pick);
             pick.Click += (s,e) => Post(doc =>
             {
                 var r = doc.Selection.PickObject(ObjectType.Element,handler,"Выберите одно перекрытие");
+                autoFloor.IsChecked=false;
                 SetFloor((DB.Floor)Host.GetElement(r));
                 SetBusy(false);
             });
             var initial = ui.Selection.GetElementIds().Select(id=>Host.GetElement(id)).OfType<DB.Floor>().ToList();
-            if (initial.Count == 1) SetFloor(initial[0]);
-            settings.Children.Add(Note("Стены АР · Кирпич 250 мм"));
+            if (initial.Count == 1) {autoFloor.IsChecked=false;SetFloor(initial[0]);}
+            else slab.Text="При запуске будет выбрано крупнейшее перекрытие уровня текущего плана.";
+            settings.Children.Add(Note("Стены АР · Кирпич 200 и 250 мм"));
             ar.ItemsSource = SlabWallSource.List(Host); ar.SelectedIndex = 0;
+            above.ToolTip="Включено — ищем стены АР на 200 мм выше верха плиты. Выключено — на 200 мм ниже низа. Несущие опоры берём снизу в обоих случаях. Нагрузку от стен эта галочка не добавляет.";
             settings.Children.Add(ar); settings.Children.Add(above);
             Heading("02    Что можно менять");
             mode.ItemsSource = new[] { "Сохранить Дж и добавить новые", "Варьировать только существующие",
                 "Варьировать и добавлять", "Только торцевые Дж + новые", "Все Дж заново" };
             mode.SelectedIndex = 0;
             settings.Children.Add(mode);
+            settings.Children.Add(autoDj);
+            autoDj.ToolTip="Искать отдельные прямые бетонные стены без вставок под плитой. Исключаются примыкания к бетону, несущим стенам и колоннам. Марка в Revit не меняется.";
+            Field("Авто · длина, мм",autoLength);
+            Field("Авто · толщина, мм",autoWidth);
+            autoLength.ToolTip=autoWidth.ToolTip="Минимум–максимум включительно, допуск 2 мм. Для одного размера укажите одно число.";
+            autoLength.IsEnabled=autoWidth.IsEnabled=false;
+            autoDj.Click+=(s,e)=>{autoLength.IsEnabled=autoWidth.IsEnabled=autoDj.IsChecked==true;Invalidate();};
             var rebuildNote=Note("");
             rebuildNote.Visibility=System.Windows.Visibility.Collapsed;
             settings.Children.Add(rebuildNote);
             continueBrick.Content=new TextBlock{Text=(string)continueBrick.Content,TextWrapping=TextWrapping.Wrap,MaxWidth=232};
-            continueBrick.ToolTip="Место снятого прямого Дж 250 мм условно доступно под кирпич и новые Дж, даже без соседней кладки. "+
+            continueBrick.ToolTip="Место снятого прямого Дж 200 или 250 мм условно доступно под кирпич и новые Дж, даже без соседней кладки. "+
                 "Смежные соосные участки объединяются. На кромке в прежнем пятне допускается опирание половиной ширины. Проверьте опирание и проёмы. Модель не изменяется.";
             continueBrick.Visibility=System.Windows.Visibility.Collapsed;
             settings.Children.Add(continueBrick);
@@ -125,6 +186,10 @@ namespace Reinforcement
                 "Разрешено удлинение внутрь вдоль кирпичной стены. Допуск 50 мм, отклонение от нормали до 30°. "+
                 "Закрепление имеет приоритет при исключении и полной замене. Отверстия не учитываются.";
             settings.Children.Add(lockEnds);
+            room.Content=new TextBlock { Text=(string)room.Content, TextWrapping=TextWrapping.Wrap, MaxWidth=232 };
+            room.ToolTip="Если по стенам не удалось выдержать шаг и консоли, пробовать Дж 250 мм на свободных местах плиты. "+
+                "Действует общий лимит новых Дж. Проверьте помещения, пути прохода и опоры по этажам вручную.";
+            settings.Children.Add(room);
             settings.Children.Add(Note("Выделите исключаемые Дж в Revit перед подбором. Остальные несущие стены и колонны закреплены."));
             Field("Макс. новых Дж",limit);
             settings.Children.Add(Note("Длины Дж, мм · через пробел"));
@@ -133,16 +198,49 @@ namespace Reinforcement
             Heading("03    Один типовой этаж");
             Field("Число этажей",floors);
             Field("Сверх веса плиты, кПа",load);
-            Field("Ориентир N/A, МПа",stress);
+            settings.Children.Add(Note("Бетон нижнего яруса Дж"));
+            var grades=DjConcrete.Grades.Select(g=>$"{g} · {DjConcrete.Limit(g):0.###} МПа").ToArray();
+            bottomClass.ItemsSource=new[]{"Авто по каждому Дж","Общий предел вручную"}.Concat(grades).ToArray();
+            bottomClass.SelectedIndex=0;
+            settings.Children.Add(bottomClass);
+            settings.Children.Add(Note("Новые Дж без исходной стены"));
+            newClass.ItemsSource=new[]{"Как для низа, при авто — резерв"}.Concat(grades).ToArray();
+            newClass.SelectedIndex=0;
+            settings.Children.Add(newClass);
+            Field("Резерв / общий N/A, МПа",stress);
+            stress.ToolTip="При авто этот предел применяется, если класс не определён. В режиме общего предела он действует на все Дж.";
+            var overrides=new Expander{Header="Исключения по ID Дж",Margin=new Thickness(0,3,5,3)};
+            var classPanel=new StackPanel();
+            classPanel.Children.Add(Note("Пример 1461676=В25; 1199775=В30. Эти классы имеют приоритет над выбором низа."));
+            classPanel.Children.Add(classIds);
+            overrides.Content=classPanel;
+            settings.Children.Add(overrides);
+            var gradeHint=Note("");
+            settings.Children.Add(gradeHint);
+            void ShowGradeMode()
+            {
+                bool common=bottomClass.SelectedIndex==1;
+                newClass.IsEnabled=overrides.IsEnabled=!common;
+                gradeHint.Text=common?"Один предел для всех Дж. Исключения отключены.":
+                    (bottomClass.SelectedIndex==0?"Авто читает тип и материал стены под плитой. Проверьте класс внизу здания. ":
+                    "Выбранный класс задаёт предел нижнего сечения. ")+
+                    "Ориентир 0,5 Rb. Класс плиты и модуль E не меняются.";
+            }
+            ShowGradeMode();
+            bottomClass.SelectionChanged+=(s,e)=>{ShowGradeMode();Invalidate();};
+            newClass.SelectionChanged+=(s,e)=>Invalidate();
+            classIds.TextChanged+=(s,e)=>Invalidate();
             settings.Children.Add(thick);
-            settings.Children.Add(Note("7,3 МПа — ориентир из геометрии примеров. Для проверки прочности нужен отдельный расчёт."));
+            settings.Children.Add(Note("При превышении удлиняем Дж или добавляем опору в пределах лимита и повторяем расчёт. Сжатие внизу проверяем на двух сетках. Это фильтр подбора, прочность проверяется отдельно."));
             var row = new WrapPanel();
             row.Children.Add(Note("Плита, мм   "));
             foreach (var c in plates) row.Children.Add(c);
             settings.Children.Add(row);
             Field("Шаг опор ≤ t ×",factor);
+            Field("Предел консоли, мм",consoleCap);
+            settings.Children.Add(Note("До МКЭ проверяются шаг соседних опор и вылет наружной кромки. Для консоли берётся меньшее из 10 × t и заданного предела. Исходная схема доступна для сравнения."));
             Field("Шаг сетки МКЭ, мм",step);
-            settings.Children.Add(Note("На плиту действует q + 25t (t в м). На низ Дж передаётся реакция от одной плиты × число этажей."));
+            settings.Children.Add(Note("На плиту действует q + 25t (t в м). Кроме эскиза, финальный контроль N/A выполняется в доме 3D с весом опор, без ветра."));
             settings.Children.Add(Note("Опытные коэффициенты по перемещениям ЛИРА. Проверьте корпус и жёсткость основания перед расчётом."));
             var profile=new ComboBox { ItemsSource=new[]{
                 "Общий · жёсткое основание", "Шахтёров 3 · KΣ 32 000", "Солнечный 5.1 · KΣ 8 000",
@@ -169,27 +267,44 @@ namespace Reinforcement
             settings.Children.Add(elastic);
             Field("№ плиты от основания",level);
             Field("Высота этажа, мм",storey);
+            Field("Высоты для 3D, мм",heightsSearch);
+            heightsSearch.ToolTip="Необязательно. Высоты от низа, например 3200 3400 22*3000 2050. Число высот должно совпасть с этажностью.";
             Field("E опор, ГПа",modulus);
             Field("k вертикалей × E",kVertical);
             Field("KΣ основания, кН/мм",foundation);
             settings.Children.Add(Note("k от 0,1 до 2. Для упругих опор и дома 3D жёсткость KΣ делится по площадям нижних сечений. 0 — жёсткое основание. Сечение низа относится только к первому ярусу."));
-            level.IsEnabled=storey.IsEnabled=modulus.IsEnabled=elastic.IsChecked==true;
-            elastic.Click += (s,e) =>
-            {
-                level.IsEnabled=storey.IsEnabled=modulus.IsEnabled=elastic.IsChecked==true;
-                Invalidate();
-            };
+            elastic.Click += (s,e) => Invalidate();
             Heading("04    Многоступенчатый поиск");
-            depth.ItemsSource = new[] { "Быстрый · 10 000 попыток", "Средний · 40 000 попыток", "Полный · 100 000 попыток" };
-            depth.SelectedIndex = 0;
+            depth.ItemsSource = new[] { "Эскиз · 1 000 · без дома 3D", "Быстрый · 10 000 попыток", "Средний · 40 000 попыток", "Полный · 100 000 попыток" };
+            depth.SelectedIndex = 1;
             settings.Children.Add(depth);
-            settings.Children.Add(Note("На каждую толщину идут отбор по зонам, смещение вдоль стен и две сетки МКЭ. До трёх финалистов плюс исходная схема. Итоги этапов в журнале."));
-            depth.SelectionChanged += (s,e) => Invalidate();
+            settings.Children.Add(Note("Эскиз даёт до одного предложения на толщину без дома 3D. В остальных режимах после отбора по зонам и МКЭ проверяется N/A в доме 3D. До трёх финалистов плюс исходная схема."));
+            settings.Children.Add(Note("Остановиться после этапа"));
+            lastStep.ItemsSource=new[]{"Геометрия · без МКЭ","Укрупнённый МКЭ","Подробный МКЭ плиты","Дом 3D · контроль и коррекция"};
+            lastStep.SelectedIndex=3;
+            settings.Children.Add(lastStep);
+            var stepNote=Note("");
+            settings.Children.Add(stepNote);
+            void DescribeStep()
+            {
+                lastStep.IsEnabled=depth.SelectedIndex!=0;
+                stepNote.Text=depth.SelectedIndex==0
+                    ?"Эскиз рассчитывает одну плиту по основной сетке. Переключатель этапов действует с глубины «Быстрый»."
+                    :new[]{"Только шаг и консоли. Нет реакций и проверки N/A.",
+                        "Без подробного МКЭ. Сравнение по укрупнённой сетке, неподвижные опоры. N ≈ R × этажность.",
+                        "Основная сетка и выбранная податливость. Без проверки и коррекции в доме 3D.",
+                        "Полный цикл. Номер 3/3 означает третьего кандидата. Возможны до пяти повторных коррекций каждого."}[lastStep.SelectedIndex];
+                Invalidate();
+            }
+            depth.SelectionChanged += (s,e) => DescribeStep();
+            lastStep.SelectionChanged += (s,e) => DescribeStep();
+            DescribeStep();
             ar.SelectionChanged += (s,e) => Invalidate();
             mode.SelectionChanged += (s,e) =>
             {
                 bool rebuild=mode.SelectedIndex>=3;
                 ignore.IsEnabled=!rebuild;
+                room.IsEnabled=mode.SelectedIndex!=1;
                 continueBrick.Visibility=rebuild?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
                 rebuildNote.Visibility=rebuild?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
                 if(rebuild)
@@ -206,8 +321,8 @@ namespace Reinforcement
             {
                 if(mode.SelectedIndex>=3)mode.SelectedIndex=lockEnds.IsChecked==true?3:4;
             };
-            foreach (var check in plates.Concat(new[]{ignore,above,thick,lockEnds,continueBrick})) check.Click += (s,e) => Invalidate();
-            foreach (var box in new[]{floors,load,stress,factor,limit,step,sizes,level,storey,modulus,kPlate,kVertical,foundation}) box.TextChanged += (s,e) => Invalidate();
+            foreach (var check in plates.Concat(new[]{ignore,above,thick,lockEnds,continueBrick,room})) check.Click += (s,e) => Invalidate();
+            foreach (var box in new[]{floors,load,stress,factor,consoleCap,limit,step,sizes,level,storey,heightsSearch,autoLength,autoWidth,modulus,kPlate,kVertical,foundation}) box.TextChanged += (s,e) => Invalidate();
             variants.SelectionChanged += (s,e) => { ResetSpace(); Refresh(); };
             zones.Click += (s,e) => Refresh();
             stop.Click += (s,e) => cancellation?.Cancel();
@@ -218,13 +333,7 @@ namespace Reinforcement
                 Invalidate();
                 Post(doc =>
                 {
-                    var floor = floorUid == null ? null : Host.GetElement(floorUid) as DB.Floor;
-                    if (floor == null) throw new InvalidOperationException("Сначала выберите плиту.");
-                    slabVersion = floor.VersionGuid;
-                    var options = Options(existing);
-                    input = DjRevit.Read(Host, floor, options, (SlabWallSource)ar.SelectedItem,
-                        doc.Selection.GetElementIds(), above.IsChecked == true);
-                    options.Concrete = ((SlabSlabInfo)input.Plate).ConcreteClass;
+                    input=ReadInput(doc,existing);
                     // Запускаем продолжение на диспетчере окна, даже если у ExternalEvent нет SynchronizationContext.
                     Dispatcher.BeginInvoke(new Action(() => { if (!closed) Calculate(input); }));
                 });
@@ -487,6 +596,7 @@ namespace Reinforcement
         {
             if (!(variants.SelectedItem is DjVariant item) || input == null)
             { wind.Text = "Сначала оцените дом или подберите схему."; return; }
+            if(item.GeometryOnly || item.Failed){wind.Text="Для ветра выберите рассчитанную схему без отклонения.";return;}
             bool Parse(TextBox box,out double v) => double.TryParse(box.Text.Trim().Replace(',','.'),
                 NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out v);
             if (!Parse(force,out double v0) || !Parse(moment,out double m) || !Parse(offset,out double e0))
@@ -495,17 +605,74 @@ namespace Reinforcement
             catch (Exception ex) { wind.Text = ex.Message; }
         }
 
-        private void SetFloor(DB.Floor f)
+        private string runState;
+        private long elapsedMs;
+        private string[] trace=Array.Empty<string>();
+        private DjVariant rejected;
+
+        private DjInput ReadInput(UIDocument doc,bool existing)
+        {
+            var floor=ResolveFloor(doc);
+            slabVersion=floor.VersionGuid;
+            var options=Options(existing);
+            var data=DjRevit.Read(Host,floor,options,(SlabWallSource)ar.SelectedItem,
+                doc.Selection.GetElementIds(),above.IsChecked==true);
+            data.AutoFloor=autoFloor.IsChecked==true && !doc.Selection.GetElementIds().Contains(floor.Id);
+            data.Info=slab.Text+Environment.NewLine+data.Info;
+            options.Concrete=((SlabSlabInfo)data.Plate).ConcreteClass;
+            return data;
+        }
+
+        private void SaveSnapshot(DjInput data)
+        {
+            bool calculated=data==input;
+            var dialog=new Microsoft.Win32.SaveFileDialog {
+                Title="Диагностика Вариатора · содержит геометрию и ID элементов",
+                Filter="Данные JSON|*.json",DefaultExt=".json",
+                FileName=$"Вариатор — плита {data.FloorId} — {DateTime.Now:yyyyMMdd-HHmmss}.json"
+            };
+            try
+            {
+                if(dialog.ShowDialog(this)!=true)return;
+                DjHtml.SaveDiagnostics(dialog.FileName,data,calculated?runState:"input",
+                    calculated?log.Text:data.Info,calculated?variants.Items.OfType<DjVariant>():Enumerable.Empty<DjVariant>(),
+                    calculated?variants.SelectedItem as DjVariant:null,calculated?elapsedMs:0,
+                    calculated?trace:Array.Empty<string>(),calculated && calculatedSpace!=null?spaceReport.Text:null,
+                    calculated?rejected:null);
+                status.Text="JSON сохранён локально · "+dialog.FileName;
+            }
+            catch(Exception ex){status.Text="Не удалось сохранить JSON. "+ex.Message;}
+        }
+
+        private DB.Floor ResolveFloor(UIDocument doc)
+        {
+            if(autoFloor.IsChecked==true)
+            {
+                floorUid=null;
+                slab.Text="Автопоиск на текущем плане…";
+                var selected=doc.Selection.GetElementIds().Select(id=>Host.GetElement(id)).OfType<DB.Floor>().ToList();
+                if(selected.Count>1)throw new InvalidOperationException("Выделено несколько плит. Оставьте одну или снимите выделение для автопоиска.");
+                var floor=selected.Count==1?selected[0]:DjRevit.LargestFloor(Host);
+                SetFloor(floor,selected.Count==0);
+                return floor;
+            }
+            return (floorUid==null?null:Host.GetElement(floorUid) as DB.Floor) ??
+                throw new InvalidOperationException("Выберите плиту или включите автопоиск.");
+        }
+        private void SetFloor(DB.Floor f,bool automatic=false)
         {
             Invalidate();
             floorUid = f.UniqueId;
-            slab.Text = f.Name + " · ID " + f.Id.Value;
+            slab.Text=(automatic?"Авто · ":"")+f.Name+" · ID "+f.Id.Value+
+                $" · {DjRevit.FloorArea(f):0.##} м² · "+Host.GetElement(f.LevelId)?.Name;
             status.Text = "Плита выбрана. Уточните этажность и нагрузку.";
         }
         private void Invalidate()
         {
             input = null;
+            rejected=null;
             variants.ItemsSource = null;
+            warning.Visibility=System.Windows.Visibility.Collapsed;
             log.Clear();
             Refresh();
             status.Text = "Нажмите «Оценить дом без подбора» или «Подобрать». Заливки на виде обновляются кнопкой «На вид».";
@@ -513,14 +680,19 @@ namespace Reinforcement
         private void Refresh()
         {
             var item = variants.SelectedItem as DjVariant;
-            refine.IsEnabled = html.IsEnabled = draw.IsEnabled = !busy && item != null;
+            SetResultActions(item);
             storyResults.Text=item==null ? "" : item.Building(input.Options);
             details.Text = item == null ? "" : item.Details(input.Options);
             plan.Show(item,input,zones.IsChecked == true);
             UpdateWind();
-            if (item != null)
-                status.Text = $"Красный — убрать, зелёный — поставить. Схем {variants.Items.Count}. Дж ниже ориентира длины: {item.Layout.Count(p=>p.Short)}. " +
-                    (item.Span > input.Options.SpanFactor * item.Thickness ? "Превышен целевой шаг. " : "") +
+            if(item!=null && item.Failed)
+                status.Text="ОТКЛОНЁН · Только для разбора. "+item.Rejection+" Доступны план, таблица и HTML.";
+            else if(item!=null && item.GeometryOnly)
+                status.Text="Геометрия без расчёта нагрузок. Для реакций выберите этап МКЭ.";
+            else if (item != null)
+                status.Text = (item.Sketch?"Эскиз без контроля 3D. ":"") + (item.Baseline ? "Исходная схема для сравнения. " : "Красный — убрать, зелёный — поставить. ") + $"Схем {variants.Items.Count}. Превышений N/A у Дж {item.Layout.Count(p=>p.Short)}. " +
+                    (item.Span > input.Options.SpanFactor * item.Thickness ? "Превышен шаг. " : "") +
+                    (item.Free > input.Options.FreeLimit(item.Thickness) ? "Превышен вылет консоли. " : "") +
                     "Предварительная оценка. Проверьте журнал, продавливание, устойчивость и РСУ.";
         }
         private void Post(Action<UIDocument> action)
@@ -545,37 +717,71 @@ namespace Reinforcement
             var cancel = cancellation = new CancellationTokenSource();
             stop.IsEnabled = true;
             var search = new DjSearch(data,cancel.Token);
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            var stages=new System.Collections.Generic.List<string>();
+            runState="running";
+            string failure=null;
             try
             {
+                warning.Visibility=System.Windows.Visibility.Collapsed;
                 status.Text = data.Info;
                 log.Text = data.Info;
                 // Поток поиска использует только числа, треугольники и массивы. Revit API остаётся в ExternalEvent.
                 var results = await Task.Run(() => search.Run(line =>
-                    Dispatcher.BeginInvoke(new Action(() => { if (!closed && cancellation == cancel) status.Text = line; }))));
+                {
+                    stages.Add($"{watch.ElapsedMilliseconds} ms · {line}");
+                    Dispatcher.BeginInvoke(new Action(() => { if (!closed && cancellation == cancel) status.Text = line; }));
+                }));
+                results.AddRange(search.Diagnostics);
+                results=results.OrderBy(v=>v.Thickness).ThenBy(v=>v.Baseline?0:v.Failed?10:v.Rank).ToList();
+                runState=results.Any(v=>v.Failed) && results.All(v=>v.Failed || v.Baseline)?"diagnosticsOnly":results.Count==0?"noResults":!data.Options.ExistingBuilding && results.All(v=>v.Baseline)?"baselineOnly":"finished";
                 if (closed) return;
                 cancel.Token.ThrowIfCancellationRequested();
                 log.Text = data.Info + Environment.NewLine + $"Бетон {data.Options.Concrete}, A500C. " +
                     data.Options.Rigidity.Describe(data.Options.Elastic)+". " +
                     (data.Options.Elastic ? "Сравнение шарниров с неподвижными и упругими опорами." : "Вертикальные шарнирные опоры.") +
                     Environment.NewLine + string.Join(Environment.NewLine, search.Log.Distinct());
+                warning.Text=string.Join(Environment.NewLine,search.Warnings.Distinct());
+                warning.Visibility=search.Warnings.Count==0?System.Windows.Visibility.Collapsed:System.Windows.Visibility.Visible;
                 spacePlate.Text=kPlate.Text;
                 spaceVertical.Text=kVertical.Text;
                 spaceBase.Text=foundation.Text;
-                if(data.Options.Elastic)
-                {
-                    spaceFloor.Text=data.Options.Level.ToString(CultureInfo.InvariantCulture);
-                    spaceHeight.Text=data.Options.StoreyMm.ToString(CultureInfo.InvariantCulture);
-                    spaceE.Text=(data.Options.ModulusMpa/1000).ToString(CultureInfo.InvariantCulture);
-                }
+                spaceHeights.Text=heightsSearch.Text;
+                spaceFloor.Text=data.Options.Level.ToString(CultureInfo.InvariantCulture);
+                spaceHeight.Text=data.Options.StoreyMm.ToString(CultureInfo.InvariantCulture);
+                spaceE.Text=(data.Options.ModulusMpa/1000).ToString(CultureInfo.InvariantCulture);
                 variants.ItemsSource = results;
                 variants.DisplayMemberPath = "Caption";
-                if (results.Count > 0) { variants.SelectedIndex = Math.Max(0,results.FindIndex(v=>v.Rank==1)); tabs.SelectedIndex = data.Options.ExistingBuilding ? 4 : 0; }
+                if (results.Count > 0) {
+                    int pick=results.FindIndex(v=>v.Rank==1);
+                    if(pick<0)pick=results.FindLastIndex(v=>v.Failed && !v.GeometryOnly);
+                    if(pick<0)pick=results.FindIndex(v=>v.Failed);
+                    variants.SelectedIndex=Math.Max(0,pick);
+                    tabs.SelectedIndex = data.Options.ExistingBuilding ? 4 : 0;
+                    if(!data.Options.ExistingBuilding && results.All(v=>v.Baseline))
+                    {
+                        tabs.SelectedIndex=2;
+                        status.Text="Новых схем после проверок нет. Показан исходный проект. Причины по толщинам в журнале.";
+                    }
+                }
                 else { tabs.SelectedIndex = 2; status.Text = "Нет рассчитанных вариантов. Проверьте опоры и журнал."; }
             }
-            catch (OperationCanceledException) { if (!closed) status.Text = "Расчёт остановлен."; }
-            catch (Exception ex) { if (!closed) Error(ex.Message); }
+            catch (OperationCanceledException) { runState="cancelled";failure="Расчёт остановлен."; }
+            catch (Exception ex) { runState="error";failure=ex.Message; }
             finally
             {
+                elapsedMs=watch.ElapsedMilliseconds;
+                trace=stages.ToArray();
+                rejected=search.Rejected;
+                if(!closed)
+                {
+                    if(failure!=null)
+                    {
+                        status.Text=failure;
+                        log.Text=data.Info+Environment.NewLine+string.Join(Environment.NewLine,search.Log)+Environment.NewLine+failure;
+                    }
+                    log.AppendText(Environment.NewLine+$"Время решателя {elapsedMs/1000.0:0.00} с.");
+                }
                 cancellation = null;
                 cancel.Dispose();
                 if (!closed) SetBusy(false);
@@ -584,11 +790,18 @@ namespace Reinforcement
         private void SetBusy(bool value)
         {
             busy = value;
-            spaceFields.IsEnabled=!busy;
+            jsonButton.IsEnabled=spaceFields.IsEnabled=!busy;
             spaceRefine.IsEnabled=!busy && calculatedSpace!=null && spatialVariant==variants.SelectedItem;
             settings.IsEnabled = variants.IsEnabled = house.IsEnabled = run.IsEnabled = clear.IsEnabled = !busy;
             stop.IsEnabled = busy && cancellation != null;
-            refine.IsEnabled = html.IsEnabled = draw.IsEnabled = !busy && variants.SelectedItem != null;
+            SetResultActions(variants.SelectedItem as DjVariant);
+        }
+        private void SetResultActions(DjVariant item)
+        {
+            html.IsEnabled=!busy && item!=null;
+            draw.IsEnabled=html.IsEnabled && !item.Failed;
+            spaceRun.IsEnabled=refine.IsEnabled=draw.IsEnabled && !item.GeometryOnly;
+            if(item==null || item.Failed || item.GeometryOnly)spaceRefine.IsEnabled=false;
         }
         private void Error(string message) { SetBusy(false); status.Text = message; }
         private DjOptions Options(bool existing)
@@ -600,6 +813,17 @@ namespace Reinforcement
                     throw new InvalidOperationException($"Проверьте «{field.Tag}». Допустимо {min}…{max}.");
                 return x;
             }
+            int[] RangeMm(TextBox box,int min,int max)
+            {
+                if(autoDj.IsChecked!=true)return new[]{min,max};
+                var pair=box.Text.Trim().Split('-','–','—');
+                if(pair.Length>2 || !int.TryParse(pair[0],out int lo) || !int.TryParse(pair.Last(),out int hi) ||
+                    lo<min || hi>max || lo>hi)
+                    throw new InvalidOperationException($"Проверьте «{box.Tag}». Введите диапазон в пределах {min}–{max} мм.");
+                return new[]{lo,hi};
+            }
+            var autoL=RangeMm(autoLength,1,50000);
+            var autoB=RangeMm(autoWidth,1,5000);
             var lengths = sizes.Text.Split(new[]{' ', ',', ';', '\r','\n','\t'},StringSplitOptions.RemoveEmptyEntries)
                 .Select(v=>int.TryParse(v,out int n)?n:0).Distinct().OrderBy(n=>n).ToArray();
             if (existing) lengths=new[]{1000};
@@ -610,18 +834,28 @@ namespace Reinforcement
             if (ts.Length == 0) throw new InvalidOperationException("Выберите толщину плиты.");
             return new DjOptions
             {
-                ExistingBuilding=existing,
+                ExistingBuilding=existing, AutoDj=autoDj.IsChecked==true,
+                MinDjLength=autoL[0],MaxDjLength=autoL[1],MinDjWidth=autoB[0],MaxDjWidth=autoB[1],
                 Rigidity=new DjRigidity(Num(kPlate,.1,2),Num(kVertical,.1,2),Num(foundation,0,1e9)),
                 Load = Num(load,0,100), Floors = (int)Num(floors,1,150,true), Step = Num(step,150,600),
                 Elastic = elastic.IsChecked==true,
-                Level = elastic.IsChecked==true ? (int)Num(level,1,Num(floors,1,150,true),true) : 1,
-                StoreyMm = elastic.IsChecked==true ? Num(storey,500,15000) : 3000,
-                ModulusMpa = elastic.IsChecked==true ? Num(modulus,0.1,100)*1000 : 30000,
+                Level = (int)Num(level,1,Num(floors,1,150,true),true),
+                HeightsMm=DjSpaceInput.ParseHeights(heightsSearch.Text,(int)Num(floors,1,150,true)),
+                StoreyMm = Num(storey,500,15000),
+                ModulusMpa = Num(modulus,0.1,100)*1000,
+                CommonLimit=bottomClass.SelectedIndex==1,
+                BottomGrade=bottomClass.SelectedIndex>=2?DjConcrete.Grades.ElementAt(bottomClass.SelectedIndex-2):null,
+                NewGrade=bottomClass.SelectedIndex!=1 && newClass.SelectedIndex>0?DjConcrete.Grades.ElementAt(newClass.SelectedIndex-1):null,
+                GradeById=DjConcrete.Exceptions(bottomClass.SelectedIndex==1?"":classIds.Text),
                 Stress = Num(stress,.1,50), BottomWidth = thick.IsChecked==true?300:250,
-                SpanFactor = Num(factor,5,100), Mode = existing ? DjMode.KeepAndAdd : mode.SelectedIndex>=3 ? DjMode.Replace : (DjMode)mode.SelectedIndex,
+                SpanFactor = Num(factor,5,100), ConsoleCap = Num(consoleCap,1,20000), Mode = existing ? DjMode.KeepAndAdd : mode.SelectedIndex>=3 ? DjMode.Replace : (DjMode)mode.SelectedIndex,
+                AllowRoom = !existing && mode.SelectedIndex!=1 && room.IsChecked==true,
                 LockEdgeEnds = lockEnds.IsChecked == true, ContinueBrick = continueBrick.IsChecked == true,
                 SkipSelected = !existing && mode.SelectedIndex<3 && ignore.IsChecked == true, Limit = existing ? 0 : (int)Num(limit,0,200,true),
-                Thicknesses = ts, Lengths = lengths, Budget = new[] {10000,40000,100000}[depth.SelectedIndex]
+                Depth = existing || depth.SelectedIndex==0 ? DjDepth.House :
+                    new[]{DjDepth.Geometry,DjDepth.Coarse,DjDepth.Detailed,DjDepth.House}[lastStep.SelectedIndex],
+                Thicknesses = ts, Lengths = lengths, Sketch = !existing && depth.SelectedIndex==0,
+                Budget = new[] {1000,10000,40000,100000}[depth.SelectedIndex]
             };
         }
 
@@ -693,12 +927,19 @@ namespace Reinforcement
             int iDj = 0;
             foreach (var a in variant.Layout)
             {
-                Stroke(a,!a.Pylon ? Brushes.MidnightBlue :
+                Stroke(a,!a.Pylon ? Brushes.MidnightBlue : a.InRoom ? Brushes.DarkViolet :
                     changes.Proposed.Contains(a) ? Brushes.SeaGreen : Brushes.SlateGray,a.Width);
                 if (!a.Pylon) continue;
                 var label = new FormattedText((++iDj).ToString(),CultureInfo.CurrentCulture,FlowDirection.LeftToRight,
                     new Typeface("Segoe UI"),11,Brushes.Black,VisualTreeHelper.GetDpi(this).PixelsPerDip);
                 dc.DrawText(label,End(a.At(0,a.Width/2))+new Vector(3,-13));
+            }
+            if(variant.Failed)
+            {
+                var tag=new FormattedText("ОТКЛОНЁН · только для разбора",CultureInfo.CurrentCulture,FlowDirection.LeftToRight,
+                    new Typeface("Segoe UI Semibold"),13,Brushes.DarkRed,VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                dc.DrawRectangle(Brushes.MistyRose,null,new Rect(0,0,tag.Width+16,tag.Height+8));
+                dc.DrawText(tag,new Point(8,4));
             }
             dc.Pop();
         }

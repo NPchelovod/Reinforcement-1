@@ -54,7 +54,7 @@ namespace Reinforcement
         {
             return GetWalls(doc, false);
         }
-        private static List<ECWall> GetWalls(Document doc, bool useSelection)
+        internal static List<ECWall> GetWalls(Document doc, bool useSelection, WallAnalysis trace = null)
         {
             if (doc == null) return null;
 
@@ -77,6 +77,8 @@ namespace Reinforcement
                     .Cast<Wall>()
                     .ToList();
             }
+
+            if (trace != null) trace.FromSelection = walls.Count > 0;
 
             // 2) если в выделении стен нет — собираем со всего вида
             if (walls.Count == 0 && CanCollectFromView(view))
@@ -125,6 +127,7 @@ namespace Reinforcement
                     answer.Add(w);
                 }
             }
+            if (trace != null) trace.Source = answer;
             return answer;
         }
         /// <summary>

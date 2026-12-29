@@ -8,6 +8,7 @@ namespace Reinforcement.Heat
     {
         public string Name, Source;
         public double Mm, Lambda, Permeability, Density;
+        public double SpecificHeat = 840; // Дж/(кг·К), также для старых файлов без этого поля
         public double R => Mm / 1000 / Lambda;
         public double Mass => Mm / 1000 * Density;
         public double Z => Mm / 1000 / Permeability;
@@ -17,9 +18,9 @@ namespace Reinforcement.Heat
 
     internal static class Materials
     {
-        private static Layer Make(string name, double mm, double lambda, double vapor, double density, int row = 0)
+        private static Layer Make(string name, double mm, double lambda, double vapor, double density, int row = 0, double c = 840)
         {
-            return new Layer { Name = name, Mm = mm, Lambda = lambda, Permeability = vapor, Density = density,
+            return new Layer { Name = name, Mm = mm, Lambda = lambda, Permeability = vapor, Density = density, SpecificHeat = c,
                 Source = row == 0 ? "Ориентировочно" : "СП 50, Б, поз. " + row };
         }
 
@@ -30,14 +31,14 @@ namespace Reinforcement.Heat
             Make("Минеральная вата", 150, .042, .3, 100),
             Make("Кирпич полнотелый", 250, .81, .11, 1800, 197),
             Make("Кирпич пустотелый", 250, .58, .16, 1400, 205),
-            Make("Газобетон D500", 300, .16, .2, 500),
+            Make("Газобетон D500", 300, .16, .2, 500, c: 1000),
             Make("Бетон тяжёлый", 200, 1.86, .03, 2400, 217),
-            Make("XPS", 100, .034, .005, 35),
-            Make("Пенополистирол", 100, .04, .05, 25),
-            Make("Древесина поперёк волокон", 30, .18, .06, 500),
-            Make("Гипсокартон", 12.5, .21, .075, 800),
+            Make("XPS", 100, .034, .005, 35, c: 1340),
+            Make("Пенополистирол", 100, .04, .05, 25, c: 1340),
+            Make("Древесина поперёк волокон", 30, .18, .06, 500, c: 2300),
+            Make("Гипсокартон", 12.5, .21, .075, 800, c: 1000),
             Make("Стяжка ЦПС", 60, .93, .09, 1800, 218),
-            Make("Пароизоляция (пример)", .2, .33, .000002, 920),
+            Make("Пароизоляция (пример)", .2, .33, .000002, 920, c: 1900),
             Make("Свой материал", 100, .5, .1, 1000)
         };
 
@@ -67,6 +68,8 @@ namespace Reinforcement.Heat
     }
 
     public enum Boundary { Basement, OpenBasement, Attic, Passage, Roof, Below, Above }
+    public enum WindowSide { Left, Right, Both }
+    internal enum HeaterLayout { Left, Center, Right, Both, None }
 
     // Only input data is stored. Revit objects and computed results never cross this boundary.
     public sealed class HeatProject
@@ -91,9 +94,26 @@ namespace Reinforcement.Heat
         public bool OpenFloor;
         public int HeaterPosition, FlowMinutes = 5;
         public bool WindowOffSection;
+        public WindowSide FlowWindows;
+        public double ImportedSectionLength;
+        public int RightHeaterCount = 1;
+        public double RightHeaterWatts = 1000, FloorWattsPerM2 = 60;
+        public bool FloorHeating, FlowFullPower;
+        // Числовое поле HeaterPosition сохраняет совместимость с прежними *.heat.xml.
+        internal HeaterLayout Radiators => (HeaterLayout)HeaterPosition;
         public double SillHeight = .85, GlassHeight = 1.45, ExtraWindowLoss;
 
-        internal HeatProject FlowSnapshot() => (HeatProject)MemberwiseClone();
+        public bool CustomFlowStart, FlowSteady;
+        public double FlowStart = 12;
+        internal double InitialAir => CustomFlowStart ? FlowStart : Inside;
+
+        internal HeatProject FlowSnapshot()
+        {
+            var copy = (HeatProject)MemberwiseClone();
+            copy.Wall = Wall.Select(l => l.Copy()).ToList();
+            copy.Slab = Slab.Select(l => l.Copy()).ToList();
+            return copy;
+        }
 
         public static HeatProject Example() => new HeatProject { Wall = Materials.Example(false), Slab = Materials.Example(true) };
         public bool SlabOutside => Boundary == Boundary.Passage || Boundary == Boundary.Roof;
@@ -125,6 +145,8 @@ namespace Reinforcement.Heat
     {
         internal double NetWall, Area, Volume, Wall, Windows, Slab, Air, Bridges, Available, Required, Design, Energy;
         internal double WindowArea, DoorArea, Doors, Floor, Ceiling;
+        internal double WallU, SlabU, SlabAlphaOut;
+        internal double LeftHeat, CenterHeat, RightHeat, FloorHeat;
         internal readonly List<PartLoss> Parts = new List<PartLoss>();
     }
 
@@ -248,7 +270,7 @@ namespace Reinforcement.Heat
 
         internal static Balance Room(HeatProject p, Section wall, Section slab, Glazing g)
         {
-            var b = new Balance { Area = p.Length * p.Width, Available = p.HeaterCount * p.HeaterWatts + p.ExtraWatts };
+            var b = new Balance { Area = p.Length * p.Width, WallU = wall.U, SlabU = slab.U, SlabAlphaOut = slab.AlphaOut };
             double dt = p.Inside - p.Outside;
             if (p.UseImportedRoom)
             {
@@ -270,6 +292,21 @@ namespace Reinforcement.Heat
             b.Bridges = p.Bridges * dt;
             b.Required = Math.Max(0, b.Wall + b.Windows + b.Doors + b.Air + b.Slab + b.Bridges);
             b.Design = b.Required * (1 + p.Reserve / 100);
+            double primary = p.HeaterCount * p.HeaterWatts;
+            switch (p.Radiators)
+            {
+                case HeaterLayout.Left: b.LeftHeat = primary; break;
+                case HeaterLayout.Center: b.CenterHeat = primary; break;
+                case HeaterLayout.Right: b.RightHeat = primary; break;
+                case HeaterLayout.Both:
+                    b.LeftHeat = primary;
+                    b.RightHeat = p.RightHeaterCount * p.RightHeaterWatts;
+                    break;
+                case HeaterLayout.None: break;
+                default: throw new ArgumentException("Неизвестное расположение радиаторов.");
+            }
+            b.FloorHeat = p.FloorHeating ? b.Area * p.FloorWattsPerM2 : 0;
+            b.Available = b.LeftHeat + b.CenterHeat + b.RightHeat + b.FloorHeat + p.ExtraWatts;
             b.Energy = Math.Min(b.Required, b.Available) * 24 * 30 / 1000;
             return b;
         }

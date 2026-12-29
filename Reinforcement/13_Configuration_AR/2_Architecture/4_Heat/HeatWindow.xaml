@@ -67,6 +67,7 @@
   <Border DockPanel.Dock="Top" Background="#14354B" Padding="17,10">
    <DockPanel>
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+     <Button Content="Инструкция" Click="OpenGuide" ToolTip="Открыть справку по текущей вкладке в браузере"/>
      <Button Content="Открыть" Click="Open"/>
      <Button Content="Сохранить" Click="Save"/>
      <Button Content="Копировать отчёт" Click="CopyReport" Background="#087F7A" BorderBrush="#087F7A" Foreground="White"/>
@@ -117,7 +118,7 @@
        <Button Content="+ Слой" Click="AddLayer"/>
        <Button Content="Развернуть" Click="Reverse"/>
        <Button Content="Пример" Click="Example"/>
-       <TextBlock Text="λ  Вт/(м·К)     μ  мг/(м·ч·Па)     ρ  кг/м³" VerticalAlignment="Center" Foreground="#536F80" Margin="10,0,0,0" FontSize="12"/>
+       <TextBlock Text="λ Вт/(м·К)   μ мг/(м·ч·Па)   ρ кг/м³   c Дж/(кг·К)" VerticalAlignment="Center" Foreground="#536F80" Margin="10,0,0,0" FontSize="12"/>
       </WrapPanel>
      </StackPanel>
     </Border>

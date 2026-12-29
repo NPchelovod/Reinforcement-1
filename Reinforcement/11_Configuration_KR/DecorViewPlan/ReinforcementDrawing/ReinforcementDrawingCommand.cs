@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Windows.Interop;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -18,17 +17,26 @@ namespace Reinforcement
         {
             Document doc = uiDoc.Document;
             if (doc.IsFamilyDocument) return Explain("Откройте проект для размещения армирования.");
-            if (uiDoc.ActiveView.ViewType == ViewType.Section)
-            {
-                var section = new ReinforcementDrawingWindow(false);
-                new WindowInteropHelper(section) { Owner = uiDoc.Application.MainWindowHandle };
-                section.SelectSection();
-                section.ShowDialog();
-                return Result.Cancelled;
-            }
-            if (!(uiDoc.ActiveView is ViewPlan plan))
+            bool section = uiDoc.ActiveView.ViewType == ViewType.Section;
+            if (!section && !(uiDoc.ActiveView is ViewPlan))
                 return Explain("Откройте план или разрез проекта.");
 
+            var window = RevitModelessWindow.Show(uiDoc.Application, session => new ReinforcementDrawingWindow(session));
+            window.SelectView(section);
+            if (!section && uiDoc.Selection.GetElementIds().Count > 0)
+                Choose(uiDoc, window, true);
+            return Result.Succeeded;
+        }
+
+        internal static void Choose(UIDocument uiDoc, ReinforcementDrawingWindow window, bool initial = false)
+        {
+            if (!(uiDoc.ActiveView is ViewPlan plan))
+            {
+                Explain("Для выбора элементов откройте план проекта.");
+                return;
+            }
+
+            Document doc = uiDoc.Document;
             var selected = uiDoc.Selection.GetElementIds().Select(doc.GetElement).ToList();
             var floors = selected.OfType<Floor>().ToList();
             var lines = selected.OfType<FamilyInstance>().Where(SlabBarPlacement.IsSample).ToList();
@@ -36,83 +44,132 @@ namespace Reinforcement
             var points = selected.OfType<FamilyInstance>().Where(IsPoint).ToList();
             var staples = lines.Where(SlabBarPlacement.IsStapleSample).ToList();
             var straightBars = lines.Except(staples).ToList();
-            bool straight = straightBars.Count > 0 || (floors.Count > 0 && points.Count == 0 && staples.Count == 0);
-            var window = new ReinforcementDrawingWindow(straight);
-            if (staples.Count > 0 && !straight) window.SelectStaples();
-            new WindowInteropHelper(window) { Owner = uiDoc.Application.MainWindowHandle };
-
-            Element Pick(Func<Element, bool> allow, string prompt) =>
-                doc.GetElement(uiDoc.Selection.PickObject(ObjectType.Element, new PickFilter(allow), prompt));
-
-            SlabBarPlacement slab = null, stapleSlab = null;
-            FamilyInstance pointSample = null;
-            WallSpan pointSpan = null;
-            var selectedMarks = walls.Select(WallMark).ToList();
-            window.SetSelectedMarks(selectedMarks);
-            bool choose = window.IsStraight || window.IsStaple || (walls.Count > 0
-                ? selectedMarks.Any(mark => !window.IgnoresWall(mark))
-                : points.Count > 0);
-            while (true)
+            window.SetSelectedMarks(walls.Select(WallMark).ToList());
+            var eligible = walls.Where(w => !window.IgnoresWall(WallMark(w))).ToList();
+            if (initial)
             {
-                if (choose)
+                if (straightBars.Count > 0 || (floors.Count > 0 && points.Count == 0 && staples.Count == 0))
+                    window.SelectStraight();
+                else if (staples.Count > 0) window.SelectStaples();
+                else if (walls.Count > 0 || points.Count > 0)
                 {
-                    try
-                    {
-                        if (window.IsStraight || window.IsStaple)
-                        {
-                            var floor = floors.Count == 1 ? floors[0] :
-                                (Floor)Pick(e => e is Floor, "Выберите фундаментную плиту или перекрытие");
-                            bool auto = !window.PickRequested && lines.Count == 0;
-                            var candidates = window.IsStaple ? staples : straightBars;
-                            string prompt = auto ? "Выберите прямой стержень или линейное распределение скоб" :
-                                window.IsStaple ? "Выберите образец линейного распределения скоб" :
-                                "Выберите линейный элемент узла «ЕС_А-01_Прямая»";
-                            var line = candidates.Count == 1 ? candidates[0] :
-                                (FamilyInstance)Pick(e => SlabBarPlacement.IsSample(e) &&
-                                    (auto || SlabBarPlacement.IsStapleSample((FamilyInstance)e) == window.IsStaple), prompt);
-                            if (auto && SlabBarPlacement.IsStapleSample(line)) window.SelectStaples();
-                            string label = line.Symbol.FamilyName + " · " + line.Name;
-                            var placement = new SlabBarPlacement(floor, line, plan);
-                            if (window.IsStaple)
-                            {
-                                stapleSlab = placement;
-                                window.SetStaples(floor.Name, label, placement.Outline, placement.Existing,
-                                    placement.MinLength, placement.SampleBar, placement.SampleStep);
-                            }
-                            else
-                            {
-                                slab = placement;
-                                window.SetSlab(floor.Name, label, placement.Outline, placement.Existing, placement.MinLength);
-                            }
-                        }
-                        else
-                        {
-                            var eligible = walls.Where(w => !window.IgnoresWall(WallMark(w))).ToList();
-                            var wall = eligible.Count == 1 ? eligible[0] :
-                                (Wall)Pick(e => e is Wall w && !window.IgnoresWall(WallMark(w)),
-                                    "Выберите прямую стену с маркой вне списка исключений");
-                            var span = WallSpan.Read(wall);
-                            if (span == null)
-                                return Explain("Выберите прямую вертикальную стену с двумя параллельными боковыми гранями.");
-                            pointSample = points.Count == 1 ? points[0] :
-                                (FamilyInstance)Pick(IsPoint, "Выберите точечный элемент узла «ЕС_А-01_Точка»");
-                            pointSpan = span;
-                            LoadPoints(window, doc, plan, wall, span, pointSample);
-                        }
-                    }
-                    catch (Autodesk.Revit.Exceptions.OperationCanceledException) { }
-                    catch (InvalidOperationException error) { TaskDialog.Show(Title, error.Message); }
+                    window.SelectPoints();
+                    if (walls.Count > 0 && eligible.Count == 0) return;
+                }
+                else return;
+            }
+
+            Element Pick(Func<Element, bool> allow, string prompt)
+            {
+                if (window.IsVisible) window.Hide();
+                return doc.GetElement(uiDoc.Selection.PickObject(ObjectType.Element, new PickFilter(allow), prompt));
+            }
+
+            try
+            {
+                Element host;
+                FamilyInstance sample;
+                if (window.IsStraight || window.IsStaple)
+                {
+                    host = floors.Count == 1 ? floors[0] :
+                        (Floor)Pick(e => e is Floor, "Выберите фундаментную плиту или перекрытие");
+                    bool auto = initial && lines.Count == 0;
+                    var candidates = window.IsStaple ? staples : straightBars;
+                    string prompt = auto ? "Выберите прямой стержень или линейное распределение скоб" :
+                        window.IsStaple ? "Выберите образец линейного распределения скоб" :
+                        "Выберите линейный элемент узла «ЕС_А-01_Прямая»";
+                    sample = candidates.Count == 1 ? candidates[0] :
+                        (FamilyInstance)Pick(e => SlabBarPlacement.IsSample(e) &&
+                            (auto || SlabBarPlacement.IsStapleSample((FamilyInstance)e) == window.IsStaple), prompt);
+                    if (auto && SlabBarPlacement.IsStapleSample(sample)) window.SelectStaples();
+                }
+                else
+                {
+                    host = eligible.Count == 1 ? eligible[0] :
+                        Pick(e => e is Wall w && !window.IgnoresWall(WallMark(w)),
+                            "Выберите прямую стену с маркой вне списка исключений");
+                    sample = points.Count == 1 ? points[0] :
+                        (FamilyInstance)Pick(IsPoint, "Выберите точечный элемент узла «ЕС_А-01_Точка»");
                 }
 
-                window.PickRequested = false;
-                if (window.ShowDialog() == true) break;
-                if (!window.PickRequested) return Result.Cancelled;
-                choose = true;
+                var target = new Target(plan, host, sample);
+                target.Refresh(plan, window);
+                window.CurrentTarget = target;
             }
-            if (window.IsStaple) return stapleSlab.Place(window.StapleLayout, true);
-            if (window.IsStraight) return slab.Place(window.LineLayout);
-            if (window.PointLayout == null) return Result.Cancelled;
-            return PlacePoints(doc, pointSpan, pointSample, window.PointLayout);
+            catch (Autodesk.Revit.Exceptions.OperationCanceledException) { }
+            catch (InvalidOperationException error) { Explain(error.Message); }
+            finally
+            {
+                if (!window.IsVisible)
+                {
+                    window.Show();
+                    window.Activate();
+                }
+            }
+        }
+
+        // Между запросами пользователь может изменить модель или перейти на другой план.
+        internal sealed class Target
+        {
+            private readonly string _viewId, _hostId, _sampleId;
+
+            internal Target(ViewPlan plan, Element host, FamilyInstance sample)
+            {
+                _viewId = plan.UniqueId;
+                _hostId = host.UniqueId;
+                _sampleId = sample.UniqueId;
+            }
+
+            internal void Apply(UIDocument uiDoc, ReinforcementDrawingWindow window)
+            {
+                if (!(uiDoc.ActiveView is ViewPlan plan) || plan.UniqueId != _viewId)
+                {
+                    Explain("Вернитесь на исходный план или выберите элементы на текущем плане.");
+                    return;
+                }
+
+                int copies = window.Copies;
+                var place = Refresh(plan, window);
+                if (copies == 0 || window.Copies != copies)
+                {
+                    Explain("Раскладка изменилась. Проверьте обновлённую схему перед размещением.");
+                    return;
+                }
+                Result result = place();
+                if (result == Result.Succeeded) Refresh(plan, window);
+                else if (result == Result.Failed) Explain("Revit не удалось сохранить размещение.");
+            }
+
+            // Действие размещения используется только в текущем вызове Revit API.
+            internal Func<Result> Refresh(ViewPlan plan, ReinforcementDrawingWindow window)
+            {
+                var doc = plan.Document;
+                var host = doc.GetElement(_hostId);
+                var sample = doc.GetElement(_sampleId) as FamilyInstance;
+                if (!window.IsStraight && !window.IsStaple && host is Wall wall && IsPoint(sample))
+                {
+                    var span = WallSpan.Read(wall);
+                    if (span == null)
+                        throw new InvalidOperationException("Выберите прямую вертикальную стену с двумя параллельными боковыми гранями.");
+                    LoadPoints(window, doc, plan, wall, span, sample);
+                    return () => PlacePoints(doc, span, sample, window.PointLayout);
+                }
+
+                if (!(host is Floor floor) || !SlabBarPlacement.IsSample(sample) ||
+                    SlabBarPlacement.IsStapleSample(sample) != window.IsStaple)
+                    throw new InvalidOperationException("Элементы удалены или изменены. Выберите их заново.");
+
+                var slab = new SlabBarPlacement(floor, sample, plan);
+                string label = sample.Symbol.FamilyName + " · " + sample.Name;
+                if (window.IsStaple)
+                {
+                    window.SetStaples(floor.Name, label, slab.Outline, slab.Existing,
+                        slab.MinLength, slab.SampleBar, slab.SampleStep);
+                    return () => slab.Place(window.StapleLayout, true);
+                }
+                window.SetSlab(floor.Name, label, slab.Outline, slab.Existing, slab.MinLength);
+                return () => slab.Place(window.LineLayout);
+            }
         }
 
         private static string WallMark(Wall wall) =>

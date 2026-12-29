@@ -213,11 +213,15 @@
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HiveModel.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\FlowView.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\Convection.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\FlowSurfaces.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatFlowTabs.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\ProfileChart.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatWindow.xaml.cs">
       <DependentUpon>HeatWindow.xaml</DependentUpon>
     </Compile>
+    <EmbeddedResource Include="13_Configuration_AR\2_Architecture\4_Heat\HeatGuide.html">
+      <LogicalName>Reinforcement.HeatGuide.html</LogicalName>
+    </EmbeddedResource>
     <Page Include="13_Configuration_AR\2_Architecture\4_Heat\HeatWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
@@ -228,6 +232,7 @@
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\02_IntersectWalls.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\03_ArmWallsCommand.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\WallScene.cs" />
+    <Compile Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\WallAnalysis.cs" />
     <EmbeddedResource Include="13_Configuration_AR\2_Architecture\3_CalcAllWalls\WallScene.html">
       <LogicalName>Reinforcement.WallScene.html</LogicalName>
     </EmbeddedResource>
@@ -585,6 +590,9 @@
     <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorHtml.cs" />
     <EmbeddedResource Include="11_Configuration_KR\KR_SAPR\Variator\VariatorMap.html">
       <LogicalName>Reinforcement.VariatorMap.html</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="11_Configuration_KR\KR_SAPR\Variator\VariatorGuide.html">
+      <LogicalName>Reinforcement.VariatorGuide.html</LogicalName>
     </EmbeddedResource>
     <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorWind.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorSpace.cs" />

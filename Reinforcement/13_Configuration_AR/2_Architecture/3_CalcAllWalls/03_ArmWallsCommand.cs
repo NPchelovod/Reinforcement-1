@@ -37,20 +37,22 @@ namespace Reinforcement
 
         public static List<ECWall> ReadAndGet(Document doc) => ReadAndGet(doc, true);
 
-        internal static List<ECWall> ReadAndGet(Document doc, bool excel)
+        internal static List<ECWall> ReadAndGet(Document doc, bool excel, WallAnalysis trace = null)
         {
-            var eCWalls = CalcWalls.GetWalls(doc);
+            var eCWalls = CalcWalls.GetWalls(doc, true, trace);
+            if (eCWalls == null) throw new InvalidOperationException("Не найдены стены для расчёта.");
 
             //обрезаем наши стены тут стены КР есть
             eCWalls = GetArmCalcWalls(eCWalls);
 
             //находим пересечения с ними - все стены друг с другом
-            IntersectWalls.CalcIntersects(doc, eCWalls);
+            trace?.ArmSettings(eCWalls, EWallTypesForCalc, ArmEWallTypes);
+            IntersectWalls.CalcIntersects(doc, eCWalls, trace);
             //затем инициируем начальные данные или сразу рассчитываем??
             //но тут можно записывать начальные данные
 
             //рассчитываем
-            CalculateArm(doc, eCWalls);
+            CalculateArm(eCWalls, trace);
             if (ArmElementConstants.FillParametersInProject)
             {
                 using (Transaction transaction = new Transaction(doc, "Расчёт армирования архитектурных стен"))
@@ -61,11 +63,13 @@ namespace Reinforcement
                     {
                         //устанавливаем
                         SetArmForWallInRevit(doc, eCWalls);
-                        transaction.Commit();
+                        var status = transaction.Commit();
+                        if (trace != null) trace.ParameterWrite = status.ToString();
                     }
                     catch (Exception ex)
                     {
                         transaction.RollBack();
+                        if (trace != null) trace.ParameterWrite = "Rollback: " + ex.Message;
                         //message = ex.ToString(); // если это IExternalCommand — верните Result.Failed с этим message
                         //return Result.Failed;
                     }
@@ -73,32 +77,24 @@ namespace Reinforcement
             }
 
             eCWalls = GetArmExportWalls(eCWalls).Where(w => w.Curve != null && w.ECLevel != null).ToList();
-            if (excel) GroopWallsAndExportArm(eCWalls);
+            if (excel)
+            {
+                if (eCWalls.Count == 0) MessageBox.Show("Нет стен для экспорта.");
+                else ExcelGroupExporter.Exporter(BuildExcelSheets(eCWalls), "Армирование стен");
+            }
             //возврат стен не КР!
             return eCWalls;
         }
 
-        private static void GroopWallsAndExportArm(List<ECWall> eCWalls)
+        internal static List<ExportElementOnSheetExcell> BuildExcelSheets(List<ECWall> eCWalls)
         {
             var answerArm = new List<List<IExportStringDoubleData>>();
             var answerWalls = new List<List<IExportStringDoubleData>>();
-            if (eCWalls == null || eCWalls.Count == 0)
-            {
-                MessageBox.Show("Нет стен для экспорта.");
-                return;
-            }
 
             var groupsLevel = eCWalls
-                .Where(x => x != null && x.Curve != null && x.ECLevel != null)
                 .GroupBy(x => x.ECLevel.LevelElevation)
                 .OrderBy(g => g.Key)
                 .ToList();
-
-            if (groupsLevel.Count == 0)
-            {
-                MessageBox.Show("Нет стен для экспорта.");
-                return;
-            }
 
             foreach (var levelGroup in groupsLevel)
             {
@@ -129,8 +125,8 @@ namespace Reinforcement
                         var LevelAndTypeWalls = new List<IExportStringDoubleData>();
                         foreach (var wall in walls)
                         {
-                            LevelAndTypeArm.Add((IExportStringDoubleData)wall.ECArmWallElement);
-                            LevelAndTypeWalls.Add((IExportStringDoubleData)wall);
+                            LevelAndTypeArm.Add(new WallReportRow(wall.ECArmWallElement));
+                            LevelAndTypeWalls.Add(new WallReportRow(wall));
                         }
                         if (LevelAndTypeArm.Count > 0)
                         {
@@ -151,9 +147,7 @@ namespace Reinforcement
                 exportStringDoubleDatas = answerArm
             };
 
-            var eg=new List<ExportElementOnSheetExcell>() { sheetWalls, sheetArm };
-            ExcelGroupExporter.Exporter(eg, "Армирование стен");
-
+            return new List<ExportElementOnSheetExcell> { sheetWalls, sheetArm };
         }
 
 
@@ -182,22 +176,24 @@ namespace Reinforcement
         public static HashSet<EWallTypes> ArmEWallTypes = new HashSet<EWallTypes>() { EWallTypes.AR_Brick, EWallTypes.AR_Aerocrete };
 
 
-        private static void CalculateArm(Document doc, List<ECWall> eCWalls)
+        private static void CalculateArm(List<ECWall> eCWalls, WallAnalysis trace)
         {
             foreach (var wall in eCWalls)
             {
                 var type = wall.EWallTypes;
                 if (!ArmEWallTypes.Contains(type)) { continue; }
-                CalcOneArm(wall, type);
+                CalcOneArm(wall, trace);
             }
         }
 
-        private static void CalcOneArm(ECWall wall, EWallTypes eWallTypes)
+        private static void CalcOneArm(ECWall wall, WallAnalysis trace)
         {
             var el = wall.ECArmWallElement;
             el.ECWall = wall;
             el.InitialValueSet();
-            el.CalculateArm();//расчет армирования стены
+            var step = trace?.BeginMasonry(wall);
+            el.CalculateArm(step);
+            step?.Finish(el);
         }
 
         private static void SetArmForWallInRevit(Document doc, List<ECWall> eCWalls)

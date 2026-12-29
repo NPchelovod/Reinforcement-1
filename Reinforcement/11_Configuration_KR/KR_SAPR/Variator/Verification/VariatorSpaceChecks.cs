@@ -14,6 +14,81 @@ namespace Reinforcement
             Console.WriteLine($"OK {name} {a:G8}");
         }
 
+        private static void CheckConcrete()
+        {
+            var o=new DjOptions { Stress=7.3 };
+            var d=new DjInput { Options=o };
+            DjAxis Axis(long id,double sigma)=>new DjAxis(new SlabPoint(0,0),new SlabPoint(1000,0),250)
+                {Pylon=true,Id=id,Gravity=250*sigma};
+            var a=Axis(11,8.4); var b=Axis(12,7.5); var added=Axis(0,8);
+            d.Existing.AddRange(new[]{a,b,Axis(13,1),Axis(14,1),Axis(15,1)});
+            d.WallTypes[11]="Бетон В30 F150 W4_300мм";
+            d.WallTypes[12]="ЖБ_250";
+            d.WallMaterials[12]="Concrete B25";
+            d.WallTypes[13]="B35"; d.WallMaterials[13]="бетон В 20";
+            d.WallTypes[14]="ЖБ250 F150 W4_300мм";
+            d.WallTypes[15]="Бетон_B30F150W4";
+            var notes=new List<string>();
+            o.ResolveGrades(d,new List<string>(),notes);
+            Close("grade by type",o.LimitFor(a.Copy()),8.5);
+            Close("grade by material",o.LimitFor(b),7.3);
+            Close("conflict lower",o.LimitFor(d.Existing[2]),5.75);
+            Close("unknown fallback",o.LimitFor(d.Existing[3]),7.3);
+            Close("compact grade",o.LimitFor(d.Existing[4]),8.5);
+            Close("warn on ambiguous grade",notes.Count,1);
+            Close("weak concrete not fallback",DjConcrete.Limit(DjConcrete.Detect("БетонВ7,5",null,out _)),2.25);
+            Close("decimal grade",DjConcrete.Limit(DjConcrete.Detect("B12.5",null,out _)),3.75);
+            Close("invalid grade prefix",DjConcrete.Detect("B250 B30.5 AB25",null,out _)==null?1:0,1);
+            Close("new fallback",o.LimitFor(added),7.3);
+            var load=DjSearch.EvaluateLoad(new[]{a,b},o);
+            Close("lower stress controls",load.Count,1);
+            Close("lower stress excess",load.SumMpa,.2);
+            Close("relative overload",load.Score,1+30*.2/7.3);
+            Close("mixed overload",DjSearch.EvaluateLoad(new[]{Axis(11,9.35),Axis(12,8.76)},o).Score,9);
+            o.BottomGrade="В35";
+            o.GradeById=DjConcrete.Exceptions("12=B25; 11=В30");
+            o.ResolveGrades(d,new List<string>(),notes);
+            Close("existing exception",o.LimitFor(b),7.3);
+            Close("forced bottom",o.LimitFor(d.Existing[3]),9.75);
+            Close("new inherits manual",o.LimitFor(added),9.75);
+            o.NewGrade="В40";
+            Close("new separate grade",o.LimitFor(added),11);
+            o.CommonLimit=true;o.Stress=6.4;
+            Close("uniform manual existing",o.LimitFor(a),6.4);
+            Close("uniform manual new",o.LimitFor(added),6.4);
+            bool invalid=false;
+            try { DjConcrete.Exceptions("12=В25;12=В30"); }
+            catch(InvalidOperationException){invalid=true;}
+            Close("duplicate exception",invalid?1:0,1);
+            o.CommonLimit=false;o.GradeById=DjConcrete.Exceptions("17=В30");
+            invalid=false;
+            try { o.ResolveGrades(d,new List<string>(),notes); }
+            catch(InvalidOperationException){invalid=true;}
+            Close("unknown exception",invalid?1:0,1);
+        }
+
+        private static void CheckOverload()
+        {
+            var cfg=new DjOptions{Stress=7.3};
+            DjAxis At(double sigma)=>new DjAxis(new SlabPoint(0,0),new SlabPoint(1000,0),250)
+                {Pylon=true,Gravity=sigma*250};
+            DjSearch.Overload Test(params double[] values)=>DjSearch.EvaluateLoad(values.Select(At),cfg);
+            var a=Test(7.3,7.4,7.5);
+            Close("exact limit allowed",a.Count,2);
+            Close("sum of excess",a.SumMpa,.3);
+            Close("combined load score",a.Score,2+7/7.3);
+            Close("prefer fewer excesses",Test(7.3,7.3,7.6).BetterThan(a)?1:0,1);
+            Close("prefer lower peak at equal count and sum",a.BetterThan(Test(7.3,7.35,7.55))?1:0,1);
+            Close("prefer lower total at equal count and peak",a.BetterThan(Test(7.3,7.5,7.5))?1:0,1);
+            Close("one large excess is worse",a.BetterThan(Test(7.3,7.3,9.0))?1:0,1);
+            Close("no dilution by adding lightly loaded supports",Test(7.3,7.4,7.5,1,1).Score,a.Score);
+            Close("missing compression takes priority",a.BetterThan(Test(0,1,1))?1:0,1);
+            var wall=At(10);wall.Pylon=false;
+            Close("wall outside objective",DjSearch.EvaluateLoad(new[]{wall},cfg).Score,0);
+            cfg.BottomWidth=300;
+            Close("actual bottom width",Test(8.4).PeakMpa,7);
+        }
+
         private static void CheckEdgeEnds()
         {
             Close("edge lock default",new DjOptions().LockEdgeEnds?1:0,1);
@@ -49,6 +124,92 @@ namespace Reinforcement
             Close("off permits shortening and shift",free.Lane.Fit(800,500).Center.X,1900);
         }
 
+        private static void CheckRoom()
+        {
+            // Две параллельные опоры в 15 м друг от друга. Участков кирпича нет.
+            var slab=new SlabRegion{MinX=0,MinY=0,MaxX=15000,MaxY=5000,AreaMm2=75000000,ThicknessMm=220};
+            var a=new SlabPoint(0,0);var b=new SlabPoint(15000,0);
+            var c=new SlabPoint(15000,5000);var d=new SlabPoint(0,5000);
+            slab.FaceTriangles.Add(new SlabTriangle2{A=a,B=b,C=c});
+            slab.FaceTriangles.Add(new SlabTriangle2{A=c,B=d,C=a});
+            var cfg=new DjOptions{Limit=10,Floors=3,Level=1,Load=4.5,Thicknesses=new[]{220},
+                Lengths=new[]{1000,1200,1600},Stress=7.3,Step=350,BottomWidth=300,Concrete="B25",Budget=3000};
+            var data=new DjInput{Options=cfg,Plate=slab,Outline=new List<SlabPoint>{a,b,c,d}};
+            data.Supports.Add(new DjAxis(a,d,200){Fixed=true,Id=1});
+            data.Supports.Add(new DjAxis(b,c,200){Fixed=true,Id=2});
+            var search=new DjSearch(data,CancellationToken.None);
+            Close("room default off",search.Run(_=>{}).Count,0);
+            Close("room warning",search.Warnings.Any(s=>s.Contains("15") && s.Contains("250"))?1:0,1);
+            cfg.AllowRoom=true;
+            cfg.Mode=DjMode.ExistingOnly;
+            Close("room restricted mode",search.Run(_=>{}).Count,0);
+            cfg.Mode=DjMode.KeepAndAdd;
+            cfg.Limit=1;
+            Close("room respects limit",search.Run(_=>{}).Count,0);
+            cfg.Limit=10;
+            var results=search.Run(_=>{});
+            if(results.Count==0)throw new Exception(string.Join(" ",search.Log));
+            foreach(var v in results)
+            {
+                var added=v.Layout.Where(p=>p.Pylon).ToList();
+                if(!added.Any() || added.Count>cfg.Limit || added.Any(p=>!p.InRoom || p.Width!=250 || !search.FitsFootprint(p)))
+                    throw new Exception("Unexpected free support");
+                if(!search.Measure(v.Layout,220).OK || !v.CheckStress.HasValue || v.PeakStress>cfg.Stress || v.CheckStress>cfg.Stress)
+                    throw new Exception("Free supports bypassed checks");
+                Console.WriteLine("OK room "+v.Caption);
+            }
+            foreach(var depth in new[]{DjDepth.Geometry,DjDepth.Coarse,DjDepth.Detailed})
+            {
+                cfg.Depth=depth;
+                var v=search.Run(_=>{}).First();
+                if(v.GeometryOnly!=(depth==DjDepth.Geometry) || v.PeakStress.HasValue || v.Failed ||
+                    !search.Measure(v.Layout,220).OK || v.Owner.Length!=v.Mesh.Elements.Count ||
+                    v.GeometryOnly && data.Attempts.Count!=0 ||
+                    !v.GeometryOnly && (v.W<=0 || data.Attempts.Count==0))throw new Exception("Stage "+depth);
+                Console.WriteLine("OK stop after "+depth);
+            }
+            cfg.Depth=DjDepth.House;
+            cfg.Stress=.05;
+            Close("rejected not accepted",search.Run(_=>{}).Count,0);
+            var failed=search.Diagnostics.Single();
+            Close("gravity rejection",failed.Failed && !failed.GeometryOnly && failed.PeakStress>cfg.Stress?1:0,1);
+            cfg.Stress=7.3;
+            cfg.Sketch=true;cfg.Budget=1000;
+            var sketch=search.Run(_=>{}).Single();
+            Close("sketch gate",sketch.Sketch && search.Measure(sketch.Layout,220).OK?1:0,1);
+            Close("sketch no 3D",!sketch.PeakStress.HasValue && !sketch.CheckStress.HasValue &&
+                sketch.Layout.All(p=>!p.Gravity.HasValue)?1:0,1);
+            cfg.Sketch=false;cfg.Budget=3000;
+            // Та же плита с двумя полосами кладки 250 мм. Кладка сама не является опорой.
+            data.Supports.Clear();
+            foreach(int x in new[]{200,14800})
+                data.Rails.Add(new DjAxis(new SlabPoint(x,0),new SlabPoint(x,5000),250));
+            cfg.AllowRoom=false;
+            cfg.Thicknesses=new[]{200,220};
+            Close("room wide masonry off",search.Run(_=>{}).Count,0);
+            Close("one geometry rejection per thickness",search.Diagnostics.Count(v=>v.Failed && v.GeometryOnly &&
+                !search.Measure(v.Layout,v.Thickness).OK && v.Layout.Any(p=>p.Pylon)),2);
+            cfg.Thicknesses=new[]{220};
+            cfg.AllowRoom=true;
+            var mixed=search.Run(_=>{}).First();
+            Close("no stale rejections",search.Diagnostics.Count,0);
+            if(!mixed.Layout.Any(p=>p.InRoom) || !mixed.Layout.Any(p=>p.Pylon && !p.InRoom) ||
+                mixed.Layout.Any(p=>p.InRoom && data.Rails.Any(p.Intersects)) || !search.Measure(mixed.Layout,220).OK)
+                throw new Exception("Mixed mode");
+            Console.WriteLine("OK room masonry "+mixed.Caption);
+            foreach(int x in new[]{5100,9900})
+                data.Rails.Add(new DjAxis(new SlabPoint(x,0),new SlabPoint(x,5000),250));
+            var normal=search.Run(_=>{});
+            Close("room prefers masonry",normal.Any() && !normal.Any(v=>v.Layout.Any(p=>p.InRoom))?1:0,1);
+            data.Rails.Clear();
+            var first=results[0].Layout.First(p=>p.InRoom);
+            data.RoomObstacles.Add(first.Copy());
+            Close("room wall",search.FitsFootprint(first)?1:0,0);
+            data.RoomObstacles.Clear();
+            slab.Openings.Loops.Add(new List<SlabPoint>{first.At(8,20),first.At(16,20),first.At(16,30),first.At(8,30)});
+            Close("room small opening",search.FitsFootprint(first)?1:0,0);
+        }
+
         private static void CheckRebuild()
         {
             // Две разные расстановки внутренних Дж при одной архитектуре должны дать одинаковый поиск.
@@ -72,9 +233,9 @@ namespace Reinforcement
             Close("facade opening",checker.FitsFootprint(Edge(1400,2500))?1:0,0);
             slab.Openings.Loops.Clear();
             var cfg=new DjOptions{Mode=DjMode.Replace,LockEdgeEnds=true,ContinueBrick=false,Limit=3,Floors=10,Load=4.5,
-                Thicknesses=new[]{220},Lengths=new[]{1000,1200,1600},Stress=7.3,Step=400,SpanFactor=25,
+                Thicknesses=new[]{220},Lengths=new[]{1000,1200,1600},Stress=7.3,Step=400,SpanFactor=30,
                 BottomWidth=300,Concrete="B25",Budget=3000};
-            var data=new DjInput{Options=cfg,Plate=slab};
+            var data=new DjInput{Options=cfg,Plate=slab,Outline=new List<SlabPoint>{a,b,c,d}};
             foreach(int y in new[]{400,5600})
                 data.Supports.Add(new DjAxis(new SlabPoint(5500,y),new SlabPoint(8700,y),200){Fixed=true,Id=y});
             var pin=new DjAxis(new SlabPoint(1000,0),new SlabPoint(1000,1200),250){Pylon=true,Id=12};
@@ -87,13 +248,18 @@ namespace Reinforcement
             {
                 data.Replaced.Clear();
                 data.Replaced.Add(new DjAxis(new SlabPoint(2400,y),new SlabPoint(3400,y),250){Id=13,Pylon=true});
-                var results=new DjSearch(data,CancellationToken.None).Run(_=>{});
+                var search=new DjSearch(data,CancellationToken.None);
+                var results=search.Run(_=>{});
                 var original=results.Single(x=>x.Baseline);
                 Close("reference retains interior "+y,original.Layout.Single(p=>p.Id==13).Center.Y,y);
                 var trials=results.Where(x=>!x.Baseline).ToList();
                 if(trials.Count==0 || !trials.Any(x=>x.Layout.Any(p=>p.Id==0)))throw new Exception("No generated interior");
                 foreach(var trial in trials)
                 {
+                    if(!trial.CheckStress.HasValue || trial.PeakStress>cfg.Stress || trial.CheckStress>cfg.Stress ||
+                        trial.Layout.Any(p=>p.Pylon && (!p.Gravity.HasValue || p.Short)))throw new Exception("3D gate bypass");
+                    var g=search.Measure(trial.Layout,220);
+                    if(!g.OK||Math.Abs(g.Span-trial.Span)>.01||Math.Abs(g.Free-trial.Free)>.01)throw new Exception("Geometry before FE");
                     if(trial.Layout.Any(p=>p.Id==13) || trial.Layout.Count(p=>p.Id==0)>cfg.Limit ||
                         trial.Layout.Count(p=>!p.Pylon)!=2)throw new Exception("Invalid replacement");
                     var kept=trial.Layout.Single(p=>p.Id==12);
@@ -102,7 +268,52 @@ namespace Reinforcement
                 return trials;
             }
             var first=RunAt(1600);
+            {
+                var auto=new DjOptions{AutoDj=true};
+                var wall=new DjAxis(new SlabPoint(0,0),new SlabPoint(1450,0),250){Id=55};
+                var next=new DjAxis(new SlabPoint(1450,0),new SlabPoint(1450,1200),200){Id=56};
+                var wider=wall.Copy();
+                wider.Width=300;
+                Close("auto width 300",wider.IsolatedDj(auto,new[]{wider})?1:0,1);
+                wider.Width=305;
+                Close("auto width 305",wider.IsolatedDj(auto,new[]{wider})?1:0,0);
+                Close("isolated auto",wall.IsolatedDj(auto,new[]{wall})?1:0,1);
+                Close("L corner",wall.IsolatedDj(auto,new[]{next})?1:0,0);
+                next.Center=new SlabPoint(700,725);
+                Close("T face contact",wall.IsolatedDj(auto,new[]{next})?1:0,0);
+                next.Center=new SlabPoint(700,800);
+                Close("real gap",wall.IsolatedDj(auto,new[]{next})?1:0,1);
+                auto.MaxDjLength=1400;
+                Close("length filter",wall.IsolatedDj(auto,new[]{wall})?1:0,0);
+                auto.MaxDjLength=1500;auto.MaxDjWidth=200;
+                Close("width filter",wall.IsolatedDj(auto,new[]{wall})?1:0,0);
+                auto.AutoDj=false;auto.MaxDjWidth=250;
+                Close("automatic off",wall.IsolatedDj(auto,new[]{wall})?1:0,0);
+                Close("concrete",DjAxis.ConcreteName("КР_Бетон В25")?1:0,1);
+                Close("RC",DjAxis.ConcreteName("Ж/Б 200")?1:0,1);
+                Close("gas block excluded",DjAxis.ConcreteName("АР_Газобетон 250")?1:0,0);
+                Close("largest floor, stable tie",DjOptions.LargestOnLevel(new Dictionary<long,double>{{5,34},{12,380},{9,380},{10,double.NaN}}),9);
+                Close("no usable floor",DjOptions.LargestOnLevel(new Dictionary<long,double>{{6,0}}),0);
+            }
             var second=RunAt(3600);
+            cfg.Stress=.1;
+            var overload=new DjSearch(data,CancellationToken.None);
+            var limited=overload.Run(_=>{});
+            if(!limited.Any(x=>x.Baseline) || limited.Any(x=>!x.Baseline) || overload.Rejected==null)
+                throw new Exception("N/A bypass");
+            Close("3D overload rejected",limited.Count,1);
+            cfg.Stress=7.3;
+            cfg.ConsoleCap=100;
+            var deny=new DjSearch(data,CancellationToken.None);
+            var denied=deny.Run(_=>{});
+            if(!denied.Any(a1=>a1.Baseline)||denied.Any(x=>!x.Baseline)||!deny.Log.Any(s=>s.Contains("допущено 0")))throw new Exception("Overhang bypass");
+            Close("overhang before FE",denied.Count,1);
+            cfg.ConsoleCap=2000;cfg.SpanFactor=5;
+            denied=deny.Run(_=>{});
+            if(denied.Any(x=>!x.Baseline)||!deny.Log.Any(s=>s.Contains("допущено 0")))throw new Exception("Span bypass");
+            Close("span before FE",denied.Count,1);
+            Close("cap 220",cfg.FreeLimit(220),2000);
+            Close("cap 180",cfg.FreeLimit(180),1800);
             Close("same alternatives",second.Count,first.Count);
             for(int i=0;i<first.Count;i++)
             {
@@ -125,11 +336,23 @@ namespace Reinforcement
             }
             var on=Sample(true);
             on.PrepareLanes();
-            Close("connected across two pylons",on.Rails.Count,2);
-            Close("full continuous run",on.Rails.Single(p=>p.Center.Y==0).Length,5000);
-            Close("skip other width",on.Infill.Count,2);
+            Close("connected across same widths",on.Rails.Count,3);
+            Close("full continuous run",on.Rails.Single(p=>p.Center.Y==0 && p.Width==250).Length,5000);
+            Close("restore 200",on.Infill.Count,3);
+            var small=on.Rails.Single(p=>p.Width==200).Fit(800,0);
+            Close("preserve 200",small.Width,200);
+            Close("actual width",on.Options.BaseWidth(small),200);
+            on.Options.BottomWidth=300;
+            Close("bottom override",on.Options.BaseWidth(small),300);
+            var q=new SlabPoint(0,0);
+            var supports=new List<DjAxis>{Segment(-4000,-3000,2000),Segment(3000,4000,2000)};
+            var foot=DjSearch.EdgeFoot(q,supports,6000,new SlabPoint[2]);
+            Close("edge between supports",foot.Y,2000);
+            Close("edge projection",foot.X,0);
+            foot=DjSearch.EdgeFoot(q,supports,5999,new SlabPoint[2]);
+            Close("no bridge across long gap",Math.Abs(foot.X),3000);
             Close("no starting supports",on.Existing.Count+on.Supports.Count,0);
-            Close("cross old boundary",on.Rails.Single(p=>p.Center.Y==0).Fit(2100,0).Length,2100);
+            Close("cross old boundary",on.Rails.Single(p=>p.Center.Y==0 && p.Width==250).Fit(2100,0).Length,2100);
             var off=Sample(false);
             off.PrepareLanes();
             Close("brick disabled",off.Rails.Count,4);
@@ -137,7 +360,7 @@ namespace Reinforcement
             var door=Sample(true);
             door.Blocked.Add(Segment(1200,1750));
             door.PrepareLanes();
-            Close("door breaks run",door.Rails.Count,3);
+            Close("door breaks run",door.Rails.Count,4);
             Close("clear opening",door.Rails.Count(a=>a.Center.Y==0 && a.Distance2(new SlabPoint(1500,0))<1),0);
             var blocked=Sample(true);
             blocked.Blocked.AddRange(blocked.Replaced);
@@ -148,6 +371,9 @@ namespace Reinforcement
         public static void Main()
         {
             CheckEdgeEnds();
+            CheckConcrete();
+            CheckOverload();
+            CheckRoom();
             CheckRebuild();
             CheckBrick();
             var defaults=new DjOptions().Rigidity;
@@ -178,6 +404,24 @@ namespace Reinforcement
             supports.Rigid[center]=true;
             var layout=new List<DjAxis>{new DjAxis(new SlabPoint(1000,1500),new SlabPoint(2000,1500),250){Pylon=true}};
             var opt=new DjSpaceInput{Rigidity=DjRigidity.Preset(DjProfile.Nominal),Floors=1,Level=1,H=3000,E=30000,Direction=0,BottomWidth=250,Pressure=1};
+            {
+                var wallsAtCorner=new List<DjAxis>{
+                    new DjAxis(new SlabPoint(0,0),new SlabPoint(900,0),200),
+                    new DjAxis(new SlabPoint(0,0),new SlabPoint(0,200),200),
+                    new DjAxis(new SlabPoint(2100,2100),new SlabPoint(2400,2100),200)};
+                var owned=Enumerable.Repeat(-1,mesh.Nodes.Count).ToArray();
+                owned[0]=owned[1]=0;
+                var countAtCorner=new[]{2,0,0};
+                var jointConfig=new DjSpaceInput{Floors=1,Level=1,H=3000,E=30000,JoinWalls=true};
+                var graph=new DjSpace(mesh,wallsAtCorner,owned,jointConfig,CancellationToken.None);
+                Close("contact via actual joint",graph.Indirect,1);
+                Close("unlinked wall remains isolated",graph.Isolated,1);
+                Close("recover shared contact",DjSupportModel.Recover(mesh,wallsAtCorner,owned,countAtCorner),1);
+                Close("donor retains contact",owned[1],0);
+                Close("recipient has own node",owned[0],1);
+                Close("no added fictitious restraints",owned.Count(i=>i>=0),2);
+                Close("no repeat transfer",DjSupportModel.Recover(mesh,wallsAtCorner,owned,countAtCorner),0);
+            }
             var plate=new SlabArmOptions{LoadKnPerM2=0,IncludeSelfWeight=false};
             var concrete=SlabMaterialTable.Get("B25");
             var steel=SlabRebarTable.Get("A500C");

@@ -9,7 +9,7 @@ namespace Reinforcement
     internal static class LevelSlabOutline
     {
         // Host floors are a geometric reference. A floor need not be shown on the AR wall view.
-        internal static List<List<Point2>> Read(Document doc, IList<ECWall> walls)
+        internal static List<List<Point2>> Read(Document doc, IList<ECWall> walls, List<object> sources = null)
         {
             var rings = new List<List<Point2>>();
             if (doc == null || walls.Count == 0) return rings;
@@ -19,6 +19,7 @@ namespace Reinforcement
                 .Select(w => w.Element.DesignOption.Id.Value));
             var phase = doc.ActiveView?.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId();
             var structural = new List<List<Point2>>();
+            var structuralSources = new List<object>();
             using (var floors = new FilteredElementCollector(doc).OfClass(typeof(Floor)))
             {
                 foreach (Floor floor in floors)
@@ -42,11 +43,24 @@ namespace Reinforcement
                         // The openings are not references for the building's outer facade.
                         var outer = face.GetEdgesAsCurveLoops().Select(Flatten)
                             .Where(loop => loop.Count >= 3).OrderByDescending(Area).FirstOrDefault();
-                        if (outer != null && Area(outer) > 1e-6) destination.Add(outer);
+                        if (outer == null || Area(outer) <= 1e-6) continue;
+                        destination.Add(outer);
+                        if (sources != null)
+                        {
+                            var records = destination == structural ? structuralSources : sources;
+                            records.Add(new { Id = floor.Id.Value, floor.UniqueId, floor.Name, TypeId = floor.GetTypeId().Value,
+                                LevelId = floor.LevelId.Value, Structural = destination == structural, OptionId = option?.Id.Value });
+                        }
                     }
                 }
             }
-            return structural.Count > 0 ? structural : rings;
+            if (structural.Count == 0) return rings;
+            if (sources != null)
+            {
+                sources.Clear();
+                sources.AddRange(structuralSources);
+            }
+            return structural;
         }
 
         private static List<Point2> Flatten(CurveLoop loop)

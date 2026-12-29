@@ -220,6 +220,9 @@ namespace Reinforcement
         private double[][] displacement, axial;
         private double vertical, lateral, overturn, torque, balance;
         private readonly int noContact;
+        internal int Indirect => noContact-Isolated;
+        internal int Isolated => Detached.Length;
+        internal readonly int[] Detached;
         private readonly int[] attached;
         internal double[][] Levels => displacement;
         internal double[][] Forces => axial;
@@ -251,6 +254,20 @@ namespace Reinforcement
             if (attached.Length==0) throw new InvalidOperationException("На плите нет узлов опирания.");
             noContact=axes.Count-attached.Length;
             if(o.JoinWalls) FindJoints();
+            // Граф тех же упругих стыков, что вошли в матрицу дома.
+            // Отличаем участки у шахт с передачей сдвига от потерянных опор.
+            var reached=new HashSet<int>(attached);
+            bool changed;
+            do
+            {
+                changed=false;
+                foreach(var j in joints)
+                {
+                    if(reached.Contains(j.A))changed|=reached.Add(j.B);
+                    if(reached.Contains(j.B))changed|=reached.Add(j.A);
+                }
+            }while(changed);
+            Detached=Enumerable.Range(0,axes.Count).Where(i=>!reached.Contains(i)).ToArray();
             if(Enumerable.Range(0,axes.Count).Any(i=>!linked.Contains(i) && (axes[i].Pylon||axes[i].Column)))
                 throw new InvalidOperationException("Сетка не захватила один из пилонов или колонну.");
             cx=(mesh.MinX+mesh.MaxX)/2; cy=(mesh.MinY+mesh.MaxY)/2;
@@ -825,7 +842,7 @@ namespace Reinforcement
                 (o.Rigidity.BaseKnMm>0?$"Осадка подошв {w0.Min():0.###}…{w0.Max():0.###} мм · перепад {w0.Max()-w0.Min():0.###} мм\n":"")+
                 $"U, V в центре габарита {u[0]:0.###}, {u[1]:0.###} мм · φ {u[2]:0.####}, Δφ {u[2]-displacement[o.Level-1][2]:0.#####} мрад · разброс w у контактов {w.Max()-w.Min():0.###} мм\n"+
                 $"В основании ΣN {vertical:0.0} кН · V {lateral:0.0} кН · M по направлению ветра {overturn:0.0} кН·м · Mz {torque:0.0} кН·м. Невязка {balance:E1}.\n"+
-                (noContact==0?"":$"Проверьте участки стен без узла опирания ({noContact}). Не получают нагрузку плиты напрямую, исключены из диапазона w. ")+
+                (noContact==0?"":$"Без прямого контакта {noContact}, в том числе через стык стен {Indirect}, без пути передачи {Isolated}. Исключены из диапазона w. ")+
                 $"Вес опор {(o.MemberWeight?"включён":"исключён")}. "+
                 (axial.Skip(1).Any(row=>row.Any(x=>x<-.01))?"Есть растяжение. Проверьте контакт. ":"")+
                 "Карта w включает укорочение. Учитывается изгиб плиты от перекоса. Мембранные усилия диска не определялись.";

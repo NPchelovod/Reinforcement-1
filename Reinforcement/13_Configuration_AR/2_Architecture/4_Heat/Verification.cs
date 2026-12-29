@@ -30,6 +30,8 @@ namespace Reinforcement.Heat
                 TestPhysics();
                 TestEnvelope();
                 TestFlows();
+                TestConclusion();
+                TestTransient();
                 TestWindow();
                 Console.WriteLine($"OK · {_checks} checks");
                 return 0;
@@ -227,6 +229,182 @@ namespace Reinforcement.Heat
             p.UseImportedRoom = true;
             p.ImportedRoom = ExampleRoom();
             Check(Room().T.All(v => !double.IsNaN(v)), "imported room section");
+
+            p = HeatProject.Example();
+            p.FlowMinutes = 1;
+            var left = Room();
+            p.FlowWindows = WindowSide.Right;
+            p.HeaterPosition = (int)HeaterLayout.Right;
+            var right = Room();
+            Check(right.RightWindow && !right.LeftWindow && right.Source.Count(x => x) == 12, "right wall");
+            Near(left.Power, right.Power, "moving radiator preserves power");
+            Near(left.T.Average(), right.T.Average(), "mirrored temperature", .01);
+            p.SillHeight = .2;
+            rejected = false;
+            try { Room(); } catch (ArgumentException) { rejected = true; }
+            Check(rejected, "right radiator below sill");
+            p.SillHeight = .85;
+            p.FlowWindows = WindowSide.Both;
+            p.HeaterPosition = (int)HeaterLayout.Both;
+            p.HeaterWatts = 600;
+            p.RightHeaterWatts = 400;
+            p.RightHeaterCount = 2;
+            p.FloorHeating = true;
+            p.FloorWattsPerM2 = 50;
+            var both = Room();
+            Check(both.LeftWindow && both.RightWindow && both.Source.Count(x => x) == 24, "two heater zones");
+            Near(both.WindowLoad, left.WindowLoad, "two windows share total loss");
+            Near(both.Power, left.Power, "thermostat limits total");
+            Near(both.FloorPower, both.Power * 1000 / 2400, "floor shares thermostat");
+            p.FlowFullPower = true;
+            var full = Room();
+            Near(full.Power, 2400, "full power");
+            Near(full.LeftPower, 600, "left group");
+            Near(full.RightPower, 800, "right group");
+            Near(full.FloorPower, 1000, "floor watts per area");
+            Check(full.T.Average() > both.T.Average(), "full power warms air");
+            using (var stream = new MemoryStream())
+            {
+                var xml = new XmlSerializer(typeof(HeatProject));
+                xml.Serialize(stream, p);
+                stream.Position = 0;
+                p = (HeatProject)xml.Deserialize(stream);
+                Near(Room().Power, full.Power, "heating XML");
+                Check(p.FlowWindows == WindowSide.Both, "window layout XML");
+            }
+            p.HeaterPosition = (int)HeaterLayout.None;
+            p.Length = 6;
+            p.SillHeight = 0;
+            var floorOnly = Room();
+            Near(floorOnly.Width, 6, "horizontal length");
+            Near(floorOnly.Power, 1200, "floor only");
+            Check(!floorOnly.Source.Any(x => x) && floorOnly.T.Take(40).Average() > floorOnly.T.Skip(920).Average(), "heat from below");
+            p.UseImportedRoom = true;
+            p.ImportedRoom = ExampleRoom();
+            p.ImportedSectionLength = 4;
+            var imported = Room();
+            Near(imported.Width, 4, "imported section override");
+            Near(imported.Power, 900, "floor from true imported area");
+            p.FloorHeating = false;
+            Near(Room().Power, 0, "all heaters off");
+        }
+
+        private static void TestConclusion()
+        {
+            var p = HeatProject.Example();
+            FlowConclusion Read()
+            {
+                var wall = Physics.Calculate(p, false);
+                var slab = Physics.Calculate(p, true);
+                var glass = Physics.Window(p);
+                var balance = Physics.Room(p, wall, slab, glass);
+                var field = RoomConvection.Solve(p, balance, System.Threading.CancellationToken.None);
+                return FlowConclusion.Evaluate(p, balance, field);
+            }
+            Check(!Read().Damp && !Read().Shortfall, "normal dry room");
+            p.Humidity = 70;
+            Check(Read().Damp && !Read().Condensation, "damp before saturation");
+            p.Humidity = 90;
+            p.WindowOffSection = true;
+            Check(Read().Condensation && Read().Title.Contains("стекло вне среза"), "hidden glazing still checked");
+            p.Chambers = 0;
+            Check(Read().Title.Contains("инея"), "frost");
+            p.WindowArea = 0;
+            p.HeaterCount = 0;
+            Check(Read().Shortfall && Read().Title.Contains("стена"), "no window and heating deficit");
+            p.LongWalls = 0;
+            Check(Read().Title.Contains("Нет поверхностей"), "no exposed surfaces");
+            p.UseImportedRoom = true;
+            p.ImportedRoom = ExampleRoom();
+            Check(Read().Title.Contains("стекло"), "imported surface by U");
+            var ids = new[] { "wall", "slab", "glass", "room", "sound", "hive", "flow" };
+            for (int i = 0; i < ids.Length; i++)
+            {
+                var html = HeatWindow.GuideHtml(i);
+                Check(html.Contains($"data-start=\"{ids[i]}\"") && html.Contains($"id=\"{ids[i]}\""), "guide tab " + i);
+            }
+        }
+
+        private static void TestTransient()
+        {
+            // Одна ячейка. Поток со стороны комнаты минус наружный поток равен приросту энергии.
+            var strip = new SurfaceStrip(SectionEdge.Left, SurfaceKind.Wall, 0, 0, 1, 2, 20, 0, 8,
+                new[] { 42000d }, new[] { .2, .3 });
+            double before = strip.Nodes[0];
+            double flux = strip.Conductance * 25 - strip.Prepare();
+            strip.Advance(25);
+            Near(flux - strip.Nodes[0] / .3, 42000 * (strip.Nodes[0] - before), "implicit energy conservation");
+            Near(strip.Temperature, 25 - flux / 8, "surface film temperature");
+
+            var p = HeatProject.Example();
+            p.LongWalls = p.ShortWalls = 2;
+            p.FlowWindows = WindowSide.Both;
+            p.WindowArea = 4;
+            p.HeaterWatts = 1050;
+            p.Humidity = 78;
+            p.FlowFullPower = true;
+            p.FlowMinutes = 120;
+            FlowField Solve()
+            {
+                var b = Physics.Room(p, Physics.Calculate(p, false), Physics.Calculate(p, true), Physics.Window(p));
+                return RoomConvection.Solve(p, b, System.Threading.CancellationToken.None);
+            }
+            double GlassMin(FlowField f, SectionEdge edge) => f.Surfaces
+                .Where(s => s.Kind == SurfaceKind.Glazing && s.Edge == edge).Min(s => s.Temperature);
+            var left = Solve();
+            Check(left.Converged && left.History.Any(x => x.StartsWith("60\t")) &&
+                left.History.Last().StartsWith("120\t"), "two hour timeline");
+            Check(left.Coldest.Edge == SectionEdge.Right && left.Coldest.RH > 100 &&
+                GlassMin(left, SectionEdge.Left) > left.Dew, "condensation opposite heater");
+            Check(left.Surfaces.Where(s => s.Kind == SurfaceKind.Glazing).All(s => s.From >= left.Sill - 1e-8 &&
+                s.To <= left.Head + 1e-8), "glass locations clipped to opening");
+            p.HeaterPosition = (int)HeaterLayout.Right;
+            var right = Solve();
+            Check(right.Coldest.Edge == SectionEdge.Left && right.Coldest.RH > 100, "condensation moves with heater");
+            Near(left.Coldest.Temperature, right.Coldest.Temperature, "mirror minimum", .02);
+            p.HeaterPosition = (int)HeaterLayout.Left;
+            p.FlowMinutes = 60;
+            var hour = Solve();
+            Check(Math.Abs(hour.Coldest.Temperature - left.Coldest.Temperature) > .01, "temperature changes in second hour");
+            Check(hour.History.Last() == left.History.Single(x => x.StartsWith("60\t")), "same one-hour solution");
+            p.HeaterWatts = 500;
+            var weaker = Solve();
+            Check(GlassMin(weaker, SectionEdge.Left) < GlassMin(hour, SectionEdge.Left), "heater wattage affects glass");
+            p.HeaterWatts = 1050;
+            p.FlowSteady = true;
+            var steady = Solve();
+            Check(steady.BalanceError < .05 && steady.History.Count == 0, "steady total balance");
+            var snapshot = p.FlowSnapshot();
+            foreach (var l in p.Wall) l.SpecificHeat *= .5;
+            Check(snapshot.Wall[0].SpecificHeat != p.Wall[0].SpecificHeat, "independent thermal snapshot");
+            Near(Solve().Coldest.Temperature, steady.Coldest.Temperature, "stationary independent of mass");
+            p.FlowSteady = false;
+            var lighter = Solve();
+            double ColdWall(FlowField f) => f.Surfaces.Where(s => s.Kind == SurfaceKind.Wall).Min(s => s.Temperature);
+            Check(Math.Abs(ColdWall(hour) - ColdWall(lighter)) > .01, "wall heat capacity affects transient");
+
+            p = HeatProject.Example();
+            p.Outside = p.Inside;
+            p.HeaterCount = 0;
+            p.FlowMinutes = 10;
+            var equilibrium = Solve();
+            Near(equilibrium.TemperatureSpan, 0, "equilibrium range");
+            Check(equilibrium.Surfaces.All(s => Math.Abs(s.Temperature - p.Inside) < 1e-7), "equilibrium surfaces");
+            p.CustomFlowStart = true;
+            p.FlowStart = 12;
+            p.FlowMinutes = 60;
+            var cold = Solve();
+            Check(cold.T.Average() > p.FlowStart && cold.T.Average() < p.Inside, "cold start");
+            Near(cold.Dew, Physics.Dew(Physics.Saturation(12) * p.Humidity / 100), "fixed vapour pressure");
+            p.FlowSteady = true;
+            p.FlowFullPower = true;
+            p.HeaterCount = 1;
+            p.WindowArea = 0;
+            p.LongWalls = 0;
+            p.AirChanges = 0;
+            bool rejected = false;
+            try { Solve(); } catch (ArgumentException) { rejected = true; }
+            Check(rejected, "no steady heating without losses");
         }
 
         private static void TestWindow()

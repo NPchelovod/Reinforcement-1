@@ -12,6 +12,11 @@ namespace Reinforcement
         const double ToleranceMm = 10.0; // допуск "касания"
         public static void CalcIntersects(Document doc, List<ECWall> eCWalls)
         {
+            CalcIntersects(doc, eCWalls, null);
+        }
+
+        internal static void CalcIntersects(Document doc, List<ECWall> eCWalls, WallAnalysis trace)
+        {
             // Группируем по отметке уровня
             var groups = eCWalls
                 .Where(x => x != null && x.Curve != null && x.ECLevel != null)
@@ -37,6 +42,8 @@ namespace Reinforcement
                     foreach (ElementId id in joinedIds)
                     {
                         if (!wallIdsOnLevel.TryGetValue(id, out var otherWall)) continue;
+                        if (!wall.RelationsWalls.Contains(otherWall))
+                            trace?.Connections.Add(new { WallId = wall.Id, OtherId = otherWall.Id, Method = "JoinGeometryUtils" });
                         wall.RelationsWalls.Add(otherWall);
                         otherWall.RelationsWalls.Add(wall);
                     }
@@ -56,6 +63,7 @@ namespace Reinforcement
 
                         if (AreWallsTouching(w1, w2, ToleranceMm))
                         {
+                            trace?.Connections.Add(new { WallId = w1.Id, OtherId = w2.Id, Method = "AreWallsTouching", ToleranceMm });
                             w1.RelationsWalls.Add(w2);
                             w2.RelationsWalls.Add(w1);
                         }
@@ -107,6 +115,18 @@ namespace Reinforcement
                 c1.GetEndPoint(0), c1.GetEndPoint(1),
                 c2.GetEndPoint(0), c2.GetEndPoint(1));
         }
+        // WidthM задана в метрах, а ToFoot принимает миллиметры.
+        private static double EndContactThresholdFt(double widthM, double toleranceMm,
+            out double halfWidthFt, out double toleranceFt)
+        {
+            halfWidthFt = RevitAPI.ToFoot(widthM * 1000.0 / 2.0);
+            toleranceFt = RevitAPI.ToFoot(toleranceMm);
+            return halfWidthFt + toleranceFt;
+        }
+
+        // Компенсация погрешности вычитания координат на самой границе допуска.
+        private const double EndContactEpsilonFt = 1e-9;
+
         /// <summary>
         /// Проверяет, что кирпичная стена brickWall примыкает к монолитной monolithWall 
         /// СВОИМ ТОРЦОМ — то есть торец brickWall попадает на ЛЮБУЮ точку осевой 
@@ -117,7 +137,13 @@ namespace Reinforcement
         public static bool IsBrickWallEndTouchingMonolithWall(
             ECWall brickWall, ECWall monolithWall,
             out XYZ contactPointOnBrick,
-            double toleranceMm = 10)
+            double toleranceMm = ToleranceMm)
+        {
+            return IsBrickWallEndTouchingMonolithWall(brickWall, monolithWall, out contactPointOnBrick, null, toleranceMm);
+        }
+
+        internal static bool IsBrickWallEndTouchingMonolithWall(ECWall brickWall, ECWall monolithWall,
+            out XYZ contactPointOnBrick, MasonryStep trace, double toleranceMm = ToleranceMm)
         {
             contactPointOnBrick = null;
 
@@ -130,9 +156,8 @@ namespace Reinforcement
             XYZ a2 = monolithWall.Curve.GetEndPoint(0);
             XYZ b2 = monolithWall.Curve.GetEndPoint(1);
 
-            double halfWidthFt2 = RevitAPI.ToFoot(monolithWall.WidthM) / 2.0;
-            double tolFt = RevitAPI.ToFoot(toleranceMm / 1000.0);
-            double threshold = halfWidthFt2 + tolFt;
+            double threshold = EndContactThresholdFt(monolithWall.WidthM, toleranceMm,
+                out double halfWidthFt2, out double tolFt);
 
             // Проекция каждого торца кирпичной стены на ОТРЕЗОК [a2,b2]
             XYZ projA = ClosestPointOnSegmentXY(a1, a2, b2);
@@ -140,15 +165,17 @@ namespace Reinforcement
 
             double dA = DistanceXY(a1, projA);
             double dB = DistanceXY(b1, projB);
+            trace?.ContactChecks.Add(new { WallId = monolithWall.Id, StartDistanceFt = dA, EndDistanceFt = dB,
+                HalfWidthFt = halfWidthFt2, ToleranceFt = tolFt, RequestedToleranceMm = toleranceMm, ThresholdFt = threshold });
 
             // Берём ближайший торец; важно: projA/projB всегда лежат НА отрезке,
             // поэтому и T-примыкание, и угловое примыкание корректно ловятся.
-            if (dA <= dB && dA <= threshold)
+            if (dA <= dB && dA <= threshold + EndContactEpsilonFt)
             {
                 contactPointOnBrick = a1;
                 return true;
             }
-            if (dB < dA && dB <= threshold)
+            if (dB < dA && dB <= threshold + EndContactEpsilonFt)
             {
                 contactPointOnBrick = b1;
                 return true;
@@ -189,7 +216,7 @@ namespace Reinforcement
         /// не превышает halfWidth(wall2) + tolerance.
         /// </summary>
         public static bool IsEndOfWall1TouchingWall2(
-            ECWall wall1, ECWall wall2, out XYZ closestPointOnWall1, double toleranceMm = 10)
+            ECWall wall1, ECWall wall2, out XYZ closestPointOnWall1, double toleranceMm = ToleranceMm)
         {
             closestPointOnWall1 = null;
             if (wall1?.Curve == null || wall2?.Curve == null) return false;
@@ -199,11 +226,7 @@ namespace Reinforcement
             XYZ a1 = wall1.Curve.GetEndPoint(0);
             XYZ b1 = wall1.Curve.GetEndPoint(1);
 
-            double halfWidthFt2 = RevitAPI.ToFoot(wall2.WidthM) / 2.0;
-            double tolFt = RevitAPI.ToFoot(toleranceMm) / 1000.0;
-            // если ToFoot(мм)→футы принимает мм напрямую — замените на RevitAPI.ToFoot(toleranceMm)
-
-            double threshold = halfWidthFt2 + tolFt;
+            double threshold = EndContactThresholdFt(wall2.WidthM, toleranceMm, out _, out _);
 
             double dA = PointToCurveDistanceXY(a1, wall2.Curve);
             double dB = PointToCurveDistanceXY(b1, wall2.Curve);
@@ -211,7 +234,7 @@ namespace Reinforcement
             // Берём тот торец, который ближе к wall2
             if (dA <= dB)
             {
-                if (dA <= threshold)
+                if (dA <= threshold + EndContactEpsilonFt)
                 {
                     closestPointOnWall1 = a1;
                     return true;
@@ -219,7 +242,7 @@ namespace Reinforcement
             }
             else
             {
-                if (dB <= threshold)
+                if (dB <= threshold + EndContactEpsilonFt)
                 {
                     closestPointOnWall1 = b1;
                     return true;

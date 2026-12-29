@@ -12,6 +12,7 @@ namespace Reinforcement
     // Создаётся в ExternalEvent. Просмотрщик и запись файла не обращаются к Revit.
     internal sealed class WallScene
     {
+        [JsonIgnore] internal WallJsonReport Analysis { get; set; }
         public string Project { get; private set; }
         public bool Energy { get; private set; }
         public string Date { get; private set; }

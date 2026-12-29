@@ -53,11 +53,11 @@ namespace Reinforcement
         }
 
         internal static (List<ECWall> Walls, List<ExportElementOnSheetExcell> Sheets) BuildReport(
-            Document doc, List<string> diagnostics)
+            Document doc, List<string> diagnostics, WallAnalysis trace = null)
         {
             if (doc == null) throw new ArgumentNullException("doc");
             // The architects hide conflicting walls on this view. Ignore any old selection.
-            List<ECWall> wallsOnView = CalcWalls.GetWallsOnActiveView(doc);
+            List<ECWall> wallsOnView = CalcWalls.GetWalls(doc, false, trace);
             if (wallsOnView == null || wallsOnView.Count == 0)
                 throw new InvalidOperationException("На активном виде нет видимых стен.");
 
@@ -71,8 +71,19 @@ namespace Reinforcement
                 throw new InvalidOperationException("На активном виде нет стен после фильтрации типов.");
 
             // Для материала откосов и фасада нужны также стены, отсечённые из ведомости.
-            IntersectWalls.CalcIntersects(doc, wallsOnView);
-            var firstFloor = GetFirstFloor(doc);
+            IntersectWalls.CalcIntersects(doc, wallsOnView, trace);
+            var firstFloor = GetFirstFloor(doc, trace);
+            if (trace != null)
+            {
+                trace.Candidates = new HashSet<long>(walls.Select(w => w.Id));
+                trace.Settings = new
+                {
+                    MinWidthM, ExcludedTypes = NotOuterWalls.ToArray(), SlopeToleranceM, OpeningLineRules.LengthToleranceM,
+                    firstFloor.FloorFt, firstFloor.NextStoryFt, FirstFloorToleranceM = .5, OpeningNeighbourToleranceMm = 20,
+                    MinimumReportedLengthM = 1e-6, ExcludeInteriorByName = true,
+                    FirstReportedLine = ELineElement.Line1, LastReportedLine = ELineElement.Line9
+                };
+            }
             var groups = walls.GroupBy(w => w.ECLevel.Id).OrderBy(g => g.First().ECLevel.LevelElevation);
             var answerWalls = new List<List<IExportStringDoubleData>>();
             var answerInsulation = new List<List<IExportStringDoubleData>>();
@@ -80,10 +91,10 @@ namespace Reinforcement
 
             foreach (var group in groups)
             {
-                List<ECWall> ordered = ECWallPerimeterChainBuilder.FillLengthInsideM(group.ToList(), doc, diagnostics);
+                List<ECWall> ordered = ECWallPerimeterChainBuilder.FillLengthInsideM(group.ToList(), doc, diagnostics, trace);
                 if (ordered.Count == 0) continue;
                 //рассчитываем другие свойства
-                CalcOtherProp(ordered, firstFloor, diagnostics);
+                CalcOtherProp(ordered, firstFloor, diagnostics, trace);
 
                 allWalls.AddRange(ordered);
                 answerWalls.Add(ordered.Cast<IExportStringDoubleData>().ToList());
@@ -115,7 +126,7 @@ namespace Reinforcement
         /// </summary>
         /// <param name="eCWalls">Стены одного уровня в порядке контура.</param>
         private static void CalcOtherProp(List<ECWall> eCWalls,
-            (double? FloorFt, double? NextStoryFt) firstFloor, List<string> diagnostics)
+            (double? FloorFt, double? NextStoryFt) firstFloor, List<string> diagnostics, WallAnalysis trace)
         {
             if (eCWalls == null || eCWalls.Count == 0) return;
 
@@ -141,9 +152,15 @@ namespace Reinforcement
                 opening.ECLineElements.Clear();
 
                 CalcWalls.UpdateOpeningNeighbours(opening, host);
-                OpeningLineContext context = BuildLineContext(opening, host, firstFloor);
+                OpeningLineContext context = BuildLineContext(opening, host, firstFloor, trace);
                 LineLengths lengths = OpeningLineRules.Calculate(context);
                 AddLineElements(opening, lengths);
+                trace?.OpeningRules.Add(new
+                {
+                    OpeningId = opening.Id, HostId = host.Id, LevelId = host.ECLevel.Id,
+                    NeighbourIds = opening.ECWallsNearly.Select(w => w.Id).ToArray(),
+                    Input = context, LinesM = Enumerable.Range(1, 12).ToDictionary(i => "Line" + i, i => lengths[(ELineElement)i])
+                });
 
                 if (VerboseLineDiagnostics && diagnostics != null && context.BalconyBlock)
                 {
@@ -163,7 +180,7 @@ namespace Reinforcement
 
         /// <summary>Собирает исходные данные для правил по конкретному проёму.</summary>
         private static OpeningLineContext BuildLineContext(ECDoorOrWindow opening, ECWall host,
-            (double? FloorFt, double? NextStoryFt) firstFloor)
+            (double? FloorFt, double? NextStoryFt) firstFloor, WallAnalysis trace)
         {
             var context = new OpeningLineContext();
             if (opening == null || host == null) return context;
@@ -220,7 +237,7 @@ namespace Reinforcement
             // Дверная и оконная части балконного блока — от них зависит Line4.
             if (context.BalconyBlock)
             {
-                BalconyBlockParts blockParts = BalconyBlockAnalyzer.Analyze(opening);
+                BalconyBlockParts blockParts = BalconyBlockAnalyzer.Analyze(opening, trace);
                 if (blockParts != null && blockParts.Found)
                 {
                     context.BlockDoorWidthM = blockParts.DoorWidthM;
@@ -238,8 +255,9 @@ namespace Reinforcement
             var element = opening.Element;
             Level openingLevel = GetLevel(element);
             double? bottomFt = GetOpeningBottom(opening, openingLevel);
+            var floorCandidates = trace == null ? null : new List<object>();
             double? floorFt = GetFloorElevation(warmRooms.Count > 0 ? warmRooms : rooms,
-                bottomFt ?? openingLevel?.ProjectElevation) ?? openingLevel?.ProjectElevation;
+                bottomFt ?? openingLevel?.ProjectElevation, floorCandidates) ?? openingLevel?.ProjectElevation;
             context.BottomSlope = bottomFt.HasValue && floorFt.HasValue
                 ? OpeningLineRules.HasBottomSlope(bottomFt, floorFt,
                     UnitUtils.ConvertToInternalUnits(SlopeToleranceM, UnitTypeId.Meters))
@@ -253,6 +271,11 @@ namespace Reinforcement
 
             context.FirstFloor = OpeningLineRules.IsOnFirstFloor(floorFt, bottomFt,
                 firstFloor.FloorFt, firstFloor.NextStoryFt, UnitUtils.ConvertToInternalUnits(0.5, UnitTypeId.Meters));
+            trace?.SlopeChecks.Add(new { OpeningId = opening.Id, HostId = host.Id, OpeningName = openingName,
+                FloorFt = floorFt, BottomFt = bottomFt, OpeningTopM = openingTopM, WallHeightM = wallHeightM,
+                BottomWallId = bottomWall?.Id, StructuralIds = structural.Select(w => w.Id).ToArray(),
+                WarmRoomIds = warmRooms.Select(r => r.Id).ToArray(), LevelId = openingLevel?.Id.Value,
+                LevelElevationFt = openingLevel?.ProjectElevation, FloorCandidates = floorCandidates });
             return context;
         }
 
@@ -369,7 +392,7 @@ namespace Reinforcement
             return element?.get_BoundingBox(null)?.Min.Z;
         }
 
-        private static double? GetFloorElevation(IEnumerable<ECRoom> rooms, double? openingElevationFt)
+        private static double? GetFloorElevation(IEnumerable<ECRoom> rooms, double? openingElevationFt, List<object> candidates)
         {
             double? floorFt = null;
             foreach (ECRoom room in rooms)
@@ -377,6 +400,8 @@ namespace Reinforcement
                 Level level = GetLevel(room.Room);
                 if (level == null) continue;
                 double elevationFt = level.ProjectElevation + room.Room.BaseOffset;
+                candidates?.Add(new { RoomId = room.Id, LevelId = level.Id.Value, LevelElevationFt = level.ProjectElevation,
+                    BaseOffsetFt = room.Room.BaseOffset, FloorFt = elevationFt });
                 if (!floorFt.HasValue || (openingElevationFt.HasValue
                     && Math.Abs(elevationFt - openingElevationFt.Value) < Math.Abs(floorFt.Value - openingElevationFt.Value)))
                     floorFt = elevationFt;
@@ -384,7 +409,7 @@ namespace Reinforcement
             return floorFt;
         }
 
-        private static (double? FloorFt, double? NextStoryFt) GetFirstFloor(Document doc)
+        private static (double? FloorFt, double? NextStoryFt) GetFirstFloor(Document doc, WallAnalysis trace)
         {
             var levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
                 .Where(level => !OpeningLineRules.IsBasementName(level.Name))
@@ -392,6 +417,8 @@ namespace Reinforcement
             var stories = levels.Where(level =>
                 level.get_Parameter(BuiltInParameter.LEVEL_IS_BUILDING_STORY)?.AsInteger() == 1
                 || OpeningLineRules.IsStoryName(level.Name)).ToList();
+            if (trace != null) trace.Stories = levels.Select(l => new { Id = l.Id.Value, l.Name, l.UniqueId,
+                ElevationFt = l.ProjectElevation, IsStory = stories.Contains(l) }).ToArray();
             Level first = levels.FirstOrDefault(level => OpeningLineRules.IsFirstFloorName(level.Name))
                 ?? stories.FirstOrDefault() ?? levels.FirstOrDefault();
             if (first == null) return (null, null);
@@ -419,9 +446,13 @@ namespace Reinforcement
     {
         private readonly RevitModelessWindow _session;
         private readonly Button _run;
+        private readonly Button _report, _json;
+        private WallScene _scene;
+        private List<ExportElementOnSheetExcell> _sheets;
+        private const string HtmlOnly = "HTML · 3D", ExcelOnly = "Excel", JsonOnly = "JSON · анализ";
         private readonly ComboBox _format = new ComboBox
         {
-            ItemsSource = new[] { "Excel", "HTML · 3D", "Excel + HTML · 3D" },
+            ItemsSource = new[] { HtmlOnly, ExcelOnly, "Excel + HTML · 3D", JsonOnly },
             SelectedIndex = 0, MinWidth = 150, Margin = new Thickness(0, 0, 10, 0),
             VerticalContentAlignment = VerticalAlignment.Center
         };
@@ -432,8 +463,8 @@ namespace Reinforcement
         {
             _session = session;
             Title = "Расчёт охлаждаемой длины";
-            Width = 500;
-            MinWidth = 465;
+            Width = 650;
+            MinWidth = 630;
             SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.CanResize;
@@ -442,7 +473,8 @@ namespace Reinforcement
             body.Children.Add(new TextBlock
             {
                 Text = "Откройте в Revit подготовленный вид и оставьте видимыми стены для расчёта. " +
-                       "Нажмите «Выполнить». Команда выделит учтённые стены и сформирует ведомость в выбранном формате.",
+                       "Нажмите «Выполнить», чтобы рассчитать и выделить стены. Затем выберите формат и нажмите «Отчёт». " +
+                       "При смене формата повторный расчёт не нужен.",
                 TextWrapping = TextWrapping.Wrap,
             });
             _status = new TextBlock { Margin = new Thickness(0, 14, 0, 0), TextWrapping = TextWrapping.Wrap };
@@ -460,12 +492,20 @@ namespace Reinforcement
                 Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0, 16, 0, 0),
             };
-            _run = new Button { Content = "Выполнить", MinWidth = 116, Height = 30, IsDefault = true };
+            _run = new Button { Content = "Выполнить", MinWidth = 116, Height = 30, IsDefault = true, Margin = new Thickness(0, 0, 16, 0) };
             _run.Click += Run_Click;
+            _report = new Button { Content = "Отчёт", MinWidth = 90, Height = 30, IsEnabled = false,
+                ToolTip = "Выгрузить результаты последнего расчёта без повторного обращения к модели" };
+            _report.Click += Report_Click;
+            _json = new Button { Content = "JSON", MinWidth = 70, Height = 30, Margin = new Thickness(8, 0, 0, 0),
+                IsEnabled = false, ToolTip = "Сохранить элементы, геометрию, контуры, правила и результаты последнего расчёта для анализа" };
+            _json.Click += Report_Click;
             var close = new Button { Content = "Закрыть", MinWidth = 90, Height = 30, Margin = new Thickness(8, 0, 0, 0) };
             close.Click += (sender, args) => Close();
-            buttons.Children.Add(_format);
             buttons.Children.Add(_run);
+            buttons.Children.Add(_format);
+            buttons.Children.Add(_report);
+            buttons.Children.Add(_json);
             buttons.Children.Add(close);
             body.Children.Add(buttons);
             Content = body;
@@ -473,26 +513,29 @@ namespace Reinforcement
 
         private void Run_Click(object sender, RoutedEventArgs e)
         {
-            bool excel = _format.SelectedIndex != 1;
-            string path = _format.SelectedIndex == 0 ? null : WallScene.ChoosePath(this, true);
-            if (_format.SelectedIndex != 0 && path == null) return;
-            _session.Run(doc => Calculate(doc, path != null), result => ShowResult(result, path, excel), busy =>
+            _session.Run(Calculate, ShowResult, busy =>
             {
                 _run.IsEnabled = _format.IsEnabled = !busy;
+                _report.IsEnabled = _json.IsEnabled = !busy && _scene != null;
                 if (!busy) return;
+                _scene = null;
+                _sheets = null;
                 _status.Text = "Ожидание Revit…";
                 _diagnostics.Visibility = System.Windows.Visibility.Collapsed;
             }, error => _status.Text = error);
         }
 
-        private static (int WallCount, List<ExportElementOnSheetExcell> Sheets, string Diagnostics, WallScene Scene) Calculate(UIDocument doc, bool html)
+        private static (List<ExportElementOnSheetExcell> Sheets, string Diagnostics, WallScene Scene) Calculate(UIDocument doc)
         {
             var notes = new List<string>();
-            var report = CalcInsulationCommand.BuildReport(doc.Document, notes);
-            foreach (var row in report.Sheets.SelectMany(sheet => sheet.exportStringDoubleDatas).SelectMany(group => group))
-                row.GetCalcData();
+            var trace = new WallAnalysis(doc.Document);
+            var report = CalcInsulationCommand.BuildReport(doc.Document, notes, trace);
+            foreach (var group in report.Sheets.SelectMany(sheet => sheet.exportStringDoubleDatas))
+                for (int i = 0; i < group.Count; i++)
+                    group[i] = new WallReportRow(group[i]);
 
-            var scene = html ? WallScene.Capture(doc.Document, report.Walls, true) : null;
+            var scene = WallScene.Capture(doc.Document, report.Walls, true);
+            scene.Analysis = trace.Capture(scene, report.Walls, notes);
             var ids = report.Walls.Where(wall => wall.ElementId != null).Select(wall => wall.ElementId).ToList();
             if (ids.Count > 0)
             {
@@ -500,25 +543,55 @@ namespace Reinforcement
                 try { doc.ShowElements(ids); }
                 catch (Exception ex) { notes.Add("Не удалось показать стены на виде. " + ex.Message); }
             }
-            return (report.Walls.Count, report.Sheets, string.Join(Environment.NewLine, notes.Distinct()), scene);
+            return (report.Sheets, string.Join(Environment.NewLine, notes.Distinct()), scene);
         }
 
-        private void ShowResult((int WallCount, List<ExportElementOnSheetExcell> Sheets, string Diagnostics, WallScene Scene) result, string path, bool excel)
+        private void ShowResult((List<ExportElementOnSheetExcell> Sheets, string Diagnostics, WallScene Scene) result)
         {
-            _status.Text = $"Учтено стен: {result.WallCount}.";
+            _scene = result.Scene;
+            _sheets = result.Sheets;
+            _status.Text = $"Учтено стен — {_scene.Walls.Count}. Выберите формат и нажмите «Отчёт».";
             _diagnostics.Text = result.Diagnostics;
             _diagnostics.Visibility = string.IsNullOrEmpty(result.Diagnostics) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+        }
 
-            if (result.Scene != null) _status.Text += " " + result.Scene.Save(path);
-            if (!excel) return;
-            var file = new Microsoft.Win32.SaveFileDialog
+        private void Report_Click(object sender, RoutedEventArgs e)
+        {
+            if (_scene == null) return;
+            string format = (string)_format.SelectedItem;
+            try
             {
-                Title = "Сохранить ведомость теплоизоляции",
-                Filter = "Excel (*.xlsx)|*.xlsx", FileName = "ТеплоизолСтен.xlsx",
-            };
-            if (file.ShowDialog(this) != true) return;
-            ExcelGroupExporter.Exporter(result.Sheets, "ТеплоизолСтен", file.FileName);
-            _status.Text += $" Ведомость сохранена в {file.FileName}.";
+                if (sender == _json || format == JsonOnly)
+                {
+                    var message = _scene.Analysis.SaveAs(this);
+                    if (message != null) _status.Text = message;
+                    return;
+                }
+                string html = null, excel = null;
+                if (format != ExcelOnly)
+                {
+                    html = WallScene.ChoosePath(this, true);
+                    if (html == null) return;
+                }
+                if (format != HtmlOnly)
+                {
+                    var file = new Microsoft.Win32.SaveFileDialog
+                    {
+                        Title = "Сохранить ведомость теплоизоляции",
+                        Filter = "Excel (*.xlsx)|*.xlsx", FileName = "ТеплоизолСтен.xlsx",
+                    };
+                    if (file.ShowDialog(this) != true) return;
+                    excel = file.FileName;
+                }
+                _status.Text = html != null ? _scene.Save(html) : $"Учтено стен — {_scene.Walls.Count}.";
+                if (excel == null) return;
+                ExcelGroupExporter.Exporter(_sheets, "ТеплоизолСтен", excel);
+                _status.Text += Environment.NewLine + "Excel · " + excel;
+            }
+            catch (Exception error)
+            {
+                _status.Text += Environment.NewLine + "Ошибка выгрузки. " + error.Message;
+            }
         }
     }
 
@@ -544,7 +617,7 @@ namespace Reinforcement
     {
         private const double MinPartM = 0.15;
 
-        internal static BalconyBlockParts Analyze(ECDoorOrWindow opening)
+        internal static BalconyBlockParts Analyze(ECDoorOrWindow opening, WallAnalysis trace = null)
         {
             var parts = new BalconyBlockParts();
             if (opening == null || opening.Element == null) return parts;
@@ -563,6 +636,7 @@ namespace Reinforcement
             double doorWidthM = 0;
             FamilyInstance door = FindNestedDoor(block);
             if (door != null) doorWidthM = GetDoorWidthM(door, block);
+            double nestedDoorWidthM = doorWidthM;
 
             // 2) Параметры семейства (экземпляра и типоразмера).
             if (doorWidthM <= 0) doorWidthM = FindParameterM(block, "двер", "шир");
@@ -580,6 +654,14 @@ namespace Reinforcement
             double sillFromGeometryM;
             double windowFromGeometryM;
             FindSill(geometry, totalWidthM, doorWidthM, out sillFromGeometryM, out windowFromGeometryM);
+            trace?.BalconyBlocks.Add(new
+            {
+                OpeningId = opening.Id, NestedDoorId = door?.Id.Value, NestedDoorUniqueId = door?.UniqueId,
+                NestedDoorTypeId = door?.GetTypeId()?.Value, NestedDoorName = door?.Name, NestedDoorWidthM = nestedDoorWidthM,
+                TotalWidthM = totalWidthM, DoorWidthM = doorWidthM, WindowWidthM = windowWidthM,
+                WindowHeightM = windowHeightM, SillM = sillM, MinPartM,
+                GeometryLocalFt = geometry, SillFromGeometryM = sillFromGeometryM, WindowFromGeometryM = windowFromGeometryM
+            });
 
             if (windowWidthM <= MinPartM && windowFromGeometryM > MinPartM) windowWidthM = windowFromGeometryM;
             if (windowWidthM <= MinPartM && doorWidthM > MinPartM) windowWidthM = totalWidthM - doorWidthM;

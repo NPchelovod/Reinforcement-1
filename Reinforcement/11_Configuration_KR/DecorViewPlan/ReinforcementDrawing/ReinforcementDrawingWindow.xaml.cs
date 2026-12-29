@@ -11,6 +11,16 @@ namespace Reinforcement
 {
     public partial class ReinforcementDrawingWindow : Window
     {
+        private readonly RevitModelessWindow _session;
+        private readonly Dictionary<TabItem, ReinforcementDrawingCommand.Target> _targets =
+            new Dictionary<TabItem, ReinforcementDrawingCommand.Target>();
+
+        internal ReinforcementDrawingCommand.Target CurrentTarget
+        {
+            get => _targets.TryGetValue((TabItem)PlanModes.SelectedItem, out var target) ? target : null;
+            set => _targets[(TabItem)PlanModes.SelectedItem] = value;
+        }
+
         private double _length, _width;
         private List<(double Along, double Across)> _existing;
         private List<(double Start, double End)> _piers, _joins;
@@ -33,19 +43,23 @@ namespace Reinforcement
         internal bool IsStaple => StapleTab.IsSelected;
         internal void SelectStaples() => StapleTab.IsSelected = true;
 
-        internal void SelectSection()
+        internal void SelectStraight() => StraightTab.IsSelected = true;
+        internal void SelectPoints() => PointTab.IsSelected = true;
+        internal void SelectView(bool section)
         {
-            SectionTab.IsSelected = true;
-            PlanTab.IsEnabled = false;
+            if (section) SectionTab.IsSelected = true;
+            else PlanTab.IsSelected = true;
         }
-        internal bool PickRequested { get; set; }
+
+        internal int Copies => IsStaple ? StapleLayout?.Copies ?? 0 :
+            IsStraight ? LineLayout?.Copies ?? 0 : PointLayout?.Copies ?? 0;
         internal SlabBarLayout LineLayout { get; private set; }
 
-        internal ReinforcementDrawingWindow(bool straight)
+        internal ReinforcementDrawingWindow(RevitModelessWindow session)
         {
+            _session = session;
             InitializeComponent();
             Title = ReinforcementDrawingCommand.Title;
-            StraightTab.IsSelected = straight;
             foreach (var box in new[] { StepBox, SideBox, EndBox, FrameStepBox, FrameOffsetBox, FrameCountBox })
                 box.TextChanged += (sender, args) => RefreshLayout();
             JoinBox.Checked += (sender, args) => RefreshLayout();
@@ -64,12 +78,12 @@ namespace Reinforcement
             }
         }
 
-        private void Pick_Click(object sender, RoutedEventArgs e)
-        {
-            // Выбор в Revit выполняется в команде после выхода из модального цикла.
-            PickRequested = true;
-            Hide();
-        }
+        private void SetBusy(bool busy) => Tabs.IsEnabled = !busy;
+
+        private void Pick_Click(object sender, RoutedEventArgs e) =>
+            _session.Run(uiDoc => ReinforcementDrawingCommand.Choose(uiDoc, this), () => { }, SetBusy);
+
+        private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
         internal bool IgnoresWall(string mark) => !string.IsNullOrWhiteSpace(mark) &&
             _ignoredMarks.Any(part => mark.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0);
@@ -363,14 +377,14 @@ namespace Reinforcement
         private void Apply_Click(object sender, RoutedEventArgs e)
         {
             if (!PlanTab.IsSelected) return;
-            int copies = IsStaple ? StapleLayout?.Copies ?? 0 :
-                IsStraight ? LineLayout?.Copies ?? 0 : PointLayout?.Copies ?? 0;
-            if (copies == 0) return;
+            var target = CurrentTarget;
+            int copies = Copies;
+            if (target == null || copies == 0) return;
             if (copies > 1000 && MessageBox.Show(this,
                 $"Создать {copies} копий? Это может занять много времени.", Title,
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
-            DialogResult = true;
+            _session.Run(uiDoc => target.Apply(uiDoc, this), () => { }, SetBusy);
         }
     }
 }

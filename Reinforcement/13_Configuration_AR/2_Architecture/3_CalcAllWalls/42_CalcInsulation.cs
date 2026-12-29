@@ -13,10 +13,10 @@ namespace Reinforcement
         }
 
         internal static List<ECWall> FillLengthInsideM(List<ECWall> walls, Document doc,
-            IList<string> diagnostics)
+            IList<string> diagnostics, WallAnalysis trace = null)
         {
             if (walls == null || walls.Count == 0) return new List<ECWall>();
-            var geometry = Calculate(walls, doc);
+            var geometry = Calculate(walls, doc, trace);
             string level = walls[0].ECLevel?.Name ?? "?";
             if (diagnostics != null)
             {
@@ -73,7 +73,7 @@ namespace Reinforcement
                 .Distinct().Select(i => walls[i]).ToList();
         }
 
-        private static CoolingContourGeometry.Result Calculate(List<ECWall> walls, Document doc)
+        private static CoolingContourGeometry.Result Calculate(List<ECWall> walls, Document doc, WallAnalysis trace = null)
         {
             var axes = new List<CoolingContourGeometry.WallAxis>();
             for (int i = 0; i < walls.Count; i++)
@@ -93,7 +93,15 @@ namespace Reinforcement
                     { FacadeHint = wall.ECOutsideWall.OutWallFromNAmeMaterial });
                 }
             }
-            return CoolingContourGeometry.Calculate(axes, LevelSlabOutline.Read(doc, walls));
+            var sources = trace == null ? null : new List<object>();
+            var rings = LevelSlabOutline.Read(doc, walls, sources);
+            var result = CoolingContourGeometry.Calculate(axes, rings);
+            trace?.Contours.Add(new
+            {
+                LevelId = walls[0].ECLevel.Id, WallIds = walls.Select(w => w.Id).ToArray(),
+                AxesFt = axes, SlabRingsFt = rings, SlabSources = sources, ResultFt = result
+            });
+            return result;
         }
     }
 }

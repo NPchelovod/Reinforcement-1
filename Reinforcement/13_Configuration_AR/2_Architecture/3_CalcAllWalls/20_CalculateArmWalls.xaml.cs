@@ -13,6 +13,8 @@ namespace Reinforcement
     {
         private readonly Document Doc;
         private readonly RevitModelessWindow _session;
+        private WallScene _scene;
+        private List<ExportElementOnSheetExcell> _excelSheets;
 
         public CalculateArmWalls(Document doc) : this(doc, null)
         {
@@ -51,34 +53,68 @@ namespace Reinforcement
         // === кнопка "Выполнить" ===
         private void OnRunClick(object sender, RoutedEventArgs e)
         {
-            bool excel = OutputMode.SelectedIndex != 1;
-            string path = OutputMode.SelectedIndex == 0 ? null : WallScene.ChoosePath(this, false);
-            if (OutputMode.SelectedIndex != 0 && path == null) return;
             if (_session != null)
             {
-                _session.Run(doc => Calculate(excel, path != null),
-                    scene => RunStatus.Text = scene == null ? "Расчёт завершён." : scene.Save(path),
-                    busy =>
-                    {
-                        RunButton.IsEnabled = OutputMode.IsEnabled = !busy;
-                        SettingsContent.IsEnabled = !busy;
-                        if (busy) RunStatus.Text = "Ожидание Revit…";
-                    }, error => RunStatus.Text = error);
+                _session.Run(doc => Calculate(), ShowCalculationStatus, SetBusy, error => RunStatus.Text = error);
                 return;
             }
+            SetBusy(true);
             try
             {
-                // Calculate() только читает Revit и пишет в статические словари.
-                // Если FillParametersInProject == true и внутри идёт запись в стены —
-                // нужна транзакция.
-               var scene = Calculate(excel, path != null);
-               if (scene != null) RunStatus.Text = scene.Save(path);
-
+                Calculate();
+                ShowCalculationStatus();
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "Ошибка расчёта",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                RunStatus.Text = ex.Message;
+            }
+            finally
+            {
+                SetBusy(false);
+            }
+        }
+
+        private void SetBusy(bool busy)
+        {
+            RunButton.IsEnabled = OutputMode.IsEnabled = SettingsContent.IsEnabled = !busy;
+            ReportButton.IsEnabled = JsonButton.IsEnabled = !busy && _scene != null;
+            if (busy) RunStatus.Text = "Выполняется расчёт…";
+        }
+
+        private void ShowCalculationStatus()
+        {
+            RunStatus.Text = _scene == null
+                ? "Нет стен для отчёта."
+                : $"Стен в расчёте — {_scene.Walls.Count}. Выберите формат и нажмите «Отчёт».";
+        }
+
+        private void OnReportClick(object sender, RoutedEventArgs e)
+        {
+            if (_scene == null) return;
+            try
+            {
+                if (sender == JsonButton || OutputMode.SelectedItem == JsonOnly)
+                {
+                    var message = _scene.Analysis.SaveAs(this);
+                    if (message != null) RunStatus.Text = message;
+                    return;
+                }
+                string path = null;
+                if (OutputMode.SelectedItem != ExcelOnly)
+                {
+                    path = WallScene.ChoosePath(this, false);
+                    if (path == null) return;
+                }
+
+                if (OutputMode.SelectedItem != HtmlOnly)
+                    ExcelGroupExporter.Exporter(_excelSheets, "Армирование стен");
+
+                if (path != null) RunStatus.Text = _scene.Save(path);
+                else ShowCalculationStatus();
+            }
+            catch (Exception ex)
+            {
+                RunStatus.Text = "Ошибка выгрузки отчёта. " + ex.Message;
             }
         }
 
@@ -413,14 +449,14 @@ namespace Reinforcement
         }
 
 
-        // ==================== Пример использования в Calculate ====================
-        public void Calculate() => Calculate(true, false);
-
-        private WallScene Calculate(bool excel, bool html)
+        public void Calculate()
         {
+            _scene = null;
+            _excelSheets = null;
             SaveToConstants();
 
-            var walls = ArmWalls.ReadAndGet(Doc, excel);
+            var trace = new WallAnalysis(Doc);
+            var walls = ArmWalls.ReadAndGet(Doc, false, trace);
 
             var answerBrick = new RezaltSumCalc(
                 walls.Where(x => x.EWallTypes == EWallTypes.AR_Brick && x.ECArmWallElement != null)
@@ -450,7 +486,13 @@ namespace Reinforcement
 
             NumberOfJointsInGasConcrete = (int)answerAer[EValuesExportData.Wall_Detailed_Roof_Count];
             TotalNumberOfSideJointsInGasConcrete = (int)answerAer[EValuesExportData.Wall_Detailed_Hor_Count];
-            return html ? WallScene.Capture(Doc, walls, false) : null;
+            if (walls.Count == 0) return;
+
+            // Все форматы относятся к одному расчёту, даже если после него изменилась модель.
+            var scene = WallScene.Capture(Doc, walls, false);
+            scene.Analysis = trace.Capture(scene, walls);
+            _excelSheets = ArmWalls.BuildExcelSheets(walls);
+            _scene = scene;
         }
 
         /// <summary>

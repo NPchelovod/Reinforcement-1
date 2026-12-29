@@ -17,6 +17,7 @@
 | [11_Configuration_KR/KR_SAPR/WallArmCalculation](11_Configuration_KR/KR_SAPR/WallArmCalculation/README.md) | Расчёт армирования стены как вертикальной плиты: опоры от низа, перекрытий и несоосных стен, объединение соосных стен, вертикальная и трапецеидальная боковая нагрузка; общий Q4-решатель с расчётом плиты. |
 | [App_Panel_12_0_KR2_panel.cs](App_Panel_12_0_KR2_panel.cs) | Дополнительная панель КР. «Кубики по вентшахтам» использует общий модуль [5_Cubics](21_Configuration_Shared/5_Cubics). |
 | [13_Configuration_AR](13_Configuration_AR) | Марки проёмов, расчёт армирования кладки и энергоэффективности. |
+| [Армирование кладки и расчёт ЭЭФ](13_Configuration_AR/2_Architecture/3_CalcAllWalls/README.md) | АР → «Армирование кладки в Excel» и «Расчёт ЭЭФ». При изменении этих команд обновляй README модуля. Записывай, что изменилось, расчётные нюансы, примеры и результаты проверок. |
 | [Тепло](13_Configuration_AR/2_Architecture/4_Heat/README.md) | АР → Тепло, теплотехника и акустика. Heat.csproj собирает автономный калькулятор. |
 | [14_Configuration_OV](14_Configuration_OV) | Аэродинамический расчёт. |
 | [ВК](App_Panel_00_Configurations.cs) | Переключатель ВК и набор общих панелей. |

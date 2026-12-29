@@ -56,7 +56,9 @@ namespace Reinforcement
         //public double Arm_Roof_Step_m = 1.5;
         //public double Arm_DopTop_Count;//дополнительная арматура сверху
 
-        public void CalculateArm()
+        public void CalculateArm() => CalculateArm(null);
+
+        internal void CalculateArm(MasonryStep trace)
         {
             if (ECWall == null ||!initial) return;
 
@@ -126,7 +128,9 @@ namespace Reinforcement
                
                 foreach (var wallKR in wallsKR)
                 {
-                    if (wallKR!= ECWall&& IntersectWalls.IsBrickWallEndTouchingMonolithWall(ECWall, wallKR, out XYZ touchingPoint))
+                    if (wallKR == ECWall) continue;
+                    bool touches = IntersectWalls.IsBrickWallEndTouchingMonolithWall(ECWall, wallKR, out XYZ touchingPoint, trace);
+                    if (touches)
                     {
                         //проверяем прошлые стены
                         bool adp = true;
@@ -139,6 +143,7 @@ namespace Reinforcement
                                 break;
                             }
                         }
+                        trace?.Joints.Add(new { WallId = wallKR.Id, PointFt = WallAnalysis.Point(touchingPoint), Accepted = adp });
                         if (adp)
                         {
                             _otherWalls.Add((touchingPoint, wallKR));
@@ -149,6 +154,7 @@ namespace Reinforcement
                             }
                         }
                     }
+                    else trace?.Joints.Add(new { WallId = wallKR.Id, Accepted = false, Reason = "NoEndContact" });
                 }
             }
 
@@ -216,35 +222,14 @@ namespace Reinforcement
             {
                 double l = windAndDoor.LengthM;
                 double h = windAndDoor.HeightM ;
-                double row = 0;
-                if (!armIsStep)
-                {
-                    switch (windAndDoor.TypeInsidersWalls) 
-                    {
-                        case ETypeInsidersWalls.Window:
-                            row = this[EValuesExportData.Wall_Arm_Row_Window];break;
-                        case ETypeInsidersWalls.Door:
-                            row = this[EValuesExportData.Wall_Arm_Row_Door]; break;
-                        case ETypeInsidersWalls.Vitrage:
-                            row = this[EValuesExportData.Wall_Arm_Row_Vitrage]; break;
-                    }
-                }
-                else
-                {
-                    row = GetGridCount(h, this[EValuesExportData.Wall_Detailed_Row_Step_m]);
-                    if (row > 0)
-                    {
-                        switch (windAndDoor.TypeInsidersWalls)
-                        {
-                            case ETypeInsidersWalls.Window:
-                                this[EValuesExportData.Wall_Arm_Row_Window]=row; break;
-                            case ETypeInsidersWalls.Door:
-                                this[EValuesExportData.Wall_Arm_Row_Door] = row; break;
-                            case ETypeInsidersWalls.Vitrage:
-                                 this[EValuesExportData.Wall_Arm_Row_Vitrage] = row; break;
-                        }
-                    }
-                }
+                var key = OpeningRowKey(windAndDoor.TypeInsidersWalls);
+                double row = armIsStep
+                    ? GetGridCount(h, this[EValuesExportData.Wall_Detailed_Row_Step_m])
+                    : (key.HasValue ? this[key.Value] : 0);
+                if (armIsStep && row > 0 && key.HasValue)
+                    this[key.Value] = row;
+                trace?.OpeningCuts.Add(new { OpeningId = windAndDoor.Id, Rows = row,
+                    WidthM = l, HeightM = h, DeductionM = row > 0 ? row * l : 0 });
                 if (row > 0)
                 {
                     //дистанция вычета
@@ -276,12 +261,22 @@ namespace Reinforcement
                         //определяем дистанцию
 
                         //!!! Может быть задевание — тогда надо координату проверять...
-                        if(windAndDoor.StartPt==null) {continue;}
+                        if (windAndDoor.StartPt == null || windAndDoor.EndPt == null) continue;
                         double dfM = RevitAPI.ToMm(Math.Min(
                             windAndDoor.StartPt.DistanceTo(sosed.point),
                             windAndDoor.EndPt.DistanceTo(sosed.point)))/1000;
                         double dif = this[EValuesExportData.Wall_Arm_Detailed_Obram_Length_m] - dfM;
-                        if (dif < 0) { continue; }
+                        if (dif <= 0) continue;
+                        double rows;
+                        if (armIsStep)
+                            rows = GetGridCount(windAndDoor.HeightM, this[EValuesExportData.Wall_Detailed_Row_Step_m]);
+                        else
+                        {
+                            // Проём может пересечь не больше рядов деталей, чем есть на этом торце.
+                            var key = OpeningRowKey(windAndDoor.TypeInsidersWalls);
+                            rows = key.HasValue ? Math.Min(this[key.Value], this[EValuesExportData.Wall_Detailed_Rows]) : 0;
+                        }
+                        if (rows <= 0) continue;
                         //дверь или окно близки к краю — отнимаем, но сначала проверим не отнимали ли уже
                         bool addPoint=true;
                         foreach (var p in pastPoints)
@@ -297,28 +292,10 @@ namespace Reinforcement
                             continue;
                         }
                         pastPoints.Add(sosed.point);
-                        //кол-во перерезов
-                        if (armIsStep)
-                        {
-                            double co = GetGridCount(windAndDoor.HeightM, this[EValuesExportData.Wall_Detailed_Row_Step_m]);
-
-                            this[EValuesExportData.Wall_Arm_Detailed_Mines_m] += co * dif * this[EValuesExportData.Wall_Arm_Detailed_Obram_Count];
-
-                        }
-                        else
-                        {
-                            double row = 0;
-                            switch (windAndDoor.TypeInsidersWalls)
-                            {
-                                case ETypeInsidersWalls.Window:
-                                    this[EValuesExportData.Wall_Arm_Row_Window] = row; break;
-                                case ETypeInsidersWalls.Door:
-                                    this[EValuesExportData.Wall_Arm_Row_Door] = row; break;
-                                case ETypeInsidersWalls.Vitrage:
-                                    this[EValuesExportData.Wall_Arm_Row_Vitrage] = row; break;
-                            }
-                            this[EValuesExportData.Wall_Arm_Detailed_Mines_m] += row * dif * this[EValuesExportData.Wall_Arm_Detailed_Obram_Count];
-                        }
+                        double deduction = rows * dif * this[EValuesExportData.Wall_Arm_Detailed_Obram_Count];
+                        this[EValuesExportData.Wall_Arm_Detailed_Mines_m] += deduction;
+                        trace?.DetailCuts.Add(new { OpeningId = windAndDoor.Id, JointWallId = sosed.wall.Id,
+                            DistanceM = dfM, OverlapM = dif, Rows = rows, DeductionM = deduction });
                         break;//одно окно или дверь у одной стены
                     }
                 }
@@ -358,6 +335,17 @@ namespace Reinforcement
             _exportElements= data;
         }
 
+
+        private static EValuesExportData? OpeningRowKey(ETypeInsidersWalls kind)
+        {
+            switch (kind)
+            {
+                case ETypeInsidersWalls.Window: return EValuesExportData.Wall_Arm_Row_Window;
+                case ETypeInsidersWalls.Door: return EValuesExportData.Wall_Arm_Row_Door;
+                case ETypeInsidersWalls.Vitrage: return EValuesExportData.Wall_Arm_Row_Vitrage;
+                default: return null;
+            }
+        }
 
         public static double GetGridCount(double height, double step)
         {

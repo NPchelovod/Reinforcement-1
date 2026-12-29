@@ -22,10 +22,10 @@
             <Setter Property="Padding" Value="12,6"/>
         </Style>
     </Window.Resources>
-    <TabControl Margin="12" BorderBrush="#C8D5E1">
+    <TabControl x:Name="Tabs" Margin="12" BorderBrush="#C8D5E1">
         <TabItem Header="План" x:Name="PlanTab">
-            <TabControl Margin="8" BorderBrush="#C8D5E1">
-                <TabItem Header="Точка">
+            <TabControl x:Name="PlanModes" Margin="8" BorderBrush="#C8D5E1">
+                <TabItem Header="Точка" x:Name="PointTab">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -100,7 +100,8 @@
                             <TextBlock x:Name="Summary" Margin="0,12,0,0" FontWeight="SemiBold" TextWrapping="Wrap"/>
                             <TextBlock x:Name="Hint" Margin="0,5,0,15" Foreground="#465D75" TextWrapping="Wrap"/>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <Button Content="Отмена" IsCancel="True" Margin="0,0,9,0"/>
+                                <Button Content="Выбрать заново" Click="Pick_Click" Margin="0,0,9,0"/>
+                                <Button Content="Закрыть" Click="Close_Click" IsCancel="True" Margin="0,0,9,0"/>
                                 <Button x:Name="ApplyButton" Content="Разместить" IsDefault="True" Click="Apply_Click"
                                         Background="#145D97" BorderBrush="#145D97" Foreground="White"/>
                             </StackPanel>
@@ -133,7 +134,9 @@
                         <TextBlock x:Name="LineHint" Foreground="#465D75" TextWrapping="Wrap" Margin="0,5,0,14"
                                    Text="По одному стержню вдоль каждой прямой стороны внешнего контура. Образец останется на месте."/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button Content="Отмена" IsCancel="True" Margin="0,0,9,0"/>
+                            <Button Content="Выбрать заново" Click="Pick_Click" Margin="0,0,9,0"
+                                    Visibility="{Binding Visibility, ElementName=SlabNames}"/>
+                            <Button Content="Закрыть" Click="Close_Click" IsCancel="True" Margin="0,0,9,0"/>
                             <Button x:Name="PlaceBars" Content="Разместить" IsEnabled="False" IsDefault="True"
                                     Click="Apply_Click" Background="#145D97" BorderBrush="#145D97" Foreground="White"/>
                         </StackPanel>
@@ -182,7 +185,9 @@
                         <TextBlock x:Name="StapleHint" Foreground="#465D75" TextWrapping="Wrap" Margin="0,5,0,12"
                                    Text="Шаг и размеры скоб берутся из образца. Количество рассчитывает семейство."/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button Content="Отмена" IsCancel="True" Margin="0,0,9,0"/>
+                            <Button Content="Выбрать заново" Click="Pick_Click" Margin="0,0,9,0"
+                                    Visibility="{Binding Visibility, ElementName=StapleNames}"/>
+                            <Button Content="Закрыть" Click="Close_Click" IsCancel="True" Margin="0,0,9,0"/>
                             <Button x:Name="PlaceStaples" Content="Разместить" IsEnabled="False" IsDefault="True"
                                     Click="Apply_Click" Background="#145D97" BorderBrush="#145D97" Foreground="White"/>
                         </StackPanel>
@@ -194,7 +199,7 @@
             <StackPanel Margin="24">
                 <TextBlock Text="Армирование на разрезе" FontWeight="SemiBold" FontSize="16"/>
                 <TextBlock Text="Здесь появятся инструменты для работы на разрезах." Margin="0,8,0,22" Foreground="#465D75"/>
-                <Button Content="Закрыть" IsCancel="True" HorizontalAlignment="Right"/>
+                <Button Content="Закрыть" Click="Close_Click" IsCancel="True" HorizontalAlignment="Right"/>
             </StackPanel>
         </TabItem>
     </TabControl>
