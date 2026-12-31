@@ -1,4 +1,4 @@
-using Autodesk.Revit.UI;
+﻿using Autodesk.Revit.UI;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -27,6 +27,10 @@ namespace Reinforcement
                 "Подбор пилонов Дж и сравнение вариантов опирания плиты.",
                 "Выберите плиту и источник стен АР. Вариатор ищет положения Дж вдоль кирпичных стен 250 мм. " +
                 "Сравните варианты на плане или в HTML, проверьте дом в 3D и передайте выбранную схему в расчёт армирования.");
+
+            AddButton<HouseVariatorCommand>(menu, "EC_BIM_HouseVariator", "Вариатор · Дом 3D", Glyph.Pylons,
+                "Расчёт дома, прогноз As в HTML 3D и экспорт в ЛИРА-САПР.",
+                "«Дом 3D» повторяет один план. «КР → ЛИРА» собирает реальные этажи, сравнивает сдвиг пилона и читает результаты. Нажмите F1 для инструкции с примерами.");
 
             AddButton<RebarAnchorageCommand>(menu, "Анкеровка арматуры", "Анкеровка и нахлёстка", Glyph.Lap,
                 "Определяет длину анкеровки и нахлёстки стержней по СП 63.13330.2018.",

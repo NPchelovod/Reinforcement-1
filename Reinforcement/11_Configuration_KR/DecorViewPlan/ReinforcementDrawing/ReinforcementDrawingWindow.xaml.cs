@@ -40,7 +40,7 @@ namespace Reinforcement
         private SlabBarLayout.Bar _stapleSample;
         private int _referenceSide;
         private double _stapleMinLength, _stapleStep;
-        internal void SelectStaples() => StapleTab.IsSelected = true;
+        internal void SelectStaples() { StraightTab.IsSelected = true; StapleTab.IsSelected = true; }
 
         internal void SelectStraight()
         {
@@ -50,14 +50,12 @@ namespace Reinforcement
 
         internal void SelectWallStraight(bool dimensions)
         {
-            PlanTab.IsSelected = true;
-            StraightTab.IsSelected = true;
+
+            WallTab.IsSelected = true;
             if (dimensions) StraightDimensionsTab.IsSelected = true;
-            else WallStraightTab.IsSelected = true;
+            else AutoStraightTab.IsSelected = true;
         }
 
-        private void OpenWallStraight_Click(object sender, RoutedEventArgs e) => SelectWallStraight(false);
-        private void OpenStraightDimensions_Click(object sender, RoutedEventArgs e) => SelectWallStraight(true);
         internal void SelectPoints(bool dimensions = false)
         {
             PointTab.IsSelected = true;
@@ -66,18 +64,128 @@ namespace Reinforcement
         }
         internal void SelectView(bool section)
         {
-            PlanTab.IsSelected = true;
+
             if (section) SelectWallStraight(false);
-            else if (StraightTab.IsSelected && !SlabTab.IsSelected) SelectStraight();
+            else if (WallTab.IsSelected) SelectPoints();
         }
 
+        // Только значения. Статическое состояние не удерживает окно, Document или Element.
+        private sealed class Preferences
+        {
+            internal readonly Dictionary<string,string> Text = new Dictionary<string,string>();
+            internal readonly Dictionary<string,bool> Flags = new Dictionary<string,bool>();
+            internal int Direction;
+            internal bool ShowReleases;
+        }
+
+        private sealed class ProjectSamples
+        {
+            internal readonly Dictionary<WallScheme.Kind,(string Id,string Label)> Samples =
+                new Dictionary<WallScheme.Kind,(string Id,string Label)>();
+            internal string Straight, StraightLabel, Point, PointLabel;
+            internal WallReleases Releases;
+            internal WallReleases.Plan Source;
+            internal bool Selected, Use;
+        }
+
+        private static readonly Preferences Last = new Preferences();
+        private static readonly Dictionary<string,ProjectSamples> LastProject =
+            new Dictionary<string,ProjectSamples>(StringComparer.OrdinalIgnoreCase);
+        private readonly string _projectKey;
+
+        // Для двусторонних привязок сохраняем только исходное поле.
+        private TextBox[] OptionFields() => new[] {
+            AutoSkipGap,AutoPairGap,AutoPairSideMark,AutoPairCapMark,AutoPitch,AutoLimit,AutoLap,AutoDense,AutoRows,AutoExtension,AutoSideMark,AutoSideStep,
+            AutoEndStep,AutoCapMark,AutoCapStep,BackgroundStep,BendMark,BendStep,BendRise,
+            StraightDimOffset,AutoEdge,AutoEndClear,AutoStartClear,AutoOverhang,AutoTopExtra,
+            AutoSideExtra,AutoCapExtra,EdgeOffset,StapleOffset,StapleTrim,IgnoredMarksBox,StepBox,
+            SideBox,EndBox,JoinToleranceBox,DuplicateRadiusBox,MultipleValue,FrameStepBox,
+            FrameOffsetBox,FrameCountBox,DimensionOffset
+        };
+        private CheckBox[] OptionFlags() => new[] {
+            AutoBars,AutoFields,AutoContinue,AutoStaples,AutoPairStaples,AutoEnds,AutoBackground,AutoBends,
+            StraightDimAbove,StraightDimCombine,StraightDimAxes,AutoDoors,AutoHoles,AutoStagger,AutoTags,
+            SkipSide,FlipStaples,JoinBox,ExistingBox,MultipleBox,FrameBox,ReverseDimension,CombinePitch
+        };
+
+        private void SavePreferences()
+        {
+            foreach(var field in OptionFields())Last.Text[field.Name]=field.Text;
+            foreach(var flag in OptionFlags())Last.Flags[flag.Name]=flag.IsChecked==true;
+            Last.Direction=DimensionDirection.SelectedIndex;
+            Last.ShowReleases=ReleasePanel.IsExpanded;
+            var state=new ProjectSamples {
+                Straight=StraightSampleId, StraightLabel=StraightSource.Text,
+                Point=PointSampleId, PointLabel=PointSource.Text,
+                Releases=_releases, Source=SourcePlans.SelectedItem as WallReleases.Plan,
+                Selected=SelectedOnly.IsChecked==true, Use=UseReleases.IsChecked==true
+            };
+            foreach(var pair in _schemeSamples)
+                state.Samples[pair.Key]=(pair.Value,((TextBlock)FindName("Sample"+pair.Key)).Text);
+            LastProject[_projectKey]=state;
+        }
+
+        private void RestorePreferences()
+        {
+            foreach(var field in OptionFields())
+                if(Last.Text.TryGetValue(field.Name,out string text))field.Text=text;
+            foreach(var flag in OptionFlags())
+                if(Last.Flags.TryGetValue(flag.Name,out bool value))flag.IsChecked=value;
+            DimensionDirection.SelectedIndex=Last.Direction;
+            ReleasePanel.IsExpanded=Last.ShowReleases;
+            if(!LastProject.TryGetValue(_projectKey,out var state))return;
+
+            // Выполняется при создании окна в контексте команды. При закрытии Revit API не вызывается.
+            var doc=_session.Document;
+            if(state.Point!=null && ReinforcementDrawingCommand.IsPoint(doc.GetElement(state.Point)))
+            {
+                PointSampleId=state.Point;
+                PointSource.ToolTip=PointSource.Text=state.PointLabel;
+                ResetSample.Visibility=Visibility.Visible;
+            }
+            if(state.Straight!=null && doc.GetElement(state.Straight) is Autodesk.Revit.DB.FamilyInstance)
+            {
+                StraightSampleId=state.Straight;
+                StraightSource.ToolTip=StraightSource.Text=state.StraightLabel;
+                ResetStraight.Visibility=Visibility.Visible;
+            }
+            foreach(var pair in state.Samples)
+            {
+                var f=doc.GetElement(pair.Value.Id) as Autodesk.Revit.DB.FamilyInstance;
+                if(!WallSchemePlacement.Accept(f,pair.Key))continue;
+                _schemeSamples[pair.Key]=pair.Value.Id;
+                var label=(TextBlock)FindName("Sample"+pair.Key);
+                label.ToolTip=label.Text=pair.Value.Label;
+            }
+            if(state.Source!=null && doc.GetElement(state.Source.Id) is Autodesk.Revit.DB.ViewPlan source)
+            {
+                SourcePlans.ItemsSource=new[]{new WallReleases.Plan{Id=source.UniqueId,Name=source.Name}};
+                SourcePlans.SelectedIndex=0;
+            }
+            SelectedOnly.IsChecked=state.Selected;
+            UseReleases.IsChecked=state.Use;
+            _releases=state.Releases;
+            if(_releases!=null)SourceDescription.Text=_releases.Description;
+            if(state.Use)
+            {
+                ReleasePanel.IsExpanded=true;
+                AutoReport.Text=_releases==null?"Загрузите выпуски из плана.":"Восстановлен источник выпусков. Проверьте план и этаж перед запуском.";
+            }
+        }
         internal ReinforcementDrawingWindow(RevitModelessWindow session)
         {
             _session = session;
             InitializeComponent();
+            SourcePlans.SelectionChanged += (sender,args)=>ResetReleaseSource();
+            SelectedOnly.Click += (sender,args)=>ResetReleaseSource();
             JoinToleranceBox.Text = WallPointLayout.DefaultJoinTolerance.ToString(CultureInfo.InvariantCulture);
             DuplicateRadiusBox.Text = WallPointIndex.DefaultRadius.ToString(CultureInfo.InvariantCulture);
+            var doc=session.Document;
+            _projectKey=doc.ProjectInformation.UniqueId+"|"+doc.PathName+"|"+doc.Title;
+            RestorePreferences();
+            Closed += (sender,args)=>SavePreferences();
             JoinToleranceBox.TextChanged += ToleranceChanged;
+            ToleranceChanged(null,null);
             DuplicateRadiusBox.TextChanged += ToleranceChanged;
             _previewTimer.Tick += ReloadPreview;
             WallPreview.Expanded += (sender, args) => { if (_previewDirty) _previewTimer.Start(); };
@@ -180,7 +288,7 @@ namespace Reinforcement
 
         private void ExecutePoints_Click(object sender, RoutedEventArgs e)
         {
-            if (!PlanTab.IsSelected || !PointTab.IsSelected || !ReleaseTab.IsSelected || !TolerancesValid) return;
+            if (!PointTab.IsSelected || !ReleaseTab.IsSelected || !TolerancesValid) return;
             PointStatus.Text = "Проверяю выделение на плане…";
             _session.Run(uiDoc => ReinforcementDrawingCommand.ExecutePoints(uiDoc, this),
                 message => PointStatus.Text = message, SetBusy, message => PointStatus.Text = message);
@@ -188,7 +296,7 @@ namespace Reinforcement
 
         private void ExecuteDimensions_Click(object sender, RoutedEventArgs e)
         {
-            if (!PlanTab.IsSelected || !PointTab.IsSelected || !DimensionTab.IsSelected) return;
+            if (!PointTab.IsSelected || !DimensionTab.IsSelected) return;
             double offset = Read(DimensionOffset);
             if (!(offset > 0) || double.IsInfinity(offset))
             {
@@ -560,6 +668,100 @@ namespace Reinforcement
         internal void SetSlabStatus(bool staples, string message) =>
             (staples ? StapleStatus : LineStatus).Text = message;
 
+        private readonly Dictionary<WallScheme.Kind,string> _schemeSamples = new Dictionary<WallScheme.Kind,string>();
+
+        private WallReleases _releases;
+
+        private void ResetReleaseSource()
+        {
+            if(_releases==null)return;
+            _releases=null;
+            SourceDescription.Text="Источник изменён. Нажмите «Загрузить выпуски из плана».";
+        }
+
+        private void ListReleasePlans(object sender,RoutedEventArgs e)
+        {
+            _session.Run(ui=>WallReleases.Plans(ui),plans=>
+            {
+                var selected=(SourcePlans.SelectedItem as WallReleases.Plan)?.Id;
+                var previous=_releases;
+                SourcePlans.ItemsSource=plans;
+                SourcePlans.SelectedItem=plans.FirstOrDefault(p=>p.Id==selected)??plans.FirstOrDefault();
+                if(previous!=null && (SourcePlans.SelectedItem as WallReleases.Plan)?.Id==selected)
+                { _releases=previous;SourceDescription.Text=previous.Description; }
+                SourcePlans.IsDropDownOpen=plans.Count>0;
+            },SetBusy,message=>AutoReport.Text=message);
+        }
+
+        private void LoadReleases(object sender,RoutedEventArgs e)
+        {
+            bool current=(string)((Button)sender).Tag=="Current";
+            var plan=current?null:(SourcePlans.SelectedItem as WallReleases.Plan)?.Id;
+            bool selected=SelectedOnly.IsChecked==true;
+            _session.Run(ui=>WallReleases.Load(ui,plan,current?ui.Selection.GetElementIds().Count>0:selected),data=>
+            {
+
+                if(current){SourcePlans.SelectedIndex=-1;SelectedOnly.IsChecked=data.IsSelection;}
+                _releases=data;
+                SelectWallStraight(false);
+                ReleasePanel.IsExpanded=true;
+                AutoBars.IsChecked=UseReleases.IsChecked=true;
+                SourceDescription.Text=data.Description;
+                AutoReport.Text="Откройте разрез, выберите прямую и выделите стену. «Проверить» покажет оси от левого края. Вертикальный шаг берётся из плана.";
+            },SetBusy,message=>
+            {
+                _releases=null;
+                SourceDescription.Text="Выпуски не загружены.";
+                PointStatus.Text=AutoReport.Text=message;
+            });
+        }
+
+        private void SchemePick(object sender, RoutedEventArgs e)
+        {
+            var role=(WallScheme.Kind)Enum.Parse(typeof(WallScheme.Kind),(string)((Button)sender).Tag);
+            _session.Run(ui=>WallSchemePlacement.Pick(ui,role), result=>
+            {
+                if(result.Id==null)return;
+                _schemeSamples[role]=result.Id;
+                var label=(TextBlock)FindName("Sample"+role);
+                label.ToolTip=label.Text=result.Label;
+                if(role==WallScheme.Kind.Bar)
+                    AutoLap.Text=result.Lap>0 ? result.Lap.ToString("0.###",CultureInfo.CurrentCulture) : "";
+                if(!string.IsNullOrWhiteSpace(result.Mark))
+                {
+                    if(role==WallScheme.Kind.Side)AutoSideMark.Text=result.Mark;
+                    if(role==WallScheme.Kind.Cap)AutoCapMark.Text=result.Mark;
+                    if(role==WallScheme.Kind.Bend)BendMark.Text=result.Mark;
+                }
+                AutoReport.Text=result.Label;
+            }, SetBusy, text=>AutoReport.Text=text);
+        }
+
+        private void SchemeClick(object sender, RoutedEventArgs e)
+        {
+            bool preview=(string)((Button)sender).Tag=="Check";
+            int.TryParse(AutoRows.Text,out int rows);
+            var s=new WallScheme.Settings
+            {
+                UseReleases=UseReleases.IsChecked==true, Background=AutoBackground.IsChecked==true, Bends=AutoBends.IsChecked==true, Tags=AutoTags.IsChecked==true, Stagger=AutoStagger.IsChecked==true,
+                BendStep=Read(BendStep), BendMark=BendMark.Text.Trim(), BendRise=Read(BendRise), BackgroundStep=Read(BackgroundStep),
+                Bars=AutoBars.IsChecked==true, Fields=AutoFields.IsChecked==true, Staples=AutoStaples.IsChecked==true,
+                Continue=AutoContinue.IsChecked==true, Doors=AutoDoors.IsChecked==true, Holes=AutoHoles.IsChecked==true,
+                Ends=AutoEnds.IsChecked==true, Step=Read(AutoPitch),
+                StartClear=Read(AutoStartClear), EndClear=Read(AutoEndClear), Overhang=Read(AutoOverhang), TopExtra=Read(AutoTopExtra),
+                SideExtra=Read(AutoSideExtra), CapExtra=Read(AutoCapExtra), Limit=Read(AutoLimit), Lap=Read(AutoLap),
+                Edge=Read(AutoEdge), Dense=AutoBars.IsChecked==true?Read(AutoDense):0, Rows=rows,
+                Extension=Read(AutoExtension), SideMark=AutoSideMark.Text.Trim(), CapMark=AutoCapMark.Text.Trim(),
+                PairStaples=AutoPairStaples.IsChecked==true, SkipBelow=Read(AutoSkipGap), PairBelow=Read(AutoPairGap),
+                PairSideMark=AutoPairSideMark.Text.Trim(), PairCapMark=AutoPairCapMark.Text.Trim(),
+                SideStep=Read(AutoSideStep), CapStep=Read(AutoCapStep), EndStep=Read(AutoEndStep)
+            };
+            AutoReport.Text="Проверяю контуры стен и образцы…";
+            _session.Run(ui=>WallSchemePlacement.Run(ui.Document,ui.ActiveView,
+                ui.Selection.GetElementIds().Select(ui.Document.GetElement).ToList(),s,_schemeSamples,preview,IgnoresWall,_releases),
+                text=>AutoReport.Text=text,SetBusy,text=>AutoReport.Text=text);
+        }
+
         internal string StraightSampleId { get; private set; }
 
         private void PickStraight_Click(object sender, RoutedEventArgs e)
@@ -593,7 +795,7 @@ namespace Reinforcement
 
         private void ExecuteStraight_Click(object sender, RoutedEventArgs e)
         {
-            if (!PlanTab.IsSelected || !StraightTab.IsSelected || !WallStraightTab.IsSelected) return;
+            if (!WallTab.IsSelected || !WallStraightTab.IsSelected) return;
             StraightStatus.Text = "Проверяю стены, примыкания и прямые…";
             _session.Run(uiDoc => WallStraightPlacement.Execute(uiDoc, this),
                 message => StraightStatus.Text = message, SetBusy, message => StraightStatus.Text = message);
@@ -601,7 +803,7 @@ namespace Reinforcement
 
         private void ExecuteStraightDimensions_Click(object sender, RoutedEventArgs e)
         {
-            if (!PlanTab.IsSelected || !StraightTab.IsSelected || !StraightDimensionsTab.IsSelected) return;
+            if (!WallTab.IsSelected || !StraightDimensionsTab.IsSelected) return;
             double offset = Read(StraightDimOffset);
             if (!(offset > 0) || double.IsInfinity(offset))
             {
@@ -618,7 +820,7 @@ namespace Reinforcement
 
         private void ExecuteSlabs_Click(object sender, RoutedEventArgs e)
         {
-            if (!PlanTab.IsSelected || PointTab.IsSelected || (StraightTab.IsSelected && !SlabTab.IsSelected)) return;
+            if (!StraightTab.IsSelected) return;
             bool staples = StapleTab.IsSelected;
             SetSlabStatus(staples, "Проверяю выделение на плане…");
             void Report(string message) => SetSlabStatus(staples, message);

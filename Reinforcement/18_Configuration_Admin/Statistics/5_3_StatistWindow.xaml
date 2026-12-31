@@ -6,12 +6,12 @@
         xmlns:local="clr-namespace:Reinforcement"
         mc:Ignorable="d"
         Title="Статистика"
-        Width="800" Height="450"
-        MinWidth="500" MinHeight="300"
+        Width="870" Height="580"
+        MinWidth="740" MinHeight="440"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False">
 
-    <Grid Margin="12">
+    <Grid x:Name="Layout" Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <!-- 0: заголовок -->
@@ -31,58 +31,39 @@
             <!-- 7: кнопки (даты плагина + сохранение) -->
         </Grid.RowDefinitions>
 
-        <!-- Заголовок -->
-        <TextBlock Grid.Row="0"
-               Text="Настройки статистики"
-               FontSize="16" FontWeight="SemiBold"
-               Margin="0,0,0,10"/>
-
-        <!-- Настройки -->
-        <ScrollViewer Grid.Row="1"
-                  MaxHeight="200"
-                  VerticalScrollBarVisibility="Auto"
-                  HorizontalScrollBarVisibility="Disabled">
-            <StackPanel x:Name="ContentPanel">
-                <TextBlock Text="Статистика за дней:" Margin="0,0,0,4"/>
-                <TextBox x:Name="DaysBackBox"
-                 Width="100"
-                 HorizontalAlignment="Left"
-                 Margin="0,0,0,12"
-                 Text="100"
-                 PreviewTextInput="DaysBackBox_PreviewTextInput"
-                 LostFocus="DaysBackBox_LostFocus"/>
-                
-                
-                <TextBlock Text="Исключить свежих N дней:" Margin="0,0,0,4"/>
-
-                <TextBox x:Name="DaysFreshBackBox"
-                 Width="100"
-                 HorizontalAlignment="Left"
-                 Margin="0,0,0,12"
-                 Text="0"
-                 PreviewTextInput="DaysBackBox_PreviewTextInput"
-                 LostFocus="DaysOutBackBox_LostFocus"/>
-
-
-                <TextBlock Text="Вид статистики:" Margin="0,0,0,4"/>
-                <ComboBox x:Name="ReportKindCombo"
-                      Width="300"
-                      HorizontalAlignment="Left"
-                      Margin="0,0,0,12"
+        <DockPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="Статистика пользователей" FontSize="19"
+                       Foreground="#112F46" FontWeight="SemiBold"/>
+        </DockPanel>
+        <StackPanel Grid.Row="1">
+            <Border Padding="12" Background="#EEF3F6" CornerRadius="6">
+                <StackPanel>
+                    <WrapPanel>
+                        <TextBlock Text="Последние дни" VerticalAlignment="Center"/>
+                        <TextBox x:Name="DaysBackBox" Width="65" Margin="8,0,18,0" Padding="4" Text="100"
+                                 ToolTip="Включая сегодня. 0 — за всё время"
+                                 PreviewTextInput="DaysBackBox_PreviewTextInput"
+                                 TextChanged="FiltersChanged" LostFocus="DaysBackBox_LostFocus"/>
+                        <TextBlock Text="Исключить последних дней" VerticalAlignment="Center"/>
+                        <TextBox x:Name="DaysFreshBackBox" Width="65" Margin="8,0,18,0" Padding="4" Text="0"
+                                 PreviewTextInput="DaysBackBox_PreviewTextInput"
+                                 TextChanged="FiltersChanged" LostFocus="DaysOutBackBox_LostFocus"/>
+                        <TextBlock Text="0 в первом поле — за всё время" Foreground="#506879" VerticalAlignment="Center"/>
+                    </WrapPanel>
+                    <WrapPanel Margin="0,10,0,0">
+                        <CheckBox x:Name="HistoryCheck" IsChecked="True" Margin="0,0,24,0"
+                                  Content="Включить архив (_history)" Checked="FiltersChanged" Unchecked="FiltersChanged"
+                                  ToolTip="Учитывать файлы maxSize и hardSize, в том числе части одного дня"/>
+                        <CheckBox x:Name="ServerOnlyCheck" Content="Только серверные модели"
+                                  Checked="FiltersChanged" Unchecked="FiltersChanged"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+            <TextBlock x:Name="StatusText" Margin="0,9" TextWrapping="Wrap" Foreground="#506879"/>
+            <TextBlock Text="Вид таблицы" Margin="0,0,0,4"/>
+            <ComboBox x:Name="ReportKindCombo" Width="300" HorizontalAlignment="Left"
                       SelectionChanged="ReportKindCombo_SelectionChanged"/>
-
-                <CheckBox x:Name="ServerOnlyCheck"
-                      Content="Только серверные модели"
-                      Margin="0,0,0,12"
-                      Checked="ServerOnlyCheck_Changed"
-                      Unchecked="ServerOnlyCheck_Changed"/>
-
-                <TextBlock x:Name="StatusText"
-                       Text="Данные ещё не загружены."
-                       Foreground="Gray"
-                       FontStyle="Italic"/>
-            </StackPanel>
-        </ScrollViewer>
+        </StackPanel>
 
         <!-- Вид текстовой статистики -->
         <TextBlock Grid.Row="2"
@@ -128,6 +109,10 @@
                 Width="130" Height="26" Margin="0,0,8,0"
                 ToolTip="Показать выбранный вид статистики таблицей (с фильтром и выгрузкой)"
                 Click="GetStatistics_Click"/>
+
+            <Button Content="Сохранить HTML…" x:Name="HtmlButton" IsEnabled="False"
+                Width="138" Height="26" Margin="0,0,8,0" Background="#00776F" Foreground="White"
+                ToolTip="Автономный отчёт по всем загруженным пользователям и моделям" Click="SaveHtml_Click"/>
 
             <Button Content="Отмена"
                 Width="80" Height="26"

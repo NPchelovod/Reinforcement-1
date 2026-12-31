@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" ToolsVersion="14.0" DefaultTargets="Build">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
@@ -204,6 +204,7 @@
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\28_AspAdjointTruss.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\29_AspHybridGraph.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\30_AspMultiscale.cs" />
+    <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\31_AspNtp.cs" />
     <Compile Include="20_Configuration_Asper\0_Aspirant\05_Fractal\25_AspMassPlot.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\RoomEnvelope.cs" />
     <Compile Include="13_Configuration_AR\2_Architecture\4_Heat\HeatRoomView.cs" />
@@ -379,6 +380,11 @@
     <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\ReinforcementDrawingCommand.cs" />
     <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\WallPointLayout.cs" />
     <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\WallStraightPlacement.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\WallSectionProfile.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\WallSchemePlacement.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\WallScheme.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\WallReleases.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\WallSchemeTags.cs" />
     <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\PointDimensionLayout.cs" />
     <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\PointDimensionPlacement.cs" />
     <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\SlabBarLayout.cs" />
@@ -386,6 +392,13 @@
     <Compile Include="11_Configuration_KR\DecorViewPlan\ReinforcementDrawing\ReinforcementDrawingWindow.xaml.cs">
       <DependentUpon>ReinforcementDrawingWindow.xaml</DependentUpon>
     </Compile>
+    <Compile Include="11_Configuration_KR\DecorViewPlan\DrawingWindow.xaml.cs">
+      <DependentUpon>DrawingWindow.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="11_Configuration_KR\DecorViewPlan\PlanDimensions.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\PlanTags.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\PlanTagLayout.cs" />
+    <Compile Include="11_Configuration_KR\DecorViewPlan\PlanOpenings.cs" />
     <Compile Include="11_Configuration_KR\DecorViewPlan\3_Grid3To2D.cs" />
     <Compile Include="11_Configuration_KR\DecorViewPlan\4_GridSizes.cs" />
     <Compile Include="21_Configuration_Shared\FOP_Add\FopAdd.cs" />
@@ -546,6 +559,10 @@
       <DependentUpon>5_3_StatistWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="18_Configuration_Admin\Statistics\5_4_StatLoad.cs" />
+    <Compile Include="18_Configuration_Admin\Statistics\StatHtml.cs" />
+    <EmbeddedResource Include="18_Configuration_Admin\Statistics\StatReport.html">
+      <LogicalName>Reinforcement.StatReport.html</LogicalName>
+    </EmbeddedResource>
     <Compile Include="18_Configuration_Admin\Statistics\5_8_FbJson.cs" />
     <Compile Include="18_Configuration_Admin\Statistics\5_9_FbJsonWindow.cs" />
     <Compile Include="18_Configuration_Admin\Statistics\5_10_FbCompareWindow.cs" />
@@ -565,6 +582,15 @@
     <Compile Include="18_Configuration_Admin\Statistics\5_6_StatisticsWindow.xaml.cs">
       <DependentUpon>5_6_StatisticsWindow.xaml</DependentUpon>
     </Compile>
+    <Compile Include="19_Configuration_Test\OV_Construct\OvShaftWindow.xaml.cs">
+      <DependentUpon>OvShaftWindow.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="19_Configuration_Test\OV_Construct\OvLayout.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\OvShaftSearch.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\OvShaftBatch.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\CubeDimensionCommand.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\CubeDimensionLayout.cs" />
+    <Compile Include="19_Configuration_Test\OV_Construct\OvFragment.cs" />
     <Compile Include="19_Configuration_Test\OV_Construct\OV_0_Parameters.cs" />
     <Compile Include="19_Configuration_Test\OV_Construct\OV_1_GetAllOV.cs" />
     <Compile Include="19_Configuration_Test\OV_Construct\OV_2_GetAllSizeOV.cs" />
@@ -593,12 +619,30 @@
     <Compile Include="App_Panel_11_7_KR_TaskCopyCubic.cs" />
     <Compile Include="App_Panel_19_0_KR_to_OV.cs" />
     <None Include="11_Configuration_KR\KR_SAPR\Variator\README.md" />
+    <None Include="11_Configuration_KR\KR_SAPR\Variator\CONTEXT.md" />
     <None Include="11_Configuration_KR\KR_SAPR\Variator\Verification\CheckSpace.ps1" />
     <None Include="11_Configuration_KR\KR_SAPR\Variator\Verification\VariatorSpaceChecks.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorEngine.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorStages.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorRevit.cs" />
     <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorWindow.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\HouseLira.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\HouseField.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\HouseStoreys.cs" />
+    <EmbeddedResource Include="11_Configuration_KR\KR_SAPR\Variator\HouseModel.json"><LogicalName>Reinforcement.HouseModel.json</LogicalName></EmbeddedResource>
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\RealHouse.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\RealMesh.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\RealView.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\RealResults.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\RealReview.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\RealWindow.cs" />
+    <EmbeddedResource Include="11_Configuration_KR\KR_SAPR\Variator\RealView.html"><LogicalName>Reinforcement.RealView.html</LogicalName></EmbeddedResource>
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\RealForecast.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\RealLinks.cs" />
+    <Compile Include="11_Configuration_KR\KR_SAPR\Variator\HousePreview.cs" />
+    <EmbeddedResource Include="11_Configuration_KR\KR_SAPR\Variator\HousePreview.html">
+      <LogicalName>Reinforcement.HousePreview.html</LogicalName>
+    </EmbeddedResource>
     <Compile Include="11_Configuration_KR\KR_SAPR\Variator\VariatorHtml.cs" />
     <EmbeddedResource Include="11_Configuration_KR\KR_SAPR\Variator\VariatorMap.html">
       <LogicalName>Reinforcement.VariatorMap.html</LogicalName>
@@ -915,6 +959,10 @@
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
+    <Page Include="19_Configuration_Test\OV_Construct\OvShaftWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
     <Page Include="17_Configuration_General\General\MemoryViewsWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
@@ -988,6 +1036,10 @@
       <SubType>Designer</SubType>
     </Page>
     <Page Include="11_Configuration_KR\KR_SAPR\RoundElementPositionsWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="11_Configuration_KR\DecorViewPlan\DrawingWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>

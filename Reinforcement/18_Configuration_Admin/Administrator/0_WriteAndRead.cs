@@ -33,7 +33,8 @@ namespace Reinforcement
         public string FolderPathTemp;//временная папка
 
 
-        public string RelativeFolderHistory = "_history";
+        public const string DefaultHistoryFolder = "_history";
+        public string RelativeFolderHistory = DefaultHistoryFolder;
 
         /// <summary>Сколько длилась последняя сериализация в JSON (мс) — для WritePerfStats.</summary>
         public double LastSerializeMs { get; private set; }

@@ -536,6 +536,7 @@ namespace Reinforcement
 
             var scene = WallScene.Capture(doc.Document, report.Walls, true);
             scene.Analysis = trace.Capture(scene, report.Walls, notes);
+            scene.AddCoolingContext(report.Walls, trace);
             var ids = report.Walls.Where(wall => wall.ElementId != null).Select(wall => wall.ElementId).ToList();
             if (ids.Count > 0)
             {
@@ -550,7 +551,7 @@ namespace Reinforcement
         {
             _scene = result.Scene;
             _sheets = result.Sheets;
-            _status.Text = $"Учтено стен — {_scene.Walls.Count}. Выберите формат и нажмите «Отчёт».";
+            _status.Text = $"Учтено стен — {_scene.ReportedCount}. Выберите формат и нажмите «Отчёт».";
             _diagnostics.Text = result.Diagnostics;
             _diagnostics.Visibility = string.IsNullOrEmpty(result.Diagnostics) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
         }
@@ -583,7 +584,7 @@ namespace Reinforcement
                     if (file.ShowDialog(this) != true) return;
                     excel = file.FileName;
                 }
-                _status.Text = html != null ? _scene.Save(html) : $"Учтено стен — {_scene.Walls.Count}.";
+                _status.Text = html != null ? _scene.Save(html) : $"Учтено стен — {_scene.ReportedCount}.";
                 if (excel == null) return;
                 ExcelGroupExporter.Exporter(_sheets, "ТеплоизолСтен", excel);
                 _status.Text += Environment.NewLine + "Excel · " + excel;

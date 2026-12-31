@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -1214,6 +1214,7 @@ internal static class FractalVerification
     {
         LiraExport(args.Length > 0 ? args[0] : null);
         Geometry();
+        NtpVerification();
         LoadCases();
         Cantilever();
         RelativeStiffness();
@@ -1237,4 +1238,69 @@ internal static class FractalVerification
         PullDownAndSp16();
         Console.WriteLine($"Passed {_passed} checks.");
     }
+    private static void NtpVerification()
+    {
+        var random = new Random(4253);
+        var areas = new[] {1d, 1.1, 2.5, 3, 5, 6, 10};
+        var lengths = Enumerable.Range(0, 24).Select(i => (double)random.Next(1, 20)).ToArray();
+        var levels = new[] {Enumerable.Range(0, 12).ToArray(), Enumerable.Range(12, 12).ToArray()};
+        for (int k = 1; k <= 4; k++)
+        for (int seed = 0; seed < 12; seed++)
+        {
+            var req = lengths.Select(x => random.Next(-1, areas.Length)).ToArray();
+            var projected = AspDiscreteTrussSearch.NtpRound(req, lengths, areas, k, levels);
+            foreach (var level in levels)
+            {
+                var active = level.Where(i => req[i] >= 0).ToArray();
+                Check(level.All(i => req[i] < 0 ? projected[i] == -1 : projected[i] >= req[i]) &&
+                    active.Select(i => projected[i]).Distinct().Count() <= k, "NTP profile and membership limits");
+                double optimum = double.PositiveInfinity;
+                for (int mask = 1; mask < 1 << areas.Length; mask++)
+                {
+                    var subset = Enumerable.Range(0, areas.Length).Where(i => (mask & (1<<i)) != 0).ToArray();
+                    if (subset.Length > k || active.Any(i => req[i] > subset.Last())) continue;
+                    double cost = active.Sum(i => lengths[i] * areas[subset.First(j => j >= req[i])]);
+                    optimum = Math.Min(optimum, cost);
+                }
+                Near(active.Sum(i => lengths[i] * areas[projected[i]]), optimum, 1e-7, "NTP fixed-index DP vs enumeration");
+            }
+        }
+        foreach (var method in new[] {AspSolverKind.Ntp, AspSolverKind.MultiNtp})
+        {
+            var s = new AspFractalSettings { Solver = method, TrussMode = true, TrussUseCatalog = true,
+                TrussCheckSp16 = true, TrussPipeTypesPerLevel = 3, SeparateCombinations = true, Depth = 2,
+                ExhaustiveUseFractalSeed = false, ExhaustiveSeconds = 0, ExhaustiveWorkers = 1, SolveLimit = 4000, FailureSpanMm = 10000 };
+            Check(AspFractalSettings.FromText(s.ToText()).Solver == method, "NTP settings round trip");
+            var ring = new[] {new FVec3(0,0,0), new FVec3(10000,0,0), new FVec3(10000,15000,0), new FVec3(0,15000,0)};
+            foreach (bool intact in new[] {true, false})
+            {
+                s.IntactOnly = intact;
+                var m = FractalGridBuilder.Build(ring,ring,s).Model;
+                var r = AspTrussMethods.Get(method).Solve(m,s,-1,false,null,CancellationToken.None);
+                Check(r.SolverCalls > 0 && r.SolverCalls <= s.SolveLimit && !r.SearchCompleted &&
+                    r.Baseline.Converged && GraphComparison.Recheck(m,s) &&
+                    r.Scenarios.Count == (intact ? 0 : m.Bars.Count(b=>!b.Disabled)), "NTP verified and budgeted " + method + " intact="+intact+" "+r.Summary);
+                if (method != AspSolverKind.MultiNtp) continue;
+                var p = s.BranchCopy();
+                p.Solver = AspSolverKind.MultiStart;
+                p.SolveLimit = 2800;
+                var a = FractalGridBuilder.Build(ring,ring,p).Model;
+                var prefix = AspTrussMethods.Get(p.Solver).Solve(a,p,-1,false,null,CancellationToken.None);
+                Check(prefix.SolverCalls <= r.SolverCalls && (!prefix.Baseline.Converged || m.GetMassKg() <= a.GetMassKg()+1e-7),
+                    "MultiNtp preserves the prefix incumbent");
+            }
+        }
+        var r6 = new AspFractalSettings { Solver = AspSolverKind.Ntp, TrussMode = true, TrussUseCatalog = true,
+            TrussCheckSp16 = true, TrussPipeTypesPerLevel = 1, StructuralDepthMm = 1000, Depth = 2, IntactOnly = false,
+            ExhaustiveUseFractalSeed = false, SeparateCombinations = true, ExhaustiveSeconds = 0, SolveLimit = 6000,
+            FailureSpanMm = 10000, AllowedTrussPipes="83x2.5 89x2.5 102x3 108x3 114x3 133x3 159x4 193.7x4 219x5 244.5x5 273x6 325x6 377x8 426x9" };
+        var outline = new[] { new FVec3(0,0,0),new FVec3(10000,0,0),new FVec3(10000,15000,0),new FVec3(0,15000,0) };
+        var supports = outline.Concat(new[]{new FVec3(0,7500,0),new FVec3(10000,7500,0)}).ToArray();
+        var model6 = FractalGridBuilder.Build(outline,supports,r6).Model;
+        var result6 = AspTrussMethods.Get(r6.Solver).Solve(model6,r6,-1,false,null,CancellationToken.None);
+        Check(result6.Baseline.Converged && result6.SolverCalls <= r6.SolveLimit && GraphComparison.Recheck(model6,r6)
+            && result6.Scenarios.Count == model6.Bars.Count(b => !b.Disabled), "NTP constrained start, six supports");
+    }
 }
+
+

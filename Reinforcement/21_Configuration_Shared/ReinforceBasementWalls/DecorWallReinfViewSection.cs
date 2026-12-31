@@ -32,7 +32,11 @@ namespace Reinforcement
             ElementSet elements)
         {
             RevitAPI.Initialize(commandData);
-            Document doc = RevitAPI.Document;
+            return Run(RevitAPI.Document, "Дж", ref message);
+        }
+
+        internal static Result Run(Document doc, string prefix, ref string message)
+        {
             View activeView = doc?.ActiveView;
             
 
@@ -110,7 +114,7 @@ namespace Reinforcement
                     .ToList();  //get all walls on activeView
 
 
-                string DG = "Дж";
+                string DG = prefix;
                 string Stm = "Стм";
 
                 var possibleMarks = new List<string>()
@@ -129,7 +133,7 @@ namespace Reinforcement
                         return false;
                     foreach (var mark in possibleMarks)
                     {
-                        if(paramValue.IndexOf(mark, StringComparison.OrdinalIgnoreCase) >= 0)
+                        if(paramValue.TrimStart().StartsWith(mark, StringComparison.OrdinalIgnoreCase))
                         {
                             return true;
                         }
@@ -157,7 +161,7 @@ namespace Reinforcement
 
                 if(wallList.Count==0)
                 {
-                    form.MessageBox.Show("На разрезе не найдены стены с маркой Стм или Дж.");
+                    form.MessageBox.Show($"На разрезе не найдены стены с началом марки Стм или {prefix}.");
                     return Result.Failed;
                 }
 

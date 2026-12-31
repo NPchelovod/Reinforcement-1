@@ -18,7 +18,8 @@ namespace Reinforcement
         ClicksPerFilePerDay,  // дни × файлы, число кликов
         UsersPerDay,          // дни × пользователи
         FilesPerUser,         // пользователи × файлы
-        UsersPluginVersion    // пользователи × дата (версия) плагина
+        UserActivity = 5,     // сводка по пользователям за период
+        UsersPluginVersion = 4    // пользователи × дата (версия) плагина
     }
     public enum TextReportKind
     {

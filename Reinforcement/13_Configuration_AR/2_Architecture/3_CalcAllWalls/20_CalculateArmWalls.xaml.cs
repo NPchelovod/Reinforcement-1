@@ -489,7 +489,7 @@ namespace Reinforcement
             if (walls.Count == 0) return;
 
             // Все форматы относятся к одному расчёту, даже если после него изменилась модель.
-            var scene = WallScene.Capture(Doc, walls, false);
+            var scene = WallScene.Capture(Doc, walls, false, trace.MasonrySteps);
             scene.Analysis = trace.Capture(scene, walls);
             _excelSheets = ArmWalls.BuildExcelSheets(walls);
             _scene = scene;

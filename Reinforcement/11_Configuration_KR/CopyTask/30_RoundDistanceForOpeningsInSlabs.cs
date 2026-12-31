@@ -51,22 +51,6 @@ namespace Reinforcement
                 return;
             }
 
-            double roundingStepInFeet = UnitUtils.ConvertToInternalUnits(
-                RoundOpeningsSettings.CoordinateStepMm,
-                UnitTypeId.Millimeters);
-
-
-
-            // Как в CreateCubesAtIntersections: один снаппер на ось на весь прогон.
-            // tolerance = 40% шага — близкие значения сядут на уже принятое,
-            // а не будут "прыгать" через границу шага из-за fp-шума.
-            var xSnapper = new RoundingMemory(roundingStepInFeet, roundingStepInFeet * 0.4);
-            var ySnapper = new RoundingMemory(roundingStepInFeet, roundingStepInFeet * 0.4);
-            var zSnapper = new RoundingMemory(roundingStepInFeet, roundingStepInFeet * 0.4);
-
-            // Получаем внутреннее начало координат
-            XYZ internalOrigin = GetInternalOrigin(doc);
-
             // ===== Что обрабатываем: семейство и область поиска =====
             string familyFilter;
             IList<Element> preselected = null;
@@ -164,6 +148,48 @@ namespace Reinforcement
                     "Проверьте имя семейства и галочки «Где искать кубики» в окне настроек.");
                 return;
             }
+
+            Process(doc, selectedCubes, null);
+        }
+
+        // В режиме оформления область всегда ограничена видимыми кубиками плана.
+        // Настройки отдельной команды и выбор пользователя не перезаписываются.
+        internal static void PreparePlan(Document doc, ViewPlan plan, DrawingReport report)
+        {
+            var cubes = new List<Element>();
+            foreach (FamilyInstance cube in new FilteredElementCollector(doc, plan.Id)
+                .OfClass(typeof(FamilyInstance)).OfCategory(BuiltInCategory.OST_GenericModel))
+            {
+                if (!CubeDimensionCommand.IsCube(cube) || !DrawingOptions.OnPlan(cube, plan)) continue;
+                if (cube.Pinned || cube.GroupId != ElementId.InvalidElementId)
+                    report.Fail(cube.Id.Value, "подготовка пропущена — закреплён или входит в группу");
+                else cubes.Add(cube);
+            }
+            if (cubes.Count == 0)
+            {
+                report.Lines.Add("Подготовка — нет доступных кубиков на плане.");
+                return;
+            }
+            Process(doc, cubes, report);
+        }
+
+        private static void Process(Document doc, IList<Element> selectedCubes, DrawingReport drawing)
+        {
+            double roundingStepInFeet = UnitUtils.ConvertToInternalUnits(
+                RoundOpeningsSettings.CoordinateStepMm,
+                UnitTypeId.Millimeters);
+
+
+
+            // Как в CreateCubesAtIntersections: один снаппер на ось на весь прогон.
+            // tolerance = 40% шага — близкие значения сядут на уже принятое,
+            // а не будут "прыгать" через границу шага из-за fp-шума.
+            var xSnapper = new RoundingMemory(roundingStepInFeet, roundingStepInFeet * 0.4);
+            var ySnapper = new RoundingMemory(roundingStepInFeet, roundingStepInFeet * 0.4);
+            var zSnapper = new RoundingMemory(roundingStepInFeet, roundingStepInFeet * 0.4);
+
+            // Получаем внутреннее начало координат
+            XYZ internalOrigin = GetInternalOrigin(doc);
 
             // Снапперы/память для ширины/длины — только если включено
             double cubeSizeStepFeet = UnitUtils.ConvertToInternalUnits(
@@ -319,7 +345,7 @@ namespace Reinforcement
                             try
                             {
                                 Plane mirrorPlane = Plane.CreateByNormalAndOrigin(XYZ.BasisX, newPosition);
-                                ElementTransformUtils.MirrorElement(doc, cube.Id, mirrorPlane);
+                                ElementTransformUtils.MirrorElements(doc, new[] { cube.Id }, mirrorPlane, false);
                                 mirroredFixed = true;
                             }
                             catch (Exception ex)
@@ -356,7 +382,9 @@ namespace Reinforcement
 
                     var pW = cube.LookupParameter(RoundOpeningsSettings.WidthParamName);
                     var pL = cube.LookupParameter(RoundOpeningsSettings.LengthParamName);
-                    if (pW != null && pL != null && !pW.IsReadOnly && !pL.IsReadOnly)
+                    bool canResize = pW != null && pL != null && !pW.IsReadOnly && !pL.IsReadOnly &&
+                        pW.StorageType == StorageType.Double && pL.StorageType == StorageType.Double;
+                    if (canResize)
                     {
                         double wNow = pW.AsDouble();
                         double lNow = pL.AsDouble();
@@ -371,9 +399,9 @@ namespace Reinforcement
                         double targetWidth = swapSizes ? lNow : wNow;
                         double targetLength = swapSizes ? wNow : lNow;
 
-                        double wNew = ApplySize(targetWidth, minWidthFeet,
+                        double wNew = !RoundOpeningsSettings.RoundCubeSizes ? targetWidth : ApplySize(targetWidth, minWidthFeet,
                             RoundOpeningsSettings.SkipIfSmallerThanMin, widthAllowed, widthStepSnapper);
-                        double lNew = ApplySize(targetLength, minLengthFeet,
+                        double lNew = !RoundOpeningsSettings.RoundCubeSizes ? targetLength : ApplySize(targetLength, minLengthFeet,
                             RoundOpeningsSettings.SkipIfSmallerThanMin, lengthAllowed, lengthStepSnapper);
 
                         // Если ApplySize вернул -1 (skip) — оставляем размер как был
@@ -399,6 +427,13 @@ namespace Reinforcement
                         }
                     }
 
+                    // Поворот на четверть оборота допустим только с перестановкой габаритов.
+                    if (swapSizes && (!canResize || (!sized && Math.Abs(pW.AsDouble() - pL.AsDouble()) > 1e-9)))
+                    {
+                        angle = 0;
+                        row.Note = "не удалось поменять местами ширину и длину";
+                        drawing?.Fail(row.Id, row.Note);
+                    }
                     bool rotated = uprightFixed || Math.Abs(angle) > 1e-9;
                     if (Math.Abs(angle) > 1e-9)
                     {
@@ -436,6 +471,7 @@ namespace Reinforcement
                     // и не меняли по размерам, в отчёт не попадает.
                     if (!moved && !rotated && !sized && !mirroredFixed)
                     {
+                        if ((row.Note ?? "").Contains("не удалось")) drawing?.Fail(row.Id, row.Note);
                         unchangedCount++;
                         continue;
                     }
@@ -443,7 +479,8 @@ namespace Reinforcement
                     report.Add(row);
                 }
 
-                trans.Commit();
+                if (trans.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Revit отменил подготовку кубиков.");
 
                 // ===== Итог + выгрузка отчёта (Id кубиков и что с ними сделано) =====
                 var summaryParts = new List<string> { $"Кубиков в отчёте: {report.Count}" };
@@ -453,7 +490,14 @@ namespace Reinforcement
                 if (mirroredCount > 0) summaryParts.Add($"отражено: {mirroredCount}");
                 if (unchangedCount > 0) summaryParts.Add($"без изменений: {unchangedCount}");
 
-                ShowResultDialog(string.Join(". ", summaryParts) + ".", report, unchangedCount);
+                string summary = string.Join(". ", summaryParts) + ".";
+                if (drawing == null) ShowResultDialog(summary, report, unchangedCount);
+                else
+                {
+                    drawing.Lines.Add("Подготовка. " + summary);
+                    foreach (var item in report.Where(r => r.Action == "пропущен" || (r.Note ?? "").Contains("не удалось")))
+                        drawing.Fail(item.Id, item.Note);
+                }
             }
 
         }
@@ -535,6 +579,7 @@ namespace Reinforcement
             var filter = new FamilyInstanceSelectionFilter(familyFilter);
             return new FilteredElementCollector(doc, view.Id)
                 .WhereElementIsNotElementType()
+                .Where(el => !(view is ViewPlan plan) || DrawingOptions.OnPlan(el, plan))
                 .Where(el => filter.AllowElement(el))
                 .ToList();
         }

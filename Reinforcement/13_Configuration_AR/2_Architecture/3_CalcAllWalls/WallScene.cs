@@ -18,6 +18,15 @@ namespace Reinforcement
         public string Date { get; private set; }
         public List<SceneWall> Walls { get; } = new List<SceneWall>();
 
+        [JsonIgnore] internal int ReportedCount { get; private set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<object> Paths;
+        internal sealed class CoolingFaces
+        {
+            public readonly List<double[]> Sides = new List<double[]>();
+            public readonly List<double[]> Ends = new List<double[]>();
+        }
+
         internal sealed class SceneWall
         {
             public string Id, Level, Type, Kind, Warning;
@@ -25,6 +34,10 @@ namespace Reinforcement
             public double? Value;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public RowLayout Layout;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public object Calc;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public CoolingFaces Cooling;
             public List<double> Points = new List<double>();
             public List<int> Faces = new List<int>();
             public List<string[]> Data = new List<string[]>();
@@ -77,6 +90,45 @@ namespace Reinforcement
             return layout;
         }
 
+        // В HTML достаточно исходных параметров и числовых данных для вычетов.
+        // После CalculateArm поля рядов и вычетов уже могут быть перезаписаны.
+        private static object CaptureInputs(ECWall wall, MasonryStep step)
+        {
+            var p = step.Inputs;
+            var joints = wall.ECArmWallElement._otherWalls;
+            return new
+            {
+                Version = 2,
+                Brick = wall.EWallTypes == EWallTypes.AR_Brick,
+                Joints = joints.Count,
+                Params = new
+                {
+                    ByStep = p[EValuesExportData.Wall_Arm_Bool_CalcFromStepOrRows] > .1,
+                    Rows = p[EValuesExportData.Wall_Arm_Rows],
+                    Step = p[EValuesExportData.Wall_Arm_Row_Step_m],
+                    DetailRows = p[EValuesExportData.Wall_Detailed_Rows],
+                    DetailStep = p[EValuesExportData.Wall_Detailed_Row_Step_m],
+                    RoofStep = p[EValuesExportData.Wall_Detailed_Roof_Step_m],
+                    Top = p[EValuesExportData.Wall_Arm_DopTop_Count],
+                    Bars = p[EValuesExportData.Wall_Arm_Detailed_Obram_Count],
+                    DetailLength = p[EValuesExportData.Wall_Arm_Detailed_Obram_Length_m],
+                    Window = p[EValuesExportData.Wall_Arm_Row_Window],
+                    Door = p[EValuesExportData.Wall_Arm_Row_Door],
+                    Vitrage = p[EValuesExportData.Wall_Arm_Row_Vitrage]
+                },
+                // Сохраняем все проёмы в расчётном порядке. При увеличении длины
+                // стержня могут появиться вычеты, которых не было в исходном варианте.
+                Openings = wall.ECDoorOrWindows.Select(o => new
+                {
+                    Kind = o.TypeInsidersWalls.ToString(),
+                    Width = o.LengthM, Height = o.HeightM, MinEnd = o.MinDistEndWallM,
+                    Distances = joints.Select(j => o.StartPt == null || o.EndPt == null || j.point == null
+                        ? (double?)null : RevitAPI.ToMm(Math.Min(o.StartPt.DistanceTo(j.point),
+                            o.EndPt.DistanceTo(j.point))) / 1000).ToArray()
+                }).ToArray()
+            };
+        }
+
         internal static string ChoosePath(System.Windows.Window owner, bool energy)
         {
             var dialog = new Microsoft.Win32.SaveFileDialog
@@ -88,10 +140,35 @@ namespace Reinforcement
             return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
         }
 
-        internal static WallScene Capture(Document document, IEnumerable<ECWall> source, bool energy)
+        internal static WallScene Capture(Document document, IEnumerable<ECWall> source, bool energy, IEnumerable<MasonryStep> steps = null)
         {
             var scene = new WallScene { Project = document.Title, Energy = energy, Date = DateTime.Now.ToString("dd.MM.yyyy HH:mm") };
+            var inputs = steps?.ToDictionary(s => s.WallId);
             var options = new Options { DetailLevel = ViewDetailLevel.Medium, IncludeNonVisibleObjects = false };
+            scene.ReadWalls(source, options, inputs, false);
+            if (scene.Walls.Count == 0) throw new InvalidOperationException("Нет стен для экспорта HTML.");
+            scene.ReportedCount = scene.Walls.Count;
+            return scene;
+        }
+
+        // Добавляем фон только после фиксации исходных ведомостей и JSON.
+        // У отфильтрованных стен LengthInsideM может быть инициализирована полной длиной.
+        internal void AddCoolingContext(List<ECWall> reported, WallAnalysis trace)
+        {
+            Paths = trace.CoolingPaths;
+            var ids = new HashSet<long>(reported.Select(w => w.Id));
+            var levels = new HashSet<long>(reported.Select(w => w.ECLevel.Id));
+            foreach (var row in Walls)
+                trace.Cooling.TryGetValue(long.Parse(row.Id, CultureInfo.InvariantCulture), out row.Cooling);
+            var background = trace.Source.Where(w => w?.ECLevel != null && w.Element != null &&
+                levels.Contains(w.ECLevel.Id) && ids.Add(w.Id));
+            using (var options = new Options { DetailLevel = ViewDetailLevel.Medium, IncludeNonVisibleObjects = false })
+                ReadWalls(background, options, null, true);
+        }
+
+        private void ReadWalls(IEnumerable<ECWall> source, Options options, Dictionary<long, MasonryStep> inputs, bool background)
+        {
+            bool energy = Energy;
             foreach (var wall in source)
             {
                 var row = new SceneWall
@@ -103,16 +180,20 @@ namespace Reinforcement
                         wall.EWallTypes == EWallTypes.KR_Reinforcement ? "Железобетон" : wall.EWallTypes.ToString(),
                     Width = wall.WidthM, Height = wall.HeightM, Length = wall.LengthM, Area = wall.AreaNetM2
                 };
-                var details = energy ? wall.ECOutsideWall.GetCalcData() : wall.ECArmWallElement.GetCalcData();
-                row.Value = energy ? wall.ECOutsideWall.LengthInsideM :
-                    details?.FirstOrDefault(c => c != null && c.EValuesExportData == EValuesExportData.Wall_Arm_Itog_m)?.ValueDouble;
-                var names = new HashSet<string>();
-                foreach (var cell in (details ?? new List<ExportElement>()).Concat(wall.GetCalcData() ?? new List<ExportElement>()))
+                if (!background)
                 {
-                    if (cell == null || string.IsNullOrEmpty(cell.Name) || !names.Add(cell.Name)) continue;
-                    row.Data.Add(new[] { cell.Name, cell.ExportDoubleOrString ?
-                        cell.ValueDouble.ToString("0.####", CultureInfo.GetCultureInfo("ru-RU")) : cell.ValueString ?? "" });
+                    var details = energy ? wall.ECOutsideWall.GetCalcData() : wall.ECArmWallElement.GetCalcData();
+                    row.Value = energy ? wall.ECOutsideWall.LengthInsideM :
+                        details?.FirstOrDefault(c => c != null && c.EValuesExportData == EValuesExportData.Wall_Arm_Itog_m)?.ValueDouble;
+                    var names = new HashSet<string>();
+                    foreach (var cell in (details ?? new List<ExportElement>()).Concat(wall.GetCalcData() ?? new List<ExportElement>()))
+                    {
+                        if (cell == null || string.IsNullOrEmpty(cell.Name) || !names.Add(cell.Name)) continue;
+                        row.Data.Add(new[] { cell.Name, cell.ExportDoubleOrString ?
+                            cell.ValueDouble.ToString("0.####", CultureInfo.GetCultureInfo("ru-RU")) : cell.ValueString ?? "" });
+                    }
                 }
+                else row.Value = 0;
                 try
                 {
                     using (var geometry = wall.Element.get_Geometry(options))
@@ -128,10 +209,10 @@ namespace Reinforcement
                 if (row.Faces.Count == 0 && row.Warning == null) row.Warning = "Нет видимых граней. Данные сохранены в ведомости.";
                 if (!energy && row.Faces.Count > 0 && row.Value.HasValue)
                     row.Layout = GetLayout(wall);
-                scene.Walls.Add(row);
+                if (!energy && inputs != null && inputs.TryGetValue(wall.Id, out var step))
+                    row.Calc = CaptureInputs(wall, step);
+                Walls.Add(row);
             }
-            if (scene.Walls.Count == 0) throw new InvalidOperationException("Нет стен для экспорта HTML.");
-            return scene;
         }
 
         private static void AddGeometry(SceneWall row, GeometryElement geometry)
@@ -186,7 +267,8 @@ namespace Reinforcement
                 }
             }
             int missing = Walls.Count(w => w.Faces.Count == 0);
-            return $"HTML · {Walls.Count} стен. " + (missing > 0 ? $"Без геометрии · {missing}. " : "") + path;
+            string scope = Energy ? $"Учтено {ReportedCount}, фон {Walls.Count - ReportedCount}. " : $"{Walls.Count} стен. ";
+            return "HTML · " + scope + (missing > 0 ? $"Без геометрии · {missing}. " : "") + path;
         }
     }
 }

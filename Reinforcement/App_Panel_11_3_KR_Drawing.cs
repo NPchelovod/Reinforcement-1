@@ -33,17 +33,9 @@ namespace Reinforcement
             KrMenuIcons.AddMenuButton(schedules, "Групповая правка\nспецификаций", "Reinforcement.GroupSpecification",
                 "Задаёт общее назначение выбранным спецификациям. При вводе марки обновляет их существующие фильтры марки конструкции.", KrMenuGlyph.EditSchedules, text: "Правка\nспецификаций");
 
-            KrMenuIcons.AddMenuButton(schedules, nameof(ReinforcementDrawingCommand),
-                typeof(ReinforcementDrawingCommand).FullName,
-                "Раскладывает арматуру на плане, разрезе и фасаде. Создаёт размерные цепочки для точек и прямых.",
-                KrMenuGlyph.ReinforcementDrawing, text: "Армирование\nоформление",
-                longDescription: "Выделите на плане прямые стены. Точку арматуры выделите вместе с ними или укажите кнопкой «Выбрать образец». На вкладке «Точка» задайте отступы и нажмите «Выполнить». Для плит выделите плиты и линейный образец. На разрезе или фасаде в разделе «Прямая → Стена» выберите вертикальную прямую и выделите стены. Для размерной цепочки выделите точки или прямые и откройте «Размеры».");
-
-            schedules.AddPushButton(KrMenuIcons.CreateButtonData(
-                "Марки элементов", "Марки\nэлементов", "Reinforcement.ArmMarksRename", KrMenuGlyph.Marks,
-                "Открывает окно просмотра и переименования марок элементов арматуры.",
-                "Фильтр по «Раздел» и «Марка конструкции». Таблица показывает марки элементов " +
-                "с длинами, диаметром и количеством; марки можно переименовать и применить в проекте."));
+            KrMenuIcons.AddMenuButton(schedules, "Скрыть нулевые столбцы", "Reinforcement.HideZeroScheduleColumnsCommand",
+                "Скрывает столбцы открытой спецификации с нулями, пустыми ячейками и <варианты>.", KrMenuGlyph.HideColumns,
+                longDescription: "Столбец скрывается, если во всех строках данных только нули, пустые ячейки или обозначения <варианты>. Заголовки не участвуют в проверке.");
         }
 
         private static void AddDrawingMenu(RibbonPanel panelDrawing)
@@ -53,15 +45,22 @@ namespace Reinforcement
             if (drawing == null) return;
             drawing.IsSynchronizedWithCurrentItem = true;
 
-            KrMenuIcons.AddMenuButton(drawing, "Оформить\nплан", "Reinforcement.DecorViewPlan",
-                "Наносит размеры между осями и образмеривает стены Дж.", KrMenuGlyph.Plan,
-                text: "Оформить план",
-                longDescription: "На плане должны быть плита, стены и как минимум по две прямые оси вдоль X и Y проекта.");
+            KrMenuIcons.AddMenuButton(drawing, "Оформить\nплан", typeof(DecorViewPlan).FullName,
+                "Открывает немодальное окно оформления планов и разрезов.",
+                KrMenuGlyph.Plan, text: "План и разрез\nоформление",
+                longDescription: "На плане можно поставить размеры осей, стен, кубиков и проёмов, марки стен и кубиков со свободными выносками. На разрезе доступны размеры осей, обрезка и линии обрыва.");
 
-            KrMenuIcons.AddMenuButton(drawing, "Оформить\nразрез", "Reinforcement.DecorWallReinfViewSection",
-                "Наносит размеры между осями, делит область обрезки между участками стен и добавляет линии обрыва.",
-                KrMenuGlyph.Section, text: "Оформить разрез",
-                longDescription: "На разрезе нужны стены Стм или Дж, плита, прямые вертикальные оси и семейство «Линейный обрыв».");
+            KrMenuIcons.AddMenuButton(drawing, nameof(ReinforcementDrawingCommand),
+                typeof(ReinforcementDrawingCommand).FullName,
+                "Оформляет армирование стен и плит на видах. Создаёт прямые, распределения, скобы и размерные цепочки.",
+                KrMenuGlyph.ReinforcementDrawing, text: "Армирование\nоформление",
+                longDescription: "Выделите на плане прямые стены. Точку арматуры выделите вместе с ними или укажите кнопкой «Выбрать образец». На вкладке «Точка» задайте отступы и нажмите «Выполнить». Для плит выделите плиты и линейный образец. На разрезе откройте «Стена». Задайте образцы прямых, распределений и скоб. Выделите стены и нажмите «Проверить». Прежняя раскладка доступна в «По образцу». Для размерной цепочки выделите точки или прямые и откройте «Размеры».");
+
+            drawing.AddPushButton(KrMenuIcons.CreateButtonData(
+                "Марки элементов", "Марки\nэлементов", "Reinforcement.ArmMarksRename", KrMenuGlyph.Marks,
+                "Открывает окно просмотра и переименования марок элементов арматуры.",
+                "Фильтр по «Раздел» и «Марка конструкции». Таблица показывает марки элементов " +
+                "с длинами, диаметром и количеством; марки можно переименовать и применить в проекте."));
 
             KrMenuIcons.AddMenuButton(drawing, nameof(DisallowSelectedWallEndJoinsCommand),
                 typeof(DisallowSelectedWallEndJoinsCommand).FullName,
@@ -102,10 +101,6 @@ namespace Reinforcement
 
             KrMenuIcons.AddMenuButton(drawing, "Арм погон", "Reinforcement.ArmLengthEquels",
                 "Записывает длину погонной арматуры в параметр длины стержня старых семейств.", KrMenuGlyph.RebarLength, text: "Длина погонной арматуры");
-
-            KrMenuIcons.AddMenuButton(drawing, "Скрыть нулевые столбцы", "Reinforcement.HideZeroScheduleColumnsCommand",
-                "Скрывает столбцы открытой спецификации с нулями, пустыми ячейками и <варианты>.", KrMenuGlyph.HideColumns,
-                longDescription: "Столбец скрывается, если во всех строках данных только нули, пустые ячейки или обозначения <варианты>. Заголовки не участвуют в проверке.");
         }
     }
 }

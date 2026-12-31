@@ -115,6 +115,9 @@ namespace Reinforcement
         public static bool TryOpenInstruction(out string error)
             => PluginGuides.TryOpen(false, out error);
 
+        internal static bool TryOpenCommandHelp(EPanels panel, Type command, out string error)
+            => PluginGuides.TryOpen(false, out error, RibbonHelp.Topic(panel, command.FullName));
+
         public static bool TryOpenUpdateInstruction(out string error)
             => PluginGuides.TryOpen(true, out error);
 

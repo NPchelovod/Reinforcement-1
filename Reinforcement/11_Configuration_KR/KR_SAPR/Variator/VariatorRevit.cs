@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.Attributes;
@@ -11,12 +11,23 @@ using Autodesk.Revit.UI.Selection;
 namespace Reinforcement
 {
     [Transaction(TransactionMode.Manual)]
+    public sealed class HouseVariatorCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) =>
+            VariatorCommand.Open(data,ref message,true);
+    }
+
+    [Transaction(TransactionMode.Manual)]
     public sealed class VariatorCommand : IExternalCommand
     {
-        private static VariatorWindow window;
+        private static VariatorWindow standard, house;
 
-        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) =>
+            Open(data,ref message,false);
+
+        internal static Result Open(ExternalCommandData data,ref string message,bool building)
         {
+            var window=building?house:standard;
             try
             {
                 var app = data.Application;
@@ -32,9 +43,9 @@ namespace Reinforcement
                     }
                     window.Close();
                 }
-                var dialog = new VariatorWindow(ui);
-                window = dialog;
-                dialog.Closed += (s,e) => { if (window == dialog) window = null; };
+                var dialog = new VariatorWindow(ui,building);
+                if(building)house=dialog;else standard=dialog;
+                dialog.Closed += (s,e) => { if (house == dialog) house = null; if (standard == dialog) standard = null; };
                 new System.Windows.Interop.WindowInteropHelper(dialog) { Owner = app.MainWindowHandle };
                 dialog.Show();
                 return Result.Succeeded;
@@ -67,7 +78,7 @@ namespace Reinforcement
         private static SlabPoint XY(XYZ p) => new SlabPoint(p.X * Mm, p.Y * Mm);
         private static bool Active(Wall w) => w.DemolishedPhaseId == ElementId.InvalidElementId &&
             (w.DesignOption == null || w.DesignOption.IsPrimary) && w.WallType.Kind == WallKind.Basic;
-        private static bool IsDj(Wall w)
+        internal static bool IsDj(Wall w)
         {
             string value = w.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString();
             if (string.IsNullOrWhiteSpace(value)) value = w.LookupParameter("Марка")?.AsString();
@@ -118,7 +129,7 @@ namespace Reinforcement
             return mat;
         }
 
-        private static bool IsConcrete(Wall wall)
+        internal static bool IsConcrete(Wall wall)
         {
             var type=wall.WallType;
             var doc=wall.Document;

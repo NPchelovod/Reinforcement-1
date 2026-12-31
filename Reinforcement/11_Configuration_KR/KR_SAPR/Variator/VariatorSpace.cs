@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Globalization;
@@ -152,6 +152,12 @@ namespace Reinforcement
         public bool MemberWeight;
         // Высоты от низа. Без списка все ярусы имеют высоту H.
         public double[] HeightsMm;
+        // Только в режиме дома. Масштаб относится ко всей нагрузке плиты включая её вес.
+        internal double[] PlateScale;
+        internal double[][] PylonWidths;
+        internal double Scale(int z)=>PlateScale==null?1:PlateScale[z-1];
+        internal double Width(DjAxis a,int i,int z)=>PylonWidths!=null && PylonWidths[z-1][i]>0
+            ? PylonWidths[z-1][i] : z==1 && a.Pylon && BottomWidth==300 ? Math.Max(300,a.Width) : a.Width;
         public double CenterRatio=.5, ForceKn;
         public bool JoinWalls, WindOnly, FlexibleJoint;
         internal sealed class WindDirection
@@ -614,12 +620,12 @@ namespace Reinforcement
             internal double[] Kz,Half,ToTop,Foot;
         }
 
-        private Tier Members(bool bottom, double height)
+        private Tier Members(bool bottom, double height,int storey)
         {
             var t=new Tier{A=Mat(m,m),B=Mat(m,m),C=Mat(m,m),Kz=new double[layout.Count],Half=new double[layout.Count]};
             t.ToTop=new double[layout.Count];
             t.Foot=new double[layout.Count];
-            double baseArea=layout.Sum(a=>DjRigidity.Area(a,o.BottomWidth));
+            double baseArea=layout.Select((a,i)=>a.Column?a.SectionMm2:a.Length*o.Width(a,i,1)).Sum();
             double h=height, E=o.E*o.Rigidity.VerticalFactor, G=E/2.4;
             void Add(Term[] a,Term[] b,double value)
             {
@@ -633,7 +639,7 @@ namespace Reinforcement
             for(int i=0;i<layout.Count;i++)
             {
                 var a=layout[i]; int k=3+3*i;
-                double b=bottom && a.Pylon && o.BottomWidth==300 ? Math.Max(300,a.Width) : a.Width;
+                double b=o.Width(a,i,storey);
                 double l=a.Column?a.SectionMm2/b:a.Length;
                 double area=b*l;
                 if(!(area>0 && l>0 && b>0))throw new InvalidOperationException("Не определено сечение опоры "+a.Id);
@@ -645,7 +651,7 @@ namespace Reinforcement
                 double effective=column;
                 if(bottom && o.Rigidity.BaseKnMm>0)
                 {
-                    double foot=t.Foot[i]=o.Rigidity.Foot(a,o.BottomWidth,baseArea);
+                    double foot=t.Foot[i]=1000*o.Rigidity.BaseKnMm*area/baseArea;
                     t.ToTop[i]=column/(column+foot);
                     effective=column*foot/(column+foot);
                 }
@@ -689,7 +695,9 @@ namespace Reinforcement
         {
             int n=o.Floors;
             var hh=Enumerable.Range(0,n+1).Select(i=>i==0 ? 0 : o.Height(i)/1000).ToArray();
-            var first=Members(true,o.Height(1));
+            if(o.PlateScale!=null && (o.PlateScale.Length!=n||o.PlateScale.Any(v=>!(v>0 && v<=10))||o.Scale(o.Level)!=1))
+                throw new ArgumentException("Коэффициенты q должны соответствовать ярусам, для выбранного яруса задайте 1.");
+            var first=Members(true,o.Height(1),1);
             var below=first;
             var half=new double[n+1][];
             var axialK=new double[n+1][];
@@ -718,17 +726,18 @@ namespace Reinforcement
             for(int z=1;z<=n;z++)
             {
                 stop.ThrowIfCancellationRequested();
-                var above=z==n ? null : z>1 && hh[z]==hh[z+1] ? below : Members(false,o.Height(z+1));
+                var above=z==n ? null : z>1 && hh[z]==hh[z+1] && (o.PylonWidths==null || o.PylonWidths[z-1].SequenceEqual(o.PylonWidths[z])) ? below : Members(false,o.Height(z+1),z+1);
                 half[z]=below.Half;
                 axialK[z]=below.Kz;
                 var a=Mat(m,m); var v=u[z];
                 Array.Copy(f,v,m);
+                if(o.PlateScale!=null) for(int ix=0;ix<m;ix++) v[ix]*=o.Scale(z);
                 // Часть нагрузки нижней полосы передаётся непосредственно в основание.
                 double F=pz[z];
                 v[axis]+=F; v[2]+=F*ecc;
                 for(int k=0;k<layout.Count;k++)
                     v[3+3*k]+=below.Half[k]*(1+below.ToTop[k])+(above==null?0:above.Half[k]);
-                vertical+=(plateWeight+2*below.Half.Sum())/1000;
+                vertical+=(plateWeight*o.Scale(z)+2*below.Half.Sum())/1000;
                 var b=back[z]=above==null?null:Mat(m,m);
                 for(int i=0;i<m;i++)
                 {
@@ -811,8 +820,8 @@ namespace Reinforcement
             // Сумма нагрузок суперэлемента в трёх жёстких модах пластины.
             for(int k=0;k<layout.Count;k++)
             {
-                mx+=n*(f[4+3*k]+f[3+3*k]*(layout[k].Center.X-cx)/S)/1000;
-                my+=n*(f[5+3*k]+f[3+3*k]*(layout[k].Center.Y-cy)/S)/1000;
+                mx+=(o.PlateScale?.Sum()??n)*(f[4+3*k]+f[3+3*k]*(layout[k].Center.X-cx)/S)/1000;
+                my+=(o.PlateScale?.Sum()??n)*(f[5+3*k]+f[3+3*k]*(layout[k].Center.Y-cy)/S)/1000;
             }
             double scale=Math.Max(1,vertical+Math.Abs(lateral));
             double arm=Math.Max(1,Math.Max(ht*1000,breadth)/S);
@@ -900,7 +909,7 @@ namespace Reinforcement
                 double x=u[0]-(a.Center.Y-cy)*u[2]/S,y=u[1]+(a.Center.X-cx)*u[2]/S;
                 b.AppendLine($"{name,-32} {x,8:0.###} {y,8:0.###} {u[k],9:0.###} {u[k+1],9:0.####} {u[k+2],10:0.####} {axial[o.Level][i],10:0.##} {axial[1][i],10:0.##} {displacement[0][k],10:0.###}");
             }
-            b.AppendLine("Одинаковые плиты и нагрузки, жёсткий в плане диск, линейные стержни. В основании закреплены повороты и сдвиги в плане.");
+            b.AppendLine("Одинаковые плиты, жёсткий в плане диск, линейные стержни. В основании закреплены повороты и сдвиги в плане.");
             b.AppendLine("Нет взаимовлияния подошв, трещин, ползучести, стадий, динамики, P–Δ и оболочечной модели ядра. Одна гипотеза нагружения без РСУ.");
             return b.ToString();
         }

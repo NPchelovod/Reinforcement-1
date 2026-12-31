@@ -86,6 +86,7 @@ namespace Reinforcement
             [typeof(GeneratorLestnicaMK).FullName] = "cmd-51",
             [typeof(ReinforcementCalculationCommand).FullName] = "calc-Mesh",
             [typeof(VariatorCommand).FullName] = "calc-Pylons",
+            [typeof(HouseVariatorCommand).FullName] = "calc-HouseVariator",
             [typeof(RebarAnchorageCommand).FullName] = "calc-Lap",
             [typeof(GruntCalculationCommand).FullName] = "calc-Soil",
             [typeof(CalculateSteelConsumptionCommand).FullName] = "calc-Steel",
@@ -142,6 +143,8 @@ namespace Reinforcement
             // Дополнительные профили
             [typeof(Statist).FullName] = "admin-stats",
             [typeof(Adm_GenError).FullName] = "admin-log",
+            [typeof(CubeDimensionCommand).FullName] = "ov-cube-dimensions",
+            [typeof(OvShaftCommand).FullName] = "ov-fragments",
             [typeof(GetAllSizeOV).FullName] = "ov-sizes",
             [typeof(SovpadFloor).FullName] = "ov-floors",
             [typeof(OVParameters).FullName] = "ov-options",

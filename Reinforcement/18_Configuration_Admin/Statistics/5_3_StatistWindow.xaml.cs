@@ -29,6 +29,7 @@ namespace Reinforcement
         {
             InitializeComponent();
             Loaded += SettingsWindow_Loaded;
+            Closed += (s, e) => { StatLoad = null; stringSortElements.Clear(); };
         }
 
         private void SettingsWindow_Loaded(object sender, RoutedEventArgs e)
@@ -36,10 +37,10 @@ namespace Reinforcement
             // Здесь загружаем сохранённые настройки в поля.
             InitReportKinds();
             InitTextReportKinds();      // ← добавлено
-            ReportTextBox.Text = "Нажмите «Показать текст» после загрузки статистики.";
+            FiltersChanged(this, e);
         }
         // Экземпляр-поставщик. Создаётся по кнопке «Загрузить статистику».
-        public static StatLoad StatLoad { get; private set; } = null;
+        public StatLoad StatLoad { get; private set; }
         
 
 
@@ -177,6 +178,7 @@ namespace Reinforcement
         {
             var items = new List<KeyValuePair<ReportKind, string>>
                 {
+                    new KeyValuePair<ReportKind, string>(ReportKind.UserActivity, "Активность пользователей"),
                     new KeyValuePair<ReportKind, string>(ReportKind.UsersPluginVersion, "Пользователь × Дата плагина (версии)"),
                     new KeyValuePair<ReportKind, string>(ReportKind.UsersPerFilePerDay,  "Пользователи × Файлы × Дни"),
                     new KeyValuePair<ReportKind, string>(ReportKind.ClicksPerFilePerDay, "Клики × Файлы × Дни"),
@@ -188,8 +190,7 @@ namespace Reinforcement
             ReportKindCombo.DisplayMemberPath = "Value";
             ReportKindCombo.SelectedValuePath = "Key";
 
-            // По умолчанию — главный вопрос: у кого какая версия плагина стоит.
-            ReportKindCombo.SelectedValue = ReportKind.UsersPluginVersion;
+            ReportKindCombo.SelectedValue = ReportKind.UserActivity;
         }
         private ReportKind CurrentKind =>
             ReportKindCombo.SelectedValue is ReportKind k
@@ -202,46 +203,82 @@ namespace Reinforcement
                 StatLoad.Kind = CurrentKind;
         }
 
-        private void ServerOnlyCheck_Changed(object sender, RoutedEventArgs e)
+        private void FiltersChanged(object sender, RoutedEventArgs e)
         {
-            if (StatLoad != null)
-                StatLoad.ServerOnly = ServerOnlyCheck.IsChecked == true;
+            if (!IsLoaded) return;
+            StatLoad = null;
+            HtmlButton.IsEnabled = false;
+            ReportTextBox.Clear();
+            stringSortElements.Clear();
+            StatusText.Text = "Выберите период и нажмите «Загрузить статистику».";
+            StatusText.ToolTip = null;
+            StatusText.Foreground = System.Windows.Media.Brushes.SlateGray;
         }
 
-        // ==== Кнопки ====
-
-        private void LoadStat_Click(object sender, RoutedEventArgs e)
+        private async void LoadStat_Click(object sender, RoutedEventArgs e)
         {
-            // Собираем статистику по файлам (ваш существующий метод)
-            // Если GetFilesProgress заполняет DictFileDataLook — вызываем его.
-            // GetFilesProgress(serverModel: ServerOnlyCheck.IsChecked == true);
-
+            FiltersChanged(this, e);
+            int days = DaysBack, exclude = DaysFreshBack;
+            if (days > 0 && exclude >= days)
+            {
+                StatusText.Text = "Число исключённых дней должно быть меньше выбранного периода.";
+                return;
+            }
+            bool server = ServerOnlyCheck.IsChecked == true, history = HistoryCheck.IsChecked == true;
             try
             {
-                StatLoad = new StatLoad(ServerOnlyCheck.IsChecked == true, DaysBack, DaysFreshBack);        // ← добавлено);
+                Layout.IsEnabled = false;
+                StatusText.Text = history ? "Читаю текущие файлы и архив…" : "Читаю текущие файлы…";
+                var data = await System.Threading.Tasks.Task.Run(
+                    () => new StatLoad(server, days, exclude, includeHistory: history));
+                if (!IsLoaded) return;
+
+                bool warning = !data.HasData || data.LastLoadError != null;
+                StatusText.Foreground = warning ? System.Windows.Media.Brushes.DarkOrange : System.Windows.Media.Brushes.Teal;
+                StatusText.ToolTip = data.LastLoadError ?? data.FolderPathStatistics;
+                StatusText.Text = $"{data.Period}   •   Пользователей: {data.Users.Count()}   •   Моделей: {data.DictFileDataLook.Count}" +
+                    $"   •   JSON: {data.LoadedFilesCount} (архив: {data.ArchiveFilesCount})" +
+                    $"   •   Пропущено: {data.SkippedFilesCount}   •   Копий: {data.DuplicateFilesCount}";
+                if (!data.HasData)
+                {
+                    ReportTextBox.Text = data.LastLoadError ?? "За выбранный период и тип моделей нет данных.";
+                    return;
+                }
+                StatLoad = data;
+                HtmlButton.IsEnabled = true;
+                ReportTextBox.Text = BuildTextReport(data, CurrentTextKind);
+                if (data.LastLoadError != null) StatusText.Text += "   •   Подробности при наведении";
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this,
-                    "Не удалось прочитать статистику:\r\n" + ex.Message,
-                    "Статистика",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-                return;
+                StatusText.Text = "Ошибка загрузки.";
+                MessageBox.Show(this, ex.Message, "Статистика", MessageBoxButton.OK, MessageBoxImage.Error);
             }
-            //StatLoad = new StatLoad
-            //{
-            //    // FileDataDict = DictFileDataLook,   // ← ваши поля
-            //    // LookUsersList = LookUsersList,
-            //    Kind = CurrentKind,
-            //    ServerOnly = ServerOnlyCheck.IsChecked == true
-            //};
+            finally { Layout.IsEnabled = true; }
+        }
 
-            var report = PluginVersions.BuildReport(StatLoad.LookUsersList);
-
-            StatusText.Text = $"Данные загружены. Файлов: {StatLoad.DictFileDataLook.Count}; " +
-                              $"записей статистики: {StatLoad.LookUsersList.Count}; " +
-                              $"версий плагина: {report.Rows.Count} (устарели {report.Outdated}, без даты {report.Unknown})";
-            StatusText.Foreground = System.Windows.Media.Brushes.Green;
+        private void SaveHtml_Click(object sender, RoutedEventArgs e)
+        {
+            if (StatLoad == null || !StatLoad.HasData) return;
+            var dialog = new SaveFileDialog
+            {
+                Title = "Сохранить статистику пользователей",
+                Filter = "Страница HTML (*.html)|*.html",
+                FileName = $"Статистика_{DateTime.Now:yyyyMMdd_HHmm}.html"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            try
+            {
+                StatHtml.Save(StatLoad, dialog.FileName);
+                if (MessageBox.Show(this, "Отчёт сохранён. Открыть в браузере?", "Статистика",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dialog.FileName)
+                        { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Экспорт HTML", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
         /// <summary>
@@ -255,12 +292,11 @@ namespace Reinforcement
             var parts = new List<string>();
             if (!string.IsNullOrEmpty(StatLoad.FolderPathStatistics))
                 parts.Add("Данные: " + StatLoad.FolderPathStatistics);
-            parts.Add($"за {DaysBack} дн.");
-            if (DaysFreshBack > 0)
-                parts.Add($"свежие {DaysFreshBack} дн. исключены");
+            parts.Add(StatLoad.Period);
+            parts.Add(StatLoad.IncludeHistory ? $"из архива: {StatLoad.ArchiveFilesCount}" : "без архива");
             parts.Add(StatLoad.ServerOnly ? "только серверные модели" : "все модели");
             parts.Add($"файлов: {StatLoad.DictFileDataLook.Count}");
-            parts.Add($"пользователей: {StatLoad.LookUsersList.Count}");
+            parts.Add($"пользователей: {StatLoad.Users.Count()}");
 
             return string.Join("; ", parts);
         }
@@ -278,7 +314,6 @@ namespace Reinforcement
 
             // Обновляем выбранный вид на актуальный из ComboBox
             StatLoad.Kind = CurrentKind;
-            StatLoad.ServerOnly = ServerOnlyCheck.IsChecked == true;
 
             DataTable table;
             try
@@ -458,8 +493,8 @@ namespace Reinforcement
                 ReportTextBox.Text = "Ошибка формирования текста:\r\n" + ex;
             }
         }
-        public static List<StringSortElement> stringSortElements { get; set; } = new List<StringSortElement>();
-        private static string BuildTextReport(StatLoad load, TextReportKind kind)
+        private List<StringSortElement> stringSortElements { get; set; } = new List<StringSortElement>();
+        private string BuildTextReport(StatLoad load, TextReportKind kind)
         {
             var sb = new StringBuilder();
 
@@ -475,7 +510,7 @@ namespace Reinforcement
                     {
                         sb.AppendLine("=== КРАТКАЯ СВОДКА ===");
                         sb.AppendLine($"Файлов:        {load.DictFileDataLook.Count}");
-                        sb.AppendLine($"Пользователей: {load.LookUsersList.Count}");
+                        sb.AppendLine($"Пользователей: {load.Users.Count()}");
                         sb.AppendLine($"Только серверные: {(load.ServerOnly ? "да" : "нет")}");
                         sb.AppendLine();
                         sb.AppendLine("Файл                                | Пользователей | Кликов");
@@ -517,42 +552,34 @@ namespace Reinforcement
                         // версии плагина — чтобы в карточке пользователя было видно, какой у него плагин
                         var versionReport = PluginVersions.BuildReport(load.LookUsersList);
 
-                        foreach (var user in load.LookUsersList)
+                        foreach (var user in load.Users)
                         {
-                            //дата максимальной продуктивности
-                            // Топ-3 дат с наибольшей суммой посещений
-                            // Топ-3 дат
-                            var top3Dates = user.DictDateDocStats
-                                .Select(kvp => new { Date = kvp.Key, Sum = kvp.Value.Sum(v => v.Value.TotalOps) })
-                                .OrderByDescending(x => x.Sum)
-                                .Take(3)
-                                .ToList();
-
-                           
-
-                            //самые используемые дома
-                            var top3Houses = user.DictDateDocStats
-                            .SelectMany(kvp => kvp.Value)
-                            .GroupBy(x => x.Key)
-                            .Select(g => new { Address = g.Key, TotalVisits = g.Sum(x => x.Value.TotalOps) })
-                            .OrderByDescending(x => x.TotalVisits)
-                            .Take(3)
-                            .ToList();
-                            int totalFiles = user.DictDateDocStats
-                            .SelectMany(d => d.Value.Keys)
-                            .Distinct()
-                            .Count();
-                            int totalClicks = user.DictDateDocStats.Values.Sum(d => d.Values.Select(x=>x.TotalOps).Sum());
+                            var days = user.SelectMany(s => s.DictDateDocStats)
+                                .GroupBy(d => d.Key).ToList();
+                            var top3Dates = days.Select(d => new
+                            {
+                                Date = d.Key,
+                                Sum = d.Sum(part => part.Value.Values.Sum(doc => doc.TotalOps))
+                            }).OrderByDescending(d => d.Sum).Take(3).ToList();
+                            var models = days.SelectMany(d => d).SelectMany(d => d.Value)
+                                .GroupBy(doc => doc.Key).ToList();
+                            var top3Houses = models.Select(g => new
+                            {
+                                Address = g.Key, TotalVisits = g.Sum(x => x.Value.TotalOps)
+                            }).OrderByDescending(x => x.TotalVisits).Take(3).ToList();
+                            int totalFiles = models.Count;
+                            int totalClicks = models.Sum(g => g.Sum(x => x.Value.TotalOps));
+                            var versions = string.Join(", ", user.Select(s => PluginVersions.DescribeVersion(versionReport, s)).Distinct());
 
                             var element = new StringSortElement
                             {
                                 ValSort1 = totalClicks, // по этому полю будем сортировать
-                                Text = $"Пользователь: {user.UserName}\n" +
-                               $"  Дней: {user.DictDateDocStats.Count}\n" +
+                                Text = $"Пользователь: {user.Key}\n" +
+                               $"  Дней: {days.Count}\n" +
                                $"  Файлов: {totalFiles}\n" +
                                $"  Кликов: {totalClicks}\n" +
-                               $"  Версия плагина: {PluginVersions.DescribeVersion(versionReport, user)}\n" +
-                               "  Целевые объекты:\n"
+                               $"  Версия плагина: {versions}\n" +
+                               "  Модели с наибольшим числом операций:\n"
                             };
 
                             if (top3Houses.Count == 0)
@@ -563,11 +590,11 @@ namespace Reinforcement
                             {
                                 foreach (var h in top3Houses)
                                 {
-                                    element.Text += $"    {h.Address} — {h.TotalVisits} посещений\n";
+                                    element.Text += $"    {h.Address} — {h.TotalVisits} операций\n";
                                 }
                             }
 
-                            element.Text += "  Продуктивные дни:\n";
+                            element.Text += "  Дни с наибольшим числом операций:\n";
                             if (top3Dates.Count == 0)
                             {
                                 element.Text += "    (нет данных)\n";
@@ -577,7 +604,7 @@ namespace Reinforcement
                                 foreach (var d in top3Dates)
                                 {
                                     string dateWrite = DateRus(d.Date);
-                                    element.Text += $"    {dateWrite} — {d.Sum} посещений\n";
+                                    element.Text += $"    {dateWrite} — {d.Sum} операций\n";
                                 }
                             }
 
@@ -703,7 +730,7 @@ namespace Reinforcement
 
         private void DaysBackBox_LostFocus(object sender, RoutedEventArgs e)
         {
-            if (!int.TryParse(DaysBackBox.Text, out int n) || n < 1)
+            if (!int.TryParse(DaysBackBox.Text, out int n) || n < 0)
                 DaysBackBox.Text = "100";
             else if (n > 3650)
                 DaysBackBox.Text = "3650";

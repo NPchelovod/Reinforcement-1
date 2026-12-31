@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -16,7 +16,7 @@ using CheckBox = System.Windows.Controls.CheckBox;
 
 namespace Reinforcement
 {
-    internal sealed class VariatorWindow : Window
+    internal sealed partial class VariatorWindow : Window
     {
         public DB.Document Host { get; }
         private readonly DjHandler handler;
@@ -63,12 +63,23 @@ namespace Reinforcement
         private readonly TextBox force = Box(""), moment = Box(""), offset = Box("0"), wind = Report();
         private readonly TabControl tabs = new TabControl();
 
-        public VariatorWindow(UIDocument ui)
+        private readonly bool building;
+        private readonly Button saveHouse=Btn("HTML 3D");
+        private readonly CheckBox compareMesh=Check("Две сетки и прогноз As",true);
+        private HousePreview preview;
+        private readonly Button saveLira=Btn("Экспорт ЛИРА"), sendLira=Btn("Уточнить в ЛИРА");
+        private readonly CheckBox partitions=Check("Вес стен АР в доме 3D · исключите из q",false),
+            scan=Check("Толщины Дж из Revit · исходная схема",false);
+        private readonly TextBox scales=Box("");
+        private SlabWallLoads houseLoads;
+
+        public VariatorWindow(UIDocument ui,bool building=false)
         {
+            this.building=building;
             Host = ui.Document;
             handler = new DjHandler { Fail = Error };
             external = ExternalEvent.Create(handler);
-            Title = "Вариатор   /   Пилоны Дж   ·   " + Host.Title;
+            Title = (building?"Вариатор   /   Дом 3D   ·   ":"Вариатор   /   Пилоны Дж   ·   ") + Host.Title;
             Width = Math.Min(1150,SystemParameters.WorkArea.Width*.92);
             Height = Math.Min(790,SystemParameters.WorkArea.Height*.92);
             MinWidth = 780; MinHeight = 530;
@@ -78,6 +89,29 @@ namespace Reinforcement
             Content = root;
             var foot = new WrapPanel { Margin = new Thickness(0,8,0,0) };
             foreach (var btn in new[]{house,run,stop,refine,draw,html,clear}) foot.Children.Add(btn);
+            if(building)
+            {
+                var next=Btn("К расчёту 3D →");
+                next.Click+=(s,e)=>tabs.SelectedIndex=5;
+                foot.Children.Insert(2,next);
+                step.Text="350";
+                foot.Children.Add(saveHouse);
+                foot.Children.Add(saveLira);foot.Children.Add(sendLira);
+                var comparison=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ENS","Variator","Сверка 3D.html");
+                if(System.IO.File.Exists(comparison)){
+                    var demo=Btn("Сверка 3 домов");
+                    demo.ToolTip="Контрольные этажи 5.1, 5.4 и Шахтёров 3. Независимо от открытой плиты.";
+                    demo.Click+=(s,e)=>{
+                        try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(comparison){UseShellExecute=true});}
+                        catch(Exception ex){status.Text=ex.Message;}
+                    };
+                    foot.Children.Add(demo);
+                }
+                saveLira.Click+=(s,e)=>Transfer(false);
+                sendLira.Click+=(s,e)=>Transfer(true);
+                saveHouse.Click+=(s,e)=>ExportHouse();
+                html.Content="HTML плана";
+            }
             run.Background = Brushes.MidnightBlue; run.Foreground = Brushes.White;
             DockPanel.SetDock(foot,Dock.Bottom); root.Children.Add(foot);
             DockPanel.SetDock(status,Dock.Bottom); root.Children.Add(status);
@@ -113,9 +147,24 @@ namespace Reinforcement
                 });
             };
             DockPanel.SetDock(export,Dock.Right);head.Children.Add(export);
-            var guide=Btn("Инструкция");
+            // Стандартная F1 на ленте и клавиша внутри окна ведут на одну карточку.
+            void CommandHelp()
+            {
+                var command=building ? typeof(HouseVariatorCommand) : typeof(VariatorCommand);
+                if (!OpenInstructionCommand.TryOpenCommandHelp(EPanels.Расчёт, command, out string error))
+                    MessageBox.Show(this,error,"Вариатор · справка",MessageBoxButton.OK,MessageBoxImage.Warning);
+            }
+            PreviewKeyDown+=(s,e)=>
+            {
+                if (e.Key!=System.Windows.Input.Key.F1 ||
+                    System.Windows.Input.Keyboard.Modifiers!=System.Windows.Input.ModifierKeys.None) return;
+                e.Handled=true;
+                if (!e.IsRepeat) CommandHelp();
+            };
+            if (building) tabs.Template=HouseTabs(CommandHelp);
+            var guide=Btn(building ? "Подбор Дж · справка" : "Инструкция");
             guide.Margin=new Thickness(8,0,0,8);
-            guide.ToolTip="Открыть пошаговую инструкцию с иллюстрациями в браузере. Интернет не требуется.";
+            guide.ToolTip="Открыть подробную инструкцию по подбору Дж в браузере. Интернет не требуется.";
             guide.Click+=(s,e)=>
             {
                 try { DjHtml.OpenGuide(); }
@@ -131,8 +180,10 @@ namespace Reinforcement
             tabs.Items.Add(new TabItem { Header = "Ветер", Content = WindTab() });
             tabs.Items.Add(new TabItem { Header = "Дом по этажам", Content = storyResults });
             tabs.Items.Add(new TabItem { Header = "Дом 3D", Content = SpaceTab() });
+            if(building)tabs.Items.Add(new TabItem{Header="КР → ЛИРА",Content=ActualTab()});
             panel.Children.Add(tabs);
 
+            if(building)settings.Children.Add(Note("Быстрый старт • проверьте толщину, этажность и q. Подберите по геометрии или оцените существующий дом. Выберите схему → «К расчёту 3D» → задайте ярус и рассчитайте. HTML 3D покажет N по высоте и 4 карты As выбранного яруса."));
             Heading("01    Плита и архитектура");
             settings.Children.Add(Note("«Оценить дом без подбора» использует толщину выбранной плиты и все опоры под ней. Связь АР и настройки поиска для этого не требуются."));
             settings.Children.Add(autoFloor);
@@ -160,6 +211,7 @@ namespace Reinforcement
             ar.ItemsSource = SlabWallSource.List(Host); ar.SelectedIndex = 0;
             above.ToolTip="Включено — ищем стены АР на 200 мм выше верха плиты. Выключено — на 200 мм ниже низа. Несущие опоры берём снизу в обоих случаях. Нагрузку от стен эта галочка не добавляет.";
             settings.Children.Add(ar); settings.Children.Add(above);
+            if(building){settings.Children.Add(partitions);partitions.Click+=(s,e)=>Invalidate();}
             Heading("02    Что можно менять");
             mode.ItemsSource = new[] { "Сохранить Дж и добавить новые", "Варьировать только существующие",
                 "Варьировать и добавлять", "Только торцевые Дж + новые", "Все Дж заново" };
@@ -275,13 +327,13 @@ namespace Reinforcement
             settings.Children.Add(Note("k от 0,1 до 2. Для упругих опор и дома 3D жёсткость KΣ делится по площадям нижних сечений. 0 — жёсткое основание. Сечение низа относится только к первому ярусу."));
             elastic.Click += (s,e) => Invalidate();
             Heading("04    Многоступенчатый поиск");
-            depth.ItemsSource = new[] { "Эскиз · 1 000 · без дома 3D", "Быстрый · 10 000 попыток", "Средний · 40 000 попыток", "Полный · 100 000 попыток" };
-            depth.SelectedIndex = 1;
+            depth.ItemsSource = building ? new[]{"Эскиз · 1 000 · без дома 3D","Быстрый · 10 000 попыток","Средний · 40 000 попыток","Полный · 100 000 попыток","Старт · 1 000 попыток"} : new[] { "Эскиз · 1 000 · без дома 3D", "Быстрый · 10 000 попыток", "Средний · 40 000 попыток", "Полный · 100 000 попыток" };
+            depth.SelectedIndex = building?4:1;
             settings.Children.Add(depth);
-            settings.Children.Add(Note("Эскиз даёт до одного предложения на толщину без дома 3D. В остальных режимах после отбора по зонам и МКЭ проверяется N/A в доме 3D. До трёх финалистов плюс исходная схема."));
+            settings.Children.Add(Note("Эскиз даёт до одного предложения на толщину. В остальных режимах выберите конечный этап ниже. Контроль N/A выполняется на этапе «Дом 3D»."));
             settings.Children.Add(Note("Остановиться после этапа"));
             lastStep.ItemsSource=new[]{"Геометрия · без МКЭ","Укрупнённый МКЭ","Подробный МКЭ плиты","Дом 3D · контроль и коррекция"};
-            lastStep.SelectedIndex=3;
+            lastStep.SelectedIndex=building?0:3;
             settings.Children.Add(lastStep);
             var stepNote=Note("");
             settings.Children.Add(stepNote);
@@ -397,6 +449,7 @@ namespace Reinforcement
 
         private void ResetSpace()
         {
+            preview=null;saveHouse.IsEnabled=saveLira.IsEnabled=sendLira.IsEnabled=false;
             spatialVariant=null; calculatedSpace=null;
             spaceRefine.IsEnabled=false;
             spaceReport.Text=variants.SelectedItem==null ?
@@ -411,7 +464,7 @@ namespace Reinforcement
             panel.SizeChanged+=(s,e)=>scroll.MaxHeight=Math.Max(110,panel.ActualHeight*.70);
             DockPanel.SetDock(scroll,Dock.Top);
             panel.Children.Add(scroll);
-            spaceFields.Children.Add(Note("Одна плита и q на всех этажах. Отсчёт снизу. KΣ = 0 закрепляет низ. Изменения здесь не требуют нового подбора."));
+            spaceFields.Children.Add(Note("Один план по высоте. Отсчёт снизу. KΣ = 0 закрепляет низ. Изменения здесь не требуют нового подбора."));
             var geometry=new WrapPanel();
             var pressure=new WrapPanel();
             void Field3(WrapPanel row,string title,TextBox box)
@@ -430,6 +483,13 @@ namespace Reinforcement
             spaceHeights.TextChanged+=(s,e)=>spaceHeight.IsEnabled=string.IsNullOrWhiteSpace(spaceHeights.Text);
             heights.Children.Add(Note("  Пример   3200 3400 22*3000 2050"));
             spaceFields.Children.Add(heights);
+            if(building){
+                var extra=new WrapPanel();
+                Field3(extra,"Множители плит",scales);scales.Width=178;
+                extra.Children.Add(scan);scan.Click+=(s,e)=>ResetSpace();
+                spaceFields.Children.Add(extra);
+                spaceFields.Children.Add(Note("Множители полной нагрузки с весом плит и АР через пробел снизу, у выбранного яруса 1. Пусто = все 1. Для прогноза и ЛИРА задайте ветер 0. Подвал и основание требуют уточнения."));
+            }
             var rigidity=new WrapPanel();
             Field3(rigidity,"k плиты",spacePlate);
             Field3(rigidity,"k вертикалей",spaceVertical);
@@ -449,6 +509,7 @@ namespace Reinforcement
             spaceOnly.Click+=(s,e)=>{spaceWeight.IsEnabled=spaceOnly.IsChecked!=true; ResetSpace();};
             checks.Children.Add(spaceJoint);
             checks.Children.Add(spaceMesh);
+            if(building){checks.Children.Add(compareMesh);compareMesh.Click+=(s,e)=>ResetSpace();}
             spaceJoint.ToolTip="Экспериментальная податливость контакта по вертикали и поворотам. Снимите галочку для жёсткой привязки.";
             spaceMesh.ToolTip="Местное деление КЭ для пространственной схемы и уточнения плиты. У торцов стен возможны пики выше предела сечения. Проверьте сходимость.";
             spaceMesh.SelectionChanged+=(s,e)=>ResetSpace();
@@ -489,7 +550,14 @@ namespace Reinforcement
                     WindOnly=spaceOnly.IsChecked==true,MemberWeight=spaceOnly.IsChecked!=true && spaceWeight.IsChecked==true};
                 if(cfg.WindOnly && !cfg.HasWind)throw new ArgumentException("Для сверки задайте ненулевой ветер.");
                 if(cfg.HasWind)cfg.CenterRatio=DjSpaceInput.ParseCenter(spaceCenter.Text,cfg.TotalHeight);
-                Dispatcher.BeginInvoke(new Action(()=>{if(!closed) CalculateSpace(item,options,cfg);}));
+                if(building&&!string.IsNullOrWhiteSpace(scales.Text)){
+                    cfg.PlateScale=scales.Text.Split(new[]{' ',';'},StringSplitOptions.RemoveEmptyEntries)
+                        .Select(x=>double.TryParse(x.Replace(',','.'),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out double num)?num:0).ToArray();
+                    if(cfg.PlateScale.Length!=cfg.Floors || cfg.PlateScale.Any(x=>!(x>0&&x<=10)) || cfg.Scale(cfg.Level)!=1)
+                        throw new ArgumentException("По одному множителю (0…10] на каждый ярус. Выбранный ярус должен иметь множитель 1.");
+                }
+                var grids=building?HouseStoreys.Snapshot(Host,input,item,cfg,houseLoads,compareMesh.IsChecked==true,scan.IsChecked==true):null;
+                Dispatcher.BeginInvoke(new Action(()=>{if(!closed) CalculateSpace(item,options,cfg,grids);}));
             });
             spaceRefine.Click+=(s,e)=>OpenPlate(true);
             ResetSpace();
@@ -497,7 +565,7 @@ namespace Reinforcement
             return panel;
         }
 
-        private async void CalculateSpace(DjVariant item,DjOptions options,DjSpaceInput cfg)
+        private async void CalculateSpace(DjVariant item,DjOptions options,DjSpaceInput cfg,HouseGrids grids)
         {
             ResetSpace();
             var cancel=cancellation=new CancellationTokenSource();
@@ -505,8 +573,17 @@ namespace Reinforcement
             status.Text=spaceReport.Text="Конденсация плиты и расчёт пространственной схемы…";
             try
             {
+                var source=input;
+                var compare=building && compareMesh.IsChecked==true && !cfg.WindOnly;
+                HousePreview result=null;
                 var report=await Task.Run(()=>
                 {
+                    if(building)
+                    {
+                        result=new HousePreview(source,item,cfg,cancel.Token,grids:grids);
+                        if(compare)result.Compare(cancel.Token);
+                        return result.Report();
+                    }
                     var mesh=DjSpatialMesh.Refine(item.Mesh,item.Layout,cfg.Refinement);
                     int[] owners;
                     var supports=cfg.FlexibleJoint
@@ -532,7 +609,7 @@ namespace Reinforcement
                     status.Text="Сверка без вертикальных нагрузок. Для уточнения плиты отключите «Только ветер» и пересчитайте дом.";
                     return;
                 }
-                spatialVariant=item; calculatedSpace=cfg;
+                preview=result; spatialVariant=item; calculatedSpace=cfg;
                 status.Text="Расчёт 3D выполнен. Проверьте сообщения и опоры. Для передачи перекоса выберите «Уточнить плиту 3D».";
             }
             catch(OperationCanceledException){if(!closed)status.Text=spaceReport.Text="Расчёт остановлен.";}
@@ -544,6 +621,47 @@ namespace Reinforcement
             }
         }
 
+        private void Transfer(bool open)
+        {
+            if(busy||preview==null||preview.Item!=variants.SelectedItem)return;
+            Post(doc=>{
+                if(Host.GetElement(floorUid)?.VersionGuid!=slabVersion)throw new InvalidOperationException("Плита изменилась. Пересчитайте схему.");
+                var dialog=new Microsoft.Win32.SaveFileDialog{Filter="ЛИРА-САПР TXT|*.txt",DefaultExt=".txt",
+                    FileName="ENS_"+DateTime.Now.ToString("yyyyMMdd_HHmmss"),Title="Сохранить повторяемый план и одно вертикальное загружение"};
+                if(dialog.ShowDialog(this)!=true){SetBusy(false);return;}
+                var snapshot=preview;var file=dialog.FileName;
+                Dispatcher.BeginInvoke(new Action(async ()=>{
+                    try{
+                        status.Text="Формирование пространственной задачи ЛИРА…";
+                        var note=await Task.Run(()=>HouseLira.Export(snapshot,file));
+                        if(closed)return;
+                        spaceReport.Text=note+"\n"+file+"\n"+snapshot.Report();
+                        status.Text="Сохранено · "+file;
+                        if(open)status.Text=HouseLira.Open(file);
+                    }catch(Exception ex){status.Text="ЛИРА · "+ex.GetBaseException().Message+" · "+file;}
+                    finally{if(!closed)SetBusy(false);}
+                }));
+            });
+        }
+
+        private void ExportHouse()
+        {
+            if(busy || preview==null || preview.Item!=variants.SelectedItem)return;
+            var dialog=new Microsoft.Win32.SaveFileDialog { Title="Сохранить расчёт и открыть в браузере",
+                Filter="Страница HTML|*.html",DefaultExt=".html",FileName=$"Дом 3D — ярус {preview.Config.Level}.html" };
+            try
+            {
+                if(dialog.ShowDialog(this)!=true)return;
+                if(!string.Equals(System.IO.Path.GetExtension(dialog.FileName),".html",StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Укажите расширение .html");
+                preview.Save(dialog.FileName,slab.Text);
+                status.Text="Снимок на момент расчёта · "+dialog.FileName;
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dialog.FileName){UseShellExecute=true}); }
+                catch(System.ComponentModel.Win32Exception){status.Text="Откройте вручную · "+dialog.FileName;}
+            }
+            catch(Exception error){status.Text="Ошибка экспорта · "+error.Message;}
+        }
+
         private void OpenPlate(bool spatial)
         {
             Post(doc=>
@@ -552,6 +670,7 @@ namespace Reinforcement
                 if(floor==null || floor.VersionGuid!=slabVersion || !(variants.SelectedItem is DjVariant selected))
                     throw new InvalidOperationException("Повторите расчёт после изменения плиты.");
                 var cfg=spatial?calculatedSpace:null;
+                if(building&&houseLoads!=null && MessageBox.Show(this,"В окне плиты нужно заново задать веса стен АР. В TXT ЛИРА нагрузки уже включены. Открыть расчёт плиты?","Стены АР",MessageBoxButton.YesNo)!=MessageBoxResult.Yes){SetBusy(false);return;}
                 if(spatial && (cfg==null || spatialVariant!=selected))
                     throw new InvalidOperationException("Повторите расчёт 3D выбранного варианта.");
                 var options=input.Options;
@@ -615,8 +734,10 @@ namespace Reinforcement
             var floor=ResolveFloor(doc);
             slabVersion=floor.VersionGuid;
             var options=Options(existing);
+            var weights=building&&partitions.IsChecked==true?HouseStoreys.Choose(this,Host,(SlabWallSource)ar.SelectedItem):null;
             var data=DjRevit.Read(Host,floor,options,(SlabWallSource)ar.SelectedItem,
-                doc.Selection.GetElementIds(),above.IsChecked==true);
+                doc.Selection.GetElementIds(),above.IsChecked==true,wallLoads:weights);
+            if(building)houseLoads=weights;
             data.AutoFloor=autoFloor.IsChecked==true && !doc.Selection.GetElementIds().Contains(floor.Id);
             data.Info=slab.Text+Environment.NewLine+data.Info;
             options.Concrete=((SlabSlabInfo)data.Plate).ConcreteClass;
@@ -688,7 +809,7 @@ namespace Reinforcement
             if(item!=null && item.Failed)
                 status.Text="ОТКЛОНЁН · Только для разбора. "+item.Rejection+" Доступны план, таблица и HTML.";
             else if(item!=null && item.GeometryOnly)
-                status.Text="Геометрия без расчёта нагрузок. Для реакций выберите этап МКЭ.";
+                status.Text=building?"Схема без МКЭ. Нажмите «К расчёту 3D →» для проверки выбранной расстановки.":"Геометрия без расчёта нагрузок. Для реакций выберите этап МКЭ.";
             else if (item != null)
                 status.Text = (item.Sketch?"Эскиз без контроля 3D. ":"") + (item.Baseline ? "Исходная схема для сравнения. " : "Красный — убрать, зелёный — поставить. ") + $"Схем {variants.Items.Count}. Превышений N/A у Дж {item.Layout.Count(p=>p.Short)}. " +
                     (item.Span > input.Options.SpanFactor * item.Thickness ? "Превышен шаг. " : "") +
@@ -757,7 +878,7 @@ namespace Reinforcement
                     if(pick<0)pick=results.FindLastIndex(v=>v.Failed && !v.GeometryOnly);
                     if(pick<0)pick=results.FindIndex(v=>v.Failed);
                     variants.SelectedIndex=Math.Max(0,pick);
-                    tabs.SelectedIndex = data.Options.ExistingBuilding ? 4 : 0;
+                    tabs.SelectedIndex = data.Options.ExistingBuilding ? (building?5:4) : 0;
                     if(!data.Options.ExistingBuilding && results.All(v=>v.Baseline))
                     {
                         tabs.SelectedIndex=2;
@@ -790,7 +911,7 @@ namespace Reinforcement
         private void SetBusy(bool value)
         {
             busy = value;
-            jsonButton.IsEnabled=spaceFields.IsEnabled=!busy;
+            realButtons.IsEnabled=jsonButton.IsEnabled=spaceFields.IsEnabled=!busy;
             spaceRefine.IsEnabled=!busy && calculatedSpace!=null && spatialVariant==variants.SelectedItem;
             settings.IsEnabled = variants.IsEnabled = house.IsEnabled = run.IsEnabled = clear.IsEnabled = !busy;
             stop.IsEnabled = busy && cancellation != null;
@@ -800,8 +921,11 @@ namespace Reinforcement
         {
             html.IsEnabled=!busy && item!=null;
             draw.IsEnabled=html.IsEnabled && !item.Failed;
-            spaceRun.IsEnabled=refine.IsEnabled=draw.IsEnabled && !item.GeometryOnly;
-            if(item==null || item.Failed || item.GeometryOnly)spaceRefine.IsEnabled=false;
+            refine.IsEnabled=draw.IsEnabled && !item.GeometryOnly;
+            spaceRun.IsEnabled=draw.IsEnabled && (building || !item.GeometryOnly);
+            spaceRefine.IsEnabled=spaceRun.IsEnabled && calculatedSpace!=null && spatialVariant==item;
+            saveHouse.IsEnabled=spaceRefine.IsEnabled && preview!=null;
+            saveLira.IsEnabled=sendLira.IsEnabled=saveHouse.IsEnabled&&!preview.Config.HasWind;
         }
         private void Error(string message) { SetBusy(false); status.Text = message; }
         private DjOptions Options(bool existing)
@@ -855,8 +979,43 @@ namespace Reinforcement
                 Depth = existing || depth.SelectedIndex==0 ? DjDepth.House :
                     new[]{DjDepth.Geometry,DjDepth.Coarse,DjDepth.Detailed,DjDepth.House}[lastStep.SelectedIndex],
                 Thicknesses = ts, Lengths = lengths, Sketch = !existing && depth.SelectedIndex==0,
-                Budget = new[] {1000,10000,40000,100000}[depth.SelectedIndex]
+                Budget = new[] {1000,10000,40000,100000,1000}[depth.SelectedIndex]
             };
+        }
+
+        // Справка занимает место рядом с заголовками и не участвует в нумерации вкладок.
+        private static ControlTemplate HouseTabs(Action openHelp)
+        {
+            var root = new FrameworkElementFactory(typeof(DockPanel));
+            var strip = new FrameworkElementFactory(typeof(WrapPanel));
+            strip.SetValue(DockPanel.DockProperty, Dock.Top);
+            var headers = new FrameworkElementFactory(typeof(System.Windows.Controls.Primitives.TabPanel));
+            headers.SetValue(Panel.IsItemsHostProperty, true);
+            headers.SetValue(System.Windows.Input.KeyboardNavigation.TabNavigationProperty,
+                System.Windows.Input.KeyboardNavigationMode.Once);
+            strip.AppendChild(headers);
+
+            var button = new FrameworkElementFactory(typeof(Button), "HouseInstructions");
+            button.SetValue(ContentControl.ContentProperty, "Инструкция");
+            button.SetValue(FrameworkElement.ToolTipProperty, "Вариатор · Дом 3D — инструкция и примеры (F1)");
+            button.SetValue(FrameworkElement.MarginProperty, new Thickness(6, 0, 0, 2));
+            button.SetValue(Control.PaddingProperty, new Thickness(10, 2, 10, 2));
+            button.SetValue(Control.BackgroundProperty, Brushes.AliceBlue);
+            button.SetValue(Control.ForegroundProperty, Brushes.DarkSlateBlue);
+            button.AddHandler(Button.ClickEvent, new RoutedEventHandler((s,e) => openHelp()));
+            strip.AppendChild(button);
+            root.AppendChild(strip);
+
+            var frame = new FrameworkElementFactory(typeof(Border));
+            frame.SetValue(Border.BorderBrushProperty, SystemColors.ActiveBorderBrush);
+            frame.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            frame.SetValue(Border.BackgroundProperty, SystemColors.WindowBrush);
+            frame.SetValue(Border.PaddingProperty, new Thickness(3));
+            var content = new FrameworkElementFactory(typeof(ContentPresenter), "PART_SelectedContentHost");
+            content.SetValue(ContentPresenter.ContentSourceProperty, "SelectedContent");
+            frame.AppendChild(content);
+            root.AppendChild(frame);
+            return new ControlTemplate(typeof(TabControl)) { VisualTree = root };
         }
 
         private static TextBox Box(string v) => new TextBox { Text=v, Padding=new Thickness(5,3,5,3) };

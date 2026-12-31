@@ -20,10 +20,6 @@ namespace Reinforcement.Stage1.DecorViewPlan
         public static void Move (Dimension dimension, double viewScale, View activeVIew)
         {
             Line line = dimension.Curve as Line;
-            var minX = dimension.get_BoundingBox(activeVIew).Min.X;
-            var maxX = dimension.get_BoundingBox(activeVIew).Max.X;
-            var minY = dimension.get_BoundingBox(activeVIew).Min.Y;
-            var maxY = dimension.get_BoundingBox(activeVIew).Max.Y;
 
             var maxValue = 450;
             var offSet = 4.5;

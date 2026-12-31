@@ -1,0 +1,121 @@
+﻿<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Вариатор · Дом 3D</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f6;color:#152f42;font:14px/1.45 'Segoe UI',sans-serif}header,nav,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{padding:14px 22px;background:#102d40;color:white}header strong{font-size:19px}header small{margin-left:auto;color:#f9d59d}select,button{font:inherit;color:inherit;background:white;border:1px solid #c9d6dc;border-radius:6px;padding:7px 11px;cursor:pointer;max-width:100%}button.on{background:#154b60;color:white;border-color:#154b60}button:hover{border-color:#088b83}button:disabled{opacity:.45;cursor:default}#project{color:#143544;max-width:min(95%,500px);font-weight:600}main{display:grid;grid-template-columns:minmax(0,1fr) 345px;height:calc(100vh - 66px)}section{display:flex;flex-direction:column;min-height:450px}nav{padding:13px 17px;background:white;border-bottom:1px solid #d6e0e5;gap:6px}#scene{position:relative;flex:1;min-height:330px;background:radial-gradient(ellipse,#fff,#e8eff2)}canvas{position:absolute;width:100%;height:100%;touch-action:none;cursor:grab}#legend,#hint{position:absolute;pointer-events:none;left:16px;background:#fffffff2;padding:8px 12px;border-radius:5px;font-size:12px;max-width:93%}#legend{top:12px}#hint{bottom:12px}#bar{height:7px;width:210px;background:linear-gradient(90deg,#e2eef1,#57b9bc,#137487,#f2be52,#be3d38);margin:5px 0}aside{overflow:auto;background:white;padding:18px;border-left:1px solid #dbe3e6}h2{font-size:16px;margin:0 0 10px}h3{font-size:13px;margin:17px 0 6px}p{margin:5px 0 12px}small,.sub{font-size:12px;color:#546d7b}#warn{padding:10px;background:#fff2dc;border-left:3px solid #d68828;font-size:13px}#list{max-height:265px;overflow:auto}#list button{width:100%;display:flex;justify-content:space-between;border:0;border-bottom:1px solid #e5ecef;border-radius:0;font-size:12px;font-variant-numeric:tabular-nums}#list button:hover{background:#dceff0;color:#143544}.row{justify-content:space-between}#info{font-variant-numeric:tabular-nums;padding:9px;background:#eaf4f5}#info:empty{display:none}summary{cursor:pointer;font-weight:600;margin-top:13px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 Consolas,monospace}#source{overflow-wrap:anywhere}.tag{color:#087970;font-weight:600;letter-spacing:.6px;font-size:11px}#stat{font-size:24px;font-weight:600}#level{width:115px;accent-color:#007c7b}
+@media(max-width:850px){main{display:block;height:auto}section{height:76vh}aside{overflow:visible}header{padding:10px}nav{padding:8px}#hint{bottom:3px}}
+</style>
+<header><strong>Вариатор · Дом 3D</strong><select id="project" aria-label="Схема"></select><small>Предварительная оценка · один повторяемый план</small></header>
+<main><section><nav><button id="house">Дом</button><button id="plan">План</button><select id="layer" aria-label="Карта"><option value="-1">Опоры</option><option value="0">As · X низ</option><option value="1">As · Y низ</option><option value="2">As · X верх</option><option value="3">As · Y верх</option></select>
+<select id="kind" aria-label="Режим проверки"><option value="0">МКЭ</option><option value="1">Прогноз As</option><option value="2">Где проверить</option></select>
+<label>Ярус <b id="floor"></b> <input id="level" type="range" min="1"></label><button id="reset">Вписать</button></nav>
+<div id="scene"><canvas id="cv"></canvas><div id="legend"></div><div id="hint">Вращение мышью · колесо для масштаба · Shift для сдвига</div></div></section>
+<aside><div class="tag" id="tag"></div><div id="stat"></div><p id="note" class="sub"></p><div id="warn"></div><h3 id="heading"></h3><div id="info"></div><div id="list"></div><p class="sub" id="caption"></p><details><summary>Вводные и протокол</summary><p id="source"></p><pre id="report"></pre></details></aside></main>
+<script type="application/json" id="models">__MODELS__</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id),models=JSON.parse($('models').textContent),cv=$('cv'),ctx=cv.getContext('2d')
+let m,z,layer,plan,theta,tilt,zoom,dx,dy,selected,origin,span,total,peak,low,paths=[],drag,anim
+const fmt=(n,k=1)=>n.toLocaleString('ru-RU',{maximumFractionDigits:k}),set=(id,s)=>$(id).textContent=s
+const colors=['#e2eef1','#57b9bc','#137487','#f2be52','#be3d38']
+const kind=()=>+$('kind').value,grid=()=>kind()?m.forecast:m,as=(e,k)=>kind()?m.forecast.estimate[k][layer]:e[4+layer]
+function tint(k){return m.forecast.estimate[k][layer]>Math.PI*.8?'#157e80':m.forecast.score[k][layer]>=.4?'#e17a25':'#e0ebef'}
+function heat(v){let t=Math.max(0,Math.min(3.99999,4*(v-low)/Math.max(.001,peak-low))),i=t|0;return 'rgb('+[1,3,5].map(k=>Math.round(parseInt(colors[i].slice(k,k+2),16)*(1-t+i)+parseInt(colors[i+1].slice(k,k+2),16)*(t-i))).join(',')+')'}
+function force(a,i,j){return m.forces?.[j]?.[i]}
+function stress(a,i){return force(a,i,0)*1000/(a.baseW*a.l)}
+function paint(a,i,j){if(i===selected)return '#b92ea2';if(a.added)return '#e07a19';if(!a.dj||layer>=0)return '#34556d';if(m.forces&&force(a,i,j)<=0)return '#863bab';if(m.forces&&j===0&&stress(a,i)>a.limit)return '#cb4436';return '#078980'}
+function request(){if(!anim)anim=requestAnimationFrame(()=>{anim=null;draw()})}
+function draw(){
+const w=cv.clientWidth,h=cv.clientHeight,dpr=Math.min(2,devicePixelRatio||1)
+cv.width=w*dpr;cv.height=h*dpr;ctx.scale(dpr,dpr);paths=[]
+let c=Math.cos(theta),s=Math.sin(theta),b=Math.sin(tilt),u=Math.cos(tilt),scale=zoom*Math.min((w-44)/(plan?span[0]:Math.hypot(...span)),(h-90)/(plan?span[1]:Math.hypot(...span)*b+total*u))
+function project(x,y,t){x-=origin[0];y-=origin[1];return [w/2+dx+scale*(x*c-y*s),h/2+dy+scale*(-(x*s+y*c)*b-(t-total/2)*u)]}
+function loop(p,t,path=new Path2D()){p.forEach(([x,y],i)=>path[i?'lineTo':'moveTo'](...project(x,y,t)));path.closePath();return path}
+function fill(path,color,line){ctx.fillStyle=color;ctx.fill(path,'evenodd');if(line){ctx.strokeStyle=line;ctx.lineWidth=.75;ctx.stroke(path)}}
+function axis(a,i,j,t,top){
+let co=Math.cos(a.angle),si=Math.sin(a.angle),l=a.l/2,r=(a.widths?.[j]??(j===0?a.baseW:a.w))/2
+let p=[[-l,-r],[l,-r],[l,r],[-l,r]].map(([x,y])=>[a.x+x*co-y*si,a.y+x*si+y*co])
+let color=paint(a,i,j)
+if(!plan)for(let k=0;k<4;k++){
+let x=p[k],y=p[(k+1)%4];if((y[0]-x[0])*c-(y[1]-x[1])*s<0)continue
+let side=new Path2D();side.moveTo(...project(...x,t));side.lineTo(...project(...y,t));side.lineTo(...project(...y,top));side.lineTo(...project(...x,top));side.closePath();fill(side,color,'#15384c55');if(k%2)fill(side,'#07243735');paths.push([side,i,j])
+}
+let face=loop(p,top);fill(face,color,i===selected?'#5b1549':'#ffffff99');paths.push([face,i,j])
+}
+let height=0,order=m.axes.map((a,i)=>i).sort((i,j)=>(m.axes[j].x-m.axes[i].x)*s+(m.axes[j].y-m.axes[i].y)*c)
+for(let j=0;j<m.heights.length;j++){
+let t=height; height+=m.heights[j];if(plan&&j!==z)continue
+let slab=loop(m.outline,height);for(let hole of m.holes)loop(hole,height,slab)
+if(plan){
+fill(slab,'#d7e3e9','#305166')
+if(layer>=0){ctx.save();ctx.clip(slab,'evenodd');grid().cells.forEach((e,k)=>{let face=loop(e.slice(0,4).map(i=>grid().nodes[i]),height);let col=kind()===2?tint(k):heat(as(e,k));fill(face,col,col);paths.push([face,-1,k])});ctx.restore()}
+}
+order.forEach(i=>axis(m.axes[i],i,j,t,height-m.thickness))
+if(!plan){fill(loop(m.outline,height-m.thickness),'#8ba6b7aa','#668496');fill(slab,j===z?'#ffbc4dbb':'#d3e4eabf',j===z?'#c87611':'#7592a4')}
+}
+}
+function reset(){theta=plan?0:-.48;tilt=plan?Math.PI/2:.34;zoom=1;dx=dy=0;request()}
+function focus(i){
+ selected=i
+ const a=m.axes[i],n=force(a,i,z)
+ set('info',a.id+' · '+fmt(a.l,0)+' × '+fmt(a.widths?.[z]??(z===0?a.baseW:a.w),0)+' мм · X '+fmt(a.x)+' / Y '+fmt(a.y)+' мм'+(n==null?'':' · N '+fmt(n)+' кН')+(a.dj&&m.forces?' · N/A внизу '+fmt(stress(a,i),2)+' МПа при ориентире '+fmt(a.limit,2)+(a.grade?' · '+a.grade:''):''))
+ for(let b of $('list').children)b.classList.toggle('on',+b.dataset.i===i)
+ request()
+}
+function refresh(){
+ $('house').classList.toggle('on',!plan);$('plan').classList.toggle('on',plan)
+ $('level').disabled=layer>=0;$('level').value=z+1;set('floor',(z+1)+' / '+m.heights.length)
+ $('layer').value=layer
+ let dj=m.axes.filter(a=>a.dj).length,ns=m.forces?.[z]
+ set('tag',m.forces?'РАСЧЁТ · ЯРУС '+(z+1):'ТОЛЬКО ГЕОМЕТРИЯ')
+ set('stat',ns?'ΣN '+fmt(ns.reduce((a,b)=>a+b,0),0)+' кН':m.axes.length+' опор')
+ set('note',m.note+' · '+dj+' Дж из '+m.axes.length+' опор · '+m.thickness+' мм')
+ let high=m.forces?m.axes.filter((a,i)=>a.dj&&stress(a,i)>a.limit).length:0
+ set('warn',(m.warning||'')+(ns?' Превышен ориентир N/A внизу у '+high+' Дж. N ≤ 0 на ярусе у '+ns.filter(n=>n<=0).length+' опор. Карта As только для яруса '+m.level+'.':' Без МКЭ. Дж выделены по геометрии.')+' Проверить опирание, продавливание и сочетания.')
+ set('heading',ns?'Продольные силы N · кН':'Опоры · длина в мм')
+ set('caption','На плане нажмите на опору'+(ns?' или ячейку карты. На карте «Опоры» красный цвет у исходных Дж отмечает превышение ориентира в основании, фиолетовый — N ≤ 0.':' для просмотра координат.')+' Выбранная опора выделена розовым.')
+ set('source',m.source);set('report',m.report)
+ $('list').replaceChildren()
+ m.axes.map((a,i)=>i).sort((i,j)=>(Number(!!m.axes[j].added)-Number(!!m.axes[i].added))||(ns?ns[j]-ns[i]:m.axes[j].l-m.axes[i].l)).forEach(i=>{
+ let a=m.axes[i],btn=document.createElement('button'),num=document.createElement('b')
+ btn.dataset.i=i;btn.textContent=(a.added?'◆ ':'')+(a.dj?'Дж ':'Опора ')+a.id;num.textContent=fmt(ns?ns[i]:a.l);btn.append(num);btn.onclick=()=>focus(i);$('list').append(btn)
+ })
+ if(layer>=0){peak=Math.max(.01,...grid().cells.map(as));low=Math.min(...grid().cells.map(as));if(low===peak)low=0;$('legend').innerHTML=(kind()?'Прогноз · ':'')+'As, см²/м · ярус '+m.level+'<div id="bar"></div><div class="row"><span>'+fmt(low,2)+'</span><span>'+fmt((peak+low)/2,2)+'</span><b>'+fmt(peak,2)+'</b></div>'}
+ else $('legend').innerHTML='<b style="color:#078980">■ Дж</b>　■ Другие опоры'+(plan?'':'　<span style="color:#b36b00">■ Ярус</span>')
+ if(layer>=0&&kind()===2)$('legend').innerHTML='<b style="color:#147678">■ Прогноз выше Ø8/200</b><br><b style="color:#bc590e">■ Проверить дополнительно</b><br>Светлые зоны тоже требуют расчёта'
+ if(m.axes.some(a=>a.added))$('legend').insertAdjacentHTML('beforeend','<br><b style="color:#b05a0c">◆ Предложенные Дж</b>')
+ set('hint',plan?'План · X вправо, Y вверх · колесо и перетаскивание':'Вращение мышью · колесо для масштаба · Shift для сдвига')
+ if(selected>=0)focus(selected);else set('info','')
+ request()
+}
+function choose(){
+ m=models[+$('project').value];$('kind').value=0;$('kind').disabled=!m.forecast;selected=-1;layer=-1;plan=false;z=m.level-1
+ $('level').max=m.heights.length
+ for(let opt of $('layer').options)opt.disabled=+opt.value>=0&&!m.cells
+ let bounds=[0,1].map(i=>{let v=m.outline.map(p=>p[i]);return [Math.min(...v),Math.max(...v)]})
+ origin=bounds.map(([a,b])=>(a+b)/2);span=bounds.map(([a,b])=>b-a);total=m.heights.reduce((s,x)=>s+x,0)
+ reset();refresh()
+}
+models.forEach((o,i)=>$('project').add(new Option(o.title,i)))
+$('project').onchange=choose;$('reset').onclick=reset
+$('kind').onchange=()=>{if(kind()&&layer<0){layer=0;plan=true;z=m.level-1;reset()}refresh()}
+$('house').onclick=()=>{$('kind').value=0;plan=false;layer=-1;reset();refresh()}
+$('plan').onclick=()=>{plan=true;reset();refresh()}
+$('layer').onchange=()=>{layer=+$('layer').value;if(layer<0)$('kind').value=0;if(layer>=0){plan=true;z=m.level-1;reset()}refresh()}
+$('level').oninput=()=>{z=+$('level').value-1;refresh()}
+cv.onwheel=e=>{e.preventDefault();zoom=Math.max(.25,Math.min(18,zoom*Math.exp(-e.deltaY*.001)));request()}
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,dx,dy,theta,tilt]}
+cv.onpointermove=e=>{if(!drag)return;let x=e.clientX-drag[0],y=e.clientY-drag[1];if(plan||e.shiftKey){dx=drag[2]+x;dy=drag[3]+y}else{theta=drag[4]+x*.009;tilt=Math.max(.04,Math.min(1.52,drag[5]+y*.007))}request()}
+cv.onpointercancel=()=>drag=null
+cv.onpointerup=e=>{if(!drag)return;let click=Math.hypot(e.clientX-drag[0],e.clientY-drag[1])<4;drag=null;if(!click)return
+ ctx.save();ctx.resetTransform()
+ for(let k=paths.length-1;k>=0;k--){let [path,i,j]=paths[k];if(!ctx.isPointInPath(path,e.offsetX,e.offsetY))continue
+ if(i>=0){if(z!==j){z=j;refresh()}focus(i)}
+ else {let cell=grid().cells[j];set('info','КЭ '+(j+1)+' · X низ / Y низ / X верх / Y верх · '+cell.slice(4).map(x=>fmt(x,2)).join(' / ')+' см²/м')
+ if(kind()){
+ const f=m.forecast,detail=[f.edge[j]<=.60?'у границы или проёма':'',f.end[j]<=.65?'у торца':'',f.support[j]<=.6?'у оси':''].filter(Boolean)
+ set('info',$('info').textContent+' (МКЭ частой сетки). Прогноз '+f.estimate[j].map(x=>fmt(x,2)).join(' / ')+' см²/м · индекс выбранного слоя '+fmt(f.score[j][layer],3)+' · '+(detail.join(', ')||'в плите')+' · до границы '+fmt(f.edge[j],2)+' м, до торца '+fmt(f.end[j],2)+' м')
+ }
+ }
+ break}ctx.restore()}
+new ResizeObserver(request).observe(cv);choose()
+</script></html>

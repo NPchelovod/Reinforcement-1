@@ -280,10 +280,11 @@ namespace Reinforcement.Aspirant
                 mirror.Visibility = truss && !budgeted && flat ? Visibility.Visible : Visibility.Collapsed;
                 SearchFields.Visibility = budgeted ? Visibility.Visible : Visibility.Collapsed;
                 skipMirrors.Visibility = symmetricFirst.Visibility = coarse.Visibility = directed.Visibility = method?.Kind == AspSolverKind.Exhaustive ? Visibility.Visible : Visibility.Collapsed;
-                bool scaled = method?.Kind == AspSolverKind.Multiscale || method?.Kind == AspSolverKind.MultiStart;
+                bool scaled = method?.Kind == AspSolverKind.Multiscale || method?.Kind == AspSolverKind.MultiStart || method?.Kind == AspSolverKind.MultiNtp;
                 ((FrameworkElement)perStart.Parent).Visibility = ((FrameworkElement)refinement.Parent).Visibility =
-                    ((FrameworkElement)sequence.Parent).Visibility = rotation.Visibility = scaled ? Visibility.Visible : Visibility.Collapsed;
-                workers.IsEnabled = method?.Kind != AspSolverKind.AlternatePaths;
+                    scaled ? Visibility.Visible : Visibility.Collapsed;
+                ((FrameworkElement)sequence.Parent).Visibility = rotation.Visibility = scaled || method?.Kind == AspSolverKind.Ntp ? Visibility.Visible : Visibility.Collapsed;
+                workers.IsEnabled = method?.Kind != AspSolverKind.AlternatePaths && method?.Kind != AspSolverKind.Ntp && method?.Kind != AspSolverKind.MultiNtp;
                 seed.IsEnabled = method?.SupportsFractalStart == true;
                 seedKind.IsEnabled = seed.IsEnabled && seed.IsChecked == true;
                 bool checkFailures = intact.IsChecked != true;
@@ -300,6 +301,8 @@ namespace Reinforcement.Aspirant
                     method?.Kind == AspSolverKind.AlternatePaths ?
                         (intact.IsChecked == true ? "Поиск по усилиям целой схемы. Для оценки резервных путей включите отказы." :
                         "AP+DS. Оценка перераспределения усилий, возврат связей и поиск труб и раскосов. Один поток. Фрактальный старт добавляет FD.") :
+                    method?.Kind == AspSolverKind.Ntp ? "НТП-У. Меняет разрешённые связи, подбирает сечения по усилиям. Для удаления вне крестов разрешите удаление прочих стержней. Один поток." :
+                    method?.Kind == AspSolverKind.MultiNtp ? "До 70 % общего лимита МКЭ получает АГО-С/М-МС. НТП-У продолжает с лучшей схемы и может вернуть связи. При нулевом лимите действуют ограничения времени и числа проб." :
                     method?.Kind == AspSolverKind.Multiscale ? "АГО-С/М. Один старт от АГО-С, затем уточнение труб и разрешённых связей от групп к отдельным стержням." :
                     method?.Kind == AspSolverKind.MultiStart ? "АГО-С/М-МС. АГО-С, АГО и сопряжённый L-BFGS дают старты. После пробных шагов продолжается лучший вариант. Время и лимит МКЭ общие." :
                     method?.Kind == AspSolverKind.HybridGraph ? "АГО-С. Сопряжённый L-BFGS уточняет сечения, графовый поиск учитывает жёсткость узлов и перераспределение усилий после отказов." :

@@ -45,6 +45,8 @@ namespace Reinforcement
         internal object Settings, Stories;
         internal string ParameterWrite = "NotRequested";
         internal readonly List<object> Connections = new List<object>();
+        internal readonly Dictionary<long, WallScene.CoolingFaces> Cooling = new Dictionary<long, WallScene.CoolingFaces>();
+        internal readonly List<object> CoolingPaths = new List<object>();
         internal readonly List<object> Contours = new List<object>();
         internal readonly List<object> OpeningRules = new List<object>();
         internal readonly List<object> BalconyBlocks = new List<object>();
@@ -89,6 +91,8 @@ namespace Reinforcement
             if (ArmElementConstants.GetParamFromECPropElement && EValuesGetter.NamesParametersInRevit.Count == 0)
                 warnings.Add("Чтение параметров включено, но таблица имён параметров пуста. Использованы константы.");
         }
+
+        internal IEnumerable<MasonryStep> MasonrySteps => masonry;
 
         internal MasonryStep BeginMasonry(ECWall w)
         {

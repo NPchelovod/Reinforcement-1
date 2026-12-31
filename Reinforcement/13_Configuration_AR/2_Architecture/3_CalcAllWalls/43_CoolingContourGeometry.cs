@@ -41,6 +41,9 @@ namespace Reinforcement
             public readonly List<int> WallOrder = new List<int>();
             public readonly List<int> UnmatchedFacadeWalls = new List<int>();
             public readonly List<string> Diagnostics = new List<string>();
+            // Сегменты фактического замера для HTML. Внутри контура всегда справа.
+            internal readonly List<ContourPart> SideFaces = new List<ContourPart>();
+            internal readonly List<ContourPart> EndFaces = new List<ContourPart>();
             public int LoopCount;
         }
 
@@ -551,6 +554,11 @@ namespace Reinforcement
                             // Only the projection within this actual wall belongs to it.
                             double length = Math.Abs(alongEnd - alongStart);
                             result.Lengths[owner] += length;
+                            if (length > 1e-9)
+                            {
+                                Point face = s.Start - dir * Dot(s.Start - s.Wall.Start, dir);
+                                result.SideFaces.Add(new ContourPart(face + dir * alongStart, face + dir * alongEnd, owner));
+                            }
                             if (!result.WallOrder.Contains(owner)) result.WallOrder.Add(owner);
                         }
                         if (s.CanCross) AddEndWidths(s, walls, result, seenCrossings);
@@ -578,6 +586,11 @@ namespace Reinforcement
                 if (points.Any(p => Distance(p, crossing) <= Contact)) continue;
                 points.Add(crossing);
                 result.Lengths[w.WallIndex] += w.Width;
+                // Для косого пересечения реальная плоскость среза шире. Длина
+                // в ведомости по-прежнему равна толщине, как в исходном алгоритме.
+                Point tangent = Unit(s.End - s.Start);
+                double half = w.Width / (2 * Math.Abs(Cross(tangent, Unit(w.End - w.Start))));
+                result.EndFaces.Add(new ContourPart(crossing - tangent * half, crossing + tangent * half, w.WallIndex));
             }
         }
 

@@ -96,6 +96,24 @@ namespace Reinforcement
             var sources = trace == null ? null : new List<object>();
             var rings = LevelSlabOutline.Read(doc, walls, sources);
             var result = CoolingContourGeometry.Calculate(axes, rings);
+            if (trace != null)
+            {
+                // Связываем индексы расчёта с ID до упорядочения стен по контуру.
+                double[] Segment(CoolingContourGeometry.ContourPart s) => new[]
+                {
+                    s.Start.X * .3048, s.Start.Y * .3048, s.End.X * .3048, s.End.Y * .3048
+                };
+                foreach (var wall in walls) trace.Cooling[wall.Id] = new WallScene.CoolingFaces();
+                foreach (var part in result.SideFaces)
+                    trace.Cooling[walls[part.WallIndex].Id].Sides.Add(Segment(part));
+                foreach (var part in result.EndFaces)
+                    trace.Cooling[walls[part.WallIndex].Id].Ends.Add(Segment(part));
+                trace.CoolingPaths.Add(new
+                {
+                    Level = walls[0].ECLevel.Name, Z = walls[0].ECLevel.LevelElevation * .3048,
+                    Segments = result.Contour.Select(Segment).ToArray()
+                });
+            }
             trace?.Contours.Add(new
             {
                 LevelId = walls[0].ECLevel.Id, WallIds = walls.Select(w => w.Id).ToArray(),

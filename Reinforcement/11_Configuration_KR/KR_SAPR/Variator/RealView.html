@@ -1,0 +1,70 @@
+﻿<!doctype html><html lang="ru"><meta charset=utf-8><title>Вариатор • Поэтажная модель</title>
+<style>*{box-sizing:border-box}body{margin:0;color:#102e42;background:#edf3f5;font:14px/1.5 "Segoe UI",sans-serif}header{background:#112e41;color:white;padding:14px 22px;font-size:17px}strong{color:#8ae1d2;margin-right:25px}main{display:grid;grid-template-columns:minmax(0,1fr) 320px;height:calc(100vh - 54px)}section{display:flex;flex-direction:column;min-height:0}nav{display:flex;gap:6px;padding:12px;flex-wrap:wrap;background:white}select,button,input{padding:7px;border-radius:6px;border:1px solid #b7c8ce;color:inherit;background:white;font:inherit}button{cursor:pointer}button:hover,.active{background:#117a79;color:white}canvas{flex:1;min-height:0;width:100%;touch-action:none}aside{background:white;overflow:auto;padding:16px}h2{font-size:19px;margin:8px 0}h3{font-size:14px;margin-top:20px}small{color:#536d7c}#card{background:#e2f4f0;color:#125a58;border-radius:8px;padding:12px;white-space:pre-line}#bar{background:linear-gradient(to right,#cde7ea,#078981,#f4c45a,#c53933);height:9px;margin:8px 0;border-radius:6px}#legend{padding:12px 18px;background:#fff}#messages{font:12px/1.45 Consolas;white-space:pre-wrap;overflow-wrap:anywhere}#info{padding:12px;background:#fff3db}#query{width:145px}@media(max-width:840px){main{display:block}section{height:74vh}}</style>
+<header><strong>ВАРИАТОР / ДОМ</strong><span id="title"></span></header>
+<main><section><nav><button id="all">Дом</button><button id="plan">План</button><button id="base">Основание</button><select id="level"></select><select id="layer"><option>Схема</option><option>As · X низ</option><option>As · Y низ</option><option>As · X верх</option><option>As · Y верх</option><option>Uz · мм</option></select><select id="diff" hidden><option>Вариант</option><option>Исходная</option><option>Изменения Ø8/200</option></select><button id="reset">Вписать</button></nav><canvas id="cv"></canvas><div id="legend"></div></section>
+<aside><small id="job"></small><h2 id="stats"></h2><p id="intro"></p><p id="info"></p><input id="query" placeholder="ID Revit"><button id="find">Найти</button><h3>Выбранный элемент</h3><div id="card">Нажмите на плиту, опору или сваю</div><h3>Сценарий</h3><div id="desc"></div><details><summary id="count"></summary><div id="messages"></div></details></aside></main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+(()=>{
+const $=id=>document.getElementById(id),m=JSON.parse($('data').textContent),c=$('cv'),g=c.getContext('2d'),p=m.p,e=m.e,L=$('level'),A=$('layer'),fmt=n=>Number(n.toFixed(3)).toLocaleString('ru'),text=(k,t)=>$(k).textContent=t
+let flat=a=>a[1]=='slab'||a[1]=='raft',z=a=>p[a[2]][2],top=a=>p[a[4]][2],levels=[...new Set(e.filter(flat).map(z))].sort((a,b)=>a-b),base=levels[0],mode='all',show=[],faces=[],theta,tilt,zoom,dx,dy,sel,drag,peak,lo,pending
+const bbox=[0,1,2].map(j=>p.reduce((b,x)=>[Math.min(x[j],b[0]),Math.max(x[j],b[1])],[1e20,-1e20])),mid=bbox.map(([a,b])=>(a+b)/2),span=bbox.map(([a,b])=>b-a)
+text('title',m.project);text('job',m.job);text('intro',m.status);text('info',m.resultType||'Геометрия без результатов ЛИРА')
+text('desc','Шаг '+fmt(m.step)+' м. q сверх веса плит '+fmt(m.q)+' кПа. '+(m.weight?'ΣPz '+fmt(m.weight)+' кН. ':'Геометрия без расчёта. ')+(m.fixedBase?'Закрепление низа.':m.kPile?'K сваи '+m.kPile+' кН/мм.':'Жёсткость не задана.')+' '+m.note+' Предварительная схема. Проверить нагрузки, контакты и основание.')
+text('count','Замечания · '+m.warnings.length);text('messages',m.warnings.join('\n'))
+levels.forEach((v,i)=>L.add(new Option('Z '+fmt(v)+' м',i)));L.selectedIndex=Math.floor(levels.length/2)
+if(!m.z){A.options[5].disabled=true;if(!m.resultType&&!m.forecast)A.disabled=true}
+if(m.forecast){
+ text('info','Предварительный прогноз As по аналогичным участкам этого дома. Фиолетовый — пересчитать в ЛИРА. Серый — нет аналога. Показан один случай нагрузки.')
+ mode='plan';A.selectedIndex=4
+ const guarded=e.filter(a=>a[13]);const plates=e.filter(a=>a[7]);
+ const target=(guarded.length?guarded:plates).reduce((acc,a)=>{acc.set(z(a),(acc.get(z(a))||0)+1);return acc},new Map())
+ const candidate=[...target].sort((a,b)=>b[1]-a[1])[0]
+ if(candidate)L.selectedIndex=levels.indexOf(candidate[0])
+ if(m.editZ!=null&&levels.includes(m.editZ))L.selectedIndex=levels.indexOf(m.editZ)
+}
+const D=$('diff'),paired=e.some(a=>a[11])
+if(paired){D.hidden=false;D.selectedIndex=2;mode='plan';A.selectedIndex=3;let worst=0;for(let a of e)if(a[11])for(let k=0;k<4;k++){let diff=a[7][k]-a[11][k];if(diff>worst&&a[11][k]>=0){worst=diff;A.selectedIndex=k+1;L.selectedIndex=levels.indexOf(z(a))}}}
+function val(a){let k=A.selectedIndex;if(D.selectedIndex==1&&k>=1&&k<=4)return a[11]?.[k-1];if(k==5)return (m.z[a[2]]+m.z[a[3]]+m.z[a[4]]+m.z[a[5]])/4;return a[7]?.[k-1]}
+function changed(a){
+ let k=A.selectedIndex-1,v=a[7][k],prev=a[11][k],cut=.8*Math.PI
+ return Math.min(v,prev)<0?'#aa36a5':v>cut?(prev>cut?'#6f97af':'#d73730'):(prev>cut?'#009582':'#e1e9ee')
+}
+function color(v){if(v<0&&A.selectedIndex<5)return '#a020bd';let t=Math.max(0,Math.min(2.999,3*(v-lo)/Math.max(.001,peak-lo))),k=t|0,pal=[[205,231,234],[7,137,129],[244,196,90],[197,57,51]];return 'rgb('+pal[k].map((a,j)=>Math.round(a+(pal[k+1][j]-a)*(t-k))).join(',')+')'}
+function refresh(){
+ let zz=levels[L.selectedIndex],floor=levels[L.selectedIndex-1]??-1e9
+ show=e.map((a,i)=>i).filter(i=>{let a=e[i];return mode=='all'||(mode=='base'?a[1]=='raft'||z(a)<=(levels[1]??base)-.001:flat(a)?z(a)==zz:top(a)<=zz+.0001&&z(a)>=floor-.0001)})
+ for(let k of ['all','plan','base'])$(k).classList.toggle('active',k==mode)
+ let values=show.filter(i=>flat(e[i])).map(i=>val(e[i])).filter(v=>Number.isFinite(v)&&(v>=0||A.selectedIndex==5))
+ peak=values.reduce((a,b)=>Math.max(a,b),-Infinity);lo=values.reduce((a,b)=>Math.min(a,b),Infinity)
+ text('stats',mode=='all'?levels.length+' отметок плит':mode=='base'?'Основание · '+m.piles.length+' свай':'Плита на '+fmt(zz)+' м')
+ if(m.forecast&&A.selectedIndex)text('legend',(values.length?fmt(lo)+' — '+fmt(peak)+' см²/м · ':'')+'Фиолетовый — зона пересчёта · серый — нет аналога')
+ else if(D.selectedIndex==2&&A.selectedIndex>=1&&A.selectedIndex<=4)$('legend').innerHTML='<b style="color:#c43632">■ Новое превышение</b>　<b style="color:#007769">■ Исчезло</b>　<b style="color:#517a96">■ В обоих</b>　■ Ниже порога'
+ else if(A.selectedIndex&&values.length)$('legend').innerHTML=fmt(lo)+' — '+fmt(peak)+(A.selectedIndex==5?' мм':' см²/м · фиолетовый — предел сечения')+'<div id="bar"></div>'
+ else text('legend','Плиты · стены · пилоны · красные точки опирания. Мышь для вращения, колесо для масштаба, Shift для сдвига.')
+ schedule()
+}
+function schedule(){if(!pending)pending=requestAnimationFrame(()=>{pending=null;draw()})}
+function reset(){theta=mode=='plan'?0:-.49;tilt=mode=='plan'?Math.PI/2:.32;dx=dy=0;zoom=1;schedule()}
+function draw(){
+ let w=c.width=c.clientWidth,h=c.height=c.clientHeight,s=Math.sin(theta),t=Math.cos(theta),b=Math.sin(tilt),u=Math.cos(tilt),d=Math.hypot(span[0],span[1]),scale=.92*zoom*Math.min(w/(mode=='plan'?span[0]:d),h/(mode=='plan'?span[1]:d*b+(mode=='base'?6:span[2])*u))
+ let xy=p.map(q=>{let x=q[0]-mid[0],y=q[1]-mid[1],Z=q[2]-(mode=='base'?base+1:mid[2]);return [w/2+dx+scale*(x*t-y*s),h/2+dy-scale*((x*s+y*t)*b+Z*u),Z*b-(x*s+y*t)*u]})
+ faces=[];let data=show.map(i=>[i,xy[e[i][2]][2]+xy[e[i][4]][2]]).sort((a,b)=>mode=='plan'?Number(flat(e[b[0]]))-Number(flat(e[a[0]])):a[1]-b[1])
+ for(let [i] of data){let a=e[i],q=new Path2D(),f=flat(a),on=sel===a[0];for(let j=2;j<=5;j++)q[j==2?'moveTo':'lineTo'](...xy[a[j]].slice(0,2));q.closePath()
+ let col=on?'#d82e94':a[13]&&A.selectedIndex?'#9651ae':f?(A.selectedIndex&&val(a)!=null?(D.selectedIndex==2&&a[11]&&A.selectedIndex<5?changed(a):color(val(a))):a[1]=='raft'?'#77a1b6':'#c8dbe4'):a[1]=='dj'?'#008981':'#26475e'
+ g.fillStyle=col;g.strokeStyle=col;g.lineWidth=mode=='plan'&&!f?Math.max(2,a[6]*scale):.7;g.fill(q);g.stroke(q);faces.push([q,i,g.lineWidth])}
+ if((mode!='plan'||+L.value===0)&&m.piles.length)m.feet.forEach((n,i)=>{let q=new Path2D();q.arc(...xy[n-1].slice(0,2),Math.max(1,Math.min(3,scale*.15)),0,Math.PI*2);g.fillStyle='#d45238';g.fill(q);faces.push([q,-i-1,1])})
+}
+function focus(i){if(i<0){text('card','Узел '+m.feet[-i-1]+' · свая '+(m.piles[-i-1]??'не задана'));return}
+ let a=e[i];sel=a[0];text('card','ID '+sel+' · '+m.names[sel]+'\nКЭ '+(i+1)+' · Z '+fmt(z(a))+' м\nТолщина '+fmt(a[6]*1000)+' мм'+(a[13]?'\nИзменена опора · требуется расчёт':m.forecast&&flat(a)&&!a[7]?'\nНет аналога':'')+(a[12]?'\nУтолщение ID '+a[12]:'')+(a[7]?(m.forecast?'\nПрогноз ':'')+'\nAs Xн / Yн / Xв / Yв\n'+a[7].map(v=>v<0?'предел':fmt(v)).join(' / ')+' см²/м':'')+(a[11]?'\nБыло '+a[11].map(fmt).join(' / ')+'\nИзменение '+a[7].map((v,k)=>fmt(v-a[11][k])).join(' / '):'')+(a[10]?'\nБыстрый прогноз '+a[10].map(fmt).join(' / '):'')+(m.z?'\nUz узла '+fmt(m.z[a[2]])+' мм':''));schedule()}
+$('find').onclick=()=>{let i=e.findIndex(a=>a[0]==+$('query').value||a[12]!=null&&a[12]==+$('query').value);if(i<0){text('card','ID отсутствует в сетке');return}focus(i);L.selectedIndex=levels.findIndex(t=>t>=top(e[i])-.001);mode='plan';reset();refresh()}
+for(let k of ['all','plan','base'])$(k).onclick=()=>{mode=k;reset();refresh()}
+D.onchange=()=>{if(A.selectedIndex==0||A.selectedIndex==5)A.selectedIndex=3;mode='plan';reset();refresh()}
+L.onchange=()=>{mode='plan';reset();refresh()};A.onchange=()=>{if(mode=='all'&&A.selectedIndex){mode='plan';reset()}refresh()};$('reset').onclick=reset
+c.onwheel=a=>{a.preventDefault();zoom=Math.min(25,Math.max(.25,zoom*Math.exp(-a.deltaY*.001)));schedule()}
+c.onpointerdown=a=>{c.setPointerCapture(a.pointerId);drag=[a.clientX,a.clientY,dx,dy,theta,tilt]}
+c.onpointermove=a=>{if(!drag)return;let x=a.clientX-drag[0],y=a.clientY-drag[1];if(mode=='plan'||a.shiftKey){dx=drag[2]+x;dy=drag[3]+y}else{theta=drag[4]+x*.01;tilt=Math.max(.05,Math.min(1.55,drag[5]+y*.01))}schedule()}
+c.onpointerup=a=>{if(!drag)return;let hit=Math.hypot(a.clientX-drag[0],a.clientY-drag[1])<4;drag=null;if(!hit)return;for(let j=faces.length-1;j>=0;j--){let [q,i,l]=faces[j];g.lineWidth=l;if(g.isPointInPath(q,a.offsetX,a.offsetY)||g.isPointInStroke(q,a.offsetX,a.offsetY)){focus(i);break}}}
+new ResizeObserver(schedule).observe(c);reset();refresh()
+})()
+</script></html>

@@ -14,7 +14,7 @@ namespace Reinforcement
         internal const string Update = "Прочти меня перед установкой.html";
         private const string Resource = "Reinforcement.Guides.zip";
 
-        internal static bool TryOpen(bool update, out string error)
+        internal static bool TryOpen(bool update, out string error, string topic = null)
         {
             error = null;
             try
@@ -22,7 +22,8 @@ namespace Reinforcement
                 var directory = PrepareLocal();
                 Process.Start(new ProcessStartInfo
                 {
-                    FileName = Path.Combine(directory, update ? Update : Commands),
+                    FileName = topic == null ? Path.Combine(directory, update ? Update : Commands)
+                                             : PrepareTopic(directory, topic),
                     UseShellExecute = true
                 });
                 return true;

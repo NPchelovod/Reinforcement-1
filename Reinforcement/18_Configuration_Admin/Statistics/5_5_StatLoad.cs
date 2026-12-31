@@ -18,6 +18,8 @@ namespace Reinforcement
         {
             switch (Kind)
             {
+                case ReportKind.UserActivity:
+                    return BuildUserTable();
                 case ReportKind.UsersPerFilePerDay:
                     return BuildUsersPerFilePerDay();
                 case ReportKind.ClicksPerFilePerDay:
@@ -189,15 +191,7 @@ namespace Reinforcement
                 int total = 0;
                 foreach (var kv in columns)
                 {
-                    int sum = 0;
-                    foreach (var dkv in kv.Value.DatesProjectCountClick)
-                    {
-                        if (kv.Value.DatesUsers.TryGetValue(dkv.Key, out var set) &&
-                            set.Contains(user))
-                        {
-                            sum += dkv.Value / Math.Max(1, set.Count);
-                        }
-                    }
+                    kv.Value.UserOps.TryGetValue(user, out int sum);
                     row[kv.Key] = sum;
                     total += sum;
                 }
@@ -224,7 +218,7 @@ namespace Reinforcement
         {
             foreach (var kv in DictFileDataLook)
             {
-                if (ServerOnly && !kv.Key.StartsWith(PrefixServer))
+                if (ServerOnly && !IsServer(kv.Key))
                     continue;
                 yield return kv;
             }

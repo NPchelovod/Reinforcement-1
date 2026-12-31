@@ -40,19 +40,144 @@ footer{justify-content:space-between;padding:9px 18px;border-top:1px solid var(-
 [hidden]{display:none!important}
 @media(max-width:1100px){main{grid-template-columns:208px minmax(0,1fr) 245px}section,.bar{padding:11px}header{gap:6px}header button{padding:8px}footer span:nth-child(2){display:none}}
 @media(max-width:760px){body{height:auto}header{flex-wrap:wrap}header .grow{flex-basis:75%}main{display:flex;flex-direction:column}#stage{height:56vh;order:-1}nav{display:grid;grid-template-columns:1fr 1fr}nav .bar{display:none}#legend{max-height:300px}#list,#card{max-height:350px}}
+
+#summary{display:flex;align-items:stretch;gap:0;background:white;border-bottom:1px solid var(--line);padding:12px 18px;flex-wrap:wrap}
+#summary>div{padding:0 23px;border-right:1px solid var(--line);min-width:135px}
+#summary>div:first-child{padding-left:0}
+#summary b{display:block;font-size:21px;line-height:1.35;letter-spacing:-.4px}
+#summary small{display:block}#summary .accent{color:var(--teal)}
+#summary .actions{align-self:center;display:flex;gap:7px;padding:0 0 0 12px;margin-left:auto;border:0;align-items:center}
+button.primary{background:#00756e;color:white;border-color:#00756e}
+button.primary:hover{background:#035b57}
+button:disabled{cursor:default;opacity:.5}
+#variantState{padding:5px 11px;border:1px solid #487383;border-radius:18px;color:#b9e9eb;font-size:12px}
+#variantState.modified{background:#fce8bc;border-color:#fce8bc;color:#65370c}
+body.editable main{grid-template-columns:229px minmax(0,1fr) 338px}
+#tabs{background:#ebf2f5;margin:12px;padding:4px;border-radius:9px;display:flex;gap:3px}
+#tabs button{flex:1;border:none;background:transparent;color:#617684;border-radius:6px;padding:7px}
+#tabs button.active{background:white;box-shadow:0 1px 4px #17374e21;color:var(--teal)}
+#inspector{display:flex;flex:1;min-height:0;flex-direction:column}
+#editor{flex:1;min-height:0;overflow:auto;padding:0 16px 12px}
+#editor label{font-size:13px;display:flex;align-items:center;gap:8px;margin:5px 0}
+#editor label span{flex:1}
+#scope,#method{margin:5px 0 4px}
+#fields input{width:88px;padding:5px 8px;text-align:right;font-weight:600}
+#fields input.changed,#method.changed{background:#e1f6ee;color:#005f58;border-color:#78cdb1}
+#fields input:invalid,#fields input[aria-invalid=true]{background:#fff1e8;border-color:#c04409}
+#fields h3{margin:13px 0 6px;padding:10px 0 0;border-top:1px solid var(--line);font-size:13px;color:#26617a}
+#editActions{padding:11px 14px;border-top:1px solid var(--line);background:#f5fafb}
+#editActions button{font-size:12px;padding:6px 10px}
+#editActions .row{gap:6px;margin:7px 0}
+#editResult{font-size:20px;color:var(--teal);font-weight:650}
+#editMessage{line-height:1.4;display:block}
+#editActions button:last-child{margin-left:auto}
+#summary .actions button{font-size:13px}
+#editor small{display:block}
+#summary .more{min-width:110px}
+#diff{color:#22576f}
+#fields .trio{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#fields .trio label{display:block;margin-top:0}
+#fields .trio input{margin-top:4px;width:100%}
+#fields .trio span{font-size:12px;color:#526b7c}
+#fields label:focus-within{color:#006e68}
+#editor input:focus,#editor select:focus{outline:2px solid #2fbfa7;outline-offset:1px}
+#editActions small{font-size:11.5px}
+#scopeNote{margin-bottom:4px}
+#fields h3{margin:9px 0 5px;padding-top:7px}
+#fields input{padding:4px 7px}
+#editor label{margin:4px 0}
+#sizes label{margin:4px 0}
+#sizes select{padding:3px}
+#steelOptions{margin-top:7px}
+#reinforcement+section{padding-block:10px}
+#reinforcement+section label{margin-top:7px}
+#legend{min-height:90px}
+#summary .actions button{white-space:nowrap}
+#editActions{padding:9px 14px}
+#editor h2{font-size:15px}
+#steelOptions small{display:block}
+@media(max-width:1220px){#summary>div{padding:0 12px;min-width:104px}#summary .more:last-of-type{display:none}
+body.editable main{grid-template-columns:207px minmax(0,1fr) 300px}#summary b{font-size:18px}}
+@media(max-width:992px){#summary .more{display:none}#variantState{display:none}#summary{gap:6px}#summary .actions{padding-left:0}
+body.editable main{grid-template-columns:180px minmax(0,1fr) 277px}#editor{padding:0 10px}#editActions{padding:8px}#editActions .row{flex-wrap:wrap}
+.tools{left:6px;flex-wrap:wrap}.tools button{padding:5px 7px}}
+@media(max-width:760px){body.editable aside{order:-1}#summary{padding:8px}#summary>div{padding:0 8px;min-width:90px}#summary .actions{margin:5px 0 0}
+#editor{padding:4px 15px}#inspector,#editor{flex:auto}#tabs{flex:none}#editor label{margin:8px 0}#editActions{padding:10px 16px}}
+body.cooling main{grid-template-columns:245px minmax(0,1fr) 357px}
+.cooling aside,.cooling nav{background:white}
+.cooling select,.cooling input{padding:7px 8px}
+.cooling input[type=checkbox]{width:16px;height:16px;accent-color:#00766d;flex:none;margin:0}
+.cooling #reinforcement select{margin-top:6px}
+.cooling #reinforcement label.row,.cooling #selection label.row{margin:10px 0 0;font-weight:500}
+.cooling #legend{min-height:125px;padding:5px 8px}
+.cooling #legend button{padding:6px}
+.cooling #description{line-height:1.45}
+.cooling #tabs{flex:none}
+.cooling #coolScroll{overflow:auto;flex:1}
+.cooling #editActions{flex:none}
+#coolScroll section{padding:12px 15px}
+#coolScroll #byCategory{padding-top:1px}
+#coolScroll button{padding:6px 9px;font-size:13px}
+#coolScroll .row{gap:6px}
+#coolScroll #totals{margin-top:8px}
+#totals .row{display:grid;grid-template-columns:minmax(0,1fr) 30px 62px 70px;text-align:right;font-size:12px;margin-top:3px}
+#totals .row>span:first-child{text-align:left}
+#totals .row button{text-align:left;padding:4px 0;border:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#totals .dot{margin-right:6px}
+#totals .row b{color:var(--teal)}
+#pickNote{display:block;margin:9px 0}
+#picked{padding-top:6px}
+#picked h3{font-size:14px;margin:0 0 3px;overflow-wrap:anywhere}
+#picked .row{margin-top:7px}
+#picked .row button{white-space:nowrap;flex:none}
+#picked .row select,#picked .row input{flex:1;width:0}
+#selection .row button,#coolScroll .row>button{flex-shrink:0}
+#selection .row{flex-wrap:wrap}
+#selection #picked .row{flex-wrap:nowrap}
+.cooling #selection .row input[type=checkbox]{flex:none}
+#coolScroll #picked .row>button{padding:6px 7px}
+.cooling #legend{min-height:110px;flex-shrink:0}
+.cooling nav section:last-child{padding-top:10px}
+.cooling #summary .actions{padding-right:0}
+#picked .warning{color:#954b20}
+#picked .info{background:#edf6f7;border-radius:7px;padding:9px 11px;font-size:13px;margin:10px 0}
+#picked details{margin-top:12px;font-size:12px}
+#picked details .row{justify-content:space-between}
+#picked .note{font-size:12px;line-height:1.45;color:#536e80;margin:8px 0}
+#coolList .item{border-bottom:1px solid #eaf0f4;padding:8px 3px}
+#coolList .active{background:#e6f5f1}
+.cooling #table tr.picked{background:#d8f2eb}
+.cooling #table td{min-width:76px;padding:9px 8px}
+.cooling #viewInfo{background:#ffffffcc;padding:3px 7px;border-radius:4px}
+.cooling #summary>div{min-width:120px}
+@media(max-width:1250px){body.cooling main{grid-template-columns:215px minmax(0,1fr) 318px}
+#coolScroll section{padding:9px 11px}.cooling #summary>div{padding:0 10px;min-width:100px}}
+@media(max-width:990px){body.cooling main{grid-template-columns:185px minmax(0,1fr) 290px}#totals .row{grid-template-columns:minmax(0,1fr) 22px 50px 60px}
+.cooling #summary .more{display:none}.cooling #selection .row{flex-wrap:wrap}.cooling #selection .row input{flex:1}}
+@media(max-width:760px){.cooling #coolScroll{flex:none;overflow:visible}.cooling #coolList{max-height:380px;overflow:auto}.cooling #stage{order:-2}.cooling #selection input[type=checkbox]{flex:none}}
+
 </style></head>
 <body>
 <header>
 <svg width="37" height="37" viewBox="0 0 40 40" stroke="currentColor" stroke-width="2" fill="none"><path d="m3 12 17-9 17 9v16l-17 9-17-9zM3 12l17 9 17-9M20 21v16M3 20l17 9 17-9M12 8l17 8v16"/></svg>
 <div class="grow"><h1 id="title"></h1><small class="cut" id="project"></small></div>
-<button data-mode="0" class="active">3D-модель</button><button data-mode="1">План</button><button data-mode="2">Ведомость</button>
+<span id="variantState" hidden></span><button data-mode="0" class="active">3D-модель</button><button data-mode="1">План</button><button data-mode="2">Ведомость</button>
 </header>
+<div id="summary" hidden>
+<div><small>Revit · в отборе</small><b id="totalBase"></b></div>
+<div class="accent"><small>Текущий вариант</small><b id="totalNow"></b></div>
+<div><small>Изменение</small><b id="diff"></b></div>
+<div class="more"><small>Боковые детали</small><b id="sideTotal"></b></div>
+<div class="more"><small>У потолка</small><b id="roofTotal"></b></div>
+<div class="more"><small>Вилатерм</small><b id="vilTotal"></b></div>
+<div class="actions"><button id="saveCsv" title="Ведомость стен текущего отбора">Выгрузить CSV</button><button id="saveVariant" title="Вся модель, вариант и исходные параметры" class="primary">Сохранить HTML</button></div>
+</div>
 <main><nav>
 <div class="bar"><h2 class="grow">Отбор стен</h2><button id="clear">Сброс</button></div>
 <section id="reinforcement" hidden>
 <label class="row"><input type="checkbox" id="steel">Показать армирование</label>
 <div id="steelOptions" hidden><small>Условные диаметры, мм</small><div id="sizes"></div>
-<small>Только для просмотра. Метраж ведомости не меняется.</small><small id="steelNote" class="warn"></small></div>
+<small>Диаметр меняет только цвет и толщину линий.</small><small id="steelNote" class="warn"></small></div>
 </section>
 <section><input type="search" id="query" placeholder="Id или тип стены" aria-label="Поиск">
 <label for="level">Этаж</label><select id="level"><option value="">Все уровни</option></select>
@@ -62,13 +187,29 @@ footer{justify-content:space-between;padding:9px 18px;border-top:1px solid var(-
 <div id="stage"><canvas id="model" aria-label="Трёхмерная модель стен"></canvas><canvas id="rods" hidden aria-hidden="true"></canvas>
 <div class="tools"><button id="plus">+</button><button id="minus">−</button><button id="fit">Вписать</button><button id="front">Фасад</button></div>
 <div id="viewInfo"></div><div id="table" hidden></div></div>
-<aside><div class="bar"><h2 class="grow">Стены</h2><b id="count"></b></div><section id="card"></section><div id="warning" class="warn" hidden></div><div id="list"></div></aside>
+<aside><div id="tabs" hidden><button id="editTab" class="active">Параметры</button><button id="listTab">Стены</button></div>
+<div id="editor" hidden>
+<h2>Применить к стенам</h2>
+<select id="scope" aria-label="Какие стены изменить"></select>
+<small id="scopeNote"></small>
+<div id="fields"></div>
+</div>
+<div id="editActions" hidden>
+<small id="editBase"></small>
+<div id="editResult"></div>
+<div class="row"><button id="undo" title="Отменить последнее изменение">Отменить</button><button id="restore" title="Вернуть исходные параметры только в области правки">Как в Revit</button><button id="resetAll" title="Вернуть параметры всех стен, включая скрытые отбором">Сбросить всё</button></div>
+<small id="editMessage" role="status"></small>
+</div>
+<div id="inspector"><div class="bar"><h2 class="grow">Стены</h2><b id="count"></b></div><section id="card"></section><div id="warning" class="warn" hidden></div><div id="list"></div></div></aside>
 </main>
 <footer><span id="renderer"></span><span>Левая кнопка — вращать · Правая — сдвигать · Колесо — масштаб · Щелчок — свойства</span><span id="date"></span></footer>
+<script type="application/json" id="variant">{}</script>
 <script type="application/json" id="data"><!--WALL_DATA--></script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id),data=JSON.parse($('data').textContent),walls=data.Walls,canvas=$('model'),energy=data.Energy;
+const editable=!energy&&walls.some(w=>w.Calc?.Version===2),template=editable||energy?document.documentElement.cloneNode(true):null;
+let fixedGroup=null;
 const palette=['#158a84','#cf7046','#5479c3','#a66ba8','#c89739','#769549','#477f9f','#b75470'];
 const ramp=['#4378bd','#1e9f9a','#deb64a','#de7835','#bb3c46'];
 const number=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}),fmt=n=>n==null?'—':number.format(n);
@@ -77,7 +218,7 @@ function dot(color){const n=make('i',null,'dot');n.style.setProperty('--color',c
 const metric=energy?'Охлаждаемая длина':'Армирование',sum=rows=>rows.reduce((n,w)=>n+(w.Value||0),0);
 $('title').textContent=document.title=energy?'Энергоэффективность · Наружные стены':'Армирование кладки';
 $('project').textContent=data.Project;$('indicator').textContent=metric+', м';$('date').textContent=data.Date;
-$('description').textContent=energy?'Цвет по длине показывает учтённый участок по внутренней грани. Геометрия показана для всей стены.':'Схема по расчётным рядам. Без заданного шага ряды распределены равномерно. Точные отметки и защитные слои условны.';
+$('description').textContent=energy?'Цвет по длине показывает учтённый участок по внутренней грани. Геометрия показана для всей стены.':'Схема условная. Без шага ряды распределены равномерно. Вычеты в ведомости — по расчёту Revit.';
 let mode=0,selected=null,shown=[],selectedKey=null,colors=new Map(),angle=.58,tilt=.56,scale=1,panX=0,panY=0,width,height,dpr,drag,frame;
 const low=[Infinity,Infinity,Infinity],high=[-Infinity,-Infinity,-Infinity];
 for(const [index,w] of walls.entries()){
@@ -89,11 +230,15 @@ for(const [index,w] of walls.entries()){
 if(!isFinite(low[0])){low.fill(0);high.fill(1)}
 const origin=low.map((v,i)=>(v+high[i])/2),span=Math.max(.01,Math.hypot(...high.map((v,i)=>v-low[i])));
 for(const w of walls)for(let i=0;i<w.Points.length;i++)w.Points[i]-=origin[i%3];
-const maxValue=walls.reduce((v,w)=>Math.max(v,w.Value||0),0);
+let maxValue=walls.reduce((v,w)=>Math.max(v,w.Value||0),0);
 for(const level of [...new Set(walls.map(w=>w.Level))].sort((a,b)=>a.localeCompare(b,'ru',{numeric:true})))$('level').add(new Option(level,level));
+const cooling=energy?createEnergy():null;
+const meshOf=w=>cooling?cooling.mesh(w):w;
+const paint=w=>(cooling?cooling.selectedWall(w):selected===w)?'#ffb000':cooling?cooling.tint(w):color(w);
 function key(w){
  switch($('color').selectedIndex){
  case 0:return w.Kind;case 1:return w.Level;case 2:return w.Type;
+ case 4:return !changed(w)?'Без изменений':Math.abs(w.Value-w.base)<1e-6?'Метраж прежний':w.Value>w.base?'Метраж вырос':'Метраж снизился';
  default:if(w.Value==null)return 'Нет значения';
  const step=Math.max(.01,maxValue/5),k=Math.max(0,Math.min(4,Math.floor(w.Value/step)));
  return fmt(step*k)+' – '+fmt(step*(k+1))+' м'}
@@ -106,13 +251,13 @@ function camera(){
 let pivot=[0,0,0];
 function fit(rows=shown){
  const [u,v]=camera();let l=Infinity,r=-Infinity,t=-Infinity,b=Infinity;
- for(const w of rows)for(let i=0;i<w.Points.length;i+=3){
+ for(const wall of rows){const w=meshOf(wall);for(let i=0;i<w.Points.length;i+=3){
  const x=w.Points[i],y=w.Points[i+1],z=w.Points[i+2],a=x*u[0]+y*u[1],d=x*v[0]+y*v[1]+z*v[2];
- l=Math.min(l,a);r=Math.max(r,a);b=Math.min(b,d);t=Math.max(t,d)}
+ l=Math.min(l,a);r=Math.max(r,a);b=Math.min(b,d);t=Math.max(t,d)}}
  if(isFinite(l)){
  pivot=origin.map((offset,i)=>{
  let min=Infinity,max=-Infinity;
- for(const w of rows){min=Math.min(min,w.min[i]);max=Math.max(max,w.max[i])}
+ for(const wall of rows){const w=meshOf(wall);min=Math.min(min,w.min[i]);max=Math.max(max,w.max[i])}
  return (min+max)/2-offset
  });
  scale=Math.min(Math.max(50,width-85)/Math.max(.1,r-l),Math.max(50,height-125)/Math.max(.1,t-b));
@@ -125,7 +270,7 @@ function redraw(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw()})}
 function faces(hit){
  const [u,v,n]=camera(),all=[];let best=-Infinity,wall=null;
  for(const w of shown){
- const p=w.Points,q=new Float64Array(p.length),f=w.Faces;
+ const mesh=meshOf(w),p=mesh.Points,q=new Float64Array(p.length),f=mesh.Faces;
  for(let i=0;i<p.length;i+=3){
  const x=p[i],y=p[i+1],z=p[i+2];
  q[i]=width/2+panX+scale*(x*u[0]+y*u[1]);q[i+1]=height/2+panY-scale*(x*v[0]+y*v[1]+z*v[2]);q[i+2]=x*n[0]+y*n[1]+z*n[2]}
@@ -135,7 +280,7 @@ function faces(hit){
  if(hit){
  const j=((hit.x-x)*ey-(hit.y-y)*ex)/det,k=(dx*(hit.y-y)-dy*(hit.x-x))/det;
  if(j<0||k<0||j+k>1)continue;
- const depth=(1-j-k)*q[a+2]+j*q[b+2]+k*q[c+2];
+ const depth=(1-j-k)*q[a+2]+j*q[b+2]+k*q[c+2]-(cooling?.ghost(w)?span*2:0)+(mesh===w.clip ? .0001:0);
  if(depth>best){best=depth;wall=w}
  }else{
  const dz=(q[b+2]-q[a+2])*scale,ez=(q[c+2]-q[a+2])*scale;
@@ -164,20 +309,22 @@ function initGL(gl){
  precision highp float;
  in vec3 p;
  uniform vec3 color;
+ uniform float opacity;
  out vec4 outColor;
  void main(){
  vec3 normal=normalize(cross(dFdx(p),dFdy(p)));
  float light=.64+.36*dot(abs(normal),vec3(.56,.15,1.));
- outColor=vec4(color*light,1.);
+ outColor=vec4(color*light*opacity,opacity);
  }`);
  gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error('WebGL');
  gl.useProgram(program);
  const loc=name=>gl.getUniformLocation(program,name);
- const uniforms=['u','v','n','k','pan','depth','color'].map(loc);
- const points=new Float32Array(walls.reduce((n,w)=>n+w.Points.length,0));
- const triangles=new Uint32Array(walls.reduce((n,w)=>n+w.Faces.length,0));
+ const uniforms=['u','v','n','k','pan','depth','color','opacity'].map(loc);
+ const meshes=cooling?walls.concat(walls.filter(w=>w.clip).map(w=>w.clip)):walls;
+ const points=new Float32Array(meshes.reduce((n,w)=>n+w.Points.length,0));
+ const triangles=new Uint32Array(meshes.reduce((n,w)=>n+w.Faces.length,0));
  let start=0,index=0;
- for(const w of walls){points.set(w.Points,start);w.offset=index*4;
+ for(const w of meshes){points.set(w.Points,start);w.offset=index*4;
  for(const f of w.Faces)triangles[index++]=f+start/3;
  start+=w.Points.length}
  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,points,gl.STATIC_DRAW);
@@ -189,10 +336,17 @@ function initGL(gl){
  camera().forEach((d,i)=>gl.uniform3fv(uniforms[i],d));
  gl.uniform2f(uniforms[3],2*scale/width,2*scale/height);
  gl.uniform2f(uniforms[4],2*panX/width,-2*panY/height);gl.uniform1f(uniforms[5],1/span);
+ function pass(ghost){
+ gl.depthMask(!ghost);gl.uniform1f(uniforms[7],ghost ? .23 : 1);
  for(const w of shown){
- const c=parseInt((selected===w?'#ffb000':color(w)).slice(1),16);
+ if(cooling&&cooling.ghost(w)!==ghost)continue;
+ const mesh=meshOf(w),c=parseInt(paint(w).slice(1),16);
  gl.uniform3f(uniforms[6],(c>>16)/255,((c>>8)&255)/255,(c&255)/255);
- gl.drawElements(gl.TRIANGLES,w.Faces.length,gl.UNSIGNED_INT,w.offset)}
+ if(mesh===w.clip){gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(-1,-2)}
+ gl.drawElements(gl.TRIANGLES,mesh.Faces.length,gl.UNSIGNED_INT,mesh.offset);
+ if(mesh===w.clip)gl.disable(gl.POLYGON_OFFSET_FILL)}
+ }
+ if(cooling)pass(true);pass(false)
  }
 }
 let render;
@@ -203,7 +357,8 @@ else{
  render=()=>{
  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,width,height);
  for(const [x,y,b,c,d,e,depth,w,l] of faces()){
- const k=parseInt((selected===w?'#ffb000':color(w)).slice(1),16);
+ ctx.globalAlpha=cooling?.ghost(w) ? .125 : 1;
+ const k=parseInt(paint(w).slice(1),16);
  ctx.fillStyle=ctx.strokeStyle='rgb('+[(k>>16)*l,((k>>8)&255)*l,(k&255)*l].join(',')+')';
  ctx.lineWidth=.55;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(b,c);ctx.lineTo(d,e);ctx.closePath();ctx.fill();ctx.stroke()
  }}
@@ -317,9 +472,268 @@ function drawBars(){
 steelControls();
 function draw(){
  if(!width||!height||mode===2)return;
- render();drawBars();
- $('viewInfo').textContent=shown.some(w=>w.Faces.length)?(mode===1?'План XY':'Наклон '+Math.round(tilt*180/Math.PI)+'°')+' · '+fmt(scale)+' пкс/м':'Нет геометрии в отборе'
+ render();if(cooling)cooling.overlay();else drawBars();
+ $('viewInfo').textContent=shown.some(w=>w.Faces.length)?(mode===1?'План XY':'Наклон '+Math.round(tilt*180/Math.PI)+'°')+' · '+fmt(scale)+' пкс/м'+(cooling?' · '+cooling.view():''):'Нет геометрии в отборе'
 }
+// Та же очерёдность вычетов и округления, что в ECArmWallElement.CalculateArm (v2).
+function calculate(w,p){
+ const {Joints,Brick,Openings}=w.Calc;
+ const count=(length,step)=>step>0?Math.floor(length/step):0;
+ const rows=p.ByStep?count(w.Height,p.Step):p.Rows;
+ const detailRows=p.ByStep?count(w.Height,p.DetailStep):p.DetailRows;
+ const side=Joints*detailRows,roof=count(w.Length,p.RoofStep);
+ const gross=w.Length*rows,top=w.Length*p.Top,details=p.DetailLength*p.Bars*side;
+ const crossed=o=>p.ByStep?count(o.Height,p.DetailStep):
+  (['Window','Door','Vitrage'].includes(o.Kind)?p[o.Kind]:0);
+ let cut=0,detailCut=0;
+ for(const o of Openings){
+  const n=crossed(o);
+  if(n>0)cut+=n*o.Width
+ }
+ cut=Math.min(cut,gross);
+ if(Brick&&details>0)for(let j=0;j<Joints;j++){
+  for(const o of Openings){
+   const d=o.Distances[j];
+   if(!(o.MinEnd<p.DetailLength)||d==null||d>=p.DetailLength)continue;
+   const n=p.ByStep?crossed(o):Math.min(crossed(o),detailRows);
+   if(n<=0)continue;
+   detailCut+=n*(p.DetailLength-d)*p.Bars;
+   break
+  }
+ }
+ detailCut=Math.min(detailCut,details);
+ const total=gross-cut+top+details-detailCut;
+ return {rows,detailRows,side,roof,gross,top,details,cut,detailCut,total,
+  area:total*w.Width,vil:w.Length+w.Height*Joints}
+}
+const params=['ByStep','Rows','DetailRows','Step','DetailStep','RoofStep','Top','Bars','DetailLength','Window','Door','Vitrage'];
+const lengths=new Set(['Step','DetailStep','RoofStep','DetailLength']);
+const different=(w,key)=>w.params[key]!==w.Calc.Params[key];
+const changed=w=>w.params&&params.some(key=>different(w,key));
+const meters=n=>fmt(n)+' м';
+const delta=n=>(n>=.005?'+':'')+meters(Math.abs(n)<.005?0:n);
+const total=(rows,fn)=>rows.reduce((sum,w)=>sum+fn(w),0);
+function updateWall(w){
+ const p=w.params,r=w.result=calculate(w,p);
+ w.Value=changed(w)?r.total:w.base;
+ if(w.Layout)Object.assign(w.Layout,{Rows:r.rows,Step:p.ByStep?p.Step:0,Top:p.Top,
+  DetailRows:r.detailRows,DetailStep:p.ByStep?p.DetailStep:0,DetailLength:p.DetailLength,Bars:p.Bars});
+ w.bars=null;w.issue=null
+}
+function initVariant(){
+ const saved=JSON.parse($('variant').textContent);
+ for(const w of walls){
+  w.base=w.Value;
+  if(w.Calc?.Version!==2||!Number.isFinite(w.base))continue;
+  const p=w.Calc.Params;
+  const valid=params.every(k=>k==='ByStep'?typeof p[k]==='boolean':Number.isFinite(p[k])&&p[k]>=0);
+  if(!valid||!(Math.abs(calculate(w,p).total-w.base)<1e-6))continue;
+  w.params={...p};
+  const edits=saved.edits?.[w.index];
+  if(edits)for(const k of params)if(Object.hasOwn(edits,k)&&
+   (k==='ByStep'?typeof edits[k]==='boolean':Number.isFinite(edits[k])&&edits[k]>=0))w.params[k]=edits[k];
+  updateWall(w)
+ }
+ if(saved.sizes)document.querySelectorAll('#sizes select').forEach((sel,i)=>{
+  if(barColors[saved.sizes[i]]){sel.value=saved.sizes[i];sel.onchange()}
+ });
+ if(saved.level)$('level').value=saved.level;
+ if(saved.color>=0&&saved.color<=4)$('color').selectedIndex=saved.color;
+ if(saved.wall!=null&&walls[saved.wall]?.params)selected=walls[saved.wall];
+ if(Object.hasOwn(scopeNames,saved.scope))scope=saved.scope;
+ if(saved.steel)steel.click()
+}
+let target=[],scope='brick',undoStack=[],typing=null,invalid=null;
+const scopeNames={one:'Выбранная стена',type:'Тип выбранной стены',brick:'Кирпич',block:'Газобетон',all:'Все в отборе'};
+const defaultNote='Правки сохраняются в отдельном HTML. Модель Revit не меняется.';
+function switchPanel(edit){
+ $('inspector').hidden=edit;$('editor').hidden=$('editActions').hidden=!edit;
+ $('editTab').classList.toggle('active',edit);$('listTab').classList.toggle('active',!edit)
+}
+function summary(){
+ if(!editable)return;
+ const current=sum(shown),base=total(shown,w=>w.base||0),n=walls.filter(changed).length;
+ $('variantState').textContent=n?'Изменено стен · '+n:'Исходный расчёт';
+ $('variantState').classList.toggle('modified',n>0);
+ $('totalBase').textContent=meters(base);$('totalNow').textContent=meters(current);
+ $('diff').textContent=delta(current-base);
+ for(const [id,k] of [['sideTotal','side'],['roofTotal','roof'],['vilTotal','vil']]){
+  const x=total(shown,w=>w.result?.[k]||0);
+  $(id).textContent=shown.some(w=>!w.result)?'—':k==='vil'?meters(x):fmt(x)+' шт.'
+ }
+ const before=total(target,w=>w.base),now=sum(target);
+ $('editBase').textContent='Стен в правке · '+target.length+'   /   Revit '+meters(before);
+ $('editResult').textContent=meters(now)+'   ('+delta(now-before)+')';
+ $('listTab').textContent='Стены · '+shown.length;
+ $('undo').disabled=!undoStack.length;$('restore').disabled=!target.some(changed);
+ $('resetAll').disabled=!n;$('saveCsv').disabled=!shown.length||!!invalid;$('saveVariant').disabled=!!invalid;
+}
+function validation(input,message){
+ if(invalid&&invalid!==input)invalid.removeAttribute('aria-invalid');
+ invalid=message?input:null;
+ if(input)input.setAttribute('aria-invalid',String(!!message));
+ $('editMessage').classList.toggle('warn',!!message);
+ $('editMessage').textContent=message||defaultNote;
+ $('saveVariant').disabled=!!message;$('saveCsv').disabled=!!message||!shown.length
+}
+function commit(list,patch,control){
+ const modified=list.filter(w=>{const next=patch(w);return Object.keys(next).some(k=>next[k]!==w.params[k])});
+ if(!modified.length)return;
+ if(!control||control!==typing){
+  undoStack.push(list.map(w=>[w,{...w.params}]));
+  if(undoStack.length>40)undoStack.shift()
+ }
+ typing=control;
+ for(const w of modified){Object.assign(w.params,patch(w));updateWall(w)}
+ afterEdit(!!control)
+}
+function afterEdit(keepInput){
+ // При правке цветовой группы метража фиксируем её состав до сброса отбора.
+ if($('color').selectedIndex>=3&&selectedKey!==null&&!fixedGroup){
+  fixedGroup=new Set(walls.filter(w=>w.lastKey===selectedKey));
+  selectedKey=null;$('scopeNote').textContent='Группа зафиксирована до сброса отбора.'
+ }
+ maxValue=walls.reduce((v,w)=>Math.max(v,w.Value||0),0);
+ legend(true);
+ if(!keepInput)editor();
+ else summary()
+}
+function editor(){
+ if(!editable)return;
+ typing=null;validation(null,'');
+ const eligible=shown.filter(w=>w.params),sel=$('scope'),box=$('fields');
+ const sets={one:selected?.params?[selected]:[],type:selected?eligible.filter(w=>w.Type===selected.Type):[],
+  brick:eligible.filter(w=>w.Calc.Brick),block:eligible.filter(w=>!w.Calc.Brick),all:eligible};
+ if(!sets[scope].length)scope=sets.brick.length?'brick':sets.block.length?'block':'all';
+ sel.replaceChildren();
+ for(const [k,rows] of Object.entries(sets)){
+  if(!rows.length&&k!=='all')continue;
+  const label=k==='one'?'Стена · '+selected.Id:k==='type'?selected.Type:scopeNames[k];
+  sel.add(new Option(label+'  ('+rows.length+')',k))
+ }
+ sel.value=scope;target=sets[scope];box.replaceChildren();
+ const skipped=shown.length-eligible.length;
+ $('scopeNote').textContent=skipped?'Только чтение · '+skipped+' стен. Входные данные не совпали с расчётом.':
+  !target.length?'Нет стен в отборе':scope==='one'?selected.Level+' · '+selected.Type:
+  (fixedGroup?'Диапазон зафиксирован до сброса. ':'')+'Учитываются этаж и фильтры.';
+ summary();
+ if(!target.length)return;
+ const mixed=k=>target.some(w=>differentValue(w,k));
+ function differentValue(w,k){return w.params[k]!==target[0].params[k]}
+ function title(text){box.append(make('h3',text))}
+ function mark(node,k){node.classList.toggle('changed',target.some(w=>different(w,k)))}
+ function field(k,name,parent=box){
+  const mm=lengths.has(k),label=make('label'),input=make('input');
+  const display=v=>String(+(v*(mm?1000:1)).toFixed(8)).replace('.',',');
+  const original=target[0].Calc.Params[k];
+  input.type='text';input.inputMode=mm?'decimal':'numeric';input.id='p'+k;
+  input.title='Revit · '+(target.some(w=>w.Calc.Params[k]!==original)?'разные значения':display(original));
+  input.placeholder='Разные';
+  input.value=mixed(k)?'':display(target[0].params[k]);mark(input,k);
+  label.append(make('span',name),input);parent.append(label);
+  input.oninput=()=>{
+   const raw=input.value.trim().replace(',','.'),value=Number(raw),v=mm?value/1000:value;
+   let error='';
+   if(!/^(?:\d+\.?\d*|\.\d+)$/.test(raw)||!Number.isFinite(value)||value>1e7)
+    error='Введите неотрицательное число до 10 000 000.';
+   else if(!mm&&!Number.isInteger(value))error='Количество должно быть целым.';
+   else if(k.endsWith('Step')&&value<1)error='Шаг должен быть не меньше 1 мм.';
+   else if(!mm&&value>10000)error='Слишком большое количество. Проверьте ввод.';
+   validation(input,error);if(error)return;
+   commit(target,()=>({[k]:v}),input);mark(input,k)
+  };
+  input.onblur=()=>{
+   if(invalid===input){
+    if(typing===input){for(const [w,p] of undoStack.pop()){w.params=p;updateWall(w)}afterEdit(true)}
+    input.value=mixed(k)?'':display(target[0].params[k]);mark(input,k);validation(null,'');summary()
+   }
+   typing=null;
+  };
+  input.onkeydown=e=>{if(e.key==='Enter')input.blur()}
+ }
+ title('Способ расчёта');
+ const method=make('select');method.id='method';method.setAttribute('aria-label','Способ расчёта');
+ if(mixed('ByStep')){method.add(new Option('Разные режимы',''));method.options[0].disabled=true}
+ method.add(new Option('По количеству рядов','0'));method.add(new Option('По шагу','1'));
+ method.value=mixed('ByStep')?'':target[0].params.ByStep?'1':'0';
+ mark(method,'ByStep');box.append(method);
+ method.onchange=()=>commit(target,()=>({ByStep:method.value==='1'}));
+ if(method.value==='1'){
+  field('Step','Шаг рядов, мм');field('DetailStep','Шаг деталей, мм');
+  box.append(make('small','Для вычета по высоте проёма используется шаг деталей.'))
+ }else if(method.value==='0'){
+  field('Rows','Ряды армирования');field('DetailRows','Ряды деталей');
+  title('Ряды в проёмах');
+  const trio=make('div',null,'trio');box.append(trio);
+  field('Window','Окно',trio);field('Door','Дверь',trio);field('Vitrage','Витраж',trio)
+ }else box.append(make('small','Для общей правки рядов выберите способ расчёта.'));
+ title('Верх стены');
+ field('RoofStep','Шаг креплений, мм');field('Top','Доп. стержни');
+ title('Детали примыканий');
+ field('DetailLength','Длина стержня, мм');field('Bars','Стержни в детали');
+ if(target.some(w=>!w.Calc.Brick))box.append(make('small','Вычет деталей у проёмов применяется только к кирпичу.'));
+ if(scope==='one'){
+  const b=make('button','Свойства стены →');b.style.marginTop='10px';b.onclick=()=>switchPanel(false);box.append(b)
+ }
+}
+function bindEditor(){
+ document.body.classList.add('editable');
+ $('color').add(new Option('Изменение к Revit'));
+ for(const id of ['tabs','summary','variantState'])$(id).hidden=false;
+ $('scope').onchange=()=>{scope=$('scope').value;editor()};
+ $('editTab').onclick=()=>switchPanel(true);$('listTab').onclick=()=>switchPanel(false);
+ $('undo').onclick=()=>{
+  const last=undoStack.pop();if(!last)return;
+  for(const [w,p] of last){w.params=p;updateWall(w)}
+  afterEdit(false)
+ };
+ $('restore').onclick=()=>commit(target,w=>w.Calc.Params);
+ $('resetAll').onclick=()=>commit(walls.filter(changed),w=>w.Calc.Params);
+ $('saveVariant').onclick=saveVariant;$('saveCsv').onclick=saveCsv;
+ switchPanel(true)
+}
+function download(name,content,type){
+ const url=URL.createObjectURL(new Blob([content],{type}));
+ const a=make('a');a.download=name;a.href=url;document.body.append(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),30000)
+}
+function variantHtml(){
+ const edits={};
+ for(const w of walls.filter(changed)){
+  const patch={};
+  for(const k of params)if(different(w,k))patch[k]=w.params[k];
+  edits[w.index]=patch
+ }
+ const saved={edits,sizes:diameters,steel:steel.checked,level:$('level').value,scope,wall:selected?.index,color:$('color').selectedIndex};
+ // Используем исходный DOM до построения интерфейса. Координаты уже сдвинуты
+ // для камеры в рабочей копии walls, их нельзя повторно сериализовать.
+ template.querySelector('#variant').textContent=JSON.stringify(saved).replace(/</g,'\\u003c');
+ return '<!doctype html>\n'+template.outerHTML
+}
+function saveVariant(){download('Кладка — вариант.html',variantHtml(),'text/html;charset=utf-8')}
+function csvText(){
+ const quote=value=>{
+  let s=typeof value==='number'?String(+value.toFixed(6)).replace('.',','):String(value??'');
+  if(typeof value==='string'&&/^[\s]*[=+@-]/.test(s))s="'"+s;
+  return '"'+s.replace(/"/g,'""')+'"'
+ };
+ const fields=['Id','Этаж','Тип','Материал','Длина, м','Высота, м','Revit, м','Вариант, м','Разница, м',
+  'Режим','Рядов','Шаг, мм','Рядов деталей','Шаг деталей, мм','Крепления у потолка, мм','Верх, шт.',
+  'Длина стержня, мм','Стержней в детали','Окно','Дверь','Витраж','Вычет проёмов, м','Вычет деталей, м',
+  'Детали сбоку','Детали вверху','Армирование, м²','Вилатерм, м'];
+ const lines=[fields];
+ for(const w of shown){
+  const p=w.params,r=w.result;
+  const row=[w.Id,w.Level,w.Type,w.Kind,w.Length,w.Height,w.base,w.Value,w.Value!=null?w.Value-w.base:null];
+  if(p)row.push(p.ByStep?'Из шага':'По рядам',r.rows,p.ByStep?p.Step*1000:null,r.detailRows,p.ByStep?p.DetailStep*1000:null,
+   p.RoofStep*1000,p.Top,p.DetailLength*1000,p.Bars,p.ByStep?null:p.Window,p.ByStep?null:p.Door,p.ByStep?null:p.Vitrage,
+   r.cut,r.detailCut,r.side,r.roof,r.area,r.vil);
+  else row.push('Только чтение');
+  row.length=fields.length;lines.push(Array.from(row))
+ }
+ return '\ufeff'+lines.map(row=>row.map(quote).join(';')).join('\r\n')
+}
+function saveCsv(){download('Кладка — отбор.csv',csvText(),'text/csv;charset=utf-8')}
 function card(){
  const box=$('card');box.replaceChildren();
  function pair(parent,a,b){const r=make('div',null,'row');r.append(make('span',a),make('b',b));parent.append(r)}
@@ -346,11 +760,25 @@ function card(){
  else{const b=make('button','Приблизить стену');b.onclick=()=>{if(mode===2)setMode(0);fit([w])};
  const isolate=make('button','Изолировать');isolate.onclick=()=>{if(mode===2)setMode(0);$('query').value='#'+w.Id;refresh()};
  box.append(b,isolate)}
- const more=make('details');more.append(make('summary','Показатели ведомости'));
+ if(editable&&w.result){
+ const r=w.result;
+ const b=make('button','Изменить параметры');b.onclick=()=>{scope='one';editor();switchPanel(true)};box.append(b);
+ pair(box,'Исходно в Revit',meters(w.base));
+ pair(box,'Основные ряды',meters(r.gross));pair(box,'Вычет проёмов',meters(r.cut));
+ pair(box,'Верх стены',meters(r.top));pair(box,'Детали',meters(r.details));pair(box,'Вычет деталей',meters(r.detailCut));
+ pair(box,'Армирование',fmt(r.area)+' м²');pair(box,'Вилатерм',meters(r.vil));
+ pair(box,'Детали сбоку / вверху',r.side+' / '+r.roof)
+ }
+ const more=make('details');more.append(make('summary',editable?'Исходная ведомость Revit':'Показатели ведомости'));
  for(const [name,value] of w.Data)pair(more,name,value);box.append(more);box.scrollTop=0
 }
 function choose(w){
  selected=w;card();redraw();
+ if(editable){
+  if(w)scope='one';
+  editor();
+  if(w&&!w.params)switchPanel(false)
+ }
  const list=$('list');list.querySelector('.active')?.classList.remove('active');
  if(!w)return;
  const r=list.children[shown.indexOf(w)];
@@ -358,17 +786,17 @@ function choose(w){
 }
 function table(){
  const table=make('table'),header=make('tr');
- for(const text of ['Id','Уровень','Тип стены','Толщина, мм','Площадь, м²',metric+', м'])header.append(make('th',text));
+ for(const text of ['Id','Уровень','Тип стены','Толщина, мм','Площадь, м²',metric+', м',...(editable?['Revit, м','Разница, м','Ряды','Детали сбоку','Вверху','Вилатерм, м']:[])])header.append(make('th',text));
  table.append(header);
  for(const w of shown){
  const tr=make('tr');
- for(const value of [w.Id,w.Level,w.Type,fmt(w.Width*1000),fmt(w.Area),fmt(w.Value)])tr.append(make('td',value));
+ for(const value of [w.Id,w.Level,w.Type,fmt(w.Width*1000),fmt(w.Area),fmt(w.Value),...(editable?[fmt(w.base),w.Value==null?'—':delta(w.Value-w.base),fmt(w.result?.rows),fmt(w.result?.side),fmt(w.result?.roof),fmt(w.result?.vil)]:[])])tr.append(make('td',value));
  tr.onclick=()=>{setMode(0);choose(w)};table.append(tr)}
  $('table').replaceChildren(table)
 }
-function refresh(){
+function refresh(keep=false){
  const level=$('level').value,q=$('query').value.trim().toLowerCase();
- shown=walls.filter(w=>(!level||level===w.Level)&&(selectedKey===null||selectedKey===key(w))&&(q.startsWith('#')?w.Id===q.slice(1):[w.Id,w.Type,w.Kind].join(' ').toLowerCase().includes(q)));
+ shown=walls.filter(w=>(!fixedGroup||fixedGroup.has(w))&&(!level||level===w.Level)&&(selectedKey===null||selectedKey===key(w))&&(q.startsWith('#')?w.Id===q.slice(1):[w.Id,w.Type,w.Kind].join(' ').toLowerCase().includes(q)));
  const list=$('list');list.replaceChildren();if(!shown.includes(selected))selected=null;
  for(const w of shown){
  const row=make('button',null,'item'+(w===selected?' active':'')),info=make('span',null,'grow');
@@ -376,26 +804,27 @@ function refresh(){
  row.append(dot(color(w)),info,make('span',fmt(w.Value)+' м'));row.onclick=()=>{if(mode===2)setMode(0);choose(w)};list.append(row)}
  $('count').textContent=shown.length+' из '+walls.length;
  const count=shown.filter(w=>w.Warning).length;$('warning').hidden=!count;$('warning').textContent='Без геометрии · '+count;
- card();fit();if(mode===2)table()
+ card();if(keep===true)redraw();else{fit();editor()}
+ if(mode===2)table()
 }
-function legend(){
+function legend(keep=false){
  const n=$('legend');n.replaceChildren();colors.clear();
  const meter=$('color').selectedIndex===3,groups=new Map();
- for(const w of walls){const k=key(w);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(w)}
+ for(const w of walls){const k=w.lastKey=key(w);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(w)}
  const keys=[...groups.keys()].sort((a,b)=>a.localeCompare(b,'ru',{numeric:true}));
  keys.forEach((k,i)=>{
  const rows=groups.get(k),value=rows[0].Value;
- const c=meter?(value==null?'#8899a9':ramp[Math.max(0,Math.min(4,Math.floor(value/Math.max(.01,maxValue/5))))]):
+ const c=$('color').selectedIndex===4?({'Без изменений':'#9cabb6','Метраж прежний':'#785ca3','Метраж вырос':'#df7133','Метраж снизился':'#008c79'})[k]:meter?(value==null?'#8899a9':ramp[Math.max(0,Math.min(4,Math.floor(value/Math.max(.01,maxValue/5))))]):
  (palette[i]||'#'+((0x376978+i*0x74f327)&0xffffff).toString(16).padStart(6,'0'));
  colors.set(k,c);
  const b=make('button',null,'item'+(k===selectedKey?' active':''));b.title=k;
- b.append(dot(c),make('span',k,'cut grow'),make('b',rows.length));b.onclick=()=>{selectedKey=selectedKey===k?null:k;legend()};n.append(b)});
- refresh()
+ b.append(dot(c),make('span',k,'cut grow'),make('b',rows.length));b.onclick=()=>{fixedGroup=null;selectedKey=selectedKey===k?null:k;legend()};n.append(b)});
+ refresh(keep)
 }
 function setMode(m){
  mode=m;document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',+b.dataset.mode===m));
  $('table').hidden=m!==2;
- if(m===2){table();return}
+ if(m===2){if(cooling)cooling.sheet();else table();return}
  angle=m===1?0:.58;tilt=m===1?Math.PI/2:.56;fit()
 }
 function zoom(f,x=width/2,y=height/2){
@@ -422,12 +851,469 @@ canvas.onpointerup=e=>{if(drag&&Math.hypot(e.offsetX-drag.x,e.offsetY-drag.y)<4)
 canvas.onpointercancel=()=>drag=null;
 $('plus').onclick=()=>zoom(1.3);$('minus').onclick=()=>zoom(1/1.3);$('fit').onclick=()=>fit();
 $('front').onclick=()=>{setMode(0);angle=tilt=0;fit()};
-$('clear').onclick=()=>{selected=selectedKey=null;$('level').value=$('query').value='';legend()};
-$('level').onchange=$('query').oninput=refresh;$('color').onchange=()=>{selectedKey=null;legend()};
+$('clear').onclick=()=>{selected=selectedKey=fixedGroup=null;$('level').value=$('query').value='';legend()};
+$('level').onchange=$('query').oninput=refresh;$('color').onchange=()=>{fixedGroup=selectedKey=null;legend()};
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setMode(+b.dataset.mode));
 function resize(){
  width=canvas.clientWidth;height=canvas.clientHeight;dpr=Math.min(2,window.devicePixelRatio||1);
  canvas.width=width*dpr;canvas.height=height*dpr;overlay.width=canvas.width;overlay.height=canvas.height;fit()
 }
-$('color').selectedIndex=energy?3:0;resize();legend();new ResizeObserver(resize).observe($('stage'));
+$('color').selectedIndex=energy?3:0;
+if(editable){
+ bindEditor();initVariant();
+ maxValue=walls.reduce((v,w)=>Math.max(v,w.Value||0),0)
+}
+if(cooling)cooling.start();resize();if(!cooling)legend();new ResizeObserver(resize).observe($('stage'));
+// Пересекаем треугольники с вертикальными плоскостями участков контура.
+// Сохраняем часть со стороны улицы. В плане и при выборе используется та же сетка.
+function clipCooling(w,path){
+ const out={Points:[],Faces:[]},eps=1e-7;
+ const point=i=>w.Points.slice(3*i,3*i+3);
+ const line=([x,y,u,v])=>{
+  const length=Math.hypot(u-x,v-y),tx=(u-x)/length,ty=(v-y)/length;
+  return {x,y,u,v,length,tx,ty,edges:[],side:p=>tx*(p[1]-y)-ty*(p[0]-x),along:p=>tx*(p[0]-x)+ty*(p[1]-y)}
+ };
+ const intersects=(e,l,b,r,t)=>Math.max(e.x,e.u)>=l-eps&&Math.min(e.x,e.u)<=r+eps&&
+   Math.max(e.y,e.v)>=b-eps&&Math.min(e.y,e.v)<=t+eps;
+ const ring=path.map(line).filter(e=>e.length>eps);
+ const planes=ring.filter(e=>intersects(e,w.min[0]-origin[0],w.min[1]-origin[1],w.max[0]-origin[0],w.max[1]-origin[1]));
+ const ends=w.Cooling.Ends.map(line);
+ const usingRing=planes.length>0;
+ if(!usingRing)planes.push(...ends);
+ const exterior=p=>{
+  if(!usingRing)return ends.some(e=>e.side(p)>-eps);
+  let inside=false;
+  for(const e of ring){
+   if((e.y>p[1])!==(e.v>p[1])&&p[0]<e.x+(p[1]-e.y)*(e.u-e.x)/(e.v-e.y))inside=!inside
+  }
+  return !inside
+ };
+ function add(poly){
+  if(poly.length<3)return;
+  const offset=out.Points.length/3;
+  for(const p of poly)out.Points.push(...p);
+  for(let i=2;i<poly.length;i++)out.Faces.push(offset,offset+i-1,offset+i)
+ }
+ function split(poly,e,parts){
+  const positive=[],negative=[],cross=[];
+  let a=poly[poly.length-1],da=e.side(a);
+  for(const b of poly){
+   const db=e.side(b);
+   if((da>eps&&db< -eps)||(da< -eps&&db>eps)){
+    const p=a.map((v,i)=>v+(b[i]-v)*da/(da-db));
+    positive.push(p);negative.push(p);cross.push(p)
+   }
+   if(db>=-eps)positive.push(b);
+   if(db<=eps)negative.push(b);
+   if(Math.abs(db)<=eps)cross.push(b);
+   a=b;da=db
+  }
+  if(positive.length>=3)parts.push(positive);
+  if(negative.length>=3&&cross.length!==poly.length)parts.push(negative);
+  if(cross.length===2&&Math.abs(cross[0][2]-cross[1][2])>eps)
+   e.edges.push(cross.map(p=>[e.along(p),p[2]]))
+ }
+ for(let i=0;i<w.Faces.length;i+=3){
+  const tri=[point(w.Faces[i]),point(w.Faces[i+1]),point(w.Faces[i+2])];
+  const x=tri.map(p=>p[0]),y=tri.map(p=>p[1]);
+  let parts=[tri];
+  for(const e of planes){
+   if(usingRing&&!intersects(e,Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)))continue;
+   const next=[];
+   for(const poly of parts)split(poly,e,next);
+   parts=next
+  }
+  for(const poly of parts){
+   const center=[0,1].map(i=>poly.reduce((s,p)=>s+p[i],0)/poly.length);
+   if(exterior(center))add(poly)
+  }
+ }
+ // Закрываем срез полосами между рёбрами, пропуская проёмы.
+ for(const e of planes){
+  const zs=[...new Set(e.edges.flatMap(pair=>pair.map(p=>p[1])))].sort((a,b)=>a-b);
+  const along=([[x,z],[u,v]],h)=>x+(u-x)*(h-z)/(v-z);
+  const at=(d,h)=>[e.x+d*e.tx,e.y+d*e.ty,h];
+  for(let i=1;i<zs.length;i++){
+   const lo=zs[i-1],hi=zs[i],mid=(lo+hi)/2;
+   if(hi-lo<eps)continue;
+   const edges=e.edges.filter(([a,b])=>(a[1]>mid)!==(b[1]>mid)).sort((a,b)=>along(a,mid)-along(b,mid));
+   const unique=edges.filter((a,j)=>!j||Math.abs(along(a,mid)-along(edges[j-1],mid))>eps);
+   for(let j=1;j<unique.length;j+=2){
+    const a=unique[j-1],b=unique[j];
+    const pair=h=>[Math.max(0,along(a,h)),Math.min(e.length,along(b,h))];
+    const [l,r]=pair(lo),[u,v]=pair(hi);
+    if(r-l>eps||v-u>eps)add([at(l,lo),at(Math.max(l,r),lo),at(Math.max(u,v),hi),at(u,hi)])
+   }
+  }
+ }
+ return out
+}
+
+// ЭЭФ. Сохраняем базовые длины отдельно от текущего участия и назначения.
+function createEnergy(){
+ const picks=new Set(),history=[],none='Без категории',defaults=[none,'Жилые','Нежилые','МОП','Технические'];
+ const selectedWall=w=>picks.has(w);
+ const ghost=w=>!w.included&&!picks.has(w);
+ const original=w=>({included:w.base>1e-6,manual:null,category:none});
+ const altered=w=>w.manual!=null||w.included!==(w.base>1e-6)||w.category!==none;
+ const byLevel=new Map();
+ const local=([x,y,u,v])=>[x-origin[0],y-origin[1],u-origin[0],v-origin[1]];
+ for(const path of data.Paths||[]){
+  byLevel.set(path.Level,{segments:path.Segments.map(local),z:path.Z-origin[2]})
+ }
+ const saved=JSON.parse($('variant').textContent);
+ for(const w of walls){
+  w.base=w.Value||0;
+  Object.assign(w,original(w));
+  const state=saved.changes?.[w.index];
+  if(state&&typeof state.category==='string'&&typeof state.included==='boolean'&&
+   (state.manual===null||Number.isFinite(state.manual)&&state.manual>=0))
+   Object.assign(w,{included:state.included,manual:state.manual,category:state.category});
+  if(w.Cooling){
+   w.Cooling.Ends=w.Cooling.Ends.map(local);w.Cooling.Sides=w.Cooling.Sides.map(local);
+   if(w.Cooling.Ends.length&&w.Faces.length){
+    const clip=clipCooling(w,byLevel.get(w.Level)?.segments||[]);
+    if(clip.Faces.length){
+     w.clip=clip;clip.min=[Infinity,Infinity,Infinity];clip.max=[-Infinity,-Infinity,-Infinity];
+     clip.Points.forEach((v,i)=>{const d=i%3;clip.min[d]=Math.min(clip.min[d],v+origin[d]);clip.max[d]=Math.max(clip.max[d],v+origin[d])})
+    }else w.noCut=true
+   }
+  }
+ }
+ function state(w){return {included:w.included,manual:w.manual,category:w.category}}
+ function status(w){return !w.included?(w.base?'Исключена':'Вне расчёта'):!w.base?'Добавлена':w.manual!=null?'Своя длина':w.Cooling?.Ends.length?'Торец':'По Revit'}
+ const length=w=>w.manual??(w.base||w.Length||0);
+ const area=w=>w.Value*Math.max(0,w.Height||0);
+ const categories=()=>[...new Set([...defaults,...walls.map(w=>w.category)])];
+ const paletteFor=name=>{const i=categoriesCache.indexOf(name);return i===0?'#8395a4':palette[(i-1)%palette.length]};
+ const perStatus={'Торец':'#e35c2c','Исключена':'#a56d7c','Вне расчёта':'#a5b6c1','Добавлена':'#177e64','Своя длина':'#dd7740','По Revit':'#447daa'};
+ let categoriesCache=[],ceiling=1,materialColors;
+ const group=w=>{
+  switch($('color').selectedIndex){
+   case 0:return w.category;
+   case 1:return status(w);
+   case 2:return w.Kind;
+   default:return Math.max(0,Math.min(4,Math.floor(w.Value*5/ceiling)))
+  }
+ };
+ function tint(w){
+  if(!w.included)return w.base?'#a56d7c':'#9baeb9';
+  const k=group(w);
+  return [()=>paletteFor(k),()=>perStatus[k],()=>materialColors.get(k),()=>ramp[k]][$('color').selectedIndex]()
+ }
+ function change(list,patch){
+  const prev=[];
+  for(const w of list){
+   const next=patch(w);
+   if(Object.keys(next).every(k=>next[k]===w[k]))continue;
+   prev.push([w,state(w)]);Object.assign(w,next)
+  }
+  if(!prev.length)return;
+  history.push(prev);if(history.length>40)history.shift();
+  refreshEnergy(false)
+ }
+ const restore=list=>change(list,original);
+ function showList(show){
+  $('coolList').hidden=!show;$('selection').hidden=$('byCategory').hidden=show;
+  $('editTab').classList.toggle('active',!show);$('listTab').classList.toggle('active',show);
+  $('coolScroll').scrollTop=0;
+  if(show)list()
+ }
+ function selectGroup(rows){
+  picks.clear();for(const w of rows)picks.add(w);
+  showList(false);panel();redraw();if(mode===2)sheet()
+ }
+ function pick(w,event){
+  const multiple=event?.ctrlKey||event?.metaKey||event?.shiftKey||$('multi').checked;
+  if(!multiple||!w)picks.clear();
+  if(w){if(picks.has(w))picks.delete(w);else picks.add(w)}
+  if(!multiple||$('coolList').hidden)showList(false);
+  panel();redraw();if(mode===2)sheet()
+ }
+ function list(){
+  const box=$('coolList');box.replaceChildren();
+  const top=make('div',null,'row'),back=make('button','К правке · '+picks.size,'primary');
+  back.onclick=()=>showList(false);top.append(make('small','Ctrl · несколько стен','grow'),back);box.append(top);
+  for(const w of shown){
+   const b=make('button',null,'item'+(picks.has(w)?' active':'')),info=make('span',null,'grow');
+   info.append(make('b','Id '+w.Id+' · '+status(w)),make('small',w.Level+' · '+w.Type,'cut'));
+   b.append(dot(tint(w)),info,make('span',w.included?meters(w.Value):'—'));
+   b.onclick=e=>pick(w,e);box.append(b)
+  }
+ }
+ function groupsOf(rows){
+  const groups=new Map();
+  for(const w of rows){
+   if(!groups.has(w.category))groups.set(w.category,[]);
+   groups.get(w.category).push(w)
+  }
+  return groups
+ }
+ function breakdown(){
+  const box=$('totals');box.replaceChildren();
+  function row(...values){
+   const line=make('div',null,'row');
+   for(const v of values)line.append(typeof v==='string'?make('span',v):v);
+   box.append(line)
+  }
+  const active=shown.filter(w=>w.included);
+  row('Назначение','шт.','м','м²');
+  for(const [cat,items] of groupsOf(active)){
+   const b=make('button',cat);
+   b.title='Выделить · '+cat;b.prepend(dot(paletteFor(cat)));b.onclick=()=>selectGroup(items);
+   const label=make('span',null,'cut');label.append(b);b.style.maxWidth='100%';
+   row(label,String(items.length),make('b',fmt(sum(items))),fmt(total(items,area)))
+  }
+  if(!active.length)box.append(make('small','Нет учтённых стен в отборе.'));
+  const before=total(shown,w=>w.base),now=sum(shown),n=walls.filter(altered).length;
+  $('totalBase').textContent=meters(before);$('totalNow').textContent=meters(now);
+  $('diff').textContent=delta(now-before);$('areaTotal').textContent=fmt(total(active,area))+' м²';
+  $('activeCount').textContent=active.length+' из '+shown.length;
+  $('variantState').textContent=n?'Изменено стен · '+n:'Исходный расчёт';
+  $('variantState').classList.toggle('modified',n>0);
+  $('listTab').textContent='Стены · '+shown.length;
+  $('resetAll').disabled=!n;$('undo').disabled=!history.length;
+  $('saveCsv').disabled=!shown.length;$('groupsCsv').disabled=!active.length
+ }
+ function panel(){
+  const items=[...picks],w=items.length===1?items[0]:null;
+  $('pickCount').textContent=items.length?'Выбрано · '+items.length:'Выбор стен';
+  $('pickAll').disabled=!shown.length;$('pickNone').disabled=!items.length;
+  $('restore').disabled=!items.some(altered);
+  $('editMessage').textContent='Правки сохраняются в HTML. Модель Revit не меняется.';
+  const box=$('picked');box.replaceChildren();
+  if(!$('coolList').hidden)list();
+  if(!items.length){
+   const hidden=shown.filter(w=>!w.included).length;
+   const missing=shown.filter(w=>w.noCut||w.Warning).length;
+   if(missing)box.append(make('p','Неполная геометрия или пустой срез · '+missing,'warning'));
+   box.append(make('p',hidden?'Серым показаны стены вне расчёта. Выберите стену и укажите её охлаждаемую длину.':'Выберите стены для назначения категории, правки длины или исключения из расчёта.','note'));
+   return
+  }
+  const row=(...nodes)=>{const r=make('div',null,'row');r.append(...nodes);box.append(r)};
+  function button(label,action,cls){const b=make('button',label,cls);b.onclick=action;return b}
+  const focus=button('Приблизить',()=>{if(mode===2)setMode(0);fit(items)});
+  const active=items.filter(v=>v.included);
+  box.append(make('h3',w?'Id '+w.Id+' · '+w.Type:'В расчёте · '+active.length+' из '+items.length));
+  if(w)box.append(make('small',w.Level+' · '+status(w)+(w.Cooling?.Ends.length&&status(w)!=='Торец'?' · торец':'')+' · '+w.category));
+  const stats=make('div',null,'info');
+  stats.append(make('b',meters(sum(items))+'   /   '+fmt(total(items,area))+' м²'),make('div','Revit · '+meters(total(items,v=>v.base))));
+  if(w)stats.append(make('div','По оси '+meters(w.Length)+' · высота '+meters(w.Height)));
+  box.append(stats);
+  const include=button('Добавить',()=>change(items,x=>({included:true})),'primary');
+  include.disabled=active.length===items.length;
+  include.title='Вернуть длину Revit или последнюю ручную. Для новой стены берётся вся длина по оси.';
+  const exclude=button('Исключить',()=>change(items,x=>({included:false})));
+  exclude.disabled=!active.length;
+  row(include,exclude,focus);
+  if(items.some(v=>!v.included&&!v.base&&v.manual==null))
+   box.append(make('p','«Добавить» возьмёт полную длину по оси. Для части стены задайте длину вручную.','note'));
+  if(w){
+   const input=make('input');input.id='coolLength';input.inputMode='decimal';
+   input.value=String(+length(w).toFixed(6)).replace('.',',');
+   const label=make('label','Охлаждаемая длина, м');label.htmlFor=input.id;box.append(label);
+   const apply=()=>{
+    const raw=input.value.trim().replace(',','.'),v=Number(raw);
+    if(!/^(?:\d+\.?\d*|\.\d+)$/.test(raw)||!Number.isFinite(v)||v>1e6){
+     input.setCustomValidity('Введите длину от 0 до 1 000 000 м.');input.reportValidity();return
+    }
+    change([w],()=>({manual:v,included:true}))
+   };
+   input.oninput=()=>input.setCustomValidity('');
+   input.onkeydown=e=>{if(e.key==='Enter')apply()};
+   row(input,button(w.included?'Применить':'Задать и добавить',apply,'primary'));
+   if(w.manual!=null)row(button('Убрать ручную длину',()=>change([w],()=>({manual:null}))));
+   if(w.manual>w.Length+1e-6)box.append(make('p','Введённая длина больше длины оси. Проверьте значение.','warning'));
+   if(w.noCut||w.Warning)box.append(make('p',w.Warning||'Срез пуст. Показана исходная стена.','warning'));
+   if(w.manual!=null||(!w.base&&w.included))box.append(make('p','Правка числовая. Контур и линии откосов остаются исходными.','note'))
+  }
+  const cat=make('select');cat.id='assignCategory';cat.setAttribute('aria-label','Назначение стен');
+  const same=items.every(v=>v.category===items[0].category);
+  if(!same)cat.add(new Option('Разные категории',''));
+  for(const k of categoriesCache)cat.add(new Option(k,k));
+  cat.add(new Option('＋ Своя категория','\n'));
+  if(same)cat.value=items[0].category;
+  const custom=make('input');custom.hidden=true;custom.maxLength=60;custom.placeholder='Название категории';
+  cat.onchange=()=>{custom.hidden=cat.value!=='\n';if(!custom.hidden)custom.focus()};
+  const assign=()=>{
+   const name=(custom.hidden?cat.value:custom.value).trim();
+   if(!name){$('editMessage').textContent='Выберите или введите категорию.';return}
+   change(items,()=>({category:name}))
+  };
+  custom.onkeydown=e=>{if(e.key==='Enter')assign()};
+  const label=make('label','Назначение выбранных стен');label.htmlFor=cat.id;box.append(label);
+  row(cat,button('Назначить',assign));box.append(custom);
+  if(w&&w.Data.length){
+   const more=make('details');more.append(make('summary','Исходные данные Revit'));
+   for(const [k,v] of w.Data){const r=make('div',null,'row');r.append(make('span',k),make('b',v));more.append(r)}
+   box.append(more)
+  }
+ }
+ function coolingUI(){
+ document.body.classList.add('editable','cooling');
+ $('title').textContent=document.title='ЭЭФ · Охлаждаемый контур';
+ $('variantState').hidden=$('summary').hidden=false;
+ $('summary').innerHTML=`
+ <div><small>Revit · в отборе</small><b id="totalBase"></b></div>
+ <div class="accent"><small>Учтённая длина</small><b id="totalNow"></b></div>
+ <div><small>Разница</small><b id="diff"></b></div>
+ <div class="more" title="Сумма произведений охлаждаемой длины и высоты стен без вычета проёмов"><small>Площадь брутто</small><b id="areaTotal"></b></div>
+ <div class="more"><small>Стен в расчёте</small><b id="activeCount"></b></div>
+ <div class="actions"><button id="saveCsv">Ведомость CSV</button><button id="saveVariant" class="primary">Сохранить HTML</button></div>`;
+ $('reinforcement').hidden=false;
+ $('reinforcement').innerHTML=`
+ <label for="slice">Показ стен</label>
+ <select id="slice"><option value="cut">Внутренний контур</option><option value="full">Стены целиком</option></select>
+ <label class="row"><input type="checkbox" id="guides" checked>Линия контура Revit</label>
+ <label class="row"><input type="checkbox" id="context" checked>Стены вне расчёта</label>`;
+ $('color').innerHTML='<option>Категория</option><option>Участие в расчёте</option><option>Материал</option><option>Длина охлаждения</option>';
+ $('color').parentNode.insertBefore(make('div'),$('color').previousElementSibling).innerHTML=`
+ <label for="subset">Статус</label><select id="subset"><option>Все стены</option><option>В расчёте</option><option>Вне расчёта</option><option>Изменённые</option><option>Торцы</option></select>
+ <label for="categoryFilter">Категория</label><select id="categoryFilter"></select>`;
+ $('description').textContent='Линия показывает исходный контур. Брутто = длина × высота, без вычета проёмов.';
+ $('legend').previousElementSibling.innerHTML='<b>Легенда</b><small>Выделить группу</small>';
+ document.querySelector('aside').innerHTML=`
+ <div id="tabs"><button id="editTab" class="active">Расчёт</button><button id="listTab">Стены</button></div>
+ <div id="coolScroll">
+ <section id="byCategory"><div class="row"><h2 class="grow">По категориям</h2><button id="groupsCsv" title="Итоги по этажам и категориям">CSV ↓</button></div>
+ <div id="totals"></div></section>
+ <section id="selection">
+ <div class="row"><h2 id="pickCount" class="grow">Выбор стен</h2><button id="pickAll">Все</button><button id="pickNone">Снять</button></div>
+ <label class="row"><input type="checkbox" id="multi">Выбирать несколько</label>
+ <small id="pickNote">Щелчок по стене или строке. Ctrl добавляет стену к выбору.</small>
+ <div id="picked"></div>
+ </section>
+ <section id="coolList" hidden></section>
+ </div>
+ <div id="editActions"><div class="row"><button id="undo">Отменить</button><button id="restore">Как в Revit</button><button id="resetAll">Сбросить всё</button></div><small id="editMessage" role="status"></small></div>`;
+ $('rods').hidden=false;
+ $('clear').onclick=()=>{
+  $('level').value=$('query').value=$('categoryFilter').value='';
+  $('subset').selectedIndex=0;$('context').checked=true;picks.clear();refreshEnergy(true)
+ };
+ $('slice').onchange=()=>{redraw();panel()};
+ $('guides').onchange=redraw;
+ $('context').onchange=()=>{if(!$('context').checked&&$('subset').selectedIndex===2)$('subset').selectedIndex=0;refreshEnergy(true)};
+ $('categoryFilter').onchange=$('level').onchange=()=>refreshEnergy(true);
+ $('subset').onchange=()=>{if($('subset').selectedIndex===2)$('context').checked=true;refreshEnergy(true)};
+ $('query').oninput=()=>refreshEnergy(true);
+ $('color').onchange=()=>refreshEnergy(false);
+ $('editTab').onclick=()=>showList(false);$('listTab').onclick=()=>showList(true);
+ $('pickAll').onclick=()=>selectGroup(shown);
+ $('pickNone').onclick=()=>selectGroup([]);
+ $('undo').onclick=()=>{
+  const prev=history.pop();if(!prev)return;
+  for(const [w,state] of prev)Object.assign(w,state);
+  refreshEnergy(false)
+ };
+ $('restore').onclick=()=>restore([...picks]);$('resetAll').onclick=()=>restore(walls);
+ $('saveVariant').onclick=()=>download('ЭЭФ — вариант.html',saveEnergy(),'text/html;charset=utf-8');
+ $('saveCsv').onclick=()=>exportEnergy(false);$('groupsCsv').onclick=()=>exportEnergy(true);
+}
+ function sheet(){
+  const grid=make('table'),row=make('tr');
+  for(const label of labels)row.append(make('th',label));
+  grid.append(row);
+  for(const w of shown){
+   const tr=make('tr',null,picks.has(w)?'picked':'');
+   for(const v of cells(w))tr.append(make('td',typeof v==='number'?fmt(v):v));
+   tr.onclick=e=>pick(w,e);grid.append(tr)
+  }
+  $('table').replaceChildren(grid)
+ }
+ const labels=['Id','Этаж','Тип','Категория','Статус','Revit, м','Вариант, м','Δ, м','Брутто, м²','Высота, м','По оси, м','Ручная, м','Торцы, шт.'];
+ function cells(w){return [w.Id,w.Level,w.Type,w.category,status(w),w.base,w.Value,w.Value-w.base,area(w),w.Height,w.Length,w.manual??'',w.Cooling?.Ends.length||0]}
+ function exportEnergy(grouped){
+  const rows=[];
+  if(!grouped){rows.push(labels);for(const w of shown)rows.push(cells(w))}
+  else{
+   rows.push(['Уровень','Категория','В расчёте, шт.','Длина, м','Брутто, м²']);
+   const active=shown.filter(w=>w.included);
+   for(const level of new Set(active.map(w=>w.Level)))
+    for(const [name,items] of groupsOf(active.filter(w=>w.Level===level)))rows.push([level,name,items.length,sum(items),total(items,area)])
+  }
+  const quote=v=>{
+   let text=typeof v==='number'?String(+v.toFixed(6)).replace('.',','):String(v);
+   if(typeof v==='string'&&/^\s*[=+@-]/.test(text))text="'"+text;
+   return '"'+text.replace(/"/g,'""')+'"'
+  };
+  const csv='\ufeff'+rows.map(row=>row.map(quote).join(';')).join('\r\n');
+  download(grouped?'ЭЭФ — по категориям.csv':'ЭЭФ — стены.csv',csv,'text/csv;charset=utf-8')
+ }
+ function saveEnergy(){
+  const changes={};
+  for(const w of walls)if(altered(w))changes[w.index]=state(w);
+  const config={changes,level:$('level').value,color:$('color').selectedIndex,full:$('slice').value==='full',
+   guides:$('guides').checked,context:$('context').checked};
+  template.querySelector('#variant').textContent=JSON.stringify(config).replace(/</g,'\\u003c');
+  return '<!doctype html>\n'+template.outerHTML
+ }
+ function refreshEnergy(reframe){
+  categoriesCache=categories();
+  const filter=$('categoryFilter'),old=filter.value;
+  filter.replaceChildren(new Option('Все категории',''));
+  for(const name of categoriesCache)filter.add(new Option(name,name));
+  if(categoriesCache.includes(old))filter.value=old;
+  const level=$('level').value,q=$('query').value.trim().toLowerCase(),test=$('subset').selectedIndex;
+  for(const w of walls)w.Value=w.included?length(w):0;
+  shown=walls.filter(w=>(!level||w.Level===level)&&(!filter.value||filter.value===w.category)&&
+   (w.included||$('context').checked)&&(!test||[false,w.included,!w.included,altered(w),!!w.Cooling?.Ends.length][test])&&
+   (!q||[w.Id,w.Type,w.Kind].join(' ').toLowerCase().includes(q)));
+  const visible=new Set(shown);
+  for(const w of picks)if(!visible.has(w))picks.delete(w);
+  ceiling=shown.reduce((m,w)=>Math.max(m,w.Value),.01);
+  materialColors=new Map([...new Set(walls.map(w=>w.Kind))].sort().map((k,i)=>[k,palette[i%palette.length]]));
+  const box=$('legend');box.replaceChildren();
+  const groups=new Map();
+  for(const w of shown){
+   const k=w.included||$('color').selectedIndex===1?group(w):'Вне расчёта';
+   if(!groups.has(k))groups.set(k,[]);
+   groups.get(k).push(w)
+  }
+  for(const [k,items] of groups){
+   const label=typeof k==='number'?fmt(k*ceiling/5)+' – '+fmt((k+1)*ceiling/5)+' м':k;
+   const b=make('button',null,'item');b.title=label;b.append(dot(tint(items[0])),make('span',label,'grow cut'),make('b',items.length));
+   b.onclick=()=>selectGroup(items);box.append(b)
+  }
+  breakdown();panel();if(mode===2)sheet();
+  if(reframe===true)fit();else redraw()
+ }
+ function overlay(){
+  ink.setTransform(dpr,0,0,dpr,0,0);ink.clearRect(0,0,width,height);
+  if(!$('guides').checked||$('slice').value==='full')return;
+  const [u,v]=camera();
+  function lines(parts,z,color,weight,dash){
+   if(!parts.length)return;
+   ink.beginPath();ink.setLineDash(dash);
+   for(const line of parts){
+    for(let j=0;j<4;j+=2){
+     const a=line[j],b=line[j+1],x=width/2+panX+scale*(a*u[0]+b*u[1]),y=height/2+panY-scale*(a*v[0]+b*v[1]+z*v[2]);
+     if(j)ink.lineTo(x,y);else ink.moveTo(x,y)
+    }
+   }
+   ink.lineWidth=weight+1.6;ink.strokeStyle='#ffffffcc';ink.stroke();
+   ink.lineWidth=weight;ink.strokeStyle=color;ink.stroke()
+  }
+  for(const l of new Set(shown.map(w=>w.Level))){
+   const path=byLevel.get(l);if(path)lines(path.segments,path.z,'#405d71',1.3,[5,4])
+  }
+  for(const w of shown){
+   if(!w.included||!w.Cooling||!Number.isFinite(w.max[2]))continue;
+   const z=w.max[2]-origin[2],c=picks.has(w)?'#ff9b00':'#074b5b';
+   lines(w.Cooling.Sides,z,c,1.5,[]);lines(w.Cooling.Ends,z,'#e85423',3.5,[])
+  }
+  ink.setLineDash([])
+ }
+ function start(){
+  coolingUI();
+  if(saved.level)$('level').value=saved.level;
+  $('color').selectedIndex=saved.color??1;
+  $('slice').value=saved.full?'full':'cut';
+  $('context').checked=saved.context!==false;$('guides').checked=saved.guides!==false;
+  refreshEnergy(true)
+ }
+ return {start,pick,selectedWall,ghost,tint,sheet,overlay,saveEnergy,refreshEnergy,exportEnergy,
+  mesh:w=>w.clip&&$('slice').value==='cut'?w.clip:w,
+  view:()=>($('slice').value==='cut'?'Внутренний контур':'Целые стены')+($('guides').checked&&$('slice').value==='cut'?' · оранжевым отмечены торцы':'')}
+}
 </script></body></html>

@@ -22,7 +22,7 @@ namespace Reinforcement.Aspirant
         private readonly int _workers;
         private readonly AspSolverKind _searchKind;
         private bool IsExhaustive => _searchKind == AspSolverKind.Exhaustive;
-        private bool UsesFractalStart => !IsMultiscale && _settings.ExhaustiveUseFractalSeed;
+        private bool UsesFractalStart => !IsMultiscale && !IsNtp && _settings.ExhaustiveUseFractalSeed;
         private string SearchName => AspTrussMethods.Get(_searchKind).Name;
         private readonly object _incumbentLock = new object();
         private readonly (double Area, double Inertia)[] _pipes;
@@ -207,7 +207,8 @@ namespace Reinforcement.Aspirant
                     if (IsExhaustive && _settings.ReduceMirrors) PrepareReflections();
                     _status?.Invoke(Dimension());
                     var start = UsesFractalStart ? PrepareFractalStart() : null;
-                    if (IsMultiscale) SearchMultiscale();
+                    if (IsNtp) SearchNtp();
+                    else if (IsMultiscale) SearchMultiscale();
                     else if (_searchKind == AspSolverKind.AlternatePaths) SearchAlternatePaths(DiscreteGuide(start));
                     else if (_searchKind == AspSolverKind.AdaptiveGraph) SearchAdaptiveGraph(DiscreteGuide(start));
                     else if (_searchKind == AspSolverKind.HybridGraph) SearchHybrid(DiscreteGuide(start));
@@ -285,6 +286,7 @@ namespace Reinforcement.Aspirant
             if (_disabledAtStart != null && _bestModel != null)
                 summary.AppendLine($"Возвращено стержней относительно фрактального старта {_bestModel.Bars.Count(b => !b.Disabled && _disabledAtStart[b.Index])}.");
             if (IsMultiscale) summary.AppendLine(ScaleSummary());
+            if (IsNtp) summary.AppendLine(NtpSummary());
             if (_searchKind == AspSolverKind.HybridGraph) summary.AppendLine(HybridSummary());
             if (_searchKind == AspSolverKind.Adjoint) summary.AppendLine(AdjointSummary());
             if (_searchKind == AspSolverKind.Continuous || _searchKind == AspSolverKind.Adjoint)
@@ -1099,7 +1101,8 @@ namespace Reinforcement.Aspirant
 
             var cases = new List<FBarFailureResult>(active.Count);
             var scenarios = _settings.IntactOnly ? Enumerable.Empty<FBar>() :
-                active.OrderByDescending(bar => Math.Abs(baseline.AxialForces[bar.Index])).ThenBy(bar => bar.Index);
+                _ntpRisk == null ? active.OrderByDescending(bar => Math.Abs(baseline.AxialForces[bar.Index])).ThenBy(bar => bar.Index) :
+                active.OrderByDescending(bar => _ntpRisk[bar.Index]).ThenByDescending(bar => Math.Abs(baseline.AxialForces[bar.Index])).ThenBy(bar => bar.Index);
             foreach (var bar in scenarios)
             {
                 var failed = CheckCase(bar.Index, baseline);

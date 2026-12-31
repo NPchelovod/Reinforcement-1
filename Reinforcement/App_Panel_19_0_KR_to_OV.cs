@@ -30,6 +30,17 @@ namespace Reinforcement
 
             
 
+            KrMenuIcons.AddMenuButton(item, "OV_CubeDimensions", typeof(CubeDimensionCommand).FullName,
+                "Привязать центры кубиков перекрытия к ближайшим осям на плане.",
+                KrMenuGlyph.GridDimensions, "Размеры\nкубиков",
+                "Берутся только кубики уровня плана. Выделите нужные или снимите выделение для обработки всех видимых кубиков этого уровня. На листе выберите видовой экран. " +
+                "Соседние кубики одной системы объединяются в цепочки. Кубики с пустым типом объединяются между собой. Уже поставленные привязки учитываются отдельно по каждому направлению.");
+
+            App_Helper_Button.AddMenuButton(item, "OV_ShaftFragments", typeof(OvShaftCommand).FullName,
+                "Проверить вентшахты и создать планы с размерными привязками к ближайшим осям.",
+                OV1, "Шахты ОВ\nЭксперимент",
+                "Немодальное окно. Отметьте шахты, выберите оформление и основную надпись для новых листов.");
+
             App_Helper_Button.AddMenuButton(item, "11_ОВ шахт размеры", "Reinforcement.GetAllSizeOV", "Все типоразмеры шахты", OV1);
 
             App_Helper_Button.AddMenuButton(item, "12_ОВ типовые этажи", "Reinforcement.SovpadFloor", "Все уникальные этажи", OV1);

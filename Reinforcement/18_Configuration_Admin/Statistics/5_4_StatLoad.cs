@@ -5,7 +5,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading.Tasks;
+using System.Text.RegularExpressions;
+using System.Security.Cryptography;
 using Autodesk.Revit.UI;
 using System.Text.Json;
 using Autodesk.Revit.DB;
@@ -17,15 +18,20 @@ namespace Reinforcement
         public bool ServerOnly { get; set; } = true;
         public int DaysBack { get; set; } = 100;
         public int DaysFreshBack { get; set; } = 0;
-        //public StatLoad(string folderPath = null) 
-        //{
-        //    //загрузка файлов статистики всех пользователей
-        //    LoadFiles(folderPath);
-        //    GetFilesProgress();
-        //    GetStatistics();
-        //}
-        public StatLoad(bool serverOnly = true, int daysBack = 100, int daysFreshBack = 0, string folderPath = null)
+        public bool IncludeHistory { get; }
+        public int ArchiveFilesCount { get; private set; }
+        public int DuplicateFilesCount { get; private set; }
+        public DateTime DateTimeNow { get; } = DateTime.Today;
+        public DateTime From => DaysBack > 0 ? DateTimeNow.AddDays(1 - DaysBack) : DateTime.MinValue;
+        public DateTime To => DateTimeNow.AddDays(-DaysFreshBack);
+        public string Period => DaysBack > 0 ? $"{From:dd.MM.yyyy} – {To:dd.MM.yyyy}" : $"по {To:dd.MM.yyyy} включительно";
+        public IEnumerable<IGrouping<string, StatElement>> Users =>
+            LookUsersList.GroupBy(s => s.UserName, StringComparer.OrdinalIgnoreCase);
+
+        public StatLoad(bool serverOnly = true, int daysBack = 100, int daysFreshBack = 0,
+            string folderPath = null, bool includeHistory = true)
         {
+            IncludeHistory = includeHistory;
             ServerOnly = serverOnly;
             DaysBack = daysBack;
             DaysFreshBack = daysFreshBack;
@@ -47,14 +53,7 @@ namespace Reinforcement
         /// </summary>
         public void BuildAnalytics()
         {
-            DateTime? from = null;
-            DateTime? to = null;
-            if (DaysBack > 0)
-                from = DateTimeNow.AddDays(-DaysBack);
-            if (DaysFreshBack > 0)
-                to = DateTimeNow.AddDays(-DaysFreshBack);
-
-            Profiles = StatNominations.BuildProfiles(LookUsersList, from, to);
+            Profiles = StatNominations.BuildProfiles(LookUsersList);
             Nominations = StatNominations.Build(Profiles);
         }
 
@@ -82,7 +81,7 @@ namespace Reinforcement
         public bool LoadFiles(string folderPath = null)
         {
             LookUsersList = new List<StatElement>();
-            LoadedFilesCount = 0;
+            LoadedFilesCount = ArchiveFilesCount = DuplicateFilesCount = 0;
             SkippedFilesCount = 0;
             LastLoadError = null;
             FolderPathStatistics = null;
@@ -103,7 +102,7 @@ namespace Reinforcement
             if (!string.IsNullOrEmpty(primary))
             {
                 LoadFromFolder(primary);
-                if (LookUsersList.Count > 0) return true;
+                if (LoadedFilesCount > 0) return LookUsersList.Count > 0;
                 primaryError = LastLoadError;
             }
 
@@ -112,11 +111,7 @@ namespace Reinforcement
                                StringComparison.OrdinalIgnoreCase))
             {
                 LoadFromFolder(temp);
-                if (LookUsersList.Count > 0)
-                {
-                    LastLoadError = null;
-                    return true;
-                }
+                if (LoadedFilesCount > 0) return LookUsersList.Count > 0;
             }
 
             LastLoadError = primaryError
@@ -124,131 +119,149 @@ namespace Reinforcement
             return false;
         }
 
-        /// <summary>Читает все *.json из одной папки; ошибки не пробрасывает.</summary>
-        private void LoadFromFolder(string folderPath)
+        // HistoryName добавляет даты, причину и при совпадениях порядковый номер.
+        // У hardSize обе даты означают день переноса. Период проверяем по JSON.
+        private static readonly Regex HistoryName = new Regex(
+            @"^(?<source>.+)_\d{4}_\d{1,2}_\d{1,2}To\d{4}_\d{1,2}_\d{1,2}_(?:maxSize|hardSize)(?:_\d+)?$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private static bool IsServer(string path) =>
+            path.StartsWith("RSN", StringComparison.OrdinalIgnoreCase);
+
+        private List<FileInfo> FindFiles(string folder, bool archive)
         {
-            if (string.IsNullOrEmpty(folderPath)) return;
-
-            if (!Directory.Exists(folderPath))
-            {
-                LastLoadError = "Папка статистики недоступна: " + folderPath;
-                return;
-            }
-
-            int loadedHere = 0;
-            var options = RevitAPI.Options;
-
-            // Перечисление папки тоже может упасть (нет прав, отключился диск) —
-            // окно не должно падать из-за этого.
-            List<string> files;
             try
             {
-                files = Directory.EnumerateFiles(folderPath, "*.json", SearchOption.TopDirectoryOnly).ToList();
+                return new DirectoryInfo(folder).GetFiles("*.json", SearchOption.TopDirectoryOnly)
+                    .OrderBy(f => f.LastWriteTimeUtc).ToList();
+            }
+            catch (DirectoryNotFoundException) when (archive)
+            {
+                return new List<FileInfo>(); // ротации ещё не было
             }
             catch (Exception ex)
             {
-                LastLoadError = "Не удалось прочитать папку " + folderPath + ": " + ex.Message;
-                return;
+                LastLoadError = "Не удалось прочитать папку " + folder + ": " + ex.Message;
+                return new List<FileInfo>();
             }
+        }
 
-            foreach (var file in files)
+        private void LoadFromFolder(string folderPath)
+        {
+            var bySource = new Dictionary<string, StatElement>(StringComparer.OrdinalIgnoreCase);
+            var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // Сначала архивы по времени записи, затем текущие файлы. Так откат
+            // версии плагина на рабочем ПК не маскируется более новой сборкой из архива.
+            void Read(FileInfo file, bool archive)
             {
+                string source = Path.GetFileNameWithoutExtension(file.Name);
+                if (archive)
+                {
+                    var match = HistoryName.Match(source);
+                    if (!match.Success) return; // в том числе jsonError и dataError
+                    source = match.Groups["source"].Value;
+                }
                 try
                 {
-                    string json = File.ReadAllText(file);
-                    if (string.IsNullOrWhiteSpace(json))
+                    StatElement part;
+                    string fingerprint;
+                    // MoveToHistory копирует файл перед удалением. Одинаковые копии
+                    // одной записи не суммируем. Разные части одного дня складываем.
+                    using (var input = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
+                        FileShare.Read | FileShare.Delete, 65536, FileOptions.SequentialScan))
+                    using (var hash = SHA256.Create())
+                    using (var stream = new CryptoStream(input, hash, CryptoStreamMode.Read))
                     {
-                        SkippedFilesCount++;
-                        LastLoadError = "Пустой файл: " + Path.GetFileName(file);
-                        continue;
+                        part = JsonSerializer.Deserialize<StatElement>(stream, RevitAPI.Options);
+                        fingerprint = source + ":" + BitConverter.ToString(hash.Hash);
                     }
-
-                    var data = JsonSerializer.Deserialize<StatElement>(json, options);
-
-                    // Файлы старого формата (без DictDateDocStats) и «пустышки» не считаем
-                    // пользователями: иначе в списке появляются люди с нулём действий.
-                    if (data == null || data.DictDateDocStats == null || data.DictDateDocStats.Count == 0)
+                    if (part?.DictDateDocStats == null || !part.DictDateDocStats.Any(d =>
+                        d.Value != null && d.Value.Values.Any(doc => doc != null)))
+                        throw new InvalidDataException("Нет данных DictDateDocStats.");
+                    if (!seen.Add(fingerprint))
                     {
-                        SkippedFilesCount++;
-                        LastLoadError = "Нет данных DictDateDocStats: " + Path.GetFileName(file);
-                        continue;
+                        DuplicateFilesCount++;
+                        return;
                     }
-
-                    if (string.IsNullOrEmpty(data.UserName))
+                    if (!bySource.TryGetValue(source, out var target))
                     {
-                        string name = Path.GetFileNameWithoutExtension(file);
-                        int idx = name.IndexOf('_');
-                        data.UserName = idx > 0 ? name.Substring(0, idx) : name;
+                        int split = source.LastIndexOf('_');
+                        target = new StatElement { UserName = split > 0 ? source.Substring(0, split) : source };
+                        bySource.Add(source, target);
                     }
-
-                    LookUsersList.Add(data);
+                    if (!string.IsNullOrWhiteSpace(part.UserName)) target.UserName = part.UserName.Trim();
+                    if (part.UserOtdel != EUserOtdel.None) target.UserOtdel = part.UserOtdel;
+                    target.VersionName = part.VersionName;
+                    target.DatePluginDll = part.DatePluginDll;
+                    AppendActivity(target, part);
                     LoadedFilesCount++;
-                    loadedHere++;
+                    if (archive) ArchiveFilesCount++;
                 }
                 catch (Exception ex)
                 {
-                    // битый файл — пропускаем, не роняем всю операцию
                     SkippedFilesCount++;
-                    LastLoadError = Path.GetFileName(file) + ": " + ex.GetType().Name + " — " + ex.Message;
+                    LastLoadError = file.Name + ": " + ex.Message;
                 }
             }
 
-            if (loadedHere > 0) FolderPathStatistics = folderPath;
+            if (IncludeHistory)
+                foreach (var file in FindFiles(Path.Combine(folderPath, WriteAndRead<StatElement>.DefaultHistoryFolder), true))
+                    Read(file, true);
+            foreach (var file in FindFiles(folderPath, false)) Read(file, false);
+
+            foreach (var item in bySource.Values.Where(s => s.DictDateDocStats.Count > 0))
+            {
+                if (names.TryGetValue(item.UserName, out var name)) item.UserName = name;
+                else names.Add(item.UserName, item.UserName);
+                LookUsersList.Add(item);
+            }
+            if (LoadedFilesCount > 0) FolderPathStatistics = folderPath;
         }
 
-        private static string PrefixServer = "RSN";
+        // Один отбор для таблиц, текста, номинаций и HTML. Не храним в памяти
+        // целиком архив за все годы и не клонируем каждый документ при слиянии.
+        private void AppendActivity(StatElement target, StatElement part)
+        {
+            foreach (var day in part.DictDateDocStats)
+            {
+                var date = day.Key.Date;
+                if (date < From || date > To || day.Value == null) continue;
+                foreach (var pair in day.Value)
+                {
+                    var doc = pair.Value;
+                    if (doc == null || (ServerOnly && !IsServer(pair.Key))) continue;
+                    if (!target.DictDateDocStats.TryGetValue(date, out var docs))
+                        target.DictDateDocStats[date] = docs = new Dictionary<string, DocStats>();
 
-        public DateTime DateTimeNow = DateTime.Now;
+                    // Старые записи иногда содержат явные null вместо пустых словарей.
+                    if (doc.CommandHitsHours == null) doc.CommandHitsHours = new Dictionary<int, (int, double)>();
+                    if (doc.ActiveViews == null) doc.ActiveViews = new Dictionary<string, ViewStat>();
+                    foreach (var view in doc.ActiveViews.ToList())
+                    {
+                        if (view.Value == null) doc.ActiveViews.Remove(view.Key);
+                        else if (view.Value.CommandHitsHours == null)
+                            view.Value.CommandHitsHours = new Dictionary<int, (int, double)>();
+                    }
+                    if (docs.TryGetValue(pair.Key, out var existing)) existing.Merge(doc);
+                    else docs.Add(pair.Key, doc);
+                }
+            }
+        }
+
         public void GetFilesProgress()
         {
             DictFileDataLook = new Dictionary<string, FileDataLook>();
-            int anuser = 0;
-            foreach (var lj in LookUsersList)
+            foreach (var user in LookUsersList)
+            foreach (var day in user.DictDateDocStats)
+            foreach (var doc in day.Value)
             {
-                if (lj == null || lj.DictDateDocStats == null) continue;
-
-                string userName = lj.UserName;
-                if (string.IsNullOrEmpty(userName))
-                {
-                    userName = "Unidentified" + anuser; anuser++;
-                }
-                //мы должны собрать статистику
-                foreach (var fileDatas in lj.DictDateDocStats)
-                {
-                    if (fileDatas.Value == null) continue;
-                    //DateTime dateTime = fileDatas.Key;
-                    DateTime dateTime = fileDatas.Key.Date; // ← приводим к дате без времени и Kind-зависимости
-                    double dayPast = (DateTimeNow - dateTime).TotalDays;
-                    if (dayPast > DaysBack || DaysFreshBack > 0.1 && DaysFreshBack > dayPast)
-                    {
-                        continue;
-                    }
-
-                    foreach (var fileData in fileDatas.Value)
-                    {
-                        if (fileData.Value == null) continue;
-                        string folderProject = fileData.Key;
-
-                        if (ServerOnly && !folderProject.StartsWith(PrefixServer))
-                        {
-                            continue;
-                        }
-                        int useInt = fileData.Value.TotalOps;
-
-                        if (!DictFileDataLook.TryGetValue(folderProject, out var data))
-                        {
-                            data = new FileDataLook(folderProject);
-                            DictFileDataLook[folderProject] = data;
-
-                        }
-                        data.AddData(userName, dateTime, useInt);
-
-                    }
-                }
+                if (!DictFileDataLook.TryGetValue(doc.Key, out var model))
+                    DictFileDataLook.Add(doc.Key, model = new FileDataLook(doc.Key));
+                model.AddData(user.UserName, day.Key, doc.Value.TotalOps);
             }
-
         }
-
 
         public Dictionary<string, FileDataLook> DictFileDataLook = new Dictionary<string, FileDataLook>();
 
@@ -276,7 +289,8 @@ namespace Reinforcement
         //даты и пользователи которые пользовались проектом
         public Dictionary<DateTime, HashSet<string>> DatesUsers = new Dictionary<DateTime, HashSet<string>>();
 
-        public HashSet<string> UserNames = new HashSet<string>();
+        public HashSet<string> UserNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, int> UserOps = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         public FileDataLook(string folderProject)
         {
@@ -316,18 +330,19 @@ namespace Reinforcement
 
         public void AddData(string userName, DateTime dateTime, int useInt)
         {
-            DatesProjectCountUsers.TryGetValue(dateTime, out var value);
-            DatesProjectCountUsers[dateTime] = value + 1;
-            DatesProjectCountClick.TryGetValue(dateTime, out value);
+            UserOps.TryGetValue(userName, out int previous);
+            UserOps[userName] = previous + useInt;
+            DatesProjectCountClick.TryGetValue(dateTime, out int value);
             DatesProjectCountClick[dateTime] = value + useInt;
 
             UserNames.Add(userName);
             if (!DatesUsers.TryGetValue(dateTime, out var hu))
             {
-                hu = new HashSet<string>();
+                hu = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 DatesUsers[dateTime] = hu;
             }
             hu.Add(userName);
+            DatesProjectCountUsers[dateTime] = hu.Count;
         }
     }
 
